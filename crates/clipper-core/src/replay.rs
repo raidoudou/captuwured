@@ -28,76 +28,97 @@ pub struct EncodedPacket {
 /// Position of a video keyframe in the buffer.
 #[derive(Debug, Clone, Copy)]
 struct Keyframe {
-    /// Sequence number of the packet (monotonic across pushes).
+    /// Sequence number of the video packet (monotonic across pushes).
     seq: u64,
     pts: i64,
 }
 
-/// In-memory ring of encoded packets that always starts on a video keyframe.
+/// In-memory ring of encoded packets whose video always starts on a keyframe.
 ///
-/// Eviction drops whole GOPs from the front, as long as the remaining video
-/// still covers at least `max_duration_us`.
+/// Video and audio are stored separately, so audio is kept by pts whatever
+/// its arrival order relative to video (AMF adds several frames of latency,
+/// so audio usually arrives first). Eviction drops whole video GOPs from the
+/// front, as long as the remaining video still covers at least
+/// `max_duration_us`, then drops audio older than the new head keyframe.
 #[derive(Debug)]
 pub struct ReplayBuffer {
     max_duration_us: i64,
-    packets: VecDeque<EncodedPacket>,
-    /// Video keyframes currently in `packets`, oldest first.
+    /// Video packets in decode order; `video[0]` is a keyframe.
+    video: VecDeque<EncodedPacket>,
+    /// Audio packets in push order (non-decreasing dts per track).
+    audio: VecDeque<EncodedPacket>,
+    /// Video keyframes currently in `video`, oldest first.
     keyframes: VecDeque<Keyframe>,
-    /// Sequence number of `packets[0]`.
+    /// Sequence number of `video[0]`.
     head_seq: u64,
-    /// Sequence number given to the next pushed packet.
+    /// Sequence number given to the next pushed video packet.
     next_seq: u64,
     bytes: usize,
     /// Largest video pts in the buffer.
     newest_video_pts: i64,
+    /// Largest audio pts in the buffer.
+    newest_audio_pts: i64,
 }
 
 impl ReplayBuffer {
     pub fn new(max_duration_us: i64) -> Self {
         Self {
             max_duration_us,
-            packets: VecDeque::new(),
+            video: VecDeque::new(),
+            audio: VecDeque::new(),
             keyframes: VecDeque::new(),
             head_seq: 0,
             next_seq: 0,
             bytes: 0,
             newest_video_pts: 0,
+            newest_audio_pts: 0,
         }
     }
 
-    /// Appends a packet, then evicts old GOPs beyond the max duration.
+    /// Appends a packet, then evicts what falls out of the max duration.
     ///
-    /// Packets arriving before the first video keyframe are dropped: they
-    /// could not be decoded, and the buffer must start on a keyframe.
+    /// Video packets arriving before the first keyframe are dropped: they
+    /// could not be decoded. Audio is always kept until eviction.
     pub fn push(&mut self, p: EncodedPacket) {
-        let is_video = p.stream == StreamKind::Video;
-        let is_keyframe = is_video && p.keyframe;
-        if self.keyframes.is_empty() && !is_keyframe {
-            return;
+        match p.stream {
+            StreamKind::Video => self.push_video(p),
+            StreamKind::Audio(_) => {
+                self.newest_audio_pts = if self.audio.is_empty() {
+                    p.pts
+                } else {
+                    self.newest_audio_pts.max(p.pts)
+                };
+                self.bytes += p.data.len();
+                self.audio.push_back(p);
+                if self.keyframes.is_empty() {
+                    // No video yet: bound the audio to the max duration.
+                    self.trim_audio(self.newest_audio_pts - self.max_duration_us);
+                }
+            }
         }
+    }
 
-        let seq = self.next_seq;
-        self.next_seq += 1;
-        if self.packets.is_empty() {
-            self.head_seq = seq;
+    fn push_video(&mut self, p: EncodedPacket) {
+        if self.keyframes.is_empty() {
+            if !p.keyframe {
+                return;
+            }
+            self.head_seq = self.next_seq;
             self.newest_video_pts = p.pts;
         }
-        if is_video {
-            self.newest_video_pts = self.newest_video_pts.max(p.pts);
-        }
-        if is_keyframe {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        self.newest_video_pts = self.newest_video_pts.max(p.pts);
+        if p.keyframe {
             self.keyframes.push_back(Keyframe { seq, pts: p.pts });
         }
         self.bytes += p.data.len();
-        self.packets.push_back(p);
-
-        if is_video {
-            self.evict();
-        }
+        self.video.push_back(p);
+        self.evict();
     }
 
     /// Drops the oldest GOP while the video from the next keyframe onwards
-    /// still covers `max_duration_us`.
+    /// still covers `max_duration_us`, then the audio before the head keyframe.
     fn evict(&mut self) {
         while let Some(&next) = self.keyframes.get(1) {
             if self.newest_video_pts - next.pts < self.max_duration_us {
@@ -105,7 +126,7 @@ impl ReplayBuffer {
             }
             while self.head_seq < next.seq {
                 let p = self
-                    .packets
+                    .video
                     .pop_front()
                     .expect("keyframe seq is inside the buffer");
                 self.bytes -= p.data.len();
@@ -113,14 +134,25 @@ impl ReplayBuffer {
             }
             self.keyframes.pop_front();
         }
+        if let Some(head) = self.keyframes.front() {
+            self.trim_audio(head.pts);
+        }
+    }
+
+    /// Drops audio from the front while its pts is before `cutoff_pts`.
+    fn trim_audio(&mut self, cutoff_pts: i64) {
+        while self.audio.front().is_some_and(|p| p.pts < cutoff_pts) {
+            let p = self.audio.pop_front().expect("front exists");
+            self.bytes -= p.data.len();
+        }
     }
 
     /// Copies the packets of the last `last_us` microseconds (cheap: payloads
-    /// are reference counted).
+    /// are reference counted), merged in dts order (video first on ties).
     ///
     /// Starts at the latest video keyframe with `pts <= newest_video_pts - last_us`,
     /// or at the first keyframe if the buffer is shorter. Audio packets are kept
-    /// only if their pts is at or after that keyframe.
+    /// if their pts is at or after that keyframe, whatever their arrival order.
     pub fn snapshot(&self, last_us: i64) -> Vec<EncodedPacket> {
         let Some(&first) = self.keyframes.front() else {
             return Vec::new();
@@ -134,22 +166,36 @@ impl ReplayBuffer {
             .copied()
             .unwrap_or(first);
 
-        let skip = usize::try_from(start.seq - self.head_seq).expect("buffer index fits usize");
-        self.packets
-            .iter()
-            .skip(skip)
-            .filter(|p| p.stream == StreamKind::Video || p.pts >= start.pts)
-            .cloned()
-            .collect()
+        let from = usize::try_from(start.seq - self.head_seq).expect("buffer index fits usize");
+        let mut video = self.video.range(from..).peekable();
+        let mut audio = self.audio.iter().filter(|p| p.pts >= start.pts).peekable();
+        let mut out = Vec::with_capacity(self.video.len() - from + self.audio.len());
+        loop {
+            let take_video = match (video.peek(), audio.peek()) {
+                (Some(v), Some(a)) => v.dts <= a.dts,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => break,
+            };
+            let next = if take_video {
+                video.next()
+            } else {
+                audio.next()
+            };
+            out.push(next.expect("peeked").clone());
+        }
+        out
     }
 
     /// Empties the buffer (e.g. after an encoder reset).
     pub fn clear(&mut self) {
-        self.packets.clear();
+        self.video.clear();
+        self.audio.clear();
         self.keyframes.clear();
         self.head_seq = self.next_seq;
         self.bytes = 0;
         self.newest_video_pts = 0;
+        self.newest_audio_pts = 0;
     }
 
     /// Total payload size of the buffered packets.
@@ -164,7 +210,6 @@ impl ReplayBuffer {
             .map_or(0, |k| self.newest_video_pts - k.pts)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,8 +217,10 @@ mod tests {
     const FRAME_US: i64 = 16_667;
     const GOP: i64 = 60;
     const AUDIO_FRAME_US: i64 = 21_333;
-    /// Audio packets reach the buffer this late relative to video.
-    const AUDIO_LAG_US: i64 = 50_000;
+    /// Audio reaches the buffer 50 ms behind video.
+    const AUDIO_LAGS: i64 = -50_000;
+    /// Audio reaches the buffer 100 ms ahead of video (real case: AMF latency).
+    const AUDIO_LEADS: i64 = 100_000;
 
     fn video(i: i64) -> EncodedPacket {
         EncodedPacket {
@@ -204,14 +251,15 @@ mod tests {
         }
     }
 
-    /// Same video, with Audio(0) packets interleaved, pushed `AUDIO_LAG_US` late.
-    /// Returns the pts of every audio packet pushed.
-    fn feed_video_and_audio(rb: &mut ReplayBuffer, frames: i64) -> Vec<i64> {
+    /// Same video with Audio(0) packets interleaved. Before each video frame,
+    /// every audio packet with `pts <= video pts + audio_lead_us` is pushed
+    /// (negative lead = audio arrives late). Returns the pts of every audio packet pushed.
+    fn feed_video_and_audio(rb: &mut ReplayBuffer, frames: i64, audio_lead_us: i64) -> Vec<i64> {
         let mut audio_pts = Vec::new();
         let mut next_audio = 0;
         for i in 0..frames {
             let v = video(i);
-            while next_audio + AUDIO_LAG_US <= v.pts {
+            while next_audio <= v.pts + audio_lead_us {
                 rb.push(audio(next_audio));
                 audio_pts.push(next_audio);
                 next_audio += AUDIO_FRAME_US;
@@ -219,6 +267,26 @@ mod tests {
             rb.push(v);
         }
         audio_pts
+    }
+
+    /// Checks a snapshot: starts on a video keyframe, contains exactly the
+    /// pushed audio with `pts >= start`, and is ordered by dts (muxable).
+    fn assert_audio_window(s: &[EncodedPacket], pushed_audio: Vec<i64>) {
+        assert_eq!(s[0].stream, StreamKind::Video);
+        assert!(s[0].keyframe);
+        let start = s[0].pts;
+        let snap_audio: Vec<i64> = s
+            .iter()
+            .filter(|p| p.stream == StreamKind::Audio(0))
+            .map(|p| p.pts)
+            .collect();
+        let expected: Vec<i64> = pushed_audio
+            .into_iter()
+            .filter(|&pts| pts >= start)
+            .collect();
+        assert!(!expected.is_empty());
+        assert_eq!(snap_audio, expected);
+        assert!(s.windows(2).all(|w| w[0].dts <= w[1].dts));
     }
 
     #[test]
@@ -250,43 +318,48 @@ mod tests {
     #[test]
     fn snapshot_includes_audio_after_start() {
         let mut rb = ReplayBuffer::new(120_000_000);
-        let audio_pts = feed_video_and_audio(&mut rb, 60 * 20);
+        let audio_pts = feed_video_and_audio(&mut rb, 60 * 20, AUDIO_LAGS);
         let s = rb.snapshot(5_000_000);
-
-        assert_eq!(s[0].stream, StreamKind::Video);
-        assert!(s[0].keyframe);
         let start = s[0].pts;
-
-        let snap_audio: Vec<i64> = s
-            .iter()
-            .filter(|p| p.stream == StreamKind::Audio(0))
-            .map(|p| p.pts)
-            .collect();
-        // No audio from before the first keyframe...
-        assert!(snap_audio.iter().all(|&pts| pts >= start));
-        // ...but every audio packet from that point on is kept.
-        let expected: Vec<i64> = audio_pts.into_iter().filter(|&pts| pts >= start).collect();
-        assert!(!expected.is_empty());
-        assert_eq!(snap_audio, expected);
+        assert_audio_window(&s, audio_pts);
         // Video is complete from the keyframe to the newest frame.
         let video_count = s.iter().filter(|p| p.stream == StreamKind::Video).count() as i64;
         assert_eq!(video_count, 60 * 20 - start / FRAME_US);
     }
 
     #[test]
-    fn eviction_keeps_audio_after_cut_point() {
-        let mut rb = ReplayBuffer::new(10_000_000);
-        feed_video_and_audio(&mut rb, 60 * 30);
+    fn snapshot_includes_audio_pushed_ahead_of_video() {
+        let mut rb = ReplayBuffer::new(120_000_000);
+        let audio_pts = feed_video_and_audio(&mut rb, 60 * 20, AUDIO_LEADS);
+        let s = rb.snapshot(5_000_000);
+        assert!(s[0].pts > 0);
+        assert_audio_window(&s, audio_pts);
+    }
+
+    #[test]
+    fn audio_pushed_before_first_keyframe_is_kept() {
+        let mut rb = ReplayBuffer::new(120_000_000);
+        let audio_pts = feed_video_and_audio(&mut rb, 60 * 3, AUDIO_LEADS);
         let s = rb.snapshot(i64::MAX);
-        assert!(s[0].keyframe && s[0].stream == StreamKind::Video);
-        assert!(s.iter().any(|p| p.stream == StreamKind::Audio(0)));
-        assert!(s.iter().all(|p| p.pts >= s[0].pts));
+        assert_eq!(s[0].pts, 0);
+        assert_audio_window(&s, audio_pts);
+    }
+
+    #[test]
+    fn eviction_keeps_audio_after_cut_point() {
+        for lead in [AUDIO_LAGS, AUDIO_LEADS] {
+            let mut rb = ReplayBuffer::new(10_000_000);
+            let audio_pts = feed_video_and_audio(&mut rb, 60 * 30, lead);
+            let s = rb.snapshot(i64::MAX);
+            assert!(s[0].pts > 0, "eviction happened");
+            assert_audio_window(&s, audio_pts);
+        }
     }
 
     #[test]
     fn clear_empties() {
         let mut rb = ReplayBuffer::new(120_000_000);
-        feed_video_and_audio(&mut rb, 60 * 3);
+        feed_video_and_audio(&mut rb, 60 * 3, AUDIO_LAGS);
         assert!(rb.len_bytes() > 0);
         rb.clear();
         assert_eq!(rb.len_bytes(), 0);
