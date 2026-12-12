@@ -15,10 +15,15 @@
 //! A screenshot is asked to the encoding thread, which only queues a GPU
 //! copy of the latest frame after encoding it; the caller's thread reads
 //! the pixels back ([`crate::readback`]).
+//!
+//! The video is encoded at the captured size, or scaled down on the GPU to
+//! the height the settings ask for ([`crate::scale`]). When that size
+//! changes, the encoder is recreated and the replay buffer emptied, unless
+//! the recorder is frozen ([`Recorder::freeze`]).
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -44,8 +49,9 @@ use crate::library::{local_now, media_file_name};
 use crate::mux::{ClipInfo, StreamParams, write_clip};
 use crate::readback::StagedFrame;
 use crate::replay::{EncodedPacket, ReplayBuffer, StreamKind};
+use crate::scale::{Scaler, output_size};
 use crate::screenshot::{BgraImage, NO_COMPLETE_FRAME, NO_FRAME};
-use crate::settings::{AudioSettings, VideoSettings};
+use crate::settings::{AudioSettings, VideoSettings, encoder_settings};
 
 /// What [`RecorderStatus::last_error`] says once the captured window or
 /// monitor is gone.
@@ -61,9 +67,13 @@ pub struct RecorderStatus {
     pub buffered_us: i64,
     /// Payload size of the replay buffer.
     pub buffered_bytes: usize,
-    /// Size of the encoded video (the captured size rounded down to even).
+    /// Size of the encoded video: the captured size, scaled down to the
+    /// output height of the settings if any, rounded down to even.
     pub width: u32,
     pub height: u32,
+    /// Bitrate of the current video encoder (it follows the encoded size
+    /// when the settings say `auto_bitrate`).
+    pub bitrate_bps: u64,
     /// Timer ticks skipped because encoding could not keep up.
     pub dropped_frames: u64,
     /// Why the recorder stopped, if it did.
@@ -109,9 +119,25 @@ struct Progress {
     running: bool,
     width: u32,
     height: u32,
+    bitrate_bps: u64,
     dropped_frames: u64,
     last_error: Option<String>,
 }
+
+/// The freeze asked of the encoding thread, and whether it is in effect.
+#[derive(Default)]
+struct FreezeState {
+    /// Live [`FreezeGuard`]s.
+    guards: usize,
+    /// Whether the encoding thread is encoding its frozen image.
+    frozen: bool,
+}
+
+/// How long [`Recorder::freeze`] waits for the encoding thread (which
+/// answers at its next tick once a frame has been encoded).
+const FREEZE_WAIT: Duration = Duration::from_secs(1);
+/// How often [`Recorder::freeze`] checks that the recorder still runs.
+const FREEZE_POLL: Duration = Duration::from_millis(50);
 
 /// What the audio side reports.
 #[derive(Default)]
@@ -140,6 +166,9 @@ struct Shared {
     /// Screenshots asked for, served by the recorder's thread at its next
     /// tick.
     screenshots: Mutex<Vec<ScreenshotRequest>>,
+    freeze: Mutex<FreezeState>,
+    /// Signalled when [`FreezeState::frozen`] becomes true.
+    freeze_changed: Condvar,
     stop: AtomicBool,
 }
 
@@ -148,6 +177,10 @@ impl Shared {
         self.screenshots
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn freeze(&self) -> MutexGuard<'_, FreezeState> {
+        self.freeze.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn buffered(&self) -> MutexGuard<'_, Buffered> {
@@ -278,11 +311,14 @@ impl Recorder {
                 running: false,
                 width: 0,
                 height: 0,
+                bitrate_bps: 0,
                 dropped_frames: 0,
                 last_error: None,
             }),
             audio: Mutex::new(AudioStatus::default()),
             screenshots: Mutex::new(Vec::new()),
+            freeze: Mutex::new(FreezeState::default()),
+            freeze_changed: Condvar::new(),
             stop: AtomicBool::new(false),
         });
 
@@ -398,6 +434,47 @@ impl Recorder {
         }
     }
 
+    /// Freezes the video until the returned guard is dropped: at every tick
+    /// the recorder encodes a GPU copy of the last image it encoded, and
+    /// ignores what is captured. The size of the capture can then change
+    /// and come back (hotsampling: the window is enlarged for a screenshot)
+    /// without the encoder being recreated, so the replay buffer stays
+    /// whole and clips show a still image for that time. The audio and
+    /// [`screenshot`](Self::screenshot), which reads the live capture, go
+    /// on.
+    ///
+    /// Returns once the freeze is in effect, so the target may be resized
+    /// right away. It is not if nothing was encoded yet within 1 s (the
+    /// freeze then starts with the first image) or if the recorder stopped.
+    ///
+    /// Dropping the guard unfreezes at the next tick: if the capture then
+    /// has another size than before, the encoder is recreated as usual, so
+    /// wait for the target to be back to its size before dropping it.
+    /// Guards may overlap: the video stays frozen until the last one drops.
+    pub fn freeze(&self) -> FreezeGuard<'_> {
+        let mut state = self.shared.freeze();
+        state.guards += 1;
+        let deadline = Instant::now() + FREEZE_WAIT;
+        while !state.frozen {
+            let now = Instant::now();
+            // The thread never takes the freeze lock while holding the
+            // progress one.
+            if now >= deadline || !self.shared.progress().running {
+                break;
+            }
+            let wait = FREEZE_POLL.min(deadline - now);
+            state = self
+                .shared
+                .freeze_changed
+                .wait_timeout(state, wait)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        FreezeGuard {
+            shared: &self.shared,
+        }
+    }
+
     /// The clock the buffered packets are dated with (microseconds since
     /// the recorder started).
     pub fn clock(&self) -> &Clock {
@@ -420,6 +497,7 @@ impl Recorder {
             buffered_bytes,
             width: progress.width,
             height: progress.height,
+            bitrate_bps: progress.bitrate_bps,
             dropped_frames: progress.dropped_frames,
             last_error: progress.last_error.clone(),
             audio_tracks,
@@ -444,6 +522,19 @@ impl Recorder {
 impl Drop for Recorder {
     fn drop(&mut self) {
         let _ = self.shutdown();
+    }
+}
+
+/// Keeps a [`Recorder`] frozen (see [`Recorder::freeze`]) until dropped.
+#[must_use = "the recorder unfreezes as soon as the guard is dropped"]
+pub struct FreezeGuard<'a> {
+    shared: &'a Shared,
+}
+
+impl Drop for FreezeGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.shared.freeze();
+        state.guards = state.guards.saturating_sub(1);
     }
 }
 
@@ -519,11 +610,6 @@ fn next_tick(tick: u64, elapsed: Duration, fps: u32) -> (u64, u64) {
     }
 }
 
-/// The size the encoder is given for a captured size: rounded down to even.
-fn even_size(width: u32, height: u32) -> (u32, u32) {
-    (width & !1, height & !1)
-}
-
 /// Waits with sub-millisecond precision, without spinning.
 struct TickTimer(HANDLE);
 
@@ -574,8 +660,18 @@ struct Pipeline {
     // Field order is drop order: the encoder and the capture go before the
     // device they use.
     encoder: Box<dyn VideoEncoder>,
+    /// Bitrate `encoder` was created with.
+    bitrate_bps: u64,
     /// Encoder-sized copy target for captures of odd size.
     cropped: Option<ID3D11Texture2D>,
+    /// Scales captures of the size it is stored with to the encoder's size.
+    scaler: Option<((u32, u32), Scaler)>,
+    /// The texture last given to `encoder` (of its size). It may be written
+    /// again by the capture or the scaler.
+    last_input: Option<ID3D11Texture2D>,
+    /// While frozen ([`Recorder::freeze`]): our copy of `last_input` at the
+    /// time of the freeze, encoded at every tick.
+    frozen: Option<ID3D11Texture2D>,
     capture: CaptureSession,
     context: ID3D11DeviceContext,
     device: ID3D11Device,
@@ -591,16 +687,19 @@ impl Pipeline {
         let timer = TickTimer::new()?;
         let (device, context) = d3d::create_device()?;
         let capture = CaptureSession::start(target, &device, settings.fps)?;
-        let (width, height) = capture.size();
-        let (width, height) = even_size(width, height);
-        let encoder = AmfEncoder::new(&device, width, height, &settings)?;
+        let size = output_size(capture.size(), settings.output_height);
+        let (encoder, bitrate_bps) = new_encoder(&device, &settings, size)?;
         let pipeline = Self {
             settings,
             shared,
             clock,
             timer,
-            encoder: Box::new(encoder),
+            encoder,
+            bitrate_bps,
             cropped: None,
+            scaler: None,
+            last_input: None,
+            frozen: None,
             capture,
             context,
             device,
@@ -632,9 +731,15 @@ impl Pipeline {
             // Nothing before the first frame arrives; afterwards the latest
             // frame, again if the screen did not change.
             let frame = self.capture.latest();
-            if let Some(frame) = &frame {
-                self.encode_frame(frame, base_us + pts_us(tick, fps))?;
+            let pts = base_us + pts_us(tick, fps);
+            self.sync_freeze()?;
+            if let Some(frozen) = self.frozen.clone() {
+                // Whatever the capture shows, at whatever size.
+                self.encode_texture(&frozen, pts)?;
+            } else if let Some(frame) = &frame {
+                self.encode_frame(frame, pts)?;
             }
+            // From the live capture, frozen or not.
             self.serve_screenshots(frame.as_ref());
             let (next, skipped) = next_tick(tick, start.elapsed(), fps);
             if skipped > 0 {
@@ -683,41 +788,94 @@ impl Pipeline {
         }
     }
 
+    /// Starts or ends the freeze as the live [`FreezeGuard`]s say. Starting
+    /// it needs an image already encoded: until then the recorder goes on
+    /// (nothing is buffered that a new encoder would drop).
+    fn sync_freeze(&mut self) -> Result<(), CoreError> {
+        let mut state = self.shared.freeze();
+        if state.guards == 0 {
+            state.frozen = false;
+            self.frozen = None;
+            return Ok(());
+        }
+        if state.frozen {
+            return Ok(());
+        }
+        let Some(last_input) = &self.last_input else {
+            return Ok(());
+        };
+        let (width, height) = self.encoder.size();
+        let copy = d3d::bgra_texture(&self.device, width, height)?;
+        // SAFETY: both are live BGRA textures of `device`, of the encoder's
+        // size, and the context is multithread-protected.
+        unsafe { self.context.CopyResource(&copy, last_input) };
+        self.frozen = Some(copy);
+        state.frozen = true;
+        self.shared.freeze_changed.notify_all();
+        Ok(())
+    }
+
     fn encode_frame(&mut self, frame: &CapturedFrame, pts: i64) -> Result<(), CoreError> {
-        let size = even_size(frame.width, frame.height);
+        let size = output_size((frame.width, frame.height), self.settings.output_height);
         if size.0 == 0 || size.1 == 0 {
             return Ok(()); // too small to encode: wait for a usable size
         }
         if size != self.encoder.size() {
-            tracing::info!("capture size changed to {}x{}", frame.width, frame.height);
+            tracing::info!(
+                "capture size changed to {}x{}, encoded as {}x{}",
+                frame.width,
+                frame.height,
+                size.0,
+                size.1
+            );
             // The buffered packets are dropped with the old stream anyway.
             let _ = self.encoder.flush();
             self.rebuild_encoder(size)?;
         }
         let texture = self.encoder_input(frame, size)?;
-        let packets = match self.encoder.encode(&texture, pts) {
+        self.encode_texture(&texture, pts)
+    }
+
+    /// Encodes `texture` (of the encoder's size) and buffers the packets.
+    fn encode_texture(&mut self, texture: &ID3D11Texture2D, pts: i64) -> Result<(), CoreError> {
+        let packets = match self.encoder.encode(texture, pts) {
             Ok(packets) => packets,
             Err(e) => {
                 // A failed encoder may have lost packets: start a new stream
                 // once; a second failure in a row stops the recording.
                 tracing::warn!("encoder failed, restarting it: {e}");
-                self.rebuild_encoder(size)?;
-                self.encoder.encode(&texture, pts)?
+                self.rebuild_encoder(self.encoder.size())?;
+                self.encoder.encode(texture, pts)?
             }
         };
+        self.last_input = Some(texture.clone());
         self.push(packets);
         Ok(())
     }
 
-    /// The texture to encode for `frame`: itself, or for an odd size its
-    /// top-left `size` region copied (GPU-side) into a texture of ours.
+    /// The texture to encode for `frame`, of the encoder's `size`: itself;
+    /// or, when only the odd row or column is to be left out, its top-left
+    /// `size` region copied into a texture of ours; or else the frame
+    /// scaled down to `size` by the [`Scaler`]. All on the GPU.
     fn encoder_input(
         &mut self,
         frame: &CapturedFrame,
         size: (u32, u32),
     ) -> Result<ID3D11Texture2D, CoreError> {
-        if (frame.width, frame.height) == size {
+        let captured = (frame.width, frame.height);
+        if captured == size {
             return Ok(frame.texture.clone());
+        }
+        if size != output_size(captured, None) {
+            let scaler = match &mut self.scaler {
+                Some((input, scaler)) if *input == captured => scaler,
+                // First use, or the captured size changed.
+                slot => {
+                    let scaler = Scaler::new(&self.device, &self.context, captured, size)?;
+                    &mut slot.insert((captured, scaler)).1
+                }
+            };
+            return scaler.scale(&frame.texture);
         }
         let cropped = match &self.cropped {
             Some(texture) => texture.clone(),
@@ -755,9 +913,12 @@ impl Pipeline {
     /// Replaces the encoder by a new one for frames of `size` and empties
     /// the replay buffer: a clip cannot mix two streams.
     fn rebuild_encoder(&mut self, size: (u32, u32)) -> Result<(), CoreError> {
-        let encoder = AmfEncoder::new(&self.device, size.0, size.1, &self.settings)?;
-        self.encoder = Box::new(encoder);
+        let (encoder, bitrate_bps) = new_encoder(&self.device, &self.settings, size)?;
+        self.encoder = encoder;
+        self.bitrate_bps = bitrate_bps;
         self.cropped = None;
+        self.scaler = None;
+        self.last_input = None;
         self.publish_encoder();
         Ok(())
     }
@@ -771,6 +932,7 @@ impl Pipeline {
         let mut progress = self.shared.progress();
         progress.width = width;
         progress.height = height;
+        progress.bitrate_bps = self.bitrate_bps;
     }
 
     fn push(&self, packets: Vec<EncodedPacket>) {
@@ -782,6 +944,18 @@ impl Pipeline {
             buffered.packets.push(packet);
         }
     }
+}
+
+/// An encoder for frames of `size`, with the bitrate it was given: the one
+/// of the settings, or the one for `size` when they say `auto_bitrate`.
+fn new_encoder(
+    device: &ID3D11Device,
+    settings: &VideoSettings,
+    size: (u32, u32),
+) -> Result<(Box<dyn VideoEncoder>, u64), CoreError> {
+    let settings = encoder_settings(settings, size);
+    let encoder = AmfEncoder::new(device, size.0, size.1, &settings)?;
+    Ok((Box::new(encoder), settings.bitrate_bps))
 }
 
 #[cfg(test)]
@@ -948,12 +1122,5 @@ mod tests {
         // 100 ms in: ticks 1 to 5 were missed, tick 6 (due at 100 ms) runs.
         assert_eq!(next_tick(0, ms(100), 60), (6, 5));
         assert_eq!(next_tick(10, ms(1000), 60), (60, 49));
-    }
-
-    #[test]
-    fn encoder_size_is_rounded_down_to_even() {
-        assert_eq!(even_size(3440, 1440), (3440, 1440));
-        assert_eq!(even_size(801, 601), (800, 600));
-        assert_eq!(even_size(1, 1), (0, 0));
     }
 }

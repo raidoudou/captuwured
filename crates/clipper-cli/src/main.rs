@@ -190,6 +190,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
 
     let recorder = Recorder::start(target.capture, settings.clone(), audio)
         .map_err(|e| format!("cannot start recording: {e}"))?;
+    let status = recorder.status();
     println!(
         "Recording {} ({}x{} @ {} fps, {:?}, {} Mbps, last {} s) into {}",
         target.name,
@@ -197,11 +198,10 @@ fn run(args: Args) -> Result<ExitCode, String> {
         target.height,
         settings.fps,
         settings.codec,
-        settings.bitrate_bps / 1_000_000,
+        status.bitrate_bps / 1_000_000,
         settings.buffer_seconds,
         out_dir.display()
     );
-    let status = recorder.status();
     match (audio_wanted, status.audio_tracks.is_empty()) {
         (false, _) => println!("Audio: off"),
         (true, true) => println!("Audio: no track recorded"),
@@ -300,15 +300,13 @@ fn settings_for(args: &Args, target: &Target) -> VideoSettings {
     }
     if let Some(fps) = args.fps {
         settings.fps = fps;
-        if args.bitrate_mbps.is_none() {
-            settings.bitrate_bps =
-                clipper_core::settings::default_bitrate_bps(target.width, target.height, fps);
-        }
     }
     if let Some(codec) = args.codec {
         settings.codec = codec.into();
     }
+    // Without it the bitrate follows the encoded size and the frame rate.
     if let Some(mbps) = args.bitrate_mbps {
+        settings.auto_bitrate = false;
         settings.bitrate_bps = mbps * 1_000_000;
     }
     settings
@@ -430,6 +428,8 @@ fn select_window<'a>(
 
 #[cfg(test)]
 mod tests {
+    use clipper_core::settings::encoder_settings;
+
     use super::*;
 
     fn candidate(hwnd: isize, pid: u32, title: &str) -> WindowCandidate {
@@ -490,10 +490,15 @@ mod tests {
         ]);
         let s = settings_for(&args, &target);
         assert_eq!((s.fps, s.codec, s.buffer_seconds), (120, Codec::Av1, 30));
-        assert_eq!(s.bitrate_bps, 100_000_000);
+        // The bitrate is left to the recorder: it follows the size and fps.
+        assert!(s.auto_bitrate);
+        assert_eq!(encoder_settings(&s, (3440, 1440)).bitrate_bps, 100_000_000);
 
-        let args = Args::parse_from(["clipper-cli", "--bitrate-mbps", "40"]);
-        assert_eq!(settings_for(&args, &target).bitrate_bps, 40_000_000);
+        let args = Args::parse_from(["clipper-cli", "--bitrate-mbps", "40", "--fps", "120"]);
+        let s = settings_for(&args, &target);
+        assert!(!s.auto_bitrate);
+        assert_eq!(s.bitrate_bps, 40_000_000);
+        assert_eq!(encoder_settings(&s, (640, 360)).bitrate_bps, 40_000_000);
     }
 
     fn audio(argv: &[&str]) -> (AudioSettings, Option<String>) {

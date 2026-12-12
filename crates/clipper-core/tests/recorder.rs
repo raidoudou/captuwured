@@ -17,7 +17,9 @@ use clipper_core::audio::{CHANNELS, SAMPLE_RATE};
 use clipper_core::capture::{CaptureTarget, list_monitors};
 use clipper_core::clock::Clock;
 use clipper_core::recorder::Recorder;
-use clipper_core::settings::{AudioSettings, Track, VideoSettings};
+use clipper_core::scale::output_size;
+use clipper_core::screenshot::FrameGrabber;
+use clipper_core::settings::{AudioSettings, Track, VideoSettings, default_bitrate_bps};
 use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator,
@@ -29,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 mod common;
-use common::{create_test_window, ffprobe_json, pump_until, tmp};
+use common::{TestWindow, create_test_window, ffprobe_json, pump_until, tmp};
 
 /// Starts recording a new test window of `width`x`height` and waits until
 /// something is buffered.
@@ -264,6 +266,179 @@ fn save_errors_are_clear_and_leave_nothing_behind() {
     .err()
     .expect("monitor 999 accepted");
     assert!(matches!(err, CoreError::Capture(_)), "{err:?}");
+}
+
+/// Starts recording `window` (no audio) and waits until something is
+/// buffered.
+fn record_pumped_window(window: &TestWindow, settings: VideoSettings) -> Recorder {
+    let rec = Recorder::start(
+        CaptureTarget::Window(window.handle()),
+        settings,
+        AudioSettings::disabled(),
+    )
+    .unwrap();
+    assert!(
+        pump_until(Duration::from_secs(3), || rec.status().buffered_us > 0),
+        "nothing buffered: {:?}",
+        rec.status()
+    );
+    rec
+}
+
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
+fn scaled_recording_has_the_output_size() {
+    let primary = list_monitors().into_iter().find(|m| m.primary).unwrap();
+    assert!(primary.height > 720, "this test needs a screen above 720p");
+    let mut s = VideoSettings::default_for(primary.width, primary.height);
+    s.output_height = Some(720);
+    s.buffer_seconds = 5;
+    let rec = Recorder::start(
+        CaptureTarget::Monitor(primary.index),
+        s,
+        AudioSettings::disabled(),
+    )
+    .unwrap();
+    thread::sleep(Duration::from_secs(3));
+
+    let status = rec.status();
+    println!("status: {status:?}");
+    assert!(status.running, "{status:?}");
+    assert_eq!(
+        (status.width, status.height),
+        output_size((primary.width, primary.height), Some(720))
+    );
+    // The bitrate is the one of the encoded size, not of the screen.
+    assert_eq!(
+        status.bitrate_bps,
+        default_bitrate_bps(status.width, 720, 60),
+        "{status:?}"
+    );
+
+    let info = rec.save_clip(&tmp("recorder-scaled"), "Scaled").unwrap();
+    rec.stop().unwrap();
+    let p = ffprobe_json(&info.path);
+    let video = &p.streams[0];
+    println!(
+        "ffprobe: {}x{}, {} s",
+        video.width, video.height, p.duration_s
+    );
+    assert_eq!(video.height, 720);
+    assert_eq!(video.width % 2, 0, "{p:?}");
+    let screen_ratio = f64::from(primary.width) / f64::from(primary.height);
+    let ratio = f64::from(video.width) / f64::from(video.height);
+    assert!(
+        (ratio / screen_ratio - 1.0).abs() <= 0.01,
+        "{}x{} for a {}x{} screen",
+        video.width,
+        video.height,
+        primary.width,
+        primary.height
+    );
+    assert!(p.duration_s >= 2.0, "{p:?}");
+}
+
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
+fn auto_bitrate_follows_a_resize() {
+    let window = TestWindow::open(640, 360);
+    let rec = record_pumped_window(&window, VideoSettings::default_for(640, 360));
+    let status = rec.status();
+    assert_eq!((status.width, status.height), (640, 360), "{status:?}");
+    assert_eq!(status.bitrate_bps, 8_000_000, "{status:?}");
+
+    window.resize(1920, 1080);
+    assert!(
+        pump_until(Duration::from_secs(3), || {
+            window.repaint();
+            let status = rec.status();
+            (status.width, status.height) == (1920, 1080)
+        }),
+        "not resized: {:?}",
+        rec.status()
+    );
+    let status = rec.status();
+    assert!(status.running, "{status:?}");
+    assert_eq!(
+        status.bitrate_bps,
+        default_bitrate_bps(1920, 1080, 60),
+        "{status:?}"
+    );
+    rec.stop().unwrap();
+}
+
+/// Waits until `grabber` gets a whole frame of `window` at `size`. The
+/// window is repainted meanwhile: after a resize Windows delivers a whole
+/// frame only for an image presented once the capture has seen the new
+/// size.
+fn wait_for_whole_frame(grabber: &FrameGrabber, window: &TestWindow, size: (u32, u32)) {
+    let whole = pump_until(Duration::from_secs(3), || {
+        window.repaint();
+        grabber
+            .grab(Duration::from_millis(50), |f| (f.width, f.height) == size)
+            .is_ok()
+    });
+    assert!(whole, "no whole {}x{} frame", size.0, size.1);
+}
+
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
+fn a_frozen_recorder_ignores_a_resize() {
+    // Review Focus: hotsampling must not empty the replay buffer.
+    let window = TestWindow::open(640, 360);
+    let target = CaptureTarget::Window(window.handle());
+    let grabber = FrameGrabber::start(target).unwrap();
+    let rec = record_pumped_window(&window, VideoSettings::default_for(640, 360));
+    thread::sleep(Duration::from_secs(3));
+
+    let frozen = rec.freeze();
+    let before = rec.status();
+    assert!(before.buffered_us >= 2_900_000, "{before:?}");
+
+    window.resize(1280, 720);
+    // The capture does see the larger window…
+    wait_for_whole_frame(&grabber, &window, (1280, 720));
+    thread::sleep(Duration::from_millis(500));
+    window.repaint();
+    // … and the recorder goes on encoding its frozen image.
+    let during = rec.status();
+    assert!(during.running, "{during:?}");
+    assert_eq!((during.width, during.height), (640, 360), "{during:?}");
+    assert!(
+        during.buffered_us >= before.buffered_us + 400_000,
+        "before {before:?}, during {during:?}"
+    );
+
+    window.resize(640, 360);
+    wait_for_whole_frame(&grabber, &window, (640, 360));
+    // The recorder's own capture is back to the small size too.
+    assert!(
+        pump_until(Duration::from_secs(2), || {
+            window.repaint();
+            rec.screenshot()
+                .is_ok_and(|image| (image.width, image.height) == (640, 360))
+        }),
+        "the recorder still sees another size"
+    );
+    drop(frozen);
+
+    thread::sleep(Duration::from_secs(1));
+    let status = rec.status();
+    assert!(status.running, "{status:?}");
+    assert_eq!((status.width, status.height), (640, 360), "{status:?}");
+    let info = rec.save_clip(&tmp("recorder-frozen"), "Frozen").unwrap();
+    rec.stop().unwrap();
+
+    let p = ffprobe_json(&info.path);
+    let videos: Vec<_> = p
+        .streams
+        .iter()
+        .filter(|s| s.codec_type == "video")
+        .collect();
+    assert_eq!(videos.len(), 1, "{p:?}");
+    assert_eq!((videos[0].width, videos[0].height), (640, 360), "{p:?}");
+    // Everything since the start: the buffer was never emptied.
+    assert!(p.duration_s >= 4.0, "{p:?}");
 }
 
 const TONE_HZ: f32 = 1_000.0;

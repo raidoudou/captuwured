@@ -30,20 +30,33 @@ impl Codec {
 pub struct VideoSettings {
     pub codec: Codec,
     pub fps: u32,
+    /// Bitrate of the encoder when `auto_bitrate` is off. With it on, only
+    /// an estimate for the size given to [`VideoSettings::default_for`]: the
+    /// encoder's own is computed by [`encoder_settings`].
     pub bitrate_bps: u64,
+    /// Whether the bitrate follows the encoded size and the frame rate
+    /// ([`default_bitrate_bps`]) instead of being `bitrate_bps`.
+    pub auto_bitrate: bool,
+    /// Height of the encoded video; the width keeps the aspect ratio (see
+    /// [`crate::scale::output_size`]). `None`, or a height that is not
+    /// smaller than the captured one: the captured size.
+    pub output_height: Option<u32>,
     pub keyframe_interval_s: u32,
     pub buffer_seconds: u32,
 }
 
 impl VideoSettings {
     /// Defaults for a given capture resolution: HEVC, 60 fps, bitrate
-    /// proportional to pixel rate, 1 s keyframe interval, 120 s buffer.
+    /// proportional to pixel rate (and following the encoded size), native
+    /// resolution, 1 s keyframe interval, 120 s buffer.
     pub fn default_for(width: u32, height: u32) -> VideoSettings {
         let fps = 60;
         VideoSettings {
             codec: Codec::Hevc,
             fps,
             bitrate_bps: default_bitrate_bps(width, height, fps),
+            auto_bitrate: true,
+            output_height: None,
             keyframe_interval_s: 1,
             buffer_seconds: 120,
         }
@@ -151,9 +164,49 @@ pub fn default_bitrate_bps(width: u32, height: u32, fps: u32) -> u64 {
         .clamp(MIN_BITRATE_BPS, MAX_BITRATE_BPS)
 }
 
+/// The settings an encoder of frames of `size` is created with. `size` is
+/// the encoded size (after any downscaling to `output_height`): with
+/// `auto_bitrate`, the bitrate is recomputed for it and the frame rate
+/// ([`default_bitrate_bps`]); otherwise `settings` unchanged.
+pub fn encoder_settings(settings: &VideoSettings, size: (u32, u32)) -> VideoSettings {
+    let mut settings = settings.clone();
+    if settings.auto_bitrate {
+        settings.bitrate_bps = default_bitrate_bps(size.0, size.1, settings.fps);
+    }
+    settings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_bitrate_follows_the_encoded_size_and_the_frame_rate() {
+        // Whatever size the defaults were made for.
+        let mut auto = VideoSettings::default_for(640, 360);
+        assert!(auto.auto_bitrate);
+        assert_eq!(auto.output_height, None);
+        assert_eq!(
+            encoder_settings(&auto, (1920, 1080)).bitrate_bps,
+            default_bitrate_bps(1920, 1080, 60)
+        );
+        auto.fps = 120;
+        let at_120 = encoder_settings(&auto, (3440, 1440));
+        assert_eq!(at_120.bitrate_bps, 100_000_000);
+        // Nothing else changes.
+        auto.bitrate_bps = 100_000_000;
+        assert_eq!(at_120, auto);
+    }
+
+    #[test]
+    fn a_fixed_bitrate_is_kept_whatever_the_size() {
+        let mut fixed = VideoSettings::default_for(3440, 1440);
+        fixed.auto_bitrate = false;
+        fixed.bitrate_bps = 40_000_000;
+        for size in [(640, 360), (1920, 1080), (7680, 4320)] {
+            assert_eq!(encoder_settings(&fixed, size), fixed, "{size:?}");
+        }
+    }
 
     #[test]
     fn bitrate_reference_point() {

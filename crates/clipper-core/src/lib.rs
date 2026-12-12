@@ -17,6 +17,7 @@ pub mod mux;
 pub mod readback;
 pub mod recorder;
 pub mod replay;
+pub mod scale;
 pub mod screenshot;
 pub mod settings;
 
