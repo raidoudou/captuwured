@@ -33,14 +33,17 @@ pub const THUMB_WIDTH: u32 = 480;
 
 /// Generations running at the same time, at most; the others wait.
 const MAX_GENERATIONS: usize = 2;
-/// Threads of the software decoder of one generation.
-const DECODER_THREADS: usize = 2;
+/// Threads of the software decoder of one generation. One: the decoding then
+/// runs on the generation thread itself, which is at low priority. With more,
+/// libavcodec starts worker threads of its own, at normal priority, that
+/// would compete with a running game.
+const DECODER_THREADS: usize = 1;
 /// JPEG quantiser scale (`qscale`): 2 is the best, 31 the worst.
 const JPEG_QSCALE: i32 = 4;
 /// Tallest thumbnail (a picture much taller than wide).
 const MAX_HEIGHT: u64 = 4320;
-/// Time one generation may take. Past it, the last frame decoded so far is
-/// used, and the generation fails if there is none.
+/// Time one generation may take. Past it, the generation fails (and may be
+/// tried again: a timeout is not remembered as a failure of the file).
 const TIME_LIMIT: Duration = Duration::from_secs(10);
 
 /// Position of the thumbnail frame in a clip, in microseconds: a quarter of
@@ -75,8 +78,50 @@ struct State {
     peak: usize,
     /// Ids being generated: two requests for one item make one thumbnail.
     in_flight: HashSet<i64>,
-    /// `(id, mtime_ms)` → message of the failed generation.
+    /// `(id, mtime_ms)` → message of the failed generation. Only what the
+    /// file itself causes: see [`Failure::transient`].
     failures: HashMap<(i64, i64), String>,
+}
+
+/// Why a generation failed.
+struct Failure {
+    message: String,
+    /// Not caused by the media file (cache folder, thread, time limit): the
+    /// next request tries again, without waiting for `clear_failures`.
+    transient: bool,
+}
+
+impl Failure {
+    fn of_the_file(message: String) -> Self {
+        Failure {
+            message,
+            transient: false,
+        }
+    }
+
+    fn transient(message: String) -> Self {
+        Failure {
+            message,
+            transient: true,
+        }
+    }
+}
+
+/// A generation slot taken for an item. Dropped (panic included): the slot
+/// and the item are free again, and the waiting requests are woken up.
+struct Slot<'a> {
+    thumbs: &'a Thumbnailer,
+    id: i64,
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        let mut state = self.thumbs.lock();
+        state.running -= 1;
+        state.in_flight.remove(&self.id);
+        drop(state);
+        self.thumbs.generation_ended.notify_all();
+    }
 }
 
 impl Thumbnailer {
@@ -99,9 +144,9 @@ impl Thumbnailer {
 
     /// Path of the thumbnail of `item`: the cached file if there is one,
     /// otherwise generated now (waiting for a free slot). Older thumbnails of
-    /// the same item are deleted. A failure is [`LibraryError::Thumbnail`],
-    /// and is returned again without opening the file until
-    /// [`Thumbnailer::clear_failures`].
+    /// the same item are deleted. A failure is [`LibraryError::Thumbnail`];
+    /// when the file itself is the cause, it is returned again without
+    /// opening the file until [`Thumbnailer::clear_failures`].
     pub fn get(&self, item: &MediaItem) -> Result<PathBuf, LibraryError> {
         let key = (item.id, item.mtime_ms);
         let target = self.dir.join(file_name(key));
@@ -125,24 +170,43 @@ impl Thumbnailer {
         state.peak = state.peak.max(state.running);
         state.in_flight.insert(item.id);
         drop(state);
+        let slot = Slot {
+            thumbs: self,
+            id: item.id,
+        };
 
         let result = self.generate(item, &target);
 
-        let mut state = self.lock();
-        state.running -= 1;
-        state.in_flight.remove(&item.id);
-        if let Err(message) = &result {
-            tracing::debug!("no thumbnail for {}: {message}", item.path.display());
-            state.failures.insert(key, message.clone());
+        if let Err(failure) = &result {
+            tracing::debug!(
+                "no thumbnail for {}: {}",
+                item.path.display(),
+                failure.message
+            );
+            if !failure.transient {
+                // Before the slot is released: the requests waiting for this
+                // item then find the failure instead of trying again.
+                self.lock().failures.insert(key, failure.message.clone());
+            }
         }
-        drop(state);
-        self.generation_ended.notify_all();
-        result.map(|()| target).map_err(LibraryError::Thumbnail)
+        drop(slot);
+        result
+            .map(|()| target)
+            .map_err(|failure| LibraryError::Thumbnail(failure.message))
     }
 
-    /// Deletes the thumbnails of the item `id` (its file is gone).
+    /// Deletes the thumbnails of the item `id` (its file is gone). Waits for
+    /// a generation of that item to end, so that its thumbnail goes too.
     pub fn forget(&self, id: i64) {
-        self.lock().failures.retain(|key, _| key.0 != id);
+        let mut state = self.lock();
+        while state.in_flight.contains(&id) {
+            state = self
+                .generation_ended
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        state.failures.retain(|key, _| key.0 != id);
+        // Under the lock: no generation of this item starts meanwhile.
         remove_versions(&self.dir, id, None);
     }
 
@@ -167,9 +231,10 @@ impl Thumbnailer {
 
     /// Makes the thumbnail of `item` at `target`, on a low-priority thread
     /// of its own: a panic in there is an error here.
-    fn generate(&self, item: &MediaItem, target: &Path) -> Result<(), String> {
-        std::fs::create_dir_all(&self.dir)
-            .map_err(|e| format!("cannot create {}: {e}", self.dir.display()))?;
+    fn generate(&self, item: &MediaItem, target: &Path) -> Result<(), Failure> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| {
+            Failure::transient(format!("cannot create {}: {e}", self.dir.display()))
+        })?;
         self.opens.fetch_add(1, Ordering::SeqCst);
         let (path, kind) = (item.path.clone(), item.kind);
         let (time_limit, deadline) = (self.time_limit, Instant::now() + self.time_limit);
@@ -179,22 +244,25 @@ impl Thumbnailer {
                 lower_thread_priority();
                 render(&path, kind, deadline).map_err(|e| {
                     if Instant::now() >= deadline {
-                        format!("timed out after {time_limit:?} ({e})")
+                        Failure::transient(format!("timed out after {time_limit:?} ({e})"))
                     } else {
-                        e
+                        Failure::of_the_file(e)
                     }
                 })
             })
-            .map_err(|e| format!("cannot start the thumbnail thread: {e}"))?;
+            .map_err(|e| Failure::transient(format!("cannot start the thumbnail thread: {e}")))?;
         let jpeg = worker
             .join()
-            .map_err(|_| "the thumbnail thread panicked".to_string())??;
+            .map_err(|_| Failure::of_the_file("the thumbnail thread panicked".to_string()))??;
 
         let part = target.with_extension("jpg.part");
         let written = std::fs::write(&part, &jpeg).and_then(|()| std::fs::rename(&part, target));
         if let Err(e) = written {
             let _ = std::fs::remove_file(&part);
-            return Err(format!("cannot write {}: {e}", target.display()));
+            return Err(Failure::transient(format!(
+                "cannot write {}: {e}",
+                target.display()
+            )));
         }
         remove_versions(&self.dir, item.id, target.file_name());
         Ok(())
@@ -246,11 +314,16 @@ fn render(path: &Path, kind: MediaKind, deadline: Instant) -> Result<Vec<u8>, St
 
 /// Decodes the thumbnail frame: for a clip, the first frame decoded at or
 /// after [`frame_time_us`], starting from the first keyframe after that time
-/// or else from the one before (the last frame decoded if the clip ends,
-/// breaks or the time runs out before); for a screenshot, the picture.
+/// or else from the one before (the last frame decoded if the clip ends
+/// before); for a screenshot, the picture. An error if the time runs out or
+/// the file breaks before that frame: an earlier frame (black or loading
+/// screen) must not become the cached thumbnail.
 fn decode_frame(path: &Path, kind: MediaKind, deadline: Instant) -> Result<frame::Video, String> {
     let out_of_time = move || Instant::now() >= deadline;
-    // The callback also interrupts a read that blocks (network folder…).
+    // FFmpeg calls this between its reads (opening, probing, seeking,
+    // reading packets) and gives up when it is true. It cannot interrupt a
+    // read already stuck in the system (file on a network share that
+    // dropped): that one lasts as long as Windows lets it.
     let mut input = ff::format::input_with_interrupt(path, out_of_time)
         .map_err(|e| format!("cannot open the file: {e}"))?;
     let stream = input
@@ -302,11 +375,14 @@ fn decode_frame(path: &Path, kind: MediaKind, deadline: Instant) -> Result<frame
     let mut last: Option<frame::Video> = None;
     let mut packet = ff::Packet::empty();
     let mut reached = false;
-    let mut end = String::from("no frame");
+    // Whether the reading stopped at the real end of the file.
+    let mut ended = false;
+    let mut end = String::from("out of time");
     // Bounded: every turn reads further into the file, until its end or the deadline.
     'read: while !out_of_time() {
         if let Err(e) = packet.read(&mut input) {
             // End of the file, or a file that breaks here.
+            ended = matches!(e, ff::Error::Eof);
             end = e.to_string();
             break;
         }
@@ -322,8 +398,13 @@ fn decode_frame(path: &Path, kind: MediaKind, deadline: Instant) -> Result<frame
             }
         }
     }
-    // The frames still in the decoder (it holds some back when threaded).
-    if !reached && !out_of_time() && decoder.send_eof().is_ok() {
+    if !reached && !ended {
+        return Err(format!(
+            "the reading stopped before the thumbnail frame ({end})"
+        ));
+    }
+    // End of the file: the frames still in the decoder.
+    if !reached && decoder.send_eof().is_ok() {
         while decoder.receive_frame(&mut decoded).is_ok() {
             reached = decoded.timestamp().is_none_or(|t| t >= wanted);
             last = Some(std::mem::replace(&mut decoded, frame::Video::empty()));

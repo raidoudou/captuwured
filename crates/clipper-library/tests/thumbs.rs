@@ -432,8 +432,59 @@ fn a_generation_out_of_time_fails_instead_of_hanging() {
         other => panic!("{other:?}"),
     }
     assert!(fx.cached().is_empty(), "{:?}", fx.cached());
+    // Not the fault of the file: not remembered, the next request tries again.
+    assert!(quietly(|| hurried.get(&item)).is_err());
+    assert_eq!(hurried.stats().opens, 2);
     // The same file with the normal limit.
     assert!(fx.thumbs.get(&item).unwrap().exists());
+}
+
+#[test]
+fn a_cache_folder_that_cannot_be_written_is_not_held_against_the_file() {
+    let fx = Fixture::new();
+    write_png(&fx.game().join("shot.png"), 64, 48, [1, 2, 3]);
+    let item = fx.item("shot.png");
+    // A file where the cache folder should be.
+    std::fs::write(fx.thumbs_dir(), b"x").unwrap();
+    let result = fx.thumbs.get(&item);
+    assert!(
+        matches!(result, Err(LibraryError::Thumbnail(_))),
+        "{result:?}"
+    );
+    std::fs::remove_file(fx.thumbs_dir()).unwrap();
+    // No clear_failures in between.
+    assert!(fx.thumbs.get(&item).unwrap().exists());
+}
+
+#[test]
+fn forget_waits_for_the_generation_of_that_item() {
+    let fx = Fixture::new();
+    write_mp4(&fx.game().join("clip.mp4"), 4.0, 640, 360, &[RED, GREEN]);
+    let item = fx.item("clip.mp4");
+    let thumbs = Arc::new(Thumbnailer::new(fx.thumbs_dir()));
+    for _ in 0..5 {
+        let barrier = Arc::new(Barrier::new(2));
+        let getter = {
+            let (thumbs, barrier, item) = (thumbs.clone(), barrier.clone(), item.clone());
+            std::thread::spawn(move || {
+                barrier.wait();
+                thumbs.get(&item)
+            })
+        };
+        barrier.wait();
+        thumbs.forget(item.id);
+        let thumb = getter.join().unwrap().unwrap();
+        // Forgotten before the generation started (the file is there) or
+        // after it ended (nothing is left): never a thumbnail deleted while
+        // it is written, never a `.part` left behind.
+        let left = fx.cached();
+        assert!(
+            left.is_empty() || (left.len() == 1 && thumb.exists()),
+            "{left:?}"
+        );
+        thumbs.forget(item.id);
+        assert!(fx.cached().is_empty(), "{:?}", fx.cached());
+    }
 }
 
 #[test]
@@ -522,9 +573,30 @@ fn thumbnail_of_a_real_hevc_clip() {
     recorder.stop().unwrap();
 
     let item = loose_item(1, &clip.path, MediaKind::Clip);
+    // Working set of the process, sampled while the thumbnail is made.
+    let before = working_set();
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sampler = {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            let mut peak = 0;
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                peak = peak.max(working_set());
+                std::thread::sleep(Duration::from_micros(500));
+            }
+            peak
+        })
+    };
     let started = Instant::now();
     let thumb = fx.thumbs.get(&item).unwrap();
     let elapsed = started.elapsed();
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    let peak = sampler.join().unwrap().max(working_set());
+    println!(
+        "working set: {} MiB before, {} MiB at most during the generation",
+        before >> 20,
+        peak >> 20
+    );
     let (width, height, _) = decode_jpeg(&thumb);
     println!(
         "thumbnail of a {}x{} HEVC clip: {width}x{height}, {} bytes, {elapsed:?}",
@@ -534,4 +606,38 @@ fn thumbnail_of_a_real_hevc_clip() {
     );
     assert_eq!(width, 480);
     assert!(elapsed < Duration::from_millis(150), "{elapsed:?}");
+}
+
+/// Working set of this process, in bytes.
+fn working_set() -> usize {
+    #[repr(C)]
+    #[derive(Default)]
+    struct ProcessMemoryCounters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(
+            process: isize,
+            counters: *mut ProcessMemoryCounters,
+            cb: u32,
+        ) -> i32;
+    }
+    let mut counters = ProcessMemoryCounters::default();
+    let cb = size_of::<ProcessMemoryCounters>() as u32;
+    // SAFETY: the structure has the layout of PROCESS_MEMORY_COUNTERS and
+    // `cb` is its size; the pseudo-handle of the process is always valid.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, cb) };
+    assert_ne!(ok, 0, "GetProcessMemoryInfo failed");
+    counters.working_set_size
 }
