@@ -36,3 +36,5 @@ Versions utilisées : FFmpeg **9.1** (build BtbN `win64-lgpl-shared`) avec la cr
    ```
 
 `.cargo/config.toml` pointe `FFMPEG_DIR` vers `third_party/ffmpeg`, il n'y a rien d'autre à configurer.
+
+Le `build.rs` de `clipper-cli` copie les DLL FFmpeg à côté de l'exécutable (`target\<profil>\`) : `target\debug\clipper-cli.exe` se lance donc directement, sans `dev-env.ps1`. Les tests (`cargo test`) ont, eux, besoin du `PATH` défini par `dev-env.ps1`.
