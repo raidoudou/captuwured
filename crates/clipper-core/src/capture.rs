@@ -8,9 +8,11 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use windows::Foundation::Metadata::ApiInformation;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{
-    Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+    Direct3D11CaptureFramePool, GraphicsCaptureAccess, GraphicsCaptureAccessKind,
+    GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
@@ -32,7 +34,7 @@ use windows::Win32::System::WinRT::Direct3D11::{
 };
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::{IsWindow, MONITORINFOF_PRIMARY};
-use windows::core::{BOOL, IInspectable, Interface, PCWSTR, w};
+use windows::core::{BOOL, HSTRING, IInspectable, Interface, PCWSTR, w};
 
 use crate::CoreError;
 
@@ -173,6 +175,29 @@ pub fn list_monitors() -> Vec<MonitorInfo> {
     enum_monitors().into_iter().map(|(_, info)| info).collect()
 }
 
+/// Remembers the first failure of the frame callback: WinRT discards what
+/// an event handler returns, so the session keeps it for [`CaptureSession::error`].
+#[derive(Default)]
+struct ErrorSlot(Mutex<Option<String>>);
+
+impl ErrorSlot {
+    /// Keeps `message` if it is the first one, and logs it.
+    fn record(&self, message: String) {
+        let mut first = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if first.is_none() {
+            tracing::warn!("capture stopped updating: {message}");
+            *first = Some(message);
+        }
+    }
+
+    fn get(&self) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
 struct State {
     /// The two "latest" textures, written in turn; both `size`.
     buffers: Option<[ID3D11Texture2D; 2]>,
@@ -191,6 +216,7 @@ struct Shared {
     context: ID3D11DeviceContext,
     winrt_device: IDirect3DDevice,
     closed: AtomicBool,
+    error: ErrorSlot,
     state: Mutex<State>,
 }
 
@@ -249,8 +275,10 @@ impl Shared {
         if state.buffers.is_none() || state.size != size {
             // First frame, or the target was resized: the frames handed out
             // from now on have the new size.
+            // Allocate first: if this fails, the last good frame stays.
+            let buffers = [self.new_buffer(size)?, self.new_buffer(size)?];
             state.front = None;
-            state.buffers = Some([self.new_buffer(size)?, self.new_buffer(size)?]);
+            state.buffers = Some(buffers);
             state.size = size;
         }
         let back = match state.front {
@@ -314,6 +342,46 @@ fn pin_capture_dll() {
     };
 }
 
+/// Whether this Windows version has `GraphicsCaptureSession.<property>`.
+fn session_has(property: &str) -> bool {
+    ApiInformation::IsPropertyPresent(
+        &HSTRING::from("Windows.Graphics.Capture.GraphicsCaptureSession"),
+        &HSTRING::from(property),
+    )
+    .unwrap_or(false)
+}
+
+/// Turns the yellow capture border off. Returns whether it is off.
+fn disable_border(session: &GraphicsCaptureSession) -> bool {
+    if !session_has("IsBorderRequired") {
+        tracing::warn!("this Windows version cannot hide the capture border");
+        return false;
+    }
+    let mut result = session.SetIsBorderRequired(false);
+    if result.is_err() {
+        // Windows may want the borderless capability to be requested first.
+        let access =
+            GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
+                .and_then(|request| request.join());
+        match access {
+            Ok(status) => tracing::warn!("borderless capture access: {status:?}"),
+            Err(e) => tracing::warn!("borderless capture access request failed: {e}"),
+        }
+        result = session.SetIsBorderRequired(false);
+    }
+    match result.and_then(|()| session.IsBorderRequired()) {
+        Ok(required) if !required => true,
+        Ok(_) => {
+            tracing::warn!("the capture border stays visible: Windows kept it required");
+            false
+        }
+        Err(e) => {
+            tracing::warn!("the capture border stays visible: {e}");
+            false
+        }
+    }
+}
+
 /// The captured object, as a raw handle value (`HMONITOR` / `HWND`).
 #[derive(Clone, Copy)]
 enum TargetHandle {
@@ -324,6 +392,7 @@ enum TargetHandle {
 /// A running capture of one monitor or window.
 pub struct CaptureSession {
     target: TargetHandle,
+    border_disabled: bool,
     shared: Arc<Shared>,
     item: GraphicsCaptureItem,
     pool: Direct3D11CaptureFramePool,
@@ -414,16 +483,22 @@ impl CaptureSession {
         session
             .SetIsCursorCaptureEnabled(with_cursor)
             .map_err(|e| capture_err("IsCursorCaptureEnabled", e))?;
-        // Windows 11 only (no border control / update interval on
-        // Windows 10): best effort.
-        let _ = session.SetIsBorderRequired(false);
-        let _ = session.SetMinUpdateInterval(TimeSpan::from_micros(1_000_000 / i64::from(fps)));
+        let border_disabled = disable_border(&session);
+        if session_has("MinUpdateInterval") {
+            let interval = TimeSpan::from_micros(1_000_000 / i64::from(fps));
+            if let Err(e) = session.SetMinUpdateInterval(interval) {
+                tracing::warn!("cannot limit the capture rate to {fps} fps: {e}");
+            }
+        } else {
+            tracing::warn!("this Windows version cannot limit the capture rate");
+        }
 
         let shared = Arc::new(Shared {
             device: device.clone(),
             context,
             winrt_device,
             closed: AtomicBool::new(false),
+            error: ErrorSlot::default(),
             state: Mutex::new(State {
                 buffers: None,
                 front: None,
@@ -447,13 +522,20 @@ impl CaptureSession {
             let shared = Arc::clone(&shared);
             pool.FrameArrived(
                 &TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(
-                    move |pool, _| shared.on_frame(pool.ok()?),
+                    move |pool, _| {
+                        // WinRT drops the handler's result: keep the error.
+                        if let Err(e) = pool.ok().and_then(|pool| shared.on_frame(pool)) {
+                            shared.error.record(format!("frame callback: {e}"));
+                        }
+                        Ok(())
+                    },
                 ),
             )
             .map_err(|e| capture_err("FrameArrived", e))?
         };
         let this = Self {
             target,
+            border_disabled,
             shared,
             item,
             pool,
@@ -495,6 +577,19 @@ impl CaptureSession {
         self.shared.closed.load(Ordering::SeqCst) || !self.target_exists()
     }
 
+    /// The error that stopped the session from updating [`Self::latest`]
+    /// (device removed, allocation failure on resize, …), if any. Only the
+    /// first one is kept; the session should then be restarted.
+    pub fn error(&self) -> Option<CoreError> {
+        self.shared.error.get().map(CoreError::Capture)
+    }
+
+    /// Whether the yellow capture border could be turned off. `false` on
+    /// Windows 10 (no such setting) or when Windows refused.
+    pub fn border_disabled(&self) -> bool {
+        self.border_disabled
+    }
+
     fn target_exists(&self) -> bool {
         match self.target {
             TargetHandle::Monitor(handle) => {
@@ -524,5 +619,19 @@ impl Drop for CaptureSession {
         let _ = self.item.RemoveClosed(self.closed_token);
         let _ = self.session.Close();
         let _ = self.pool.Close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_slot_keeps_the_first_error() {
+        let slot = ErrorSlot::default();
+        assert_eq!(slot.get(), None);
+        slot.record("device removed".into());
+        slot.record("later failure".into());
+        assert_eq!(slot.get().as_deref(), Some("device removed"));
     }
 }

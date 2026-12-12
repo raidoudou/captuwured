@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 ffmpeg-next.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 bytes.workspace = true
 windows.workspace = true
 

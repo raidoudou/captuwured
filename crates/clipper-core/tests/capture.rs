@@ -114,6 +114,9 @@ fn captures_primary_monitor_frames() {
     assert_eq!(s.size(), (primary.width, primary.height));
     assert!(f.qpc_us > 0);
     assert!(!s.is_closed());
+    assert!(s.error().is_none(), "{:?}", s.error());
+    // Global constraint: no yellow border (this machine runs Windows 11).
+    assert!(s.border_disabled());
 
     // The texture is a session-owned BGRA copy living on OUR device.
     let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -214,6 +217,8 @@ fn window_resize_changes_frame_size() {
     unsafe { f.texture.GetDesc(&mut desc) };
     assert_eq!((desc.Width, desc.Height), (800, 600));
     assert!(!s.is_closed());
+    assert!(s.error().is_none(), "{:?}", s.error());
+    assert!(s.border_disabled());
 
     s.stop();
     // SAFETY: as above.
