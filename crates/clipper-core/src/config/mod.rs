@@ -205,7 +205,7 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, CoreError> {
         Ok(text) => text,
         Err(e) if e.kind() == ErrorKind::NotFound => {
             std::fs::create_dir_all(&paths.dir)?;
-            std::fs::write(&file, DEFAULT_CONFIG)?;
+            edit::write_atomically(&file, DEFAULT_CONFIG)?;
             return Ok(Config::default());
         }
         Err(e) => return Err(CoreError::Config(format!("{}: {e}", file.display()))),

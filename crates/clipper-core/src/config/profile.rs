@@ -423,7 +423,7 @@ struct NewGameFile<'a> {
     name: Option<&'a str>,
 }
 
-/// A game file of `profiles\`. Its JSON form (IPC) carries `file`, but a`r
+/// A game file of `profiles\`. Its JSON form (IPC) carries `file`, but a
 /// `file` sent in is ignored: the app finds the file from `exe`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct GameProfile {

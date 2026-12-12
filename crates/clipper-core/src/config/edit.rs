@@ -59,10 +59,11 @@ pub fn save_config(paths: &ConfigPaths, config: &Config) -> Result<(), CoreError
     let mut doc = parse_document(&file, &current)?;
     let fresh = serialized(&file, config)?;
     for (table, keys) in CONFIG_KEYS {
-        match table {
+        let left_over = match table {
             None => merge_keys(doc.as_table_mut(), Some(fresh.as_table()), keys),
             Some(name) => merge_table(&mut doc, &fresh, name, keys),
-        }
+        };
+        carry_after_table(&mut doc, *table, left_over);
     }
     let text = finish(&current, &doc);
     let written = parse_config(&file, &text)?;
@@ -91,6 +92,12 @@ pub fn save_game_profile(profile: &GameProfile) -> Result<(), CoreError> {
     }
 
     let file = &profile.file;
+    if file.file_name().is_none() {
+        return Err(CoreError::Config(format!(
+            "{}: the profile has no file",
+            profile.exe
+        )));
+    }
     let current = read_or(file, "")?;
     let mut doc = parse_document(file, &current)?;
     let fresh = serialized(
@@ -101,8 +108,10 @@ pub fn save_game_profile(profile: &GameProfile) -> Result<(), CoreError> {
             overrides: &profile.overrides,
         },
     )?;
-    merge_keys(doc.as_table_mut(), Some(fresh.as_table()), GAME_KEYS);
-    merge_keys(doc.as_table_mut(), Some(fresh.as_table()), PROFILE_KEYS);
+    for keys in [GAME_KEYS, PROFILE_KEYS] {
+        let left_over = merge_keys(doc.as_table_mut(), Some(fresh.as_table()), keys);
+        carry_after_table(&mut doc, None, left_over);
+    }
     let text = finish(&current, &doc);
     let (written, _) = parse_game_file(file, &text).map_err(CoreError::Config)?;
     if written.name != profile.name || written.overrides != profile.overrides {
@@ -142,20 +151,22 @@ fn serialized<T: Serialize>(file: &Path, value: &T) -> Result<DocumentMut, CoreE
 
 /// [`merge_keys`] on the table `name`, created (after the others) when it is
 /// missing and there is something to put in it.
-fn merge_table(doc: &mut DocumentMut, fresh: &DocumentMut, name: &str, keys: &[&str]) {
+/// Returns what [merge_keys] returns.
+fn merge_table(doc: &mut DocumentMut, fresh: &DocumentMut, name: &str, keys: &[&str]) -> String {
     let source = fresh.get(name).and_then(Item::as_table_like);
     let has_values = source.is_some_and(|table| keys.iter().any(|key| table.contains_key(key)));
     let present = doc.get(name).is_some_and(|item| item.is_table_like());
     if !present {
         if !has_values {
-            return;
+            return String::new();
         }
         let mut table = Table::new();
         table.decor_mut().set_prefix("\n");
         doc.insert(name, Item::Table(table));
     }
-    if let Some(target) = doc.get_mut(name).and_then(Item::as_table_like_mut) {
-        merge_keys(target, source, keys);
+    match doc.get_mut(name).and_then(Item::as_table_like_mut) {
+        Some(target) => merge_keys(target, source, keys),
+        None => String::new(),
     }
 }
 
@@ -163,13 +174,21 @@ fn merge_table(doc: &mut DocumentMut, fresh: &DocumentMut, name: &str, keys: &[&
 /// A value equal to the one already there is left as written; a different
 /// one takes the place and the decoration (comments) of the old one; a new
 /// key goes at the end of the table.
-fn merge_keys(target: &mut dyn TableLike, source: Option<&dyn TableLike>, keys: &[&str]) {
+///
+/// The lines above a removed key (comments, blank lines: its prefix) are not
+/// its own, they are whatever stood between it and the previous key or
+/// header. They move to the next key of the table; with none after it, they
+/// are returned, for [`carry_after_table`].
+fn merge_keys(target: &mut dyn TableLike, source: Option<&dyn TableLike>, keys: &[&str]) -> String {
+    let mut left_over = String::new();
     for key in keys {
         let new = source
             .and_then(|table| table.get(key))
             .and_then(Item::as_value);
         let Some(new) = new else {
-            target.remove(key);
+            if let Some(prefix) = remove_key(target, key) {
+                left_over.insert_str(0, &prefix);
+            }
             continue;
         };
         let mut new = new.clone();
@@ -184,6 +203,102 @@ fn merge_keys(target: &mut dyn TableLike, source: Option<&dyn TableLike>, keys: 
                 target.insert(key, Item::Value(new));
             }
         }
+    }
+    left_over
+}
+
+/// Removes `key` from `target` and puts its prefix in front of the next
+/// key-value of the table. Returns the prefix when no key-value follows (and
+/// it is not empty).
+fn remove_key(target: &mut dyn TableLike, key: &str) -> Option<String> {
+    let prefix = target
+        .key(key)
+        .and_then(|k| k.leaf_decor().prefix())
+        .and_then(|p| p.as_str())
+        .unwrap_or("")
+        .to_string();
+    let next = target
+        .iter()
+        .skip_while(|(k, _)| *k != key)
+        .skip(1)
+        .find(|(_, item)| item.is_value())
+        .map(|(k, _)| k.to_string());
+    target.remove(key)?;
+    if prefix.is_empty() {
+        return None;
+    }
+    match next.and_then(|next| target.key_mut(&next)) {
+        Some(mut next) => {
+            let decor = next.leaf_decor_mut();
+            let joined = format!(
+                "{prefix}{}",
+                decor.prefix().and_then(|p| p.as_str()).unwrap_or("")
+            );
+            decor.set_prefix(joined);
+            None
+        }
+        None => Some(prefix),
+    }
+}
+
+/// Puts `text` (prefixes of removed keys, from [`merge_keys`]) where it
+/// stood: in front of the first table header after the table `name` (`None`:
+/// the top level), else at the end of the document.
+fn carry_after_table(doc: &mut DocumentMut, name: Option<&str>, text: String) {
+    fn headers(table: &Table, path: &mut Vec<String>, out: &mut Vec<(isize, Vec<String>)>) {
+        for (key, item) in table.iter() {
+            if let Item::Table(sub) = item {
+                path.push(key.to_string());
+                if !sub.is_implicit()
+                    && !sub.is_dotted()
+                    && let Some(position) = sub.position()
+                {
+                    out.push((position, path.clone()));
+                }
+                headers(sub, path, out);
+                path.pop();
+            }
+        }
+    }
+
+    if text.is_empty() {
+        return;
+    }
+    let after = match name {
+        None => None,
+        Some(name) => match doc
+            .get(name)
+            .and_then(Item::as_table)
+            .and_then(Table::position)
+        {
+            Some(position) => Some(position),
+            // Inline or dotted table, no header: keep the text at the end.
+            None => Some(isize::MAX),
+        },
+    };
+    let mut found = Vec::new();
+    headers(doc.as_table(), &mut Vec::new(), &mut found);
+    let next = found
+        .into_iter()
+        .filter(|(position, _)| after.is_none_or(|after| *position > after))
+        .min_by_key(|(position, _)| *position);
+    if let Some((_, path)) = next {
+        let mut table = doc.as_table_mut();
+        for key in &path {
+            match table.get_mut(key) {
+                Some(Item::Table(sub)) => table = sub,
+                _ => return,
+            }
+        }
+        let decor = table.decor_mut();
+        let joined = format!(
+            "{text}{}",
+            decor.prefix().and_then(|p| p.as_str()).unwrap_or("")
+        );
+        decor.set_prefix(joined);
+    } else {
+        let joined = format!("{text}{}", doc.trailing().as_str().unwrap_or(""));
+        doc.set_trailing(joined);
     }
 }
 
@@ -215,7 +330,7 @@ fn finish(original: &str, doc: &DocumentMut) -> String {
 /// Writes `text` to `<file>.part`, flushed to disk, then renames it over
 /// `file`: a crash leaves the old file or the new one, never half of one.
 /// The `.part` is removed when anything fails.
-fn write_atomically(file: &Path, text: &str) -> Result<(), CoreError> {
+pub(super) fn write_atomically(file: &Path, text: &str) -> Result<(), CoreError> {
     let mut name = file.file_name().unwrap_or_default().to_os_string();
     name.push(".part");
     let part: PathBuf = file.with_file_name(name);
@@ -437,6 +552,52 @@ mod tests {
     }
 
     #[test]
+    fn removing_an_uncommented_library_dir_keeps_the_header() {
+        let (_temp, paths) = temp_paths();
+        let model = DEFAULT_CONFIG.replace("\r\n", "\n");
+        let uncommented = model.replace("# library_dir = 'D:\\Clips'", "library_dir = 'D:\\Clips'");
+        assert_ne!(uncommented, model);
+        write_config(&paths, &uncommented);
+        save_config(&paths, &Config::default()).unwrap();
+        assert_eq!(
+            read_config(&paths),
+            uncommented.replace("library_dir = 'D:\\Clips'\n", "")
+        );
+        assert_eq!(load_config(&paths).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn the_comment_above_the_last_key_of_a_table_stays_before_the_next_header() {
+        let (_temp, paths) = temp_paths();
+        let model = DEFAULT_CONFIG.replace("\r\n", "\n");
+        let set = model.replace(
+            "# upload_auto = false    # réservé : upload Fireshare (plan 6)\n",
+            "# réservé : upload Fireshare (plan 6)\nupload_auto = false\n",
+        );
+        assert_ne!(set, model);
+        write_config(&paths, &set);
+        save_config(&paths, &Config::default()).unwrap();
+        assert_eq!(
+            read_config(&paths),
+            set.replace("upload_auto = false\n", "")
+        );
+        // [profile] last in the file: the comment stays at the end.
+        let ui = "\n[ui]\ntheme = \"system\"         # system (suit Windows), light, dark\n";
+        let last = set.replace(ui, "").replace(
+            "# Profil par défaut",
+            &format!("{}\n# Profil par défaut", ui.trim_start()),
+        );
+        let last = format!("{last}# fin du fichier\n");
+        assert_ne!(last, set);
+        write_config(&paths, &last);
+        save_config(&paths, &Config::default()).unwrap();
+        assert_eq!(
+            read_config(&paths),
+            last.replace("upload_auto = false\n", "")
+        );
+    }
+
+    #[test]
     fn crlf_files_stay_crlf() {
         let (_temp, paths) = temp_paths();
         let crlf = DEFAULT_CONFIG.replace("\r\n", "\n").replace('\n', "\r\n");
@@ -505,6 +666,50 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(profiles, [profile]);
         no_part_files(&paths.profiles_dir());
+    }
+
+    #[test]
+    fn a_game_override_reset_to_inherited_keeps_the_comment_above_it() {
+        let (_temp, paths) = temp_paths();
+        let file = paths.profiles_dir().join("Game.toml");
+        fs::create_dir_all(paths.profiles_dir()).unwrap();
+        let original = "# Mon jeu\nexe = \"Game.exe\"\n\n# trop lourd en 4K\nfps = 30\n\
+                        codec = \"h264\" # AMF plante en HEVC\n\n# essai du 12/12\nhotsampling = true\n";
+        fs::write(&file, original).unwrap();
+        let (profiles, warnings) = load_game_profiles(&paths);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut profile = profiles[0].clone();
+        // A key followed by another: its comment goes onto the next key.
+        profile.overrides.fps = None;
+        save_game_profile(&profile).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            original.replace("fps = 30\n", "")
+        );
+        // The last key: its comment stays at the end of the file.
+        profile.overrides.hotsampling = None;
+        save_game_profile(&profile).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            original
+                .replace("fps = 30\n", "")
+                .replace("hotsampling = true\n", "")
+        );
+        assert_eq!(load_game_profiles(&paths).0, [profile]);
+    }
+
+    #[test]
+    fn a_game_profile_without_a_file_is_refused() {
+        let profile = GameProfile {
+            exe: "Game.exe".into(),
+            name: None,
+            overrides: ProfileOverrides::default(),
+            file: PathBuf::new(),
+        };
+        assert!(matches!(
+            save_game_profile(&profile),
+            Err(CoreError::Config(_))
+        ));
     }
 
     #[test]
