@@ -17,21 +17,19 @@ use clipper_core::capture::{CaptureTarget, list_monitors};
 use clipper_core::config::profile::{add_game_profile, load_game_profiles};
 use clipper_core::config::{Config, ConfigPaths, load_config};
 use clipper_core::display::{
-    HDR_WARNING, hdr_active, init_dpi_awareness, monitor_of_window, monitor_or_primary,
-    monitor_under_cursor,
+    init_dpi_awareness, monitor_of_window, monitor_or_primary, monitor_under_cursor,
 };
 use clipper_core::engine::{Engine, EngineEvent, StopReason};
 use clipper_core::game::{
     Detector, GameEvent, GameLists, ProbeReport, Verdict, builtin_exclusions, builtin_games,
 };
 use clipper_core::hotkey::{Hotkey, HotkeyListener};
-use clipper_core::hotsample::hotsample_screenshot;
 use clipper_core::library::{
     DESKTOP_NAME, default_library_dir, local_now, media_dir, sanitize_name,
 };
 use clipper_core::recorder::Recorder;
-use clipper_core::screenshot::{capture_once, copy_to_clipboard, encode_png, save_png};
 use clipper_core::settings::{AudioSettings, Codec, Track, VideoSettings};
+use clipper_core::shot::{HotsampleRequest, ShotRequest, ShotSource, take_screenshot};
 use tracing_subscriber::EnvFilter;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::System::Console::GetConsoleWindow;
@@ -504,41 +502,31 @@ fn screenshot(args: &ScreenshotArgs) -> Result<ExitCode, String> {
         }
     };
 
-    let mut hotsampled = false;
-    let image = match (args.hotsample, hwnd) {
-        (Some(factor), Some(hwnd)) => match hotsample_screenshot(hwnd, factor, None) {
-            Ok(image) => {
-                hotsampled = true;
-                image
-            }
-            Err(e) => {
-                eprintln!("Warning: {e}; taking a normal screenshot instead");
-                capture_once(target).map_err(|e| e.to_string())?
-            }
+    let request = ShotRequest {
+        dir: media_dir(&root, &name),
+        name,
+        source: ShotSource::Once(target),
+        hotsample: match (args.hotsample, hwnd) {
+            (Some(factor), Some(hwnd)) => Some(HotsampleRequest {
+                hwnd,
+                factor,
+                recorder: None,
+            }),
+            _ => None,
         },
-        _ => capture_once(target).map_err(|e| e.to_string())?,
+        monitor,
+        clipboard: args.clipboard || config.screenshots.clipboard,
     };
-    if monitor.and_then(hdr_active) == Some(true) {
-        eprintln!("Warning: {HDR_WARNING}");
-    }
-    let png = encode_png(&image).map_err(|e| e.to_string())?;
-    let dir = media_dir(&root, &name);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let info = save_png(&png, image.width, image.height, &dir, &name).map_err(|e| e.to_string())?;
-    let clipboard = (args.clipboard || config.screenshots.clipboard)
-        && match copy_to_clipboard(&image, &png) {
-            Ok(()) => true,
-            Err(e) => {
-                eprintln!("Warning: screenshot not copied to the clipboard: {e}");
-                false
-            }
-        };
+    let outcome = take_screenshot(&request, &mut |warning| {
+        eprintln!("{}", describe(&EngineEvent::Warning(warning)));
+    })
+    .map_err(|e| e.to_string())?;
     println!(
         "{}",
         describe(&EngineEvent::ScreenshotSaved {
-            info,
-            clipboard,
-            hotsampled,
+            info: outcome.info,
+            clipboard: outcome.clipboard,
+            hotsampled: outcome.hotsampled,
             elapsed: start.elapsed(),
         })
     );
@@ -974,6 +962,7 @@ mod build_helper {
 
 #[cfg(test)]
 mod tests {
+    use clipper_core::display::HDR_WARNING;
     use clipper_core::game::{DetectedGame, WindowFacts};
     use clipper_core::mux::ClipInfo;
     use clipper_core::screenshot::ScreenshotInfo;

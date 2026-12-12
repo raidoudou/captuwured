@@ -401,14 +401,17 @@ pub fn load_game_profiles(paths: &ConfigPaths) -> (Vec<GameProfile>, Vec<String>
     let mut profiles: Vec<GameProfile> = Vec::new();
     for file in files {
         match read_game_file(&file) {
-            Ok(profile) => match find_profile(&profiles, &profile.exe) {
+            Ok((profile, warning)) => match find_profile(&profiles, &profile.exe) {
                 Some(first) => warnings.push(format!(
                     "{}: {} already has a profile in {}; this file is ignored",
                     file.display(),
                     profile.exe,
                     first.file.display()
                 )),
-                None => profiles.push(profile),
+                None => {
+                    warnings.extend(warning);
+                    profiles.push(profile);
+                }
             },
             Err(warning) => warnings.push(format!("{warning}; this profile is ignored")),
         }
@@ -416,25 +419,46 @@ pub fn load_game_profiles(paths: &ConfigPaths) -> (Vec<GameProfile>, Vec<String>
     (profiles, warnings)
 }
 
-/// One game file, or the warning that says why it cannot be used.
-fn read_game_file(file: &Path) -> Result<GameProfile, String> {
+/// One game file, with a warning when its `exe` carries a folder (only the
+/// file name is used); or the warning that says why it cannot be used.
+fn read_game_file(file: &Path) -> Result<(GameProfile, Option<String>), String> {
     let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let text = super::strip_bom(&text);
     let game: GameFile = toml::from_str(text).map_err(|e| describe_toml_error(file, text, &e))?;
     let (exe, name, overrides) = game.into_parts();
-    let exe = exe.trim().to_string();
-    if exe.is_empty() {
+    let written = exe.trim();
+    if written.is_empty() {
         return Err(format!("{}: exe is empty", file.display()));
     }
+    let exe = exe_file_name(written);
+    if exe.is_empty() {
+        return Err(format!(
+            "{}: exe = \"{written}\" has no file name",
+            file.display()
+        ));
+    }
+    let warning = (exe != written).then(|| {
+        format!(
+            "{}: exe = \"{written}\" contains a folder; only the file name {exe} is used",
+            file.display()
+        )
+    });
     overrides
         .validate()
         .map_err(|message| format!("{}: {message}", file.display()))?;
-    Ok(GameProfile {
-        exe,
+    let profile = GameProfile {
+        exe: exe.to_string(),
         name,
         overrides,
         file: file.to_path_buf(),
-    })
+    };
+    Ok((profile, warning))
+}
+
+/// The file name of `exe`: what follows its last `\` or `/` (all of it
+/// without one), trimmed.
+fn exe_file_name(exe: &str) -> &str {
+    exe.rsplit(['\\', '/']).next().unwrap_or(exe).trim()
 }
 
 /// The profile of `exe`, case-insensitive.
@@ -443,14 +467,15 @@ pub fn find_profile<'a>(profiles: &'a [GameProfile], exe: &str) -> Option<&'a Ga
     profiles.iter().find(|p| p.exe.to_lowercase() == exe)
 }
 
-/// Creates `profiles\<exe without .exe>.toml` with `exe` and `name`.
-/// Refused when `exe` already has a profile, or the file exists.
+/// Creates `profiles\<exe without .exe>.toml` with `exe` and `name`. A path
+/// (from a file picker) is reduced to its file name. Refused when `exe`
+/// already has a profile, or the file exists.
 pub fn add_game_profile(
     paths: &ConfigPaths,
     exe: &str,
     name: Option<&str>,
 ) -> Result<PathBuf, CoreError> {
-    let exe = exe.trim();
+    let exe = exe_file_name(exe);
     if exe.is_empty() {
         return Err(CoreError::Config("the executable name is empty".into()));
     }
@@ -798,6 +823,69 @@ mod tests {
         let found = find_profile(&profiles, "starcitizen.EXE").unwrap();
         assert_eq!(found.exe, "StarCitizen.exe");
         assert!(find_profile(&profiles, "other.exe").is_none());
+    }
+
+    #[test]
+    fn an_exe_with_a_folder_keeps_only_the_file_name() {
+        let (_temp, paths) = temp_paths();
+        write_profile(
+            &paths,
+            "sc.toml",
+            "exe = 'C:\\Games\\StarCitizen.exe'\nfps = 30\n",
+        );
+        write_profile(&paths, "slash.toml", "exe = \"D:/Other/Other.exe\"\n");
+        let (profiles, warnings) = load_game_profiles(&paths);
+        assert_eq!(profiles.len(), 2, "{warnings:?}");
+        let sc = find_profile(&profiles, "StarCitizen.exe").unwrap();
+        assert_eq!(sc.exe, "StarCitizen.exe");
+        assert_eq!(sc.overrides.fps, Some(30));
+        assert!(find_profile(&profiles, "Other.exe").is_some());
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        let file = paths.profiles_dir().join("sc.toml");
+        assert_eq!(
+            warnings[0],
+            format!(
+                "{}: exe = \"C:\\Games\\StarCitizen.exe\" contains a folder; \
+                 only the file name StarCitizen.exe is used",
+                file.display()
+            )
+        );
+        assert!(
+            warnings[1].contains("slash.toml") && warnings[1].contains("Other.exe"),
+            "{}",
+            warnings[1]
+        );
+    }
+
+    #[test]
+    fn an_exe_that_is_only_a_folder_is_refused() {
+        let (_temp, paths) = temp_paths();
+        write_profile(&paths, "dir.toml", "exe = 'C:\\Games\\'\n");
+        let (profiles, warnings) = load_game_profiles(&paths);
+        assert!(profiles.is_empty());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("dir.toml"), "{}", warnings[0]);
+    }
+
+    #[test]
+    fn adding_a_profile_from_a_path_keeps_the_file_name() {
+        let (_temp, paths) = temp_paths();
+        let file = add_game_profile(&paths, r"D:\SC\StarCitizen.exe", None).unwrap();
+        assert_eq!(file, paths.profiles_dir().join("StarCitizen.toml"));
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("exe = \"StarCitizen.exe\""), "{text}");
+        let (profiles, warnings) = load_game_profiles(&paths);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(profiles[0].exe, "StarCitizen.exe");
+        // Same game, other folder: already has a profile.
+        assert!(matches!(
+            add_game_profile(&paths, "E:/Copy/starcitizen.exe", None),
+            Err(CoreError::Config(_))
+        ));
+        assert!(matches!(
+            add_game_profile(&paths, r"D:\SC\", None),
+            Err(CoreError::Config(_))
+        ));
     }
 
     #[test]

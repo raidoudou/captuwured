@@ -37,14 +37,12 @@ use crate::display::{
 use crate::game::probe::client_rect_on_screen;
 use crate::game::{Detector, GameEvent, GameLists};
 use crate::hotkey::HotkeyListener;
-use crate::hotsample::hotsample_screenshot;
 use crate::library::{DESKTOP_NAME, default_library_dir, media_dir};
 use crate::mux::ClipInfo;
 use crate::recorder::Recorder;
-use crate::screenshot::{
-    BgraImage, ScreenshotInfo, capture_once, copy_to_clipboard, encode_png, save_png,
-};
+use crate::screenshot::ScreenshotInfo;
 use crate::settings::{AudioSettings, Codec, Track};
+use crate::shot::{HotsampleRequest, ShotRequest, ShotSource, take_screenshot};
 use state::{
     Action, ClipSource, Input, RecordTarget, SessionState, keeps_older_buffer, pick_clip_source,
 };
@@ -733,13 +731,15 @@ impl Core {
 
     /// How to take a screenshot now.
     fn plan_screenshot(&self) -> Screenshot {
-        let common = |name: String, normal, hotsample, monitor| Screenshot {
-            dir: media_dir(&self.library, &name),
-            name,
-            normal,
-            hotsample,
-            monitor,
-            clipboard: self.config.screenshots.clipboard,
+        let common = |name: String, source, hotsample, monitor| Screenshot {
+            request: ShotRequest {
+                dir: media_dir(&self.library, &name),
+                name,
+                source,
+                hotsample,
+                monitor,
+                clipboard: self.config.screenshots.clipboard,
+            },
             sound: self.config.feedback_sound,
             events: self.events.clone(),
         };
@@ -747,7 +747,7 @@ impl Core {
             let monitor = monitor_or_primary(monitor_under_cursor());
             return common(
                 DESKTOP_NAME.to_string(),
-                Normal::Once(CaptureTarget::Monitor(monitor)),
+                ShotSource::Once(CaptureTarget::Monitor(monitor)),
                 None,
                 Some(monitor),
             );
@@ -758,24 +758,24 @@ impl Core {
             .filter(|running| running.captured != Captured::Desktop);
         // The recorder's image only when it captures the game window: a
         // monitor capture has the cursor in it.
-        let normal = match game_recorder {
+        let source = match game_recorder {
             Some(running) if running.captured == Captured::GameWindow(game.hwnd) => {
-                Normal::Recorder(Arc::clone(&running.recorder), game.hwnd)
+                ShotSource::Recorder(Arc::clone(&running.recorder), game.hwnd)
             }
-            _ => Normal::Once(CaptureTarget::Window(game.hwnd)),
+            _ => ShotSource::Once(CaptureTarget::Window(game.hwnd)),
         };
         let hotsample = self
             .game_profile
             .as_ref()
             .filter(|profile| profile.hotsampling)
-            .map(|profile| Hotsample {
+            .map(|profile| HotsampleRequest {
                 hwnd: game.hwnd,
                 factor: profile.hotsampling_factor,
                 recorder: game_recorder.map(|running| Arc::clone(&running.recorder)),
             });
         common(
             game.name.clone(),
-            normal,
+            source,
             hotsample,
             monitor_of_window(game.hwnd),
         )
@@ -791,44 +791,9 @@ impl Drop for BusyFlag {
     }
 }
 
-/// A normal screenshot.
-enum Normal {
-    /// The latest frame of the recorder of the game window `hwnd`; if it
-    /// has none, a capture of that window.
-    Recorder(Arc<Recorder>, isize),
-    /// A capture of its own.
-    Once(CaptureTarget),
-}
-
-impl Normal {
-    fn take(&self) -> Result<BgraImage, CoreError> {
-        match self {
-            Normal::Recorder(recorder, hwnd) => recorder.screenshot().or_else(|e| {
-                tracing::warn!("recorder screenshot failed ({e}); capturing the window");
-                capture_once(CaptureTarget::Window(*hwnd))
-            }),
-            Normal::Once(target) => capture_once(*target),
-        }
-    }
-}
-
-/// A screenshot larger than the screen.
-struct Hotsample {
-    hwnd: isize,
-    factor: u32,
-    /// The game's recorder, frozen meanwhile.
-    recorder: Option<Arc<Recorder>>,
-}
-
 /// A screenshot to take, on its own thread.
 struct Screenshot {
-    name: String,
-    dir: PathBuf,
-    normal: Normal,
-    hotsample: Option<Hotsample>,
-    /// The monitor shown, for the HDR warning.
-    monitor: Option<usize>,
-    clipboard: bool,
+    request: ShotRequest,
     sound: bool,
     events: Sender<EngineEvent>,
 }
@@ -836,8 +801,17 @@ struct Screenshot {
 impl Screenshot {
     fn take(self) {
         let start = Instant::now();
-        let event = match self.capture_and_save(start) {
-            Ok(event) => event,
+        let events = &self.events;
+        let mut warn = |message: String| {
+            let _ = events.send(EngineEvent::Warning(message));
+        };
+        let event = match take_screenshot(&self.request, &mut warn) {
+            Ok(outcome) => EngineEvent::ScreenshotSaved {
+                info: outcome.info,
+                clipboard: outcome.clipboard,
+                hotsampled: outcome.hotsampled,
+                elapsed: start.elapsed(),
+            },
             Err(e) => EngineEvent::Error(format!("screenshot not taken: {e}")),
         };
         beep(
@@ -845,48 +819,6 @@ impl Screenshot {
             matches!(event, EngineEvent::ScreenshotSaved { .. }),
         );
         let _ = self.events.send(event);
-    }
-
-    fn warn(&self, message: impl Into<String>) {
-        let _ = self.events.send(EngineEvent::Warning(message.into()));
-    }
-
-    fn capture_and_save(&self, start: Instant) -> Result<EngineEvent, CoreError> {
-        let mut hotsampled = false;
-        let image = match &self.hotsample {
-            Some(h) => match hotsample_screenshot(h.hwnd, h.factor, h.recorder.as_deref()) {
-                Ok(image) => {
-                    hotsampled = true;
-                    image
-                }
-                Err(e) => {
-                    self.warn(format!("{e}; taking a normal screenshot instead"));
-                    self.normal.take()?
-                }
-            },
-            None => self.normal.take()?,
-        };
-        if self.monitor.and_then(hdr_active) == Some(true) {
-            self.warn(HDR_WARNING);
-        }
-        let png = encode_png(&image)?;
-        std::fs::create_dir_all(&self.dir)?;
-        let info = save_png(&png, image.width, image.height, &self.dir, &self.name)?;
-        let clipboard = self.clipboard
-            && match copy_to_clipboard(&image, &png) {
-                Ok(()) => true,
-                Err(e) => {
-                    // The PNG is saved: only the copy is missing.
-                    self.warn(format!("screenshot not copied to the clipboard: {e}"));
-                    false
-                }
-            };
-        Ok(EngineEvent::ScreenshotSaved {
-            info,
-            clipboard,
-            hotsampled,
-            elapsed: start.elapsed(),
-        })
     }
 }
 

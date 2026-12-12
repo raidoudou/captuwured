@@ -7,11 +7,13 @@ use std::time::{Duration, Instant};
 use clipper_core::CoreError;
 use clipper_core::capture::{CaptureTarget, list_monitors};
 use clipper_core::display::{
-    hdr_active, init_dpi_awareness, monitor_of_window, monitor_or_primary, monitor_under_cursor,
+    HDR_WARNING, hdr_active, init_dpi_awareness, monitor_of_window, monitor_or_primary,
+    monitor_under_cursor,
 };
 use clipper_core::recorder::Recorder;
 use clipper_core::screenshot::{BgraImage, FrameGrabber, capture_once};
 use clipper_core::settings::{AudioSettings, VideoSettings};
+use clipper_core::shot::{HotsampleRequest, ShotRequest, ShotSource, take_screenshot};
 
 mod common;
 use common::TestWindow;
@@ -292,6 +294,63 @@ fn capture_once_of_each_monitor() {
     }
     let err = capture_once(CaptureTarget::Monitor(999)).unwrap_err();
     assert!(matches!(err, CoreError::Capture(_)), "{err:?}");
+}
+
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
+fn take_screenshot_of_a_monitor_saves_a_png() {
+    init_dpi_awareness();
+    let monitor = list_monitors().into_iter().find(|m| m.index == 0).unwrap();
+    // The HDR warning is the only one a monitor in HDR may add.
+    let expected: Vec<String> = match hdr_active(0) {
+        Some(true) => vec![HDR_WARNING.to_string()],
+        _ => Vec::new(),
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("Bureau");
+    let mut request = ShotRequest {
+        name: "Bureau".into(),
+        dir: dir.clone(),
+        source: ShotSource::Once(CaptureTarget::Monitor(0)),
+        hotsample: None,
+        monitor: Some(0),
+        clipboard: false,
+    };
+
+    let mut warnings = Vec::new();
+    let outcome = take_screenshot(&request, &mut |w| warnings.push(w)).unwrap();
+    assert_eq!(warnings, expected);
+    assert!(!outcome.hotsampled && !outcome.clipboard, "{outcome:?}");
+    let info = &outcome.info;
+    assert_eq!((info.width, info.height), (monitor.width, monitor.height));
+    assert_eq!(info.path.parent(), Some(dir.as_path()));
+    assert_eq!(info.path.extension().unwrap(), "png");
+    let decoder = png::Decoder::new(std::io::BufReader::new(
+        std::fs::File::open(&info.path).unwrap(),
+    ));
+    let header = decoder.read_info().unwrap();
+    assert_eq!(
+        (header.info().width, header.info().height),
+        (monitor.width, monitor.height)
+    );
+    assert_eq!(std::fs::metadata(&info.path).unwrap().len(), info.bytes);
+
+    // Hotsampling a window that does not exist: a normal screenshot.
+    request.hotsample = Some(HotsampleRequest {
+        hwnd: 0x7fff_fff0,
+        factor: 2,
+        recorder: None,
+    });
+    let mut warnings = Vec::new();
+    let outcome = take_screenshot(&request, &mut |w| warnings.push(w)).unwrap();
+    assert!(!outcome.hotsampled);
+    assert_eq!(warnings.len(), expected.len() + 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("taking a normal screenshot instead"),
+        "{warnings:?}"
+    );
+    assert_ne!(outcome.info.path, info.path);
+    assert!(outcome.info.path.exists());
 }
 
 #[test]

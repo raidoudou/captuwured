@@ -24,6 +24,7 @@ pub mod replay;
 pub mod scale;
 pub mod screenshot;
 pub mod settings;
+pub mod shot;
 
 /// Errors produced by the clipper engine.
 #[derive(Debug, thiserror::Error)]

@@ -66,8 +66,11 @@ pub fn write_clip(
     let (final_path, part_path) = reserve_path(path)?;
     let start_us = packets.iter().map(|p| p.dts).min().unwrap_or(0);
     let result = mux(&part_path, streams, packets, start_us).and_then(|duration_us| {
+        // Read on the `.part`: once renamed, nothing may fail the save (an
+        // error would remove a `.part` that no longer exists and report a
+        // clip that is on disk as lost).
+        let bytes = std::fs::metadata(&part_path)?.len();
         std::fs::rename(&part_path, &final_path)?;
-        let bytes = std::fs::metadata(&final_path)?.len();
         Ok(ClipInfo {
             path: final_path,
             duration_us,

@@ -36,19 +36,40 @@ pub fn default_library_dir() -> Result<PathBuf, CoreError> {
         .join("Raidtech Clipper"))
 }
 
-/// `name` without the characters Windows forbids in file names (and control
-/// characters), trimmed and cut to 80 characters; `"Jeu"` if nothing is left.
+/// Names Windows reserves for devices, whatever the case and the extension.
+const RESERVED_STEMS: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// [`clean_name`], or `"Jeu"` if nothing is left.
 pub fn sanitize_name(name: &str) -> String {
+    clean_name(name).unwrap_or_else(|| FALLBACK_NAME.into())
+}
+
+/// `name` made usable as a Windows file or folder name: without the
+/// characters Windows forbids (and control characters), trimmed, cut to 80
+/// characters, without trailing dots and spaces (Windows drops them), and
+/// with `_` after a reserved device stem (`CON`, `nul.txt`, `COM1`…: stem =
+/// before the first `.`). `None` if nothing is left.
+pub fn clean_name(name: &str) -> Option<String> {
     let name: String = name
         .chars()
         .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
         .filter(|c| !c.is_control())
         .collect();
     let name: String = name.trim().chars().take(MAX_NAME_CHARS).collect();
-    match name.trim() {
-        "" => FALLBACK_NAME.into(),
-        name => name.into(),
+    let name = name
+        .trim_start()
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    if name.is_empty() {
+        return None;
     }
+    let (stem, rest) = name.split_at(name.find('.').unwrap_or(name.len()));
+    if RESERVED_STEMS.iter().any(|r| r.eq_ignore_ascii_case(stem)) {
+        return Some(format!("{stem}_{rest}"));
+    }
+    Some(name.to_string())
 }
 
 /// Folder of a game's media: `root\<sanitize_name(game)>`.
@@ -179,6 +200,45 @@ mod tests {
     fn an_empty_name_falls_back_to_jeu() {
         assert_eq!(sanitize_name(" ?? "), "Jeu");
         assert_eq!(sanitize_name(""), "Jeu");
+    }
+
+    #[test]
+    fn reserved_windows_names_get_an_underscore() {
+        assert_eq!(sanitize_name("CON"), "CON_");
+        assert_eq!(sanitize_name("nul"), "nul_");
+        assert_eq!(sanitize_name("Com1.beta"), "Com1_.beta");
+        assert_eq!(sanitize_name("LPT9"), "LPT9_");
+        assert_eq!(sanitize_name("aux.txt.bak"), "aux_.txt.bak");
+        assert_eq!(sanitize_name("PRN"), "PRN_");
+        // Not a reserved stem.
+        assert_eq!(sanitize_name("Console"), "Console");
+        assert_eq!(sanitize_name("COM10"), "COM10");
+        assert_eq!(sanitize_name("COM0"), "COM0");
+        assert_eq!(sanitize_name("CON beta"), "CON beta");
+    }
+
+    #[test]
+    fn trailing_dots_and_spaces_are_removed() {
+        assert_eq!(sanitize_name("Game..."), "Game");
+        assert_eq!(sanitize_name("Game. . "), "Game");
+        assert_eq!(sanitize_name("..."), "Jeu");
+        // Leading dots stay (".hidden" is a valid name).
+        assert_eq!(sanitize_name(".hidden."), ".hidden");
+        // A cut that ends on a dot is trimmed again.
+        let dotted = format!("{}. tail", "a".repeat(79));
+        assert_eq!(sanitize_name(&dotted), "a".repeat(79));
+    }
+
+    #[test]
+    fn clean_name_has_no_fallback() {
+        assert_eq!(clean_name("??"), None);
+        assert_eq!(clean_name(" . . "), None);
+        assert_eq!(clean_name(""), None);
+        assert_eq!(clean_name("nul"), Some("nul_".into()));
+        assert_eq!(
+            clean_name("Star Citizen: Alpha"),
+            Some("Star Citizen Alpha".into())
+        );
     }
 
     #[test]
