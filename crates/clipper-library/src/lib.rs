@@ -4,8 +4,11 @@
 //!
 //! Rescan rules ([`Library::rescan`]):
 //! - missing root (unplugged disk…): `root_missing`, **no** row removed;
-//! - row whose path is not under the current root (root changed without
-//!   moving the files): removed;
+//! - a row is never removed while its file exists at its recorded path,
+//!   even outside the current root (root changed without moving the files,
+//!   interrupted move): such rows stay listed;
+//! - a game folder that cannot be listed completely: its rows stay untouched,
+//!   and no missing row is removed during that rescan;
 //! - `<root>\<folder>\*.part` older than 10 minutes: deleted (an orphan of a
 //!   crash); more recent: kept (a save in progress);
 //! - known path, same `(bytes, mtime_ms)`: nothing; changed: metadata read again;
@@ -22,7 +25,7 @@ mod scan;
 
 use std::path::PathBuf;
 
-pub use db::Library;
+pub use db::{Library, ProbeCache, RescanPlan};
 pub use model::{GameCount, LibraryQuery, MediaItem, MediaKind, RescanReport, UploadStatus};
 pub use relocate::{Move, MoveProgress, MoveReport, move_files};
 

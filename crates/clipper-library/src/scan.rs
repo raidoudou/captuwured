@@ -4,6 +4,7 @@
 //! folder name). `.part` files there are saves in progress, or leftovers of
 //! a crash once old enough.
 
+use std::collections::HashSet;
 use std::fs::Metadata;
 use std::io;
 use std::os::windows::fs::MetadataExt;
@@ -26,12 +27,40 @@ pub(crate) struct DiskFile {
     pub kind: MediaKind,
     pub bytes: u64,
     pub mtime_ms: i64,
+    /// Creation time (`FILETIME`; the modification time if unknown).
+    pub created: u64,
 }
 
-/// Media files under `root` and the number of orphan `.part` files deleted.
-pub(crate) fn walk(root: &Path) -> io::Result<(Vec<DiskFile>, u32)> {
-    let mut files = Vec::new();
-    let mut parts_deleted = 0;
+/// What [`walk`] found under the root.
+#[derive(Debug, Default)]
+pub(crate) struct Walk {
+    pub files: Vec<DiskFile>,
+    /// Orphan `.part` files deleted.
+    pub parts_deleted: u32,
+    /// Game folders (lowercase names) that could not be listed completely:
+    /// a file missing from `files` may still be there.
+    pub incomplete: HashSet<String>,
+}
+
+impl Walk {
+    /// Whether the game folder `game` was not listed completely.
+    pub(crate) fn is_incomplete(&self, game: &str) -> bool {
+        self.incomplete.contains(&game.to_lowercase())
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Game folders (lowercase) whose listing fails on this thread.
+    pub(crate) static FAIL_LISTING: std::cell::RefCell<HashSet<String>> =
+        std::cell::RefCell::new(HashSet::new());
+}
+
+/// Media files of the game folders of `root`. Orphan `.part` files are
+/// deleted when `delete_parts`. An error listing the root itself is returned
+/// (nothing is known); an error inside a game folder marks it incomplete.
+pub(crate) fn walk(root: &Path, delete_parts: bool) -> io::Result<Walk> {
+    let mut walk = Walk::default();
     for dir in std::fs::read_dir(root)? {
         let dir = dir?;
         if !dir.file_type()?.is_dir() {
@@ -40,41 +69,56 @@ pub(crate) fn walk(root: &Path) -> io::Result<(Vec<DiskFile>, u32)> {
         let Some(game) = dir.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        let entries = match std::fs::read_dir(dir.path()) {
-            Ok(entries) => entries,
-            Err(e) => {
-                tracing::warn!("cannot list {}: {e}", dir.path().display());
-                continue;
-            }
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = entry.metadata() else { continue };
-            if !meta.is_file() || path.to_str().is_none() {
-                continue;
-            }
-            if is_part(&path) {
-                if is_orphan_part(&meta) {
-                    match std::fs::remove_file(&path) {
-                        Ok(()) => parts_deleted += 1,
-                        Err(e) => tracing::warn!("cannot delete {}: {e}", path.display()),
-                    }
-                }
-                continue;
-            }
-            let Some(kind) = MediaKind::from_path(&path) else {
-                continue;
-            };
-            files.push(DiskFile {
-                path,
-                game: game.clone(),
-                kind,
-                bytes: meta.len(),
-                mtime_ms: mtime_ms(&meta),
-            });
+        if let Err(e) = walk_game(&dir.path(), &game, delete_parts, &mut walk) {
+            tracing::warn!("cannot list {} completely: {e}", dir.path().display());
+            walk.incomplete.insert(game.to_lowercase());
         }
     }
-    Ok((files, parts_deleted))
+    Ok(walk)
+}
+
+fn walk_game(dir: &Path, game: &str, delete_parts: bool, walk: &mut Walk) -> io::Result<()> {
+    #[cfg(test)]
+    if FAIL_LISTING.with(|f| f.borrow().contains(&game.to_lowercase())) {
+        return Err(io::Error::other("listing failure (test)"));
+    }
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let meta = entry.metadata()?;
+        if !meta.is_file() || path.to_str().is_none() {
+            continue;
+        }
+        if is_part(&path) {
+            if delete_parts && is_orphan_part(&meta) {
+                match std::fs::remove_file(&path) {
+                    Ok(()) => walk.parts_deleted += 1,
+                    Err(e) => tracing::warn!("cannot delete {}: {e}", path.display()),
+                }
+            }
+            continue;
+        }
+        let Some(kind) = MediaKind::from_path(&path) else {
+            continue;
+        };
+        walk.files.push(DiskFile {
+            path,
+            game: game.to_owned(),
+            kind,
+            bytes: meta.len(),
+            mtime_ms: mtime_ms(&meta),
+            created: created(&meta),
+        });
+    }
+    Ok(())
+}
+
+/// Creation time of a file (`FILETIME`), its modification time if unknown.
+pub(crate) fn created(meta: &Metadata) -> u64 {
+    match meta.creation_time() {
+        0 => meta.last_write_time(),
+        t => t,
+    }
 }
 
 fn is_part(path: &Path) -> bool {
@@ -185,9 +229,9 @@ fn days_in_month(y: u32, m: u32) -> u32 {
     }
 }
 
-/// When the file was taken: from its name, otherwise its creation time
-/// (local time; modification time if the creation time is unknown).
-pub(crate) fn taken_at(path: &Path, meta: &Metadata) -> String {
+/// When the file was taken: from its name, otherwise `created` (see
+/// [`created`]) in local time.
+pub(crate) fn taken_at(path: &Path, created: u64) -> String {
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -195,11 +239,7 @@ pub(crate) fn taken_at(path: &Path, meta: &Metadata) -> String {
     if let Some(t) = taken_at_from_name(stem) {
         return t;
     }
-    let filetime = match meta.creation_time() {
-        0 => meta.last_write_time(),
-        t => t,
-    };
-    local_time(filetime).unwrap_or_else(|| "1970-01-01 00:00:00".into())
+    local_time(created).unwrap_or_else(|| "1970-01-01 00:00:00".into())
 }
 
 /// A `FILETIME` (UTC, 100 ns since 1601) as local `"YYYY-MM-DD HH:MM:SS"`,
@@ -278,13 +318,39 @@ mod tests {
         );
     }
 
+    /// Seconds of a `"YYYY-MM-DD HH:MM:SS"` since 1970-01-01 (same zone).
+    fn seconds(t: &str) -> i64 {
+        let n = |r: std::ops::Range<usize>| t[r].parse::<i64>().unwrap();
+        let (y, m, d) = (n(0..4), n(5..7), n(8..10));
+        // Days from the civil date (Howard Hinnant's algorithm).
+        let y = if m <= 2 { y - 1 } else { y };
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = era * 146_097 + doe - 719_468;
+        days * 86_400 + n(11..13) * 3600 + n(14..16) * 60 + n(17..19)
+    }
+
     #[test]
     fn the_creation_time_is_local_time() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sans date.png");
         std::fs::write(&path, b"x").unwrap();
-        let t = taken_at(&path, &std::fs::metadata(&path).unwrap());
-        assert_eq!(t.len(), 19, "{t}");
-        assert!(t.starts_with("20"), "{t}");
+        let t = taken_at(&path, created(&std::fs::metadata(&path).unwrap()));
+        let now = clipper_core::library::local_now();
+        let now = format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
+        );
+        // UTC would be off by the zone offset (hours) outside UTC.
+        let diff = (seconds(&t) - seconds(&now)).abs();
+        assert!(diff <= 5, "file created at {t}, local time now {now}");
+    }
+
+    #[test]
+    fn the_civil_date_helper_counts_seconds() {
+        assert_eq!(seconds("1970-01-01 00:00:00"), 0);
+        assert_eq!(seconds("2000-03-01 00:00:01"), 951_868_801);
     }
 }

@@ -38,6 +38,7 @@ fn moving_the_library_keeps_ids_and_modification_times() {
     assert_eq!(calls.len(), 2);
     assert!(calls.iter().all(|p| p.total == 2));
     assert_eq!(calls.last().unwrap().done, 2);
+    assert!(calls.iter().all(|p| p.moved.is_some()));
     assert_eq!(report.moved.len(), 2, "{report:?}");
     assert!(report.failed.is_empty() && report.source_kept.is_empty());
 
@@ -59,6 +60,38 @@ fn moving_the_library_keeps_ids_and_modification_times() {
     // The new root then holds exactly the index.
     lib.set_root(b.clone());
     assert!(lib.rescan().unwrap().is_empty());
+}
+
+#[test]
+fn a_move_interrupted_halfway_loses_no_row() {
+    let (dir, a, b, mut lib) = library_a();
+    let (clip, shot) = (by_name(&lib, "a.mp4"), by_name(&lib, "b.png"));
+    let mut moves = lib.plan_move(&b).unwrap();
+    moves.retain(|m| m.id == shot.id);
+    // Each moved file recorded at once; the app then dies before the rest.
+    let mut recorded = 0;
+    move_files(moves, &mut |p| {
+        if let Some(mv) = &p.moved {
+            lib.apply_move(mv).unwrap();
+            recorded += 1;
+        }
+    });
+    assert_eq!(recorded, 1);
+    drop(lib);
+
+    // Restart: the root is still A.
+    let mut lib = Library::open(&dir.path().join("library.db"), a.clone()).unwrap();
+    let report = lib.rescan().unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    assert_eq!(lib.get(clip.id).unwrap(), clip);
+    let moved = lib.get(shot.id).unwrap();
+    assert_eq!(moved.path, b.join("Jeu").join("b.png"));
+    assert_eq!(moved.mtime_ms, shot.mtime_ms);
+
+    // The move can be taken up again: only what is left in A.
+    let rest = lib.plan_move(&b).unwrap();
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].id, clip.id);
 }
 
 #[test]

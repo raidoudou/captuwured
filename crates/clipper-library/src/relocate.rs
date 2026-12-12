@@ -1,10 +1,14 @@
 //! Moving the library to another folder, file by file, without ever losing one.
 //!
-//! In three steps, so the [`Library`] lock is not held during the copies:
-//! [`Library::plan_move`] (under the lock), [`move_files`] (without it),
-//! [`Library::apply_moves`] (under the lock). Nothing may rescan the index
-//! between the first and the last step: rows whose file is in flight would
-//! be removed (the caller refuses rescans while a move is in progress).
+//! So the [`Library`] lock is not held during the copies:
+//! [`Library::plan_move`] (under the lock), then [`move_files`] (without it),
+//! whose `progress` callback records each moved file in the index at once
+//! with [`Library::apply_move`] (taking the lock for that file), then
+//! [`Library::apply_moves`] as a catch-up. The index thus always points to
+//! where each file is: a crash in the middle loses no row (a rescan keeps
+//! rows whose file exists, even outside the root), except for the one file
+//! moved but not yet recorded at that instant. For the same reason the caller
+//! still refuses rescans while a move is in progress.
 
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -33,6 +37,8 @@ pub struct MoveProgress {
     pub done: u32,
     pub total: u32,
     pub current: PathBuf,
+    /// The file moved, with its final path; `None` if it stayed in place.
+    pub moved: Option<Move>,
 }
 
 /// Outcome of [`move_files`].
@@ -89,16 +95,25 @@ impl Library {
         Ok(moves)
     }
 
-    /// Records the files `report` moved: new path and game, same `id`,
-    /// upload status and link (the modification time is unchanged).
+    /// Records one moved file (from [`MoveProgress::moved`]): new path and
+    /// game, same `id`, upload status and link (the modification time is
+    /// unchanged). Idempotent.
+    pub fn apply_move(&mut self, moved: &Move) -> Result<(), LibraryError> {
+        self.set_paths(std::slice::from_ref(moved))
+    }
+
+    /// Records every file `report` moved (see [`Library::apply_move`]):
+    /// catches up on any per-file update that failed. Idempotent.
     pub fn apply_moves(&mut self, report: &MoveReport) -> Result<(), LibraryError> {
         self.set_paths(&report.moved)
     }
 }
 
 /// Moves every file (see [`move_one`]); a failure leaves that file where it
-/// is and goes on with the others. Calls `progress` once per file, then
-/// removes the source game folders left empty (never recursively).
+/// is and goes on with the others. Calls `progress` once per file, right
+/// after it is processed (the caller records [`MoveProgress::moved`] in the
+/// index at once), then removes the source game folders left empty (never
+/// recursively).
 pub fn move_files(moves: Vec<Move>, progress: &mut dyn FnMut(MoveProgress)) -> MoveReport {
     let total = moves.len() as u32;
     let mut report = MoveReport::default();
@@ -115,22 +130,30 @@ pub fn move_files(moves: Vec<Move>, progress: &mut dyn FnMut(MoveProgress)) -> M
                 {
                     source_dirs.push(dir.to_path_buf());
                 }
-                report.moved.push(Move {
+                let done = Move {
                     id: mv.id,
                     from: mv.from.clone(),
                     to: moved.to,
+                };
+                report.moved.push(done.clone());
+                progress(MoveProgress {
+                    done: i as u32 + 1,
+                    total,
+                    current: mv.from,
+                    moved: Some(done),
                 });
             }
             Err(e) => {
                 tracing::warn!("cannot move {}: {e}", mv.from.display());
                 report.failed.push((mv.from.clone(), e.to_string()));
+                progress(MoveProgress {
+                    done: i as u32 + 1,
+                    total,
+                    current: mv.from,
+                    moved: None,
+                });
             }
         }
-        progress(MoveProgress {
-            done: i as u32 + 1,
-            total,
-            current: mv.from,
-        });
     }
     for dir in source_dirs {
         // Fails (and is meant to) while the folder holds anything.
@@ -209,7 +232,6 @@ fn copy_then_delete(from: &Path, to: &Path) -> Result<Moved, MoveError> {
         if copied != expected {
             return Err(MoveError::SizeMismatch { expected, copied });
         }
-        copy.set_modified(modified)?;
         // On disk before the source goes.
         copy.sync_all()?;
         Ok(())
@@ -219,6 +241,19 @@ fn copy_then_delete(from: &Path, to: &Path) -> Result<Moved, MoveError> {
     if let Err(e) = result.and_then(|()| rename_no_replace(&part, &target).map_err(Into::into)) {
         let _ = std::fs::remove_file(&part);
         return Err(e);
+    }
+    // Set on the final file, once nothing writes to it any more. FAT32
+    // (2 s) and exFAT (10 ms) round it: the next rescan then sees a changed
+    // file and reads it again (same row, new thumbnail key), nothing is lost.
+    if let Err(e) = OpenOptions::new()
+        .write(true)
+        .open(&target)
+        .and_then(|f| f.set_modified(modified))
+    {
+        tracing::warn!(
+            "cannot keep the modification time of {}: {e}",
+            target.display()
+        );
     }
     let source_kept = match std::fs::remove_file(from) {
         Ok(()) => false,

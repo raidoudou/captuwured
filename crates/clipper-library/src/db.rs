@@ -1,6 +1,6 @@
 //! The SQLite index of the library and its queries.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
@@ -85,52 +85,97 @@ impl Library {
         &self.root
     }
 
-    /// Changes the library folder; the next [`Library::rescan`] drops the
-    /// rows outside it and indexes its files.
+    /// Changes the library folder; the next rescan indexes its files. Rows
+    /// outside it stay while their file exists (files left in the old
+    /// folder are still listed).
     pub fn set_root(&mut self, root: PathBuf) {
         self.root = root;
     }
 
     /// Brings the index in line with the disk (see the crate docs for the
-    /// rules). A missing root changes nothing but `root_missing`.
+    /// rules): [`Library::prepare_rescan`], [`RescanPlan::probe`] and
+    /// [`Library::rescan_with`] in a row. A caller that shares the library
+    /// behind a lock runs the probe step without the lock instead.
     pub fn rescan(&mut self) -> Result<RescanReport, LibraryError> {
+        let cache = self.prepare_rescan()?.probe();
+        self.rescan_with(cache)
+    }
+
+    /// First step of a rescan (cheap): what the index holds now.
+    pub fn prepare_rescan(&self) -> Result<RescanPlan, LibraryError> {
+        let mut known = HashMap::new();
+        let mut signatures = HashSet::new();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path, bytes, mtime_ms FROM media")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)? as u64,
+                r.get::<_, i64>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (path, bytes, mtime_ms) = row?;
+            known.insert(path_key(Path::new(&path)), (bytes, mtime_ms));
+            signatures.insert((bytes, mtime_ms));
+        }
+        Ok(RescanPlan {
+            root: self.root.clone(),
+            known,
+            signatures,
+        })
+    }
+
+    /// Last step of a rescan: lists the disk again (metadata only) and
+    /// updates the index, with the probes of `cache` when they still match
+    /// the file (other files are probed here). Never removes a row whose file
+    /// exists, nor a row of a game folder that could not be listed.
+    pub fn rescan_with(&mut self, cache: ProbeCache) -> Result<RescanReport, LibraryError> {
         let mut report = RescanReport::default();
         if !self.root.is_dir() {
             report.root_missing = true;
             return Ok(report);
         }
-        let (disk, parts_deleted) = scan::walk(&self.root)?;
-        report.parts_deleted = parts_deleted;
+        let walk = scan::walk(&self.root, true)?;
+        report.parts_deleted = walk.parts_deleted;
+        let probe_of = |file: &DiskFile| -> Probe {
+            cache
+                .probes
+                .get(&(path_key(&file.path), file.bytes, file.mtime_ms))
+                .copied()
+                .unwrap_or_else(|| probe(&file.path, file.kind))
+        };
 
         let rows = self.list(&LibraryQuery::default())?;
-        let mut on_disk: HashMap<String, DiskFile> =
-            disk.into_iter().map(|f| (path_key(&f.path), f)).collect();
+        let mut on_disk: HashMap<String, DiskFile> = walk
+            .files
+            .iter()
+            .map(|f| (path_key(&f.path), f.clone()))
+            .collect();
         let tx = self.conn.transaction()?;
         let mut missing = Vec::new();
         for row in rows {
-            if game_of(&self.root, &row.path).is_none() {
-                tx.execute("DELETE FROM media WHERE id = ?1", [row.id])?;
-                report.removed.push(row.id);
-                continue;
-            }
+            let game = game_of(&self.root, &row.path);
             match on_disk.remove(&path_key(&row.path)) {
+                Some(file) if file.bytes != row.bytes || file.mtime_ms != row.mtime_ms => {
+                    let p = probe_of(&file);
+                    let item = MediaItem {
+                        path: file.path,
+                        game: file.game,
+                        bytes: file.bytes,
+                        mtime_ms: file.mtime_ms,
+                        duration_ms: p.duration_ms,
+                        width: p.width,
+                        height: p.height,
+                        hdr: p.hdr,
+                        ..row
+                    };
+                    update_row(&tx, &item)?;
+                    report.updated.push(with_name(item));
+                }
                 Some(file) => {
-                    if file.bytes != row.bytes || file.mtime_ms != row.mtime_ms {
-                        let p = probe(&file.path, file.kind);
-                        let item = MediaItem {
-                            path: file.path,
-                            game: file.game,
-                            bytes: file.bytes,
-                            mtime_ms: file.mtime_ms,
-                            duration_ms: p.duration_ms,
-                            width: p.width,
-                            height: p.height,
-                            hdr: p.hdr,
-                            ..row
-                        };
-                        update_row(&tx, &item)?;
-                        report.updated.push(with_name(item));
-                    } else if file.game != row.game || file.path != row.path {
+                    if file.game != row.game || file.path != row.path {
                         // Same file, folder renamed by case only.
                         let item = MediaItem {
                             path: file.path,
@@ -141,6 +186,11 @@ impl Library {
                         report.updated.push(with_name(item));
                     }
                 }
+                // Not listed, but its folder could not be read entirely.
+                None if game.as_deref().is_some_and(|g| walk.is_incomplete(g)) => {}
+                // Outside the root (old folder, interrupted move…): kept
+                // while the file is there.
+                None if game.is_none() && row.path.is_file() => {}
                 None => missing.push(row),
             }
         }
@@ -179,6 +229,9 @@ impl Library {
                     update_row(&tx, &item)?;
                     report.updated.push(with_name(item));
                 }
+                // An incomplete listing may have missed where it went; a
+                // file back at its path is not gone.
+                None if !walk.incomplete.is_empty() || row.path.is_file() => {}
                 None => {
                     tx.execute("DELETE FROM media WHERE id = ?1", [row.id])?;
                     report.removed.push(row.id);
@@ -189,9 +242,8 @@ impl Library {
         let mut new_files: Vec<DiskFile> = on_disk.into_values().collect();
         new_files.sort_by(|a, b| a.path.cmp(&b.path));
         for file in new_files {
-            let meta = std::fs::metadata(&file.path)?;
-            let p = probe(&file.path, file.kind);
-            let item = insert_row(&tx, &file, &scan::taken_at(&file.path, &meta), p)?;
+            let p = probe_of(&file);
+            let item = insert_row(&tx, &file, &scan::taken_at(&file.path, file.created), p)?;
             report.added.push(item);
         }
         tx.commit()?;
@@ -215,6 +267,7 @@ impl Library {
             kind,
             bytes: meta.len(),
             mtime_ms: scan::mtime_ms(&meta),
+            created: scan::created(&meta),
         };
         let p = probe(path, kind);
         let existing: Option<i64> = self
@@ -243,7 +296,7 @@ impl Library {
                 update_row(&self.conn, &item)?;
                 with_name(item)
             }
-            None => insert_row(&self.conn, &file, &scan::taken_at(path, &meta), p)?,
+            None => insert_row(&self.conn, &file, &scan::taken_at(path, file.created), p)?,
         };
         Ok(Some(item))
     }
@@ -395,10 +448,55 @@ impl Library {
     }
 }
 
+/// What the index held when a rescan started ([`Library::prepare_rescan`]).
+#[derive(Debug, Clone)]
+pub struct RescanPlan {
+    root: PathBuf,
+    /// Indexed path (key) → `(bytes, mtime_ms)`.
+    known: HashMap<String, (u64, i64)>,
+    /// `(bytes, mtime_ms)` of every row: a file with one of them is likely
+    /// an indexed file moved or renamed, which needs no probe.
+    signatures: HashSet<(u64, i64)>,
+}
+
+impl RescanPlan {
+    /// Second step of a rescan, the slow one, which does not touch the
+    /// index (run it without holding the library lock): lists the disk and
+    /// reads the metadata of the new and changed files. Changes nothing on
+    /// disk; a listing error gives an empty cache (the last step decides).
+    pub fn probe(self) -> ProbeCache {
+        let mut cache = ProbeCache::default();
+        if !self.root.is_dir() {
+            return cache;
+        }
+        let Ok(walk) = scan::walk(&self.root, false) else {
+            return cache;
+        };
+        for file in walk.files {
+            let key = path_key(&file.path);
+            let sig = (file.bytes, file.mtime_ms);
+            if self.known.get(&key) == Some(&sig) || self.signatures.contains(&sig) {
+                continue;
+            }
+            let p = probe(&file.path, file.kind);
+            cache.probes.insert((key, file.bytes, file.mtime_ms), p);
+        }
+        cache
+    }
+}
+
+/// Metadata read by [`RescanPlan::probe`], keyed by file and version
+/// (path, size, modification time): a file changed since is probed again.
+#[derive(Debug, Clone, Default)]
+pub struct ProbeCache {
+    probes: HashMap<(String, u64, i64), Probe>,
+}
+
 fn open_conn(db: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(db)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
-    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    // FULL: a committed move or rename survives a power loss.
+    conn.pragma_update(None, "synchronous", "FULL")?;
     let version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     match version {
         0 => conn.execute_batch(SCHEMA)?,
@@ -540,4 +638,88 @@ fn update_row(conn: &Connection, item: &MediaItem) -> Result<(), LibraryError> {
         ],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scan::FAIL_LISTING;
+
+    fn write_png(path: &Path, width: u32) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+        let mut encoder = png::Encoder::new(file, width, 4);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&vec![0; width as usize * 4])
+            .unwrap();
+    }
+
+    fn fail_listing(games: &[&str]) {
+        FAIL_LISTING.with(|f| *f.borrow_mut() = games.iter().map(|g| g.to_lowercase()).collect());
+    }
+
+    #[test]
+    fn rows_of_a_folder_that_cannot_be_listed_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Lib");
+        write_png(&root.join("G1").join("a.png"), 4);
+        write_png(&root.join("G2").join("b.png"), 8);
+        let mut lib = Library::open(&dir.path().join("library.db"), root.clone()).unwrap();
+        assert_eq!(lib.rescan().unwrap().added.len(), 2);
+
+        // G1 cannot be read: its row stays, and while the listing is
+        // incomplete, neither does a file gone from G2 lose its row.
+        std::fs::remove_file(root.join("G2").join("b.png")).unwrap();
+        fail_listing(&["G1"]);
+        let report = lib.rescan();
+        fail_listing(&[]);
+        let report = report.unwrap();
+        assert!(report.removed.is_empty(), "{report:?}");
+        assert!(report.added.is_empty(), "{report:?}");
+        assert_eq!(lib.list(&LibraryQuery::default()).unwrap().len(), 2);
+
+        // Readable again: only the file really gone loses its row.
+        let report = lib.rescan().unwrap();
+        assert_eq!(report.removed.len(), 1, "{report:?}");
+        let items = lib.list(&LibraryQuery::default()).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "a.png");
+    }
+
+    #[test]
+    fn a_row_of_an_unlisted_folder_is_never_reattached() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Lib");
+        write_png(&root.join("G1").join("a.png"), 4);
+        let mut lib = Library::open(&dir.path().join("library.db"), root.clone()).unwrap();
+        let id = lib.rescan().unwrap().added[0].id;
+        // An identical copy (same size and time) elsewhere must not take
+        // over the row of the unlisted file.
+        let copy = root.join("G2").join("copie.png");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::copy(root.join("G1").join("a.png"), &copy).unwrap();
+        let mtime = std::fs::metadata(root.join("G1").join("a.png"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&copy)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        fail_listing(&["G1"]);
+        let report = lib.rescan();
+        fail_listing(&[]);
+        let report = report.unwrap();
+        assert!(
+            report.updated.is_empty() && report.removed.is_empty(),
+            "{report:?}"
+        );
+        assert_eq!(report.added.len(), 1);
+        assert_eq!(lib.get(id).unwrap().path, root.join("G1").join("a.png"));
+    }
 }

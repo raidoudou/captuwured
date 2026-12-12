@@ -151,7 +151,7 @@ fn a_missing_root_never_empties_the_index() {
 }
 
 #[test]
-fn rows_outside_a_new_root_are_removed() {
+fn rows_outside_a_new_root_stay_while_their_file_exists() {
     let (dir, root) = sample_root();
     let mut lib = open(dir.path(), &root);
     lib.rescan().unwrap();
@@ -160,11 +160,62 @@ fn rows_outside_a_new_root_are_removed() {
     lib.set_root(other.clone());
     assert_eq!(lib.root(), other);
     let report = lib.rescan().unwrap();
-    assert_eq!(report.removed.len(), 2, "{report:?}");
+    assert!(report.removed.is_empty(), "{report:?}");
     assert_eq!(report.added.len(), 1);
-    let items = all(&lib);
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].game, "Jeu");
+    assert_eq!(all(&lib).len(), 3);
+    assert!(lib.rescan().unwrap().is_empty());
+
+    // An identical copy in the new folder does not take over the row of a
+    // file still in the old one.
+    let png = all(&lib).into_iter().find(|i| i.name == "b.png").unwrap();
+    let copy = other.join("Jeu").join("b.png");
+    std::fs::copy(&png.path, &copy).unwrap();
+    set_mtime(
+        &copy,
+        std::fs::metadata(&png.path).unwrap().modified().unwrap(),
+    );
+    let report = lib.rescan().unwrap();
+    assert_eq!(report.added.len(), 1, "{report:?}");
+    assert!(report.updated.is_empty(), "{report:?}");
+    assert_eq!(lib.get(png.id).unwrap().path, png.path);
+    std::fs::remove_file(&copy).unwrap();
+    lib.rescan().unwrap();
+
+    // Gone from the old folder: removed.
+    std::fs::remove_file(&png.path).unwrap();
+    assert_eq!(lib.rescan().unwrap().removed, [png.id]);
+    // Moved by hand from the old folder into the new one: reattached.
+    let clip = all(&lib).into_iter().find(|i| i.name == "a.mp4").unwrap();
+    std::fs::rename(&clip.path, other.join("Jeu").join("a.mp4")).unwrap();
+    let report = lib.rescan().unwrap();
+    assert!(
+        report.removed.is_empty() && report.added.is_empty(),
+        "{report:?}"
+    );
+    let after = lib.get(clip.id).unwrap();
+    assert_eq!(after.path, other.join("Jeu").join("a.mp4"));
+    assert_eq!(after.game, "Jeu");
+}
+
+#[test]
+fn a_file_changed_after_the_probe_step_is_probed_again() {
+    let (dir, root) = sample_root();
+    let mut lib = open(dir.path(), &root);
+    let png = root.join("Jeu A").join("b.png");
+    let cache = lib.prepare_rescan().unwrap().probe();
+    // Changed between the unlocked probe step and the last step.
+    write_png(&png, 30, 20, [0, 0, 0]);
+    let report = lib.rescan_with(cache).unwrap();
+    let item = report.added.iter().find(|i| i.path == png).unwrap();
+    assert_eq!((item.width, item.height), (Some(30), Some(20)));
+    // A file added after the probe step is indexed too.
+    write_png(&root.join("Jeu A").join("c.png"), 2, 2, [0, 0, 0]);
+    let cache = lib.prepare_rescan().unwrap().probe();
+    std::fs::remove_file(root.join("Jeu A").join("a.mp4")).unwrap();
+    write_png(&root.join("Jeu A").join("d.png"), 3, 3, [0, 0, 0]);
+    let report = lib.rescan_with(cache).unwrap();
+    assert_eq!(report.added.len(), 2, "{report:?}");
+    assert_eq!(report.removed.len(), 1, "{report:?}");
 }
 
 #[test]
@@ -209,7 +260,12 @@ fn an_unreadable_clip_is_indexed_without_metadata() {
         .set_len(100)
         .unwrap();
     let mut lib = open(dir.path(), &root);
-    let report = lib.rescan().unwrap();
+    // FFmpeg would print "moov atom not found" (expected here).
+    clipper_core::init().unwrap();
+    clipper_core::ffmpeg_next::log::set_level(clipper_core::ffmpeg_next::log::Level::Quiet);
+    let report = lib.rescan();
+    clipper_core::ffmpeg_next::log::set_level(clipper_core::ffmpeg_next::log::Level::Warning);
+    let report = report.unwrap();
     assert_eq!(report.added.len(), 1);
     let item = &report.added[0];
     assert_eq!(item.duration_ms, None);
