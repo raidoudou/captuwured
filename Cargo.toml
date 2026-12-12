@@ -18,6 +18,8 @@ serde_json = "1"
 clap = { version = "4", features = ["derive"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ctrlc = { version = "3", features = ["termination"] }
+# The `#[implement]` macro of windows names this crate.
+windows-core = "0.101"
 windows = { version = "0.101", features = [
     "Foundation",
     "Foundation_Metadata",
@@ -26,6 +28,11 @@ windows = { version = "0.101", features = [
     "Security_Authorization_AppCapabilityAccess",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Variant",
     "Win32_System_LibraryLoader",
     "Win32_System_Performance",
     "Win32_Security",

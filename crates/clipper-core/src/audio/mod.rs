@@ -2,11 +2,14 @@
 
 pub mod aac;
 pub mod mix;
+pub mod process;
 pub mod timeline;
+pub mod wasapi;
 
 pub use aac::AacEncoder;
 pub use mix::mix_into;
 pub use timeline::AudioTimeline;
+pub use wasapi::{AudioCapture, AudioChunk, AudioSource};
 
 /// Sample rate of every audio track (Hz).
 pub const SAMPLE_RATE: u32 = 48_000;

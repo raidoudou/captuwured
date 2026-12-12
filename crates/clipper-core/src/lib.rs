@@ -30,6 +30,8 @@ pub enum CoreError {
     Encoder(String),
     #[error("audio error: {0}")]
     Audio(String),
+    #[error("audio device lost")]
+    AudioDeviceLost,
     #[error("capture error: {0}")]
     Capture(String),
     #[error("capture target closed")]
