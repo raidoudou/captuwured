@@ -11,6 +11,9 @@ use clipper_core::encode::amf::AmfEncoder;
 use clipper_core::mux::write_clip;
 use clipper_core::replay::{EncodedPacket, StreamKind};
 use clipper_core::settings::{Codec, VideoSettings};
+use windows::Win32::Graphics::Direct3D11::ID3D11Multithread;
+use windows::core::Interface;
+
 use common::{Probe, color_for, decoded_frame_color, ffprobe_json, tmp};
 
 const FRAME_US: i64 = 16_667;
@@ -157,4 +160,39 @@ fn rejects_texture_of_another_size() {
     let tex = d3d::solid_bgra_texture(&dev, &ctx, 1280, 720, color_for(0)).unwrap();
     let err = enc.encode(&tex, 0).unwrap_err();
     assert!(matches!(err, CoreError::Encoder(_)), "{err:?}");
+}
+
+#[test]
+#[ignore = "needs AMD GPU"]
+fn rejects_texture_from_other_device() {
+    clipper_core::init().unwrap();
+    let (dev, _ctx) = d3d::create_device().unwrap();
+    let (other_dev, other_ctx) = d3d::create_device().unwrap();
+    let s = VideoSettings::default_for(1920, 1080);
+    let mut enc = AmfEncoder::new(&dev, 1920, 1080, &s).unwrap();
+    let tex = d3d::solid_bgra_texture(&other_dev, &other_ctx, 1920, 1080, color_for(0)).unwrap();
+    match enc.encode(&tex, 0) {
+        Err(CoreError::Encoder(msg)) => {
+            assert_eq!(msg, "texture belongs to a different D3D11 device")
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
+}
+
+#[test]
+#[ignore = "needs AMD GPU"]
+fn new_enables_multithread_protection_on_the_device() {
+    // The encoder shares the immediate context with the capture thread.
+    clipper_core::init().unwrap();
+    let (dev, ctx) = d3d::create_device().unwrap();
+    let multithread: ID3D11Multithread = ctx.cast().unwrap();
+    // SAFETY: plain COM calls on a live interface.
+    unsafe {
+        let _ = multithread.SetMultithreadProtected(false);
+        assert!(!multithread.GetMultithreadProtected().as_bool());
+    }
+    let s = VideoSettings::default_for(1920, 1080);
+    let _enc = AmfEncoder::new(&dev, 1920, 1080, &s).unwrap();
+    // SAFETY: as above.
+    assert!(unsafe { multithread.GetMultithreadProtected().as_bool() });
 }

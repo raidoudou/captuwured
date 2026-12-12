@@ -13,12 +13,12 @@ use ffmpeg_next::packet::Mut as _;
 use ffmpeg_next::{Packet, codec, frame};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC, ID3D11Device,
-    ID3D11DeviceContext, ID3D11Resource, ID3D11Texture2D,
+    ID3D11DeviceContext, ID3D11Multithread, ID3D11Resource, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
 };
-use windows::core::Interface;
+use windows::core::{IUnknown, Interface};
 
 use super::VideoEncoder;
 use crate::CoreError;
@@ -115,6 +115,8 @@ pub struct AmfEncoder {
     _device: BufferRef,
     /// FFmpeg's view of our device (owned by `_device`), for its lock.
     d3d: *mut ffi::AVD3D11VADeviceContext,
+    /// COM identity of the device, to reject textures of another device.
+    device_identity: IUnknown,
     context: ID3D11DeviceContext,
     params: codec::Parameters,
     width: u32,
@@ -124,9 +126,11 @@ pub struct AmfEncoder {
 }
 
 // SAFETY: the FFmpeg contexts are only touched through `&mut self` and are
-// not tied to the thread that created them; the D3D11 device context is used
-// under FFmpeg's device lock; `params` is a standalone `AVCodecParameters`
-// (no shared owner).
+// not tied to the thread that created them. The immediate context is shared
+// with other threads (capture): `new` turns on D3D11 multithread protection
+// (`ID3D11Multithread`), which serializes every call on it; FFmpeg's device
+// lock taken around our copy only orders us with FFmpeg's own users of the
+// device. `params` is a standalone `AVCodecParameters` (no shared owner).
 unsafe impl Send for AmfEncoder {}
 
 impl AmfEncoder {
@@ -140,6 +144,21 @@ impl AmfEncoder {
     ) -> Result<Self, CoreError> {
         let cfg = Config::new(width, height, settings)?;
         crate::init()?;
+
+        // The immediate context is shared with the capture thread: make sure
+        // the device serializes its calls (idempotent; FFmpeg does not do it
+        // for a user-supplied device). `Send` relies on this.
+        // SAFETY: plain COM calls on live interfaces.
+        let context = unsafe { device.GetImmediateContext() }
+            .map_err(|e| err(format!("GetImmediateContext: {e}")))?;
+        let multithread: ID3D11Multithread = context
+            .cast()
+            .map_err(|e| err(format!("ID3D11Multithread: {e}")))?;
+        // SAFETY: as above.
+        let _was_protected = unsafe { multithread.SetMultithreadProtected(true) };
+        let device_identity: IUnknown = device
+            .cast()
+            .map_err(|e| err(format!("device IUnknown: {e}")))?;
 
         // SAFETY: every FFmpeg object is checked for null / error before use
         // and owned by an RAII wrapper, so early returns free everything.
@@ -238,15 +257,12 @@ impl AmfEncoder {
                 return Err(ff_err("avcodec_parameters_from_context", ret));
             }
 
-            let context = device
-                .GetImmediateContext()
-                .map_err(|e| err(format!("GetImmediateContext: {e}")))?;
-
             Ok(AmfEncoder {
                 codec,
                 frames,
                 _device: device_ref,
                 d3d,
+                device_identity,
                 context,
                 params,
                 width,
@@ -256,8 +272,16 @@ impl AmfEncoder {
         }
     }
 
-    /// Checks that `texture` is a BGRA texture of the encoder's size.
+    /// Checks that `texture` is a BGRA texture of the encoder's device and size.
     fn check_texture(&self, texture: &ID3D11Texture2D) -> Result<(), CoreError> {
+        // A copy between devices is undefined (it crashes the driver).
+        // SAFETY: plain COM call on a live interface.
+        let owner = unsafe { texture.GetDevice() }
+            .and_then(|d| d.cast::<IUnknown>())
+            .map_err(|e| err(format!("texture device: {e}")))?;
+        if owner != self.device_identity {
+            return Err(err("texture belongs to a different D3D11 device"));
+        }
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: `desc` is a valid out pointer.
         unsafe { texture.GetDesc(&mut desc) };
