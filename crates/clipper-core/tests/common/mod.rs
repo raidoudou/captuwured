@@ -1,0 +1,177 @@
+//! Helpers shared by the integration tests.
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use clipper_core::ffmpeg_next::{self as ff, Rational, codec, format, frame};
+use clipper_core::mux::StreamParams;
+use clipper_core::replay::{EncodedPacket, StreamKind};
+
+/// Container and stream facts reported by ffprobe.
+#[derive(Debug, Clone)]
+pub struct Probe {
+    pub duration_s: f64,
+    pub start_time_s: f64,
+    pub streams: Vec<ProbeStream>,
+}
+
+/// One stream as reported by ffprobe. `width`/`height` are 0 for non-video streams.
+#[derive(Debug, Clone)]
+pub struct ProbeStream {
+    pub codec_name: String,
+    pub width: u32,
+    pub height: u32,
+    pub avg_fps: f64,
+}
+
+/// Runs `ffprobe -v error -show_format -show_streams -of json` on `path`.
+pub fn ffprobe_json(path: &Path) -> Probe {
+    let out = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_format",
+            "-show_streams",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .expect("failed to run ffprobe (is it on PATH?)");
+    assert!(
+        out.status.success(),
+        "ffprobe failed on {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("ffprobe JSON");
+    let num = |v: &serde_json::Value| -> f64 {
+        v.as_str()
+            .and_then(|s| s.parse().ok())
+            .or_else(|| v.as_f64())
+            .unwrap_or(0.0)
+    };
+    let streams = json["streams"]
+        .as_array()
+        .map(|a| a.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|s| ProbeStream {
+            codec_name: s["codec_name"].as_str().unwrap_or_default().to_owned(),
+            width: s["width"].as_u64().unwrap_or(0) as u32,
+            height: s["height"].as_u64().unwrap_or(0) as u32,
+            avg_fps: parse_ratio(s["avg_frame_rate"].as_str().unwrap_or("0/0")),
+        })
+        .collect();
+    Probe {
+        duration_s: num(&json["format"]["duration"]),
+        start_time_s: num(&json["format"]["start_time"]),
+        streams,
+    }
+}
+
+fn parse_ratio(s: &str) -> f64 {
+    let (n, d) = s.split_once('/').unwrap_or((s, "1"));
+    let (n, d): (f64, f64) = (n.parse().unwrap_or(0.0), d.parse().unwrap_or(0.0));
+    if d == 0.0 { 0.0 } else { n / d }
+}
+
+/// Creates a fresh, unique temporary directory for a test (kept on disk).
+pub fn tmp(name: &str) -> PathBuf {
+    tempfile::Builder::new()
+        .prefix(&format!("clipper-{name}-"))
+        .tempdir()
+        .expect("temp dir")
+        .keep()
+}
+
+/// Distinct, easily recognisable colour for frame `i`, as BGRA.
+pub fn color_for(i: usize) -> [u8; 4] {
+    const PALETTE: [[u8; 4]; 6] = [
+        [0, 0, 255, 255],   // red
+        [0, 255, 0, 255],   // green
+        [255, 0, 0, 255],   // blue
+        [0, 255, 255, 255], // yellow
+        [255, 0, 255, 255], // magenta
+        [255, 255, 0, 255], // cyan
+    ];
+    PALETTE[i % PALETTE.len()]
+}
+
+/// BT.601 limited-range conversion of a BGRA colour to (Y, U, V).
+fn bgra_to_yuv([b, g, r, _]: [u8; 4]) -> (u8, u8, u8) {
+    let (r, g, b) = (f64::from(r), f64::from(g), f64::from(b));
+    let y = 16.0 + 0.257 * r + 0.504 * g + 0.098 * b;
+    let u = 128.0 - 0.148 * r - 0.291 * g + 0.439 * b;
+    let v = 128.0 + 0.439 * r - 0.368 * g - 0.071 * b;
+    (y.round() as u8, u.round() as u8, v.round() as u8)
+}
+
+/// Encodes `frames` solid-colour frames with the software `mpeg4` encoder
+/// (keyframe every second, no B-frames). Packet timestamps are in
+/// microseconds, like the real encoder's output.
+pub fn encode_mpeg4_test_pattern(
+    w: u32,
+    h: u32,
+    fps: i32,
+    frames: usize,
+) -> (StreamParams, Vec<EncodedPacket>) {
+    clipper_core::init().unwrap();
+    let codec = ff::encoder::find(codec::Id::MPEG4).expect("mpeg4 encoder");
+    let mut enc = codec::Context::new_with_codec(codec)
+        .encoder()
+        .video()
+        .unwrap();
+    enc.set_width(w);
+    enc.set_height(h);
+    enc.set_format(format::Pixel::YUV420P);
+    enc.set_time_base(Rational(1, fps));
+    enc.set_frame_rate(Some(Rational(fps, 1)));
+    enc.set_gop(fps as u32);
+    enc.set_max_b_frames(0);
+    enc.set_bit_rate(1_000_000);
+    enc.set_flags(codec::Flags::GLOBAL_HEADER);
+    let mut enc = enc.open().expect("open mpeg4 encoder");
+
+    let encoder_tb = Rational(1, fps);
+    let us = Rational(1, 1_000_000);
+    let mut packets = Vec::new();
+    let drain = |enc: &mut ff::encoder::Video, packets: &mut Vec<EncodedPacket>| {
+        let mut pkt = ff::Packet::empty();
+        while enc.receive_packet(&mut pkt).is_ok() {
+            pkt.rescale_ts(encoder_tb, us);
+            packets.push(EncodedPacket {
+                stream: StreamKind::Video,
+                data: bytes::Bytes::copy_from_slice(pkt.data().unwrap_or_default()),
+                pts: pkt.pts().expect("pts"),
+                dts: pkt.dts().expect("dts"),
+                duration: if pkt.duration() > 0 {
+                    pkt.duration()
+                } else {
+                    1_000_000 / i64::from(fps)
+                },
+                keyframe: pkt.is_key(),
+            });
+        }
+    };
+
+    let mut frame = frame::Video::new(format::Pixel::YUV420P, w, h);
+    for i in 0..frames {
+        let (y, u, v) = bgra_to_yuv(color_for(i / fps as usize));
+        frame.data_mut(0).fill(y);
+        frame.data_mut(1).fill(u);
+        frame.data_mut(2).fill(v);
+        frame.set_pts(Some(i as i64));
+        enc.send_frame(&frame).unwrap();
+        drain(&mut enc, &mut packets);
+    }
+    enc.send_eof().unwrap();
+    drain(&mut enc, &mut packets);
+
+    let params = StreamParams {
+        kind: StreamKind::Video,
+        parameters: codec::Parameters::from(&enc),
+    };
+    (params, packets)
+}
