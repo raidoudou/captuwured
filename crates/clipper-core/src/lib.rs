@@ -1,5 +1,5 @@
 //! Raidtech Clipper engine: capture, hardware encoding, replay buffer, clip
-//! saving, screenshots.
+//! saving, screenshots (hotsampling included), game detection, settings.
 
 use std::sync::OnceLock;
 
@@ -14,6 +14,7 @@ pub mod display;
 pub mod encode;
 pub mod game;
 pub mod hotkey;
+pub mod hotsample;
 pub mod library;
 pub mod mux;
 pub mod readback;
@@ -48,6 +49,9 @@ pub enum CoreError {
     Hotkey(String),
     #[error("screenshot error: {0}")]
     Screenshot(String),
+    /// A hotsampling screenshot that could not be taken.
+    #[error("hotsampling: {0}")]
+    Hotsample(String),
     #[error("game detection error: {0}")]
     Detection(String),
     /// An invalid settings file; the message names the file and the key.

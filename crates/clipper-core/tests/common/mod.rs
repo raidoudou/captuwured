@@ -3,7 +3,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -11,18 +12,27 @@ use clipper_core::ffmpeg_next::{self as ff, Rational, codec, format, frame};
 use clipper_core::mux::StreamParams;
 use clipper_core::replay::{EncodedPacket, StreamKind};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
+};
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_DISCARD,
+    DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2,
+};
 use windows::Win32::Graphics::Gdi::{
     GetStockObject, HBRUSH, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, WHITE_BRUSH,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DispatchMessageW, GWLP_USERDATA,
-    GetClientRect, GetMessageW, GetWindowLongPtrW, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
-    PostQuitMessage, RegisterClassW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowLongPtrW, SetWindowPos, TranslateMessage, WINDOW_EX_STYLE, WINDOWPOS, WM_CLOSE,
-    WM_DESTROY, WM_WINDOWPOSCHANGING, WNDCLASSW, WS_POPUP, WS_VISIBLE,
+    AdjustWindowRectEx, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DispatchMessageW,
+    GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, GetWindowRect, IsWindow, MSG,
+    PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, TranslateMessage,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WINDOWPOS, WM_CLOSE, WM_DESTROY, WM_WINDOWPOSCHANGING,
+    WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
-use windows::core::w;
+use windows::core::{Interface, w};
 
 /// Container and stream facts reported by ffprobe.
 #[derive(Debug, Clone)]
@@ -380,10 +390,42 @@ impl TestWindow {
     /// (width, height): a larger [`Self::resize`] is clamped, like a game
     /// that does not follow the size it is asked for.
     pub fn open_capped(width: i32, height: i32, cap: (i32, i32)) -> Self {
-        Self::open_with_cap(width, height, Some(cap))
+        Self::open_with(WS_POPUP, width, height, Some(cap))
+    }
+
+    /// Opens a window with a title bar and a sizing border around a client
+    /// area of `width`x`height`, like a game in windowed mode.
+    pub fn open_framed(width: i32, height: i32) -> Self {
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
+        // SAFETY: `rect` is a valid in/out pointer.
+        unsafe {
+            AdjustWindowRectEx(
+                &mut rect,
+                WS_OVERLAPPEDWINDOW,
+                false,
+                WINDOW_EX_STYLE::default(),
+            )
+            .unwrap();
+        }
+        Self::open_with(
+            WS_OVERLAPPEDWINDOW,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            None,
+        )
     }
 
     fn open_with_cap(width: i32, height: i32, cap: Option<(i32, i32)>) -> Self {
+        Self::open_with(WS_POPUP, width, height, cap)
+    }
+
+    /// Opens a window of `style` whose outer size is `width`x`height`.
+    fn open_with(style: WINDOW_STYLE, width: i32, height: i32, cap: Option<(i32, i32)>) -> Self {
         let (hwnd_tx, hwnd_rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("test-window".into())
@@ -406,7 +448,7 @@ impl TestWindow {
                         WINDOW_EX_STYLE::default(),
                         w!("ClipperPumpedTestWindow"),
                         w!("clipper test window"),
-                        WS_POPUP | WS_VISIBLE,
+                        style | WS_VISIBLE,
                         100,
                         100,
                         width,
@@ -454,8 +496,8 @@ impl TestWindow {
         unsafe { SetWindowPos(self.hwnd(), None, x, y, 0, 0, flags).unwrap() };
     }
 
-    /// Asks for a new size (clamped by the cap, if any). Returns once the
-    /// window has it.
+    /// Asks for a new outer size (clamped by the cap, if any). Returns once
+    /// the window has it.
     pub fn resize(&self, width: i32, height: i32) {
         let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
         // SAFETY: as above.
@@ -473,7 +515,16 @@ impl TestWindow {
         let _ = unsafe { RedrawWindow(Some(self.hwnd()), None, None, flags) };
     }
 
-    /// Current size of the client area (the whole window: no border).
+    /// Position and outer size of the window, in screen coordinates.
+    pub fn rect(&self) -> RECT {
+        let mut rect = RECT::default();
+        // SAFETY: `rect` is a valid out pointer.
+        unsafe { GetWindowRect(self.hwnd(), &mut rect).unwrap() };
+        rect
+    }
+
+    /// Current size of the client area (the whole window unless it is
+    /// [framed](Self::open_framed)).
     pub fn size(&self) -> (i32, i32) {
         let mut rect = RECT::default();
         // SAFETY: `rect` is a valid out pointer.
@@ -501,6 +552,113 @@ impl Drop for TestWindow {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+/// Presents white images in a window through a D3D11 swap chain, about 120
+/// times per second, following the size of its client area: what a game
+/// does. Unlike GDI painting, which Windows clips to the screen, the whole
+/// client area is drawn even where the window hangs off the desktop.
+///
+/// Stops on drop, or by itself once the window is gone.
+pub struct Presenter {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Presenter {
+    pub fn start(window: &TestWindow) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let hwnd = window.handle();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let thread = {
+            let stop = Arc::clone(&stop);
+            std::thread::Builder::new()
+                .name("test-presenter".into())
+                .spawn(move || {
+                    let result = present_white(hwnd, &stop, &ready_tx);
+                    let window = HWND(hwnd as *mut std::ffi::c_void);
+                    // SAFETY: accepts any value.
+                    let closed = !unsafe { IsWindow(Some(window)) }.as_bool();
+                    // Failing is expected once the window is closed.
+                    if let (Err(e), false) = (result, closed) {
+                        println!("presenter stopped: {e}");
+                    }
+                })
+                .unwrap()
+        };
+        ready_rx.recv().expect("the presenter shows a first image");
+        Self {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Presenter {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn present_white(
+    hwnd: isize,
+    stop: &AtomicBool,
+    ready: &mpsc::Sender<()>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let hwnd = HWND(hwnd as *mut std::ffi::c_void);
+    let (device, context) = clipper_core::d3d::create_device()?;
+    // SAFETY: plain COM calls on live interfaces, with valid pointers; the
+    // views of the back buffer are released before it is resized.
+    unsafe {
+        let factory: IDXGIFactory2 = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetParent()?;
+        let desc = DXGI_SWAP_CHAIN_DESC1 {
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            BufferCount: 2,
+            SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+            ..Default::default()
+        };
+        let swap_chain = factory.CreateSwapChainForHwnd(&device, hwnd, &desc, None, None)?;
+        let mut size = (0, 0);
+        let mut shown = false;
+        while !stop.load(Ordering::SeqCst) {
+            let mut client = RECT::default();
+            GetClientRect(hwnd, &mut client)?;
+            let wanted = (client.right - client.left, client.bottom - client.top);
+            if wanted.0 > 0 && wanted.1 > 0 {
+                if shown && wanted != size {
+                    swap_chain.ResizeBuffers(
+                        0,
+                        wanted.0 as u32,
+                        wanted.1 as u32,
+                        DXGI_FORMAT_UNKNOWN,
+                        DXGI_SWAP_CHAIN_FLAG(0),
+                    )?;
+                }
+                size = wanted;
+                let back: ID3D11Texture2D = swap_chain.GetBuffer(0)?;
+                let mut view = None;
+                device.CreateRenderTargetView(&back, None, Some(&mut view))?;
+                context.ClearRenderTargetView(view.as_ref().unwrap(), &[1.0; 4]);
+                drop(view);
+                drop(back);
+                swap_chain.Present(0, DXGI_PRESENT(0)).ok()?;
+                if !shown {
+                    shown = true;
+                    let _ = ready.send(());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+    Ok(())
 }
 
 /// Pumps this thread's window messages until `done` returns true or

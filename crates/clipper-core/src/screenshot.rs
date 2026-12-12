@@ -145,8 +145,46 @@ impl FrameGrabber {
     pub fn grab(
         &self,
         timeout: Duration,
-        mut accept: impl FnMut(&CapturedFrame) -> bool,
+        accept: impl FnMut(&CapturedFrame) -> bool,
     ) -> Result<BgraImage, CoreError> {
+        match self.find(timeout, accept)? {
+            Found::Frame(frame) => StagedFrame::stage(&self.device, &self.context, &frame)?.read(),
+            Found::OnlyRefused => Err(CoreError::Screenshot(NO_COMPLETE_FRAME.into())),
+            Found::Nothing => Err(CoreError::Screenshot(NO_FRAME.into())),
+        }
+    }
+
+    /// Like [`grab`](Self::grab), but only queues the GPU copy of the frame
+    /// (no wait): the pixels are read later, with [`StagedFrame::read`].
+    /// `Ok(None)` when the time is up without a whole, accepted frame.
+    pub fn stage(
+        &self,
+        timeout: Duration,
+        accept: impl FnMut(&CapturedFrame) -> bool,
+    ) -> Result<Option<StagedFrame>, CoreError> {
+        match self.find(timeout, accept)? {
+            Found::Frame(frame) => {
+                StagedFrame::stage(&self.device, &self.context, &frame).map(Some)
+            }
+            Found::OnlyRefused | Found::Nothing => Ok(None),
+        }
+    }
+
+    /// Waits like [`grab`](Self::grab) for a whole frame that `accept`
+    /// validates, without reading it. Returns whether it came in time.
+    pub fn wait(
+        &self,
+        timeout: Duration,
+        accept: impl FnMut(&CapturedFrame) -> bool,
+    ) -> Result<bool, CoreError> {
+        Ok(matches!(self.find(timeout, accept)?, Found::Frame(_)))
+    }
+
+    fn find(
+        &self,
+        timeout: Duration,
+        mut accept: impl FnMut(&CapturedFrame) -> bool,
+    ) -> Result<Found, CoreError> {
         let deadline = Instant::now() + timeout;
         let mut seen = false;
         loop {
@@ -159,17 +197,29 @@ impl FrameGrabber {
             if let Some(frame) = self.capture.latest() {
                 seen = true;
                 if frame.complete && accept(&frame) {
-                    return StagedFrame::stage(&self.device, &self.context, &frame)?.read();
+                    return Ok(Found::Frame(frame));
                 }
             }
             if Instant::now() >= deadline {
-                return Err(CoreError::Screenshot(
-                    if seen { NO_COMPLETE_FRAME } else { NO_FRAME }.into(),
-                ));
+                return Ok(if seen {
+                    Found::OnlyRefused
+                } else {
+                    Found::Nothing
+                });
             }
             std::thread::sleep(GRAB_POLL);
         }
     }
+}
+
+/// What a [`FrameGrabber`] found in the time it was given.
+enum Found {
+    /// A whole frame, accepted.
+    Frame(CapturedFrame),
+    /// Frames, but none whole and accepted.
+    OnlyRefused,
+    /// No frame at all.
+    Nothing,
 }
 
 /// What a screenshot fails with when no frame was captured in time.
