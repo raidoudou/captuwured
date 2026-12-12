@@ -45,7 +45,8 @@ const CLIP_HOTKEY: u32 = 1;
 /// How often the recorder status and Ctrl+C are checked.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// `detect`: polls before the first line, so that a window still being
-/// measured (3D use) has its verdict.
+/// measured (3D use) has its verdict. The first poll is immediate: the first
+/// line comes `DETECT_WARMUP_POLLS - 1` seconds after the start.
 const DETECT_WARMUP_POLLS: u32 = 3;
 /// `detect`: one poll per second, like the daemon.
 const DETECT_INTERVAL: Duration = Duration::from_secs(1);
@@ -412,8 +413,8 @@ fn describe(event: &EngineEvent) -> String {
                 format!("audio: {}", audio_tracks.join(", "))
             };
             format!(
-                "Buffer started: {target} ({width}x{height} @ {fps} fps, {codec:?}, {} Mbps, last {seconds} s, {audio})",
-                bitrate_bps / 1_000_000
+                "Buffer started: {target} ({width}x{height} @ {fps} fps, {codec:?}, {:.1} Mbps, last {seconds} s, {audio})",
+                *bitrate_bps as f64 / 1_000_000.0
             )
         }
         EngineEvent::BufferStopped { reason } => {
@@ -587,8 +588,8 @@ fn detect(config_dir: &ConfigDirArg) -> Result<ExitCode, String> {
     let mut detector = Detector::new(GameLists::new(&profiles, &config.detection.exclude));
     let interrupted = ctrl_c_flag()?;
     println!(
-        "Put the game in the foreground. First line in {} s, then one per second; Ctrl+C to quit.",
-        DETECT_WARMUP_POLLS
+        "Put the game in the foreground. First line in about {} s, then one per second; Ctrl+C to quit.",
+        DETECT_WARMUP_POLLS - 1
     );
     let mut polls = 0u32;
     while !interrupted.load(Ordering::SeqCst) {
@@ -933,6 +934,7 @@ fn select_window<'a>(
 
 #[cfg(test)]
 mod tests {
+    use clipper_core::game::{DetectedGame, WindowFacts};
     use clipper_core::mux::ClipInfo;
     use clipper_core::screenshot::ScreenshotInfo;
     use clipper_core::settings::encoder_settings;
@@ -1242,7 +1244,7 @@ mod tests {
         );
         let buffer = describe(&events[2]);
         assert!(
-            buffer.contains("3440x1440") && buffer.contains("50 Mbps"),
+            buffer.contains("3440x1440") && buffer.contains("50.0 Mbps"),
             "{buffer}"
         );
         assert!(describe(&events[3]).contains("capture lost"));
@@ -1251,6 +1253,109 @@ mod tests {
             shot.contains("6880x2880") && shot.contains("clipboard"),
             "{shot}"
         );
+    }
+
+    #[test]
+    fn a_bitrate_is_shown_with_one_decimal() {
+        let text = describe(&EngineEvent::BufferStarted {
+            target: "Bureau (monitor 0)".into(),
+            width: 1280,
+            height: 720,
+            fps: 60,
+            codec: Codec::H264,
+            bitrate_bps: 18_750_000,
+            seconds: 120,
+            audio_tracks: Vec::new(),
+        });
+        assert!(text.contains("18.8 Mbps"), "{text}");
+    }
+
+    fn detected() -> DetectedGame {
+        DetectedGame {
+            pid: 4321,
+            exe: "helldivers2.exe".into(),
+            name: "Helldivers 2".into(),
+            hwnd: 1,
+        }
+    }
+
+    #[test]
+    fn game_started_is_described() {
+        let text = describe_game_event(&GameEvent::Started(detected()));
+        assert!(
+            text.starts_with("Game started: Helldivers 2") && text.contains("4321"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn game_stopped_is_described() {
+        let text = describe_game_event(&GameEvent::Stopped(detected()));
+        assert!(text.starts_with("Game stopped: Helldivers 2"), "{text}");
+    }
+
+    #[test]
+    fn game_window_changed_is_described() {
+        let text = describe_game_event(&GameEvent::WindowChanged(detected()));
+        assert!(
+            text.starts_with("Game window changed: Helldivers 2"),
+            "{text}"
+        );
+    }
+
+    fn probe(verdict: Verdict, gpu: Option<f64>, is_game: Option<bool>) -> String {
+        describe_probe(Some(&ProbeReport {
+            facts: WindowFacts {
+                hwnd: 1,
+                pid: 99,
+                exe: "Game.exe".into(),
+                covers_monitor: true,
+                cloaked: false,
+                minimized: false,
+                own_process: false,
+            },
+            verdict,
+            gpu_3d_percent: gpu,
+            is_game,
+        }))
+    }
+
+    #[test]
+    fn no_foreground_window_is_described() {
+        assert_eq!(describe_probe(None), "no foreground window");
+    }
+
+    #[test]
+    fn a_known_game_probe_is_described() {
+        let text = probe(Verdict::Game, None, Some(true));
+        assert!(
+            text.contains("Game.exe (PID 99)") && text.contains("covers its monitor: yes"),
+            "{text}"
+        );
+        assert!(
+            text.contains("verdict: known game") && text.contains("game: yes"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_not_game_probe_is_described() {
+        let text = probe(Verdict::NotGame, None, Some(false));
+        assert!(
+            text.contains("verdict: not a game") && text.contains("3D: -"),
+            "{text}"
+        );
+        assert!(text.contains("game: no"), "{text}");
+    }
+
+    #[test]
+    fn a_candidate_probe_is_described() {
+        let text = probe(Verdict::NeedsGpuCheck, Some(12.34), None);
+        assert!(
+            text.contains("verdict: candidate") && text.contains("3D: 12.3 %"),
+            "{text}"
+        );
+        assert!(text.contains("game: measuring"), "{text}");
     }
 
     #[test]

@@ -155,7 +155,7 @@ raccourcis, puis une ligne horodatée par événement : jeu lancé ou arrêté, 
 pistes) ou arrêté (et pourquoi), clip ou screenshot enregistré (chemin, temps), avertissements (dont
 « HDR non pris en charge en V1 ») et erreurs.
 
-`detect` attend 3 s avant sa première ligne (le temps de mesurer l'utilisation 3D d'une fenêtre inconnue), puis affiche
+`detect` attend environ 2 s avant sa première ligne (le temps de mesurer l'utilisation 3D d'une fenêtre inconnue), puis affiche
 chaque seconde : l'exécutable et le PID de la fenêtre au premier plan, si elle couvre son écran, le verdict (jeu connu,
 pas un jeu, candidat), l'utilisation 3D, la décision et le jeu courant.
 
