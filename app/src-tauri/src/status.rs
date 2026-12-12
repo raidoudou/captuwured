@@ -12,6 +12,10 @@ use serde::Serialize;
 /// Title of the toasts that are not about a saved file.
 const APP_TITLE: &str = "Raidtech Clipper";
 
+/// End of the engine's warning `"<n> engine events dropped"` (its event
+/// queue was full).
+const EVENTS_DROPPED: &str = " engine events dropped";
+
 /// Longest tooltip of a notification-area icon, in UTF-16 units
 /// (`NOTIFYICONDATA::szTip` holds 128 with its terminator).
 const TOOLTIP_MAX_UTF16: usize = 127;
@@ -99,6 +103,13 @@ impl EngineStatus {
             EngineEvent::Warning(message) if message == SETTINGS_PENDING => {
                 self.pending_settings = true;
             }
+            EngineEvent::Warning(message) if message.ends_with(EVENTS_DROPPED) => {
+                // A `BufferStopped` may be among the events lost: rather a
+                // menu that offers to start a buffer that runs (the next
+                // buffer event corrects it) than one stuck on a buffer
+                // that is gone.
+                self.buffer = None;
+            }
             EngineEvent::ClipSaved { .. }
             | EngineEvent::ScreenshotSaved { .. }
             | EngineEvent::Warning(_)
@@ -126,6 +137,11 @@ impl Toast {
     /// title.
     pub fn error(message: impl Into<String>) -> Toast {
         Toast::new("Raidtech Clipper : erreur", message)
+    }
+
+    /// A toast of the app itself, under its name.
+    pub fn info(body: impl Into<String>) -> Toast {
+        Toast::new(APP_TITLE, body)
     }
 }
 
@@ -419,6 +435,19 @@ mod tests {
         status.apply(&pending);
         status.apply(&buffer_started("Bureau (monitor 1)"));
         assert!(!status.pending_settings);
+    }
+
+    #[test]
+    fn after_lost_events_no_buffer_is_claimed() {
+        let mut status = EngineStatus {
+            running: true,
+            ..EngineStatus::default()
+        };
+        status.apply(&buffer_started("Bureau (monitor 1)"));
+        // The engine's own text (`Events::report_dropped`).
+        status.apply(&EngineEvent::Warning("3 engine events dropped".into()));
+        assert_eq!(status.buffer, None);
+        assert!(status.running);
     }
 
     #[test]

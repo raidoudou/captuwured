@@ -1,14 +1,25 @@
 //! What the app shares between its threads and its commands.
 //!
-//! Lock order: `config`, then `library`. The locks of the [`EngineHost`] are
-//! never held together with `library`, and the event thread never takes the
-//! engine lock (see [`crate::host`]).
+//! Lock order: `config`, then `library`.
+//!
+//! - `config` is **never held across a call to the [`EngineHost`]**
+//!   (`apply_config`, `start`, `suspend_hotkeys`, `request`…): those wait
+//!   for the engine, up to a recorder start. Read or replace the settings,
+//!   release the lock, then call the host.
+//! - The locks of the [`EngineHost`] are never held together with
+//!   `library`.
+//! - The event thread of the host takes neither `config` nor the engine
+//!   lock: a toast never waits for settings being applied. What it shows of
+//!   the settings (the hotkeys of the menu) comes from the host's own copy,
+//!   [`EngineHost::hotkeys`].
+//! - `library` is never held while files are probed
+//!   ([`AppState::rescan`]) nor while they go to the recycle bin.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use clipper_core::CoreError;
-use clipper_core::config::{Config, ConfigPaths, HotkeyConfig};
+use clipper_core::config::{Config, ConfigPaths};
 use clipper_core::library::default_library_dir;
 use clipper_library::{Library, LibraryError, MediaItem, RescanReport, Thumbnailer};
 use serde::Serialize;
@@ -24,9 +35,10 @@ pub struct AppState {
     /// The settings in use, or why `config.toml` could not be read.
     pub config: Mutex<Result<Config, String>>,
     pub host: EngineHost,
-    /// Never held while probing files nor while moving them to the recycle
-    /// bin: see [`AppState::rescan`].
-    pub library: Mutex<Library>,
+    /// The media index, or why it could not be opened (a message in
+    /// French, ready to be shown): the engine and the notification area
+    /// work without it. Use [`AppState::with_library`].
+    pub library: Mutex<Result<Library, String>>,
     /// [`Thumbnailer::get`] blocks: not for the UI thread.
     pub thumbs: Thumbnailer,
 }
@@ -74,29 +86,51 @@ pub fn library_root(config: Option<&Config>) -> Result<PathBuf, CoreError> {
     }
 }
 
+/// What the user is told when the index cannot be opened.
+pub fn library_unavailable(error: &LibraryError) -> String {
+    format!("La bibliothèque n'a pas pu être ouverte : {error}")
+}
+
 impl AppState {
-    /// The hotkeys of the settings in use (the default ones while
-    /// `config.toml` is invalid), as shown in the menu.
-    pub fn hotkeys(&self) -> HotkeyConfig {
-        match &*lock(&self.config) {
-            Ok(config) => config.hotkeys.clone(),
-            Err(_) => HotkeyConfig::default(),
+    /// Runs `work` on the media index, under its lock (keep it short: no
+    /// file probing, no recycle bin). `Err`: the index could not be opened
+    /// at startup, with the message to show.
+    pub fn with_library<T>(&self, work: impl FnOnce(&mut Library) -> T) -> Result<T, String> {
+        match &mut *lock(&self.library) {
+            Ok(library) => Ok(work(library)),
+            Err(message) => Err(message.clone()),
         }
     }
 
     /// Brings the index in line with the disk. Blocks (every new file is
     /// probed): not for the UI thread. The library lock is released while
     /// the files are probed, so a toast or a list never waits for a rescan.
-    pub fn rescan(&self) -> Result<RescanReport, LibraryError> {
-        let plan = lock(&self.library).prepare_rescan()?;
+    /// The outer `Err` is [`with_library`](Self::with_library)'s.
+    pub fn rescan(&self) -> Result<Result<RescanReport, LibraryError>, String> {
+        let plan = match self.with_library(|library| library.prepare_rescan())? {
+            Ok(plan) => plan,
+            Err(e) => return Ok(Err(e)),
+        };
         let cache = plan.probe();
-        lock(&self.library).rescan_with(cache)
+        self.with_library(|library| library.rescan_with(cache))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state(library: Result<Library, String>, thumbs: PathBuf) -> AppState {
+        AppState {
+            paths: ConfigPaths {
+                dir: PathBuf::from("unused"),
+            },
+            config: Mutex::new(Ok(Config::default())),
+            host: EngineHost::default(),
+            library: Mutex::new(library),
+            thumbs: Thumbnailer::new(thumbs),
+        }
+    }
 
     #[test]
     fn the_library_folder_of_the_settings_is_used() {
@@ -123,5 +157,37 @@ mod tests {
             serde_json::to_value(LibraryChange::reset()).unwrap(),
             serde_json::json!({ "added": [], "updated": [], "removed": [], "reset": true })
         );
+    }
+
+    #[test]
+    fn a_library_that_did_not_open_says_so_in_french() {
+        let temp = tempfile::tempdir().unwrap();
+        let message = library_unavailable(&LibraryError::NotFound(3));
+        assert_eq!(
+            message,
+            "La bibliothèque n'a pas pu être ouverte : no media with id 3"
+        );
+        let state = state(Err(message.clone()), temp.path().join("thumbs"));
+        assert_eq!(
+            state.with_library(|library| library.root().to_path_buf()),
+            Err(message.clone())
+        );
+        assert_eq!(state.rescan().unwrap_err(), message);
+    }
+
+    #[test]
+    fn an_open_library_is_rescanned() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir_all(root.join("Jeu")).unwrap();
+        let library = Library::open(&temp.path().join("library.db"), root.clone()).unwrap();
+        let state = state(Ok(library), temp.path().join("thumbs"));
+        assert_eq!(
+            state.with_library(|library| library.root().to_path_buf()),
+            Ok(root)
+        );
+        let report = state.rescan().unwrap().unwrap();
+        assert!(report.is_empty());
+        assert!(!report.root_missing);
     }
 }

@@ -25,6 +25,9 @@ tauri-plugin-single-instance = "2"
 tracing.workspace = true
 tracing-appender = "0.2"
 tracing-subscriber.workspace = true
+# The message box of an app that cannot start.
+windows.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+tempfile.workspace = true

@@ -6,7 +6,9 @@ use std::sync::Mutex;
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
 
+use crate::host::notify;
 use crate::state::{AppState, lock};
+use crate::status::Toast;
 
 /// A window of the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,15 +76,24 @@ pub fn open(app: &AppHandle, kind: WindowKind) -> tauri::Result<()> {
     Ok(())
 }
 
-/// [`open`] from a thread of its own, for the callbacks of the UI thread.
-/// A failure goes to the log.
+/// [`open`], whose failure (WebView2 missing or broken…) is not the end of
+/// the app: it goes to the log and to a toast, the engine and the
+/// notification area go on.
+pub fn open_or_report(app: &AppHandle, kind: WindowKind) {
+    if let Err(e) = open(app, kind) {
+        tracing::error!("window {} not opened: {e}", kind.spec().label);
+        notify(
+            app,
+            Toast::error(format!("La fenêtre n'a pas pu être ouverte : {e}")),
+        );
+    }
+}
+
+/// [`open_or_report`] from a thread of its own, for the callbacks of the
+/// UI thread.
 pub fn open_later(app: &AppHandle, kind: WindowKind) {
     let app = app.clone();
-    crate::spawn("clipper-app-window", move || {
-        if let Err(e) = open(&app, kind) {
-            tracing::error!("window {} not opened: {e}", kind.spec().label);
-        }
-    });
+    crate::spawn("clipper-app-window", move || open_or_report(&app, kind));
 }
 
 /// Window events of the app. The settings window destroyed: the hotkeys

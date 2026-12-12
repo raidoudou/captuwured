@@ -2936,9 +2936,11 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "tempfile",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "windows 0.101.0",
 ]
 
 [[package]]

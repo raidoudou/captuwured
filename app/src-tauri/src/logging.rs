@@ -1,10 +1,14 @@
 //! The log of the app: the executable has no console, so `tracing` writes
 //! to `%LOCALAPPDATA%\Raidtech Clipper\logs\app.<date>.log`, one file per
-//! day, the last 7 kept.
+//! day, the last 7 kept. The lines carry the local time; the date of the
+//! file name is the UTC day (`tracing-appender` rotates on UTC).
 
+use std::fmt;
 use std::path::PathBuf;
 
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
+use tracing_subscriber::fmt::format::Writer;
+use tracing_subscriber::fmt::time::FormatTime;
 
 /// Days of log kept.
 const LOG_FILES: usize = 7;
@@ -13,6 +17,37 @@ const LOG_FILES: usize = 7;
 fn log_dir() -> Option<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")?;
     Some(PathBuf::from(local).join("Raidtech Clipper").join("logs"))
+}
+
+/// `YYYY-MM-DD HH:MM:SS.mmm`.
+fn timestamp(
+    year: u16,
+    month: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    ms: u16,
+) -> String {
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.{ms:03}")
+}
+
+/// Local time of the lines, as in the names of the clips.
+struct LocalTime;
+
+impl FormatTime for LocalTime {
+    fn format_time(&self, w: &mut Writer<'_>) -> fmt::Result {
+        let t = clipper_core::library::local_now();
+        w.write_str(&timestamp(
+            t.wYear,
+            t.wMonth,
+            t.wDay,
+            t.wHour,
+            t.wMinute,
+            t.wSecond,
+            t.wMilliseconds,
+        ))
+    }
 }
 
 /// Starts logging to the file, panics included. Without a usable folder
@@ -35,6 +70,7 @@ pub fn init() {
     let started = tracing_subscriber::fmt()
         .with_writer(appender)
         .with_ansi(false)
+        .with_timer(LocalTime)
         .with_max_level(tracing::Level::INFO)
         .try_init();
     if started.is_ok() {
@@ -55,5 +91,13 @@ mod tests {
         let dir = log_dir().unwrap();
         assert!(dir.ends_with(r"Raidtech Clipper\logs"), "{}", dir.display());
         assert!(dir.starts_with(std::env::var_os("LOCALAPPDATA").unwrap()));
+    }
+
+    #[test]
+    fn the_lines_are_dated_like_this() {
+        assert_eq!(
+            timestamp(2026, 12, 3, 0, 5, 9, 42),
+            "2026-12-03 00:05:09.042"
+        );
     }
 }

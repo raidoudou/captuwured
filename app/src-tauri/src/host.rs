@@ -6,20 +6,32 @@
 //! - `clipper-app-start` runs [`Engine::start`] (it may wait for Windows,
 //!   e.g. the capture permission), holding the engine lock;
 //! - `clipper-app-events` reads the events until the engine ends (queue
-//!   closed). It takes the status lock and, for a saved file, the library
-//!   lock, one at a time and never the engine lock: a toast never waits for
-//!   settings being applied;
+//!   closed). While it reads, it takes the status lock, the settings copy
+//!   of the host and, for a saved file, the library lock, one at a time and
+//!   each for an instant: never the engine lock nor the `config` lock of
+//!   the [`AppState`], which may be held for as long as a recorder start. A
+//!   toast never waits for settings being applied;
+//! - once the queue is closed without [`EngineHost::shutdown`], the engine
+//!   thread died: the same thread, which has nothing left to read, takes
+//!   the engine lock, drops the dead engine (its hotkeys are released: they
+//!   would swallow the presses) and starts another one, once; a second
+//!   death within [`RESTART_WINDOW`] is final;
 //! - [`EngineHost::apply_config`] and [`EngineHost::suspend_hotkeys`] wait
 //!   for the engine (up to a recorder start): they are for commands that run
 //!   off the UI thread. [`EngineHost::request`] may wait behind them, so the
 //!   menu calls it from a thread too.
+//!
+//! The engine and what is done with its events are behind [`EngineHandle`]
+//! and [`EventSink`], so that the life cycle is tested without hotkeys nor
+//! a Tauri runtime.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use clipper_core::config::{Config, ConfigPaths};
+use clipper_core::config::{Config, ConfigPaths, HotkeyConfig};
 use clipper_core::engine::{Engine, EngineAction, EngineEvent};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -34,31 +46,48 @@ pub const ENGINE_STATUS: &str = "engine-status";
 /// What [`EngineHost::request`] answers while there is no engine.
 const NOT_RUNNING: &str = "Le moteur ne tourne pas";
 
-/// The state shown when the engine thread ended on its own (it panicked).
-const ENGINE_ENDED: &str = "Le moteur s'est arrêté de façon inattendue";
+/// Start of the state shown when the engine ended on its own for good.
+const ENGINE_STOPPED: &str = "Le moteur s'est arrêté";
 
-/// The engine of the app, running or not. Cheap to clone: every clone is
-/// the same host.
-#[derive(Clone, Default)]
-pub struct EngineHost {
-    inner: Arc<Inner>,
+/// The toast of an engine started again after its thread died.
+const ENGINE_RESTARTED: &str = "Le moteur a redémarré après une erreur";
+
+/// An engine that dies this soon after it was restarted is not restarted
+/// again.
+const RESTART_WINDOW: Duration = Duration::from_secs(60);
+
+/// What the host needs of an engine ([`Engine`], or a fake one in tests).
+pub(crate) trait EngineHandle: Send {
+    fn apply_config(&mut self, config: Config) -> Result<(), String>;
+    fn suspend_hotkeys(&mut self, suspended: bool) -> Result<(), String>;
+    fn request(&self, action: EngineAction);
+    fn stop(self: Box<Self>);
 }
 
-#[derive(Default)]
-struct Inner {
-    /// The engine lock. May be held for seconds (start, settings applied).
-    engine: Mutex<Option<Engine>>,
-    /// Never held while another lock is taken, nor across a call that waits.
-    status: Mutex<EngineStatus>,
-    /// The hotkey picker of the settings wants the hotkeys released.
-    hotkeys_suspended: AtomicBool,
-    /// [`EngineHost::shutdown`] was called: the app is exiting.
-    closed: AtomicBool,
+impl EngineHandle for Engine {
+    fn apply_config(&mut self, config: Config) -> Result<(), String> {
+        Engine::apply_config(self, config).map_err(|e| e.to_string())
+    }
+
+    fn suspend_hotkeys(&mut self, suspended: bool) -> Result<(), String> {
+        Engine::suspend_hotkeys(self, suspended).map_err(|e| e.to_string())
+    }
+
+    fn request(&self, action: EngineAction) {
+        Engine::request(self, action);
+    }
+
+    fn stop(self: Box<Self>) {
+        Engine::stop(*self);
+    }
 }
 
-/// What the event thread does with an event, in the order of
-/// [`dispatch`].
-pub(crate) trait EventSink {
+type Started = (Box<dyn EngineHandle>, Receiver<EngineEvent>);
+type Factory = dyn Fn(Config, ConfigPaths) -> Result<Started, String> + Send + Sync;
+
+/// What is done with the events and the state of the engine: the app
+/// ([`AppSink`]), or a recorder in tests.
+pub(crate) trait EventSink: Clone + Send + 'static {
     /// Tooltip and menu of the notification-area icon.
     fn tray(&self, status: &EngineStatus);
     fn toast(&self, toast: Toast);
@@ -91,6 +120,22 @@ pub(crate) fn dispatch(status: &Mutex<EngineStatus>, event: &EngineEvent, sink: 
     }
 }
 
+/// What to do with an engine whose thread died.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AfterDeath {
+    Restart,
+    GiveUp,
+}
+
+/// One restart; an engine that dies again within [`RESTART_WINDOW`] of it
+/// would only die in a loop.
+pub(crate) fn after_death(restarted_at: Option<Instant>, now: Instant) -> AfterDeath {
+    match restarted_at {
+        Some(at) if now.saturating_duration_since(at) < RESTART_WINDOW => AfterDeath::GiveUp,
+        _ => AfterDeath::Restart,
+    }
+}
+
 /// Shows `toast` as a Windows notification. Silent: the sound is the
 /// engine's.
 pub fn notify(app: &AppHandle, toast: Toast) {
@@ -105,17 +150,19 @@ pub fn notify(app: &AppHandle, toast: Toast) {
     }
 }
 
-/// The event thread's sink: the real app.
-struct AppSink<'a>(&'a AppHandle);
+/// The sink of the real app.
+#[derive(Clone)]
+struct AppSink(AppHandle);
 
-impl EventSink for AppSink<'_> {
+impl EventSink for AppSink {
     fn tray(&self, status: &EngineStatus) {
-        let hotkeys = self.0.state::<AppState>().hotkeys();
-        tray::refresh(self.0, status, &hotkeys);
+        // The copy of the host, not the `config` lock: see the module docs.
+        let hotkeys = self.0.state::<AppState>().host.hotkeys();
+        tray::refresh(&self.0, status, &hotkeys);
     }
 
     fn toast(&self, toast: Toast) {
-        notify(self.0, toast);
+        notify(&self.0, toast);
     }
 
     fn status(&self, status: &EngineStatus) {
@@ -126,23 +173,81 @@ impl EventSink for AppSink<'_> {
 
     fn media(&self, path: &Path) {
         let state = self.0.state::<AppState>();
-        // The guard is dropped at the end of this statement.
-        let added = lock(&state.library).add_file(path);
+        // The library lock is released at the end of this statement.
+        let added = state.with_library(|library| library.add_file(path));
         match added {
-            Ok(Some(item)) => {
+            Ok(Ok(Some(item))) => {
                 if let Err(e) = self.0.emit(LIBRARY_CHANGED, LibraryChange::added(item)) {
                     tracing::warn!("{LIBRARY_CHANGED} not sent: {e}");
                 }
             }
             // Not a media file of the library folder.
-            Ok(None) => {}
+            Ok(Ok(None)) => {}
             // Caught up by the next rescan.
-            Err(e) => tracing::warn!("{} not indexed: {e}", path.display()),
+            Ok(Err(e)) => tracing::warn!("{} not indexed: {e}", path.display()),
+            // No index (told once at startup).
+            Err(_) => {}
         }
     }
 }
 
+/// The engine of the app, running or not. Cheap to clone: every clone is
+/// the same host.
+#[derive(Clone)]
+pub struct EngineHost {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    factory: Box<Factory>,
+    /// The engine lock. May be held for seconds (start, settings applied).
+    engine: Mutex<Slot>,
+    /// Held for an instant, never across a call that waits.
+    status: Mutex<EngineStatus>,
+    /// The settings last given to the engine, and where its profiles are:
+    /// what a restart uses and what the menu shows, without the `config`
+    /// lock of the app. Held for an instant, never across a call that waits.
+    settings: Mutex<Option<(Config, ConfigPaths)>>,
+    /// The hotkey picker of the settings wants the hotkeys released.
+    hotkeys_suspended: AtomicBool,
+    /// [`EngineHost::shutdown`] was called: the app is exiting.
+    closed: AtomicBool,
+}
+
+#[derive(Default)]
+struct Slot {
+    engine: Option<Box<dyn EngineHandle>>,
+    /// Number of the engine in `engine`: an event thread only acts on the
+    /// end of its own engine.
+    generation: u64,
+    /// When an engine was last started in place of a dead one.
+    restarted_at: Option<Instant>,
+}
+
+impl Default for EngineHost {
+    /// The host of a real [`Engine`].
+    fn default() -> Self {
+        EngineHost::with_factory(Box::new(|config, paths| {
+            let (engine, events) = Engine::start(config, paths).map_err(|e| e.to_string())?;
+            Ok((Box::new(engine) as Box<dyn EngineHandle>, events))
+        }))
+    }
+}
+
 impl EngineHost {
+    fn with_factory(factory: Box<Factory>) -> Self {
+        EngineHost {
+            inner: Arc::new(Inner {
+                factory,
+                engine: Mutex::default(),
+                status: Mutex::default(),
+                settings: Mutex::default(),
+                hotkeys_suspended: AtomicBool::new(false),
+                closed: AtomicBool::new(false),
+            }),
+        }
+    }
+
     fn running(&self) -> bool {
         lock(&self.inner.status).running
     }
@@ -152,9 +257,17 @@ impl EngineHost {
         lock(&self.inner.status).clone()
     }
 
+    /// The hotkeys of the settings last given to the engine (the default
+    /// ones before any), as the menu shows them. Never waits.
+    pub fn hotkeys(&self) -> HotkeyConfig {
+        match &*lock(&self.inner.settings) {
+            Some((config, _)) => config.hotkeys.clone(),
+            None => HotkeyConfig::default(),
+        }
+    }
+
     /// Tooltip, menu and `engine-status` for the state as it is now.
-    fn publish(&self, app: &AppHandle) {
-        let sink = AppSink(app);
+    fn publish(&self, sink: &impl EventSink) {
         let status = self.status();
         sink.tray(&status);
         sink.status(&status);
@@ -163,13 +276,16 @@ impl EngineHost {
     /// The engine does not run because of `message` (invalid settings,
     /// hotkey taken by another program…): state, toast, windows told.
     pub fn fail(&self, app: &AppHandle, message: String) {
+        self.fail_with(&AppSink(app.clone()), message);
+    }
+
+    fn fail_with(&self, sink: &impl EventSink, message: String) {
         tracing::error!("engine not running: {message}");
         let status = EngineStatus {
             error: Some(message.clone()),
             ..EngineStatus::default()
         };
         *lock(&self.inner.status) = status.clone();
-        let sink = AppSink(app);
         sink.tray(&status);
         sink.toast(Toast::error(message));
         sink.status(&status);
@@ -180,91 +296,176 @@ impl EngineHost {
     /// [`fail`](Self::fail). If an engine runs already, it takes `config`
     /// instead.
     pub fn start(&self, app: &AppHandle, config: Config, paths: ConfigPaths) {
+        self.start_with(AppSink(app.clone()), config, paths);
+    }
+
+    fn start_with(&self, sink: impl EventSink, config: Config, paths: ConfigPaths) {
         let host = self.clone();
-        let thread_app = app.clone();
+        let thread_sink = sink.clone();
         let spawned = std::thread::Builder::new()
             .name("clipper-app-start".into())
-            .spawn(move || host.start_blocking(&thread_app, config, paths));
+            .spawn(move || host.start_blocking(&thread_sink, config, paths));
         if let Err(e) = spawned {
-            self.fail(app, format!("clipper-app-start: {e}"));
+            self.fail_with(&sink, format!("clipper-app-start: {e}"));
         }
     }
 
-    fn start_blocking(&self, app: &AppHandle, config: Config, paths: ConfigPaths) {
+    fn start_blocking(&self, sink: &impl EventSink, config: Config, paths: ConfigPaths) {
         let mut slot = lock(&self.inner.engine);
         if self.inner.closed.load(Ordering::SeqCst) {
             return;
         }
         if self.running()
-            && let Some(engine) = slot.as_mut()
+            && let Some(engine) = slot.engine.as_mut()
         {
             // Two starts in a row (settings saved twice): the second one
             // only brings newer settings.
-            let applied = self.apply_to(engine, config);
+            let applied = self.apply_to(engine.as_mut(), config);
             drop(slot);
-            if let Err(message) = applied {
-                notify(app, Toast::error(message));
+            match applied {
+                Ok(()) => self.publish(sink),
+                Err(message) => sink.toast(Toast::error(message)),
             }
             return;
         }
-        // An engine that ended on its own, if any.
-        *slot = None;
-        let started = Engine::start(config, paths).and_then(|(engine, events)| {
-            // Before its events are read (the end of the engine is one of
-            // them) and before the lock is released: whoever takes it next
-            // sees an engine that runs.
-            *lock(&self.inner.status) = EngineStatus {
-                running: true,
-                ..EngineStatus::default()
-            };
-            let host = self.clone();
-            let app = app.clone();
-            // If it cannot be spawned, the engine is dropped: stopped.
-            std::thread::Builder::new()
-                .name("clipper-app-events".into())
-                .spawn(move || host.read_events(&app, events))?;
-            Ok(engine)
-        });
+        // An engine that ended, if any.
+        slot.engine = None;
+        let started = self.start_locked(&mut slot, sink, config, paths);
+        drop(slot);
         match started {
-            Ok(mut engine) => {
-                if self.inner.hotkeys_suspended.load(Ordering::SeqCst) {
-                    let _ = engine.suspend_hotkeys(true);
-                }
-                *slot = Some(engine);
-                drop(slot);
+            Ok(()) => {
                 tracing::info!("engine started");
-                self.publish(app);
+                self.publish(sink);
             }
-            Err(e) => {
-                drop(slot);
-                self.fail(app, e.to_string());
-            }
+            Err(message) => self.fail_with(sink, message),
         }
     }
 
-    /// The `clipper-app-events` thread: until the engine ends.
-    fn read_events(&self, app: &AppHandle, events: Receiver<EngineEvent>) {
-        let sink = AppSink(app);
-        for event in events {
-            dispatch(&self.inner.status, &event, &sink);
+    /// Starts an engine into the empty `slot` and has its events read. On
+    /// an error nothing runs and the caller tells why
+    /// ([`fail_with`](Self::fail_with), which also resets the state).
+    fn start_locked(
+        &self,
+        slot: &mut Slot,
+        sink: &impl EventSink,
+        config: Config,
+        paths: ConfigPaths,
+    ) -> Result<(), String> {
+        // Even if it does not start: the menu shows the hotkeys wanted.
+        *lock(&self.inner.settings) = Some((config.clone(), paths.clone()));
+        let (mut engine, events) = (self.inner.factory)(config, paths)?;
+        slot.generation += 1;
+        let generation = slot.generation;
+        // In this order:
+        // 1. the state says "running" before the events are read, since
+        //    the end of the engine is told by the event thread and must
+        //    come after;
+        // 2. the event thread is spawned; should that fail, the engine is
+        //    stopped here (its hotkeys released) before the error is
+        //    returned, and the caller's `fail_with` replaces the state of 1;
+        // 3. the engine is put in the slot, still under the engine lock:
+        //    an event thread that already saw the queue close waits for
+        //    this lock and finds its own engine there.
+        *lock(&self.inner.status) = EngineStatus {
+            running: true,
+            ..EngineStatus::default()
+        };
+        let host = self.clone();
+        let thread_sink = sink.clone();
+        let spawned = std::thread::Builder::new()
+            .name("clipper-app-events".into())
+            .spawn(move || host.read_events(thread_sink, events, generation));
+        if let Err(e) = spawned {
+            engine.stop();
+            return Err(format!("clipper-app-events: {e}"));
         }
-        if self.inner.closed.load(Ordering::SeqCst) {
-            tracing::info!("engine stopped");
-            *lock(&self.inner.status) = EngineStatus::default();
-        } else {
-            self.fail(app, ENGINE_ENDED.into());
-        }
-    }
-
-    /// `config` given to a running engine. Applying settings registers the
-    /// hotkeys again, whether it succeeds or not: released again if the
-    /// hotkey picker is still open.
-    fn apply_to(&self, engine: &mut Engine, config: Config) -> Result<(), String> {
-        let applied = engine.apply_config(config).map_err(|e| e.to_string());
         if self.inner.hotkeys_suspended.load(Ordering::SeqCst) {
             let _ = engine.suspend_hotkeys(true);
         }
+        slot.engine = Some(engine);
+        Ok(())
+    }
+
+    /// The `clipper-app-events` thread: until the engine ends.
+    fn read_events(&self, sink: impl EventSink, events: Receiver<EngineEvent>, generation: u64) {
+        for event in events {
+            dispatch(&self.inner.status, &event, &sink);
+        }
+        self.engine_ended(&sink, generation);
+    }
+
+    /// The event queue of engine `generation` closed. On purpose
+    /// ([`shutdown`](Self::shutdown)): nothing to do. Else its thread died,
+    /// and the handle left in the slot would keep the hotkeys registered
+    /// with nothing behind them: it is dropped, and another engine is
+    /// started with the same settings, unless that was just tried.
+    fn engine_ended(&self, sink: &impl EventSink, generation: u64) {
+        let mut slot = lock(&self.inner.engine);
+        if self.inner.closed.load(Ordering::SeqCst) {
+            tracing::info!("engine stopped");
+            *lock(&self.inner.status) = EngineStatus::default();
+            return;
+        }
+        if slot.generation != generation {
+            return;
+        }
+        tracing::error!("the engine thread ended unexpectedly");
+        // Releases its hotkeys.
+        slot.engine = None;
+        let now = Instant::now();
+        let settings = lock(&self.inner.settings).clone();
+        let restarted = match (after_death(slot.restarted_at, now), settings) {
+            (AfterDeath::Restart, Some((config, paths))) => {
+                slot.restarted_at = Some(now);
+                self.start_locked(&mut slot, sink, config, paths)
+                    .map_err(|e| format!("{ENGINE_STOPPED} : {e}"))
+            }
+            _ => Err(format!(
+                "{ENGINE_STOPPED} : nouvel arrêt inattendu juste après son redémarrage \
+                 (détail dans le journal)"
+            )),
+        };
+        drop(slot);
+        match restarted {
+            Ok(()) => {
+                tracing::info!("engine restarted");
+                sink.toast(Toast::info(ENGINE_RESTARTED));
+                self.publish(sink);
+            }
+            Err(message) => self.fail_with(sink, message),
+        }
+    }
+
+    /// `config` given to a running engine; kept as the settings in use if
+    /// it takes them.
+    ///
+    /// Applying settings registers the hotkeys again, whether it succeeds
+    /// or not, so they are released again if the hotkey picker is still
+    /// open. Ruling of the controller, which overrides finding F18 of the
+    /// preflight ("apply_config ends the suspension"): the picker's
+    /// suspension lasts until the picker ends it.
+    fn apply_to(&self, engine: &mut dyn EngineHandle, config: Config) -> Result<(), String> {
+        let applied = engine.apply_config(config.clone());
+        if self.inner.hotkeys_suspended.load(Ordering::SeqCst) {
+            let _ = engine.suspend_hotkeys(true);
+        }
+        if applied.is_ok()
+            && let Some((in_use, _)) = lock(&self.inner.settings).as_mut()
+        {
+            *in_use = config;
+        }
         applied
+    }
+
+    /// [`apply_config`](Self::apply_config) when an engine runs; `None`
+    /// when none does.
+    fn apply_running(&self, config: Config) -> Option<Result<(), String>> {
+        let mut slot = lock(&self.inner.engine);
+        if !self.running() {
+            return None;
+        }
+        let engine = slot.engine.as_mut()?;
+        Some(self.apply_to(engine.as_mut(), config))
     }
 
     /// Gives new settings to the engine. Running: waits until it has taken
@@ -272,18 +473,24 @@ impl EngineHost {
     /// refusal, e.g. a hotkey taken by another program; nothing of `config`
     /// is applied then. Not running: starts it ([`start`](Self::start)) and
     /// returns `Ok` at once; a failure comes as a toast and in the state.
+    ///
+    /// The caller must not hold the `config` lock of the [`AppState`].
     pub fn apply_config(&self, app: &AppHandle, config: Config) -> Result<(), String> {
-        {
-            let mut slot = lock(&self.inner.engine);
-            if self.running()
-                && let Some(engine) = slot.as_mut()
-            {
-                return self.apply_to(engine, config);
+        let sink = AppSink(app.clone());
+        match self.apply_running(config.clone()) {
+            Some(applied) => {
+                if applied.is_ok() {
+                    // The menu shows the new hotkeys.
+                    self.publish(&sink);
+                }
+                applied
+            }
+            None => {
+                let paths = app.state::<AppState>().paths.clone();
+                self.start_with(sink, config, paths);
+                Ok(())
             }
         }
-        let paths = app.state::<AppState>().paths.clone();
-        self.start(app, config, paths);
-        Ok(())
     }
 
     /// Asks the engine for `action`, as its hotkey would. May wait for
@@ -292,7 +499,7 @@ impl EngineHost {
         if !self.running() {
             return Err(NOT_RUNNING.into());
         }
-        match lock(&self.inner.engine).as_ref() {
+        match lock(&self.inner.engine).engine.as_ref() {
             Some(engine) => {
                 engine.request(action);
                 Ok(())
@@ -314,9 +521,9 @@ impl EngineHost {
             .hotkeys_suspended
             .store(suspended, Ordering::SeqCst);
         if self.running()
-            && let Some(engine) = slot.as_mut()
+            && let Some(engine) = slot.engine.as_mut()
         {
-            return engine.suspend_hotkeys(suspended).map_err(|e| e.to_string());
+            return engine.suspend_hotkeys(suspended);
         }
         Ok(())
     }
@@ -326,7 +533,7 @@ impl EngineHost {
     pub fn shutdown(&self) {
         self.inner.closed.store(true, Ordering::SeqCst);
         // Stopped outside the lock.
-        let engine = lock(&self.inner.engine).take();
+        let engine = lock(&self.inner.engine).engine.take();
         if let Some(engine) = engine {
             engine.stop();
         }
@@ -335,9 +542,8 @@ impl EngineHost {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
     use std::path::PathBuf;
-    use std::time::Duration;
+    use std::sync::mpsc::{SyncSender, sync_channel};
 
     use clipper_core::engine::{NO_BUFFER, SETTINGS_PENDING, StopReason};
     use clipper_core::mux::ClipInfo;
@@ -345,30 +551,172 @@ mod tests {
 
     use super::*;
 
-    /// Records what the event thread would do, in order.
-    #[derive(Default)]
-    struct Recorded(RefCell<Vec<String>>);
+    type Queue = Arc<Mutex<Option<SyncSender<EngineEvent>>>>;
+
+    /// A fake engine factory and a sink that records, in order, what the
+    /// engines were asked and what the app would have shown.
+    #[derive(Clone, Default)]
+    struct Fake {
+        log: Arc<Mutex<Vec<String>>>,
+        /// The event queue of every engine started; emptied when it ends.
+        queues: Arc<Mutex<Vec<Queue>>>,
+        refuse_apply: Arc<AtomicBool>,
+        refuse_start: Arc<AtomicBool>,
+    }
+
+    struct FakeEngine {
+        fake: Fake,
+        queue: Queue,
+    }
+
+    impl EngineHandle for FakeEngine {
+        fn apply_config(&mut self, config: Config) -> Result<(), String> {
+            self.fake.note(format!("apply {}", config.hotkeys.clip));
+            if self.fake.refuse_apply.load(Ordering::SeqCst) {
+                Err("hotkey taken".into())
+            } else {
+                Ok(())
+            }
+        }
+
+        fn suspend_hotkeys(&mut self, suspended: bool) -> Result<(), String> {
+            self.fake.note(format!("suspend {suspended}"));
+            Ok(())
+        }
+
+        fn request(&self, action: EngineAction) {
+            self.fake.note(format!("request {action:?}"));
+        }
+
+        fn stop(self: Box<Self>) {
+            self.fake.note("stop");
+        }
+    }
+
+    impl Drop for FakeEngine {
+        fn drop(&mut self) {
+            // As the real one: its event queue closes with it.
+            self.queue.lock().unwrap().take();
+            self.fake.note("drop");
+        }
+    }
+
+    impl EventSink for Fake {
+        fn tray(&self, _status: &EngineStatus) {}
+
+        fn toast(&self, toast: Toast) {
+            self.note(format!("toast {}", toast.body));
+        }
+
+        fn status(&self, _status: &EngineStatus) {}
+
+        fn media(&self, path: &Path) {
+            self.note(format!("media {}", path.display()));
+        }
+    }
+
+    impl Fake {
+        fn note(&self, line: impl Into<String>) {
+            self.log.lock().unwrap().push(line.into());
+        }
+
+        fn log(&self) -> Vec<String> {
+            self.log.lock().unwrap().clone()
+        }
+
+        fn count(&self, line: &str) -> usize {
+            self.log().iter().filter(|l| *l == line).count()
+        }
+
+        fn host(&self) -> EngineHost {
+            let fake = self.clone();
+            EngineHost::with_factory(Box::new(move |_config, _paths| {
+                if fake.refuse_start.load(Ordering::SeqCst) {
+                    return Err("no encoder".into());
+                }
+                fake.note("start");
+                let (sender, events) = sync_channel(8);
+                let queue: Queue = Arc::new(Mutex::new(Some(sender)));
+                fake.queues.lock().unwrap().push(Arc::clone(&queue));
+                let engine = FakeEngine {
+                    fake: fake.clone(),
+                    queue,
+                };
+                Ok((Box::new(engine) as Box<dyn EngineHandle>, events))
+            }))
+        }
+
+        /// A started host, its engine running.
+        fn started(&self) -> EngineHost {
+            let host = self.host();
+            host.start_with(self.clone(), Config::default(), paths());
+            wait_until("the engine runs", || host.status().running);
+            host
+        }
+
+        /// What the engine thread does when it panics: its queue closes,
+        /// the handle stays where it is.
+        fn kill_engine(&self) {
+            let queues = self.queues.lock().unwrap();
+            queues.last().unwrap().lock().unwrap().take();
+        }
+
+        fn send(&self, event: EngineEvent) {
+            let queues = self.queues.lock().unwrap();
+            let queue = queues.last().unwrap().lock().unwrap();
+            queue.as_ref().unwrap().send(event).unwrap();
+        }
+    }
+
+    fn paths() -> ConfigPaths {
+        ConfigPaths {
+            dir: PathBuf::from("unused"),
+        }
+    }
+
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out waiting until {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn with_clip_hotkey(clip: &str) -> Config {
+        let mut config = Config::default();
+        config.hotkeys.clip = clip.into();
+        config
+    }
+
+    /// Records what the event thread does with one event, in order.
+    #[derive(Clone, Default)]
+    struct Recorded(Arc<Mutex<Vec<String>>>);
 
     impl EventSink for Recorded {
         fn tray(&self, status: &EngineStatus) {
             let buffer = status.buffer.is_some();
-            self.0.borrow_mut().push(format!("tray buffer={buffer}"));
+            self.0.lock().unwrap().push(format!("tray buffer={buffer}"));
         }
 
         fn toast(&self, toast: Toast) {
-            self.0.borrow_mut().push(format!("toast {}", toast.title));
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("toast {}", toast.title));
         }
 
         fn status(&self, status: &EngineStatus) {
             let pending = status.pending_settings;
             self.0
-                .borrow_mut()
+                .lock()
+                .unwrap()
                 .push(format!("status pending={pending}"));
         }
 
         fn media(&self, path: &Path) {
             self.0
-                .borrow_mut()
+                .lock()
+                .unwrap()
                 .push(format!("media {}", path.display()));
         }
     }
@@ -376,7 +724,7 @@ mod tests {
     fn dispatched(status: &Mutex<EngineStatus>, event: EngineEvent) -> Vec<String> {
         let sink = Recorded::default();
         dispatch(status, &event, &sink);
-        sink.0.into_inner()
+        sink.0.lock().unwrap().clone()
     }
 
     #[test]
@@ -448,31 +796,214 @@ mod tests {
 
     #[test]
     fn without_an_engine_a_request_is_refused() {
-        let host = EngineHost::default();
+        let host = Fake::default().host();
         assert_eq!(
             host.request(EngineAction::SaveClip),
             Err("Le moteur ne tourne pas".to_string())
         );
         assert_eq!(host.status(), EngineStatus::default());
+        assert_eq!(host.hotkeys(), HotkeyConfig::default());
     }
 
     #[test]
     fn without_an_engine_suspending_the_hotkeys_is_not_an_error() {
-        let host = EngineHost::default();
+        let host = Fake::default().host();
         assert_eq!(host.suspend_hotkeys(true), Ok(()));
         assert!(host.inner.hotkeys_suspended.load(Ordering::SeqCst));
         assert_eq!(host.suspend_hotkeys(false), Ok(()));
         assert!(!host.inner.hotkeys_suspended.load(Ordering::SeqCst));
+        assert_eq!(host.apply_running(Config::default()), None);
     }
 
     #[test]
     fn shutting_down_twice_is_harmless() {
-        let host = EngineHost::default();
+        let host = Fake::default().host();
         host.shutdown();
         host.shutdown();
         assert_eq!(
             host.request(EngineAction::ToggleBuffer),
             Err("Le moteur ne tourne pas".to_string())
         );
+    }
+
+    #[test]
+    fn an_engine_is_started_driven_and_stopped() {
+        let fake = Fake::default();
+        let host = fake.started();
+        assert_eq!(host.status().error, None);
+        assert_eq!(host.request(EngineAction::SaveClip), Ok(()));
+        fake.send(EngineEvent::Warning(NO_BUFFER.into()));
+        wait_until("the event is handled", || {
+            fake.count("toast Aucun buffer en cours") == 1
+        });
+
+        host.shutdown();
+        wait_until("the event thread ends", || !host.status().running);
+        assert_eq!(host.status(), EngineStatus::default());
+        assert_eq!(
+            fake.log(),
+            [
+                "start",
+                "request SaveClip",
+                "toast Aucun buffer en cours",
+                "stop",
+                "drop"
+            ],
+            "stopped on purpose: no restart, no error toast"
+        );
+        // Nothing starts once the app is exiting.
+        host.start_with(fake.clone(), Config::default(), paths());
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(fake.count("start"), 1);
+    }
+
+    #[test]
+    fn an_engine_that_cannot_start_is_reported() {
+        let fake = Fake::default();
+        fake.refuse_start.store(true, Ordering::SeqCst);
+        let host = fake.host();
+        host.start_with(fake.clone(), with_clip_hotkey("Ctrl+K"), paths());
+        wait_until("the failure is told", || host.status().error.is_some());
+        assert_eq!(
+            host.status(),
+            EngineStatus {
+                error: Some("no encoder".into()),
+                ..EngineStatus::default()
+            }
+        );
+        assert_eq!(fake.log(), ["toast no encoder"]);
+        // The menu shows the hotkeys that were wanted.
+        assert_eq!(host.hotkeys().clip, "Ctrl+K");
+
+        // Started later (settings fixed, or the menu entry).
+        fake.refuse_start.store(false, Ordering::SeqCst);
+        host.start_with(fake.clone(), Config::default(), paths());
+        wait_until("the engine runs", || host.status().running);
+        assert_eq!(host.status().error, None);
+    }
+
+    #[test]
+    fn a_dead_engine_is_restarted_once_then_given_up() {
+        let fake = Fake::default();
+        let host = fake.started();
+        host.apply_running(with_clip_hotkey("Ctrl+K"))
+            .unwrap()
+            .unwrap();
+
+        fake.kill_engine();
+        wait_until("the engine is restarted", || {
+            fake.count("toast Le moteur a redémarré après une erreur") == 1
+        });
+        assert_eq!(
+            fake.log(),
+            [
+                "start",
+                "apply Ctrl+K",
+                // The dead handle: its hotkeys are released.
+                "drop",
+                "start",
+                "toast Le moteur a redémarré après une erreur"
+            ]
+        );
+        assert!(host.status().running);
+        assert_eq!(host.status().error, None);
+        // With the settings in use, not those of the first start.
+        assert_eq!(host.hotkeys().clip, "Ctrl+K");
+        assert_eq!(host.request(EngineAction::Screenshot), Ok(()));
+
+        // Dead again right away: not started a third time.
+        fake.kill_engine();
+        wait_until("the host gives up", || host.status().error.is_some());
+        let status = host.status();
+        assert!(!status.running);
+        let error = status.error.unwrap();
+        assert!(error.starts_with("Le moteur s'est arrêté : "), "{error}");
+        assert_eq!(fake.count("start"), 2);
+        assert_eq!(fake.count("drop"), 2, "no handle is left holding hotkeys");
+        assert_eq!(fake.count(&format!("toast {error}")), 1);
+        assert_eq!(
+            host.request(EngineAction::SaveClip),
+            Err("Le moteur ne tourne pas".to_string())
+        );
+
+        // The menu entry: a start by hand works again.
+        host.start_with(fake.clone(), Config::default(), paths());
+        wait_until("the engine runs", || host.status().running);
+        assert_eq!(fake.count("start"), 3);
+    }
+
+    #[test]
+    fn a_restart_that_fails_is_final() {
+        let fake = Fake::default();
+        let host = fake.started();
+        fake.refuse_start.store(true, Ordering::SeqCst);
+        fake.kill_engine();
+        wait_until("the host gives up", || host.status().error.is_some());
+        assert_eq!(
+            host.status().error.as_deref(),
+            Some("Le moteur s'est arrêté : no encoder")
+        );
+        assert_eq!(fake.count("drop"), 1);
+    }
+
+    #[test]
+    fn an_engine_dies_again_only_within_a_minute_of_its_restart() {
+        let now = Instant::now();
+        assert_eq!(after_death(None, now), AfterDeath::Restart);
+        let ago = |seconds| Some(now - Duration::from_secs(seconds));
+        assert_eq!(after_death(ago(0), now), AfterDeath::GiveUp);
+        assert_eq!(after_death(ago(59), now), AfterDeath::GiveUp);
+        assert_eq!(after_death(ago(60), now), AfterDeath::Restart);
+        assert_eq!(after_death(ago(3600), now), AfterDeath::Restart);
+    }
+
+    #[test]
+    fn refused_settings_are_not_kept_and_the_refusal_is_returned() {
+        let fake = Fake::default();
+        let host = fake.started();
+        fake.refuse_apply.store(true, Ordering::SeqCst);
+        assert_eq!(
+            host.apply_running(with_clip_hotkey("Ctrl+K")),
+            Some(Err("hotkey taken".to_string()))
+        );
+        assert_eq!(host.hotkeys(), HotkeyConfig::default());
+
+        fake.refuse_apply.store(false, Ordering::SeqCst);
+        assert_eq!(host.apply_running(with_clip_hotkey("Ctrl+K")), Some(Ok(())));
+        assert_eq!(host.hotkeys().clip, "Ctrl+K");
+        assert_eq!(fake.count("suspend true"), 0);
+    }
+
+    #[test]
+    fn the_hotkeys_stay_released_while_the_picker_is_open() {
+        let fake = Fake::default();
+        let host = fake.host();
+        // Picker opened while the engine was not running.
+        host.suspend_hotkeys(true).unwrap();
+        host.start_with(fake.clone(), Config::default(), paths());
+        wait_until("the engine runs", || host.status().running);
+        assert_eq!(fake.log(), ["start", "suspend true"]);
+
+        // Applying settings registers them again: released again, whether
+        // the engine took the settings or not.
+        host.apply_running(Config::default()).unwrap().unwrap();
+        fake.refuse_apply.store(true, Ordering::SeqCst);
+        host.apply_running(with_clip_hotkey("Ctrl+K"))
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            fake.log()[2..],
+            [
+                "apply Alt+F10",
+                "suspend true",
+                "apply Ctrl+K",
+                "suspend true"
+            ]
+        );
+
+        host.suspend_hotkeys(false).unwrap();
+        fake.refuse_apply.store(false, Ordering::SeqCst);
+        host.apply_running(Config::default()).unwrap().unwrap();
+        assert_eq!(fake.log()[6..], ["suspend false", "apply Alt+F10"]);
     }
 }
