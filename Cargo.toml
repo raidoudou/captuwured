@@ -11,3 +11,4 @@ rust-version = "1.100"
 [workspace.dependencies]
 ffmpeg-next = "=9.1.0"
 thiserror = "2"
+bytes = "1"

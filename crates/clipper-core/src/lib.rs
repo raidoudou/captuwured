@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 pub use ffmpeg_next;
 
+pub mod replay;
 pub mod settings;
 
 /// Errors produced by the clipper engine.
