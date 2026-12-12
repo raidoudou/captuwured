@@ -29,11 +29,21 @@ pub struct Probe {
 #[derive(Debug, Clone)]
 pub struct ProbeStream {
     pub codec_name: String,
+    /// `video` or `audio`.
+    pub codec_type: String,
     /// Container codec tag (FourCC), e.g. `hvc1`.
     pub codec_tag_string: String,
     pub width: u32,
     pub height: u32,
     pub avg_fps: f64,
+    /// Track title (`title` or, for MP4, `name` tag), empty if absent.
+    pub title: String,
+    /// `handler_name` tag, empty if absent.
+    pub handler_name: String,
+    /// Whether the stream carries the "default" disposition.
+    pub default: bool,
+    pub start_time_s: f64,
+    pub duration_s: f64,
 }
 
 /// Runs `ffprobe -v error -show_format -show_streams -of json` on `path`.
@@ -68,15 +78,27 @@ pub fn ffprobe_json(path: &Path) -> Probe {
         .map(|a| a.as_slice())
         .unwrap_or_default()
         .iter()
-        .map(|s| ProbeStream {
-            codec_name: s["codec_name"].as_str().unwrap_or_default().to_owned(),
-            codec_tag_string: s["codec_tag_string"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            width: s["width"].as_u64().unwrap_or(0) as u32,
-            height: s["height"].as_u64().unwrap_or(0) as u32,
-            avg_fps: parse_ratio(s["avg_frame_rate"].as_str().unwrap_or("0/0")),
+        .map(|s| {
+            let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+            ProbeStream {
+                codec_name: text(&s["codec_name"]),
+                codec_type: text(&s["codec_type"]),
+                codec_tag_string: text(&s["codec_tag_string"]),
+                width: s["width"].as_u64().unwrap_or(0) as u32,
+                height: s["height"].as_u64().unwrap_or(0) as u32,
+                avg_fps: parse_ratio(s["avg_frame_rate"].as_str().unwrap_or("0/0")),
+                // The MP4 muxer stores a track's `title` in its `udta/name`
+                // box, which the demuxer reports back as `name`.
+                title: s["tags"]["title"]
+                    .as_str()
+                    .or(s["tags"]["name"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                handler_name: text(&s["tags"]["handler_name"]),
+                default: s["disposition"]["default"].as_u64() == Some(1),
+                start_time_s: num(&s["start_time"]),
+                duration_s: num(&s["duration"]),
+            }
         })
         .collect();
     Probe {
@@ -213,6 +235,47 @@ pub fn encode_mpeg4_test_pattern(
         default: true,
     };
     (params, packets)
+}
+
+/// Encodes `seconds` of a `freq_hz` sine (both channels) as AAC track
+/// `track` at 160 kbit/s, sample 0 at `start_us`. Returns the stream
+/// parameters (titled `title`) and every packet, priming packet included.
+pub fn encode_aac_sine(
+    track: u8,
+    title: &str,
+    default: bool,
+    start_us: i64,
+    seconds: f64,
+    freq_hz: f64,
+) -> (StreamParams, Vec<EncodedPacket>) {
+    use clipper_core::audio::{AacEncoder, SAMPLE_RATE};
+    let rate = f64::from(SAMPLE_RATE);
+    let samples: Vec<f32> = (0..(seconds * rate) as usize)
+        .flat_map(|i| {
+            let v = (0.3 * (2.0 * std::f64::consts::PI * freq_hz * i as f64 / rate).sin()) as f32;
+            [v, v]
+        })
+        .collect();
+    let mut enc = AacEncoder::new(track, 160_000, start_us).expect("aac encoder");
+    // 10 ms chunks, like the capture thread.
+    let mut packets = Vec::new();
+    for chunk in samples.chunks(960) {
+        packets.extend(enc.push(chunk).unwrap());
+    }
+    packets.extend(enc.flush().unwrap());
+    (enc.stream_params(title, default), packets)
+}
+
+/// Merges packet lists by dts (stable: earlier lists first on ties), as
+/// [`clipper_core::replay::ReplayBuffer::snapshot`] does.
+pub fn merge_by_dts(lists: Vec<Vec<EncodedPacket>>) -> Vec<EncodedPacket> {
+    let mut all: Vec<(usize, EncodedPacket)> = lists
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, l)| l.into_iter().map(move |p| (i, p)))
+        .collect();
+    all.sort_by_key(|(i, p)| (p.dts, *i));
+    all.into_iter().map(|(_, p)| p).collect()
 }
 
 unsafe extern "system" fn wnd_proc(

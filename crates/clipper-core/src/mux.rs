@@ -39,6 +39,9 @@ pub struct ClipInfo {
     pub path: PathBuf,
     pub duration_us: i64,
     pub bytes: u64,
+    /// Smallest dts of the packets written, on the recorder clock (µs),
+    /// before rebasing: time 0 of the clip.
+    pub start_us: i64,
 }
 
 /// Writes `packets` (µs timestamps, non-decreasing dts) as an MP4 clip at `path`.
@@ -62,13 +65,15 @@ pub fn write_clip(
     }
     crate::init()?;
     let (final_path, part_path) = reserve_path(path)?;
-    let result = mux(&part_path, streams, packets).and_then(|duration_us| {
+    let start_us = packets.iter().map(|p| p.dts).min().unwrap_or(0);
+    let result = mux(&part_path, streams, packets, start_us).and_then(|duration_us| {
         std::fs::rename(&part_path, &final_path)?;
         let bytes = std::fs::metadata(&final_path)?.len();
         Ok(ClipInfo {
             path: final_path,
             duration_us,
             bytes,
+            start_us,
         })
     });
     if result.is_err() {
@@ -122,13 +127,38 @@ fn part_path(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Muxes the packets into an MP4 at `part`. Returns the clip duration in µs.
-fn mux(part: &Path, streams: &[StreamParams], packets: &[EncodedPacket]) -> Result<i64, CoreError> {
+/// Muxes the packets into an MP4 at `part`, timestamps rebased so `origin`
+/// (the smallest dts) is 0. Returns the clip duration in µs.
+fn mux(
+    part: &Path,
+    streams: &[StreamParams],
+    packets: &[EncodedPacket],
+    origin: i64,
+) -> Result<i64, CoreError> {
     let mut octx = format::output_as(part, "mp4")?;
 
     for params in streams {
         let mut stream = octx.add_stream(codec::Id::None)?;
         stream.set_parameters(params.parameters.clone());
+        if let Some(title) = &params.title {
+            // `title` is what players list; the MP4 muxer writes
+            // `handler_name` as the track's `hdlr` name, shown by the rest.
+            let mut metadata = ffmpeg_next::Dictionary::new();
+            metadata.set("title", title);
+            metadata.set("handler_name", title);
+            stream.set_metadata(metadata);
+        }
+        // SAFETY: the stream is valid while `octx` lives. Only the flagged
+        // tracks are "default", so players start with the Mix track alone.
+        unsafe {
+            let st = stream.as_mut_ptr();
+            let default = ffmpeg_next::ffi::AV_DISPOSITION_DEFAULT;
+            if params.default {
+                (*st).disposition |= default;
+            } else {
+                (*st).disposition &= !default;
+            }
+        }
         let time_base = match params.kind {
             StreamKind::Video => VIDEO_TIME_BASE,
             StreamKind::Audio(_) => {
@@ -160,7 +190,6 @@ fn mux(part: &Path, streams: &[StreamParams], packets: &[EncodedPacket]) -> Resu
     octx.write_header()?;
 
     let time_bases: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
-    let origin = packets.iter().map(|p| p.dts).min().unwrap_or(0);
     let mut end = 0;
     for p in packets {
         let index = streams

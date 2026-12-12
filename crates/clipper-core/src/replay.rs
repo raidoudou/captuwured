@@ -168,8 +168,14 @@ impl ReplayBuffer {
 
         let from = usize::try_from(start.seq - self.head_seq).expect("buffer index fits usize");
         let mut video = self.video.range(from..).peekable();
-        let mut audio = self.audio.iter().filter(|p| p.pts >= start.pts).peekable();
-        let mut out = Vec::with_capacity(self.video.len() - from + self.audio.len());
+        // Tracks are pushed independently (each in dts order), so the audio
+        // queue is only sorted per track: sort it by dts first. The sort is
+        // stable, which keeps each track's own order.
+        let mut audio: Vec<&EncodedPacket> =
+            self.audio.iter().filter(|p| p.pts >= start.pts).collect();
+        audio.sort_by_key(|p| p.dts);
+        let mut audio = audio.into_iter().peekable();
+        let mut out = Vec::with_capacity(self.video.len() - from + audio.len());
         loop {
             let take_video = match (video.peek(), audio.peek()) {
                 (Some(v), Some(a)) => v.dts <= a.dts,
@@ -353,6 +359,57 @@ mod tests {
             let s = rb.snapshot(i64::MAX);
             assert!(s[0].pts > 0, "eviction happened");
             assert_audio_window(&s, audio_pts);
+        }
+    }
+
+    #[test]
+    fn snapshot_keeps_every_audio_track() {
+        // Three tracks with distinct offsets: one arriving ahead of the
+        // video, one behind, one in step (pts shifted so packets of
+        // different tracks interleave rather than tie).
+        const TRACKS: [(u8, i64, i64); 3] =
+            [(0, AUDIO_LEADS, 0), (1, AUDIO_LAGS, 7_000), (2, 0, 13_000)];
+        let mut rb = ReplayBuffer::new(10_000_000);
+        let mut pushed: [Vec<i64>; 3] = Default::default();
+        let mut next = [0i64; 3];
+        for i in 0..60 * 30 {
+            let v = video(i);
+            for (track, lead, offset) in TRACKS {
+                let t = usize::from(track);
+                while next[t] + offset <= v.pts + lead {
+                    let pts = next[t] + offset;
+                    let mut a = audio(pts);
+                    a.stream = StreamKind::Audio(track);
+                    rb.push(a);
+                    pushed[t].push(pts);
+                    next[t] += AUDIO_FRAME_US;
+                }
+            }
+            rb.push(v);
+        }
+        for last_us in [5_000_000, i64::MAX] {
+            let s = rb.snapshot(last_us);
+            assert_eq!(s[0].stream, StreamKind::Video);
+            assert!(s[0].keyframe);
+            let start = s[0].pts;
+            assert!(start > 0, "eviction happened");
+            assert!(s.windows(2).all(|w| w[0].dts <= w[1].dts));
+            for (track, _, _) in TRACKS {
+                let got: Vec<i64> = s
+                    .iter()
+                    .filter(|p| p.stream == StreamKind::Audio(track))
+                    .map(|p| p.pts)
+                    .collect();
+                let expected: Vec<i64> = pushed[usize::from(track)]
+                    .iter()
+                    .copied()
+                    .filter(|&pts| pts >= start)
+                    .collect();
+                assert!(!expected.is_empty(), "track {track}");
+                assert_eq!(got, expected, "track {track}, last_us {last_us}");
+                // No audio before the starting keyframe (Review Focus 5).
+                assert!(got[0] >= start);
+            }
         }
     }
 

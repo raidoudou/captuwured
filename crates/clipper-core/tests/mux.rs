@@ -4,7 +4,7 @@ use std::path::Path;
 
 use clipper_core::CoreError;
 use clipper_core::mux::write_clip;
-use common::{encode_mpeg4_test_pattern, ffprobe_json};
+use common::{encode_aac_sine, encode_mpeg4_test_pattern, ffprobe_json, merge_by_dts};
 
 fn part_files(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir)
@@ -153,6 +153,103 @@ fn large_clip_writes_fast() {
     assert!(info.bytes > 190_000_000);
     let probe = ffprobe_json(&info.path);
     assert!((probe.duration_s - 120.0).abs() < 0.5, "{probe:?}");
+}
+
+/// 3 s of video plus three AAC tracks `Mix`, `Jeu`, `Micro`, all starting
+/// at `start_us` on the recorder clock. Audio is kept from the first
+/// packet with `pts >= keep_audio_from` (`i64::MIN`: everything).
+fn write_av_clip(dir: &Path, start_us: i64, keep_audio_from: i64) -> clipper_core::mux::ClipInfo {
+    let (video, mut video_packets) = encode_mpeg4_test_pattern(320, 240, 30, 90);
+    for p in &mut video_packets {
+        p.pts += start_us;
+        p.dts += start_us;
+    }
+    let mut streams = vec![video];
+    let mut lists = vec![video_packets];
+    for (track, title, freq) in [(0, "Mix", 440.0), (1, "Jeu", 660.0), (2, "Micro", 880.0)] {
+        let (params, packets) = encode_aac_sine(track, title, track == 0, start_us, 3.0, freq);
+        // SAFETY: `parameters` owns a valid AVCodecParameters.
+        let padding = unsafe { (*params.parameters.as_ptr()).initial_padding };
+        assert_eq!(padding, 1024, "AAC priming delay");
+        streams.push(params);
+        lists.push(
+            packets
+                .into_iter()
+                .filter(|p| p.pts >= keep_audio_from)
+                .collect(),
+        );
+    }
+    let packets = merge_by_dts(lists);
+    write_clip(&dir.join("av.mp4"), &streams, &packets).unwrap()
+}
+
+/// Checks the 4 streams of [`write_av_clip`]: order, titles, dispositions,
+/// and each audio track lasting as long as the video (±50 ms).
+fn assert_named_tracks(path: &Path) {
+    let probe = ffprobe_json(path);
+    let s = &probe.streams;
+    assert_eq!(s.len(), 4, "{probe:?}");
+    let kinds: Vec<_> = s
+        .iter()
+        .map(|s| (s.codec_type.as_str(), s.codec_name.as_str()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("video", "mpeg4"),
+            ("audio", "aac"),
+            ("audio", "aac"),
+            ("audio", "aac")
+        ]
+    );
+    let titles: Vec<_> = s[1..].iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["Mix", "Jeu", "Micro"]);
+    let handlers: Vec<_> = s[1..].iter().map(|s| s.handler_name.as_str()).collect();
+    assert_eq!(handlers, ["Mix", "Jeu", "Micro"]);
+    let defaults: Vec<_> = s.iter().map(|s| s.default).collect();
+    assert_eq!(defaults, [true, true, false, false], "{probe:?}");
+    let video_end = s[0].start_time_s + s[0].duration_s;
+    for a in &s[1..] {
+        assert!(
+            (a.duration_s - s[0].duration_s).abs() <= 0.05,
+            "{} lasts {} s, video {} s",
+            a.title,
+            a.duration_s,
+            s[0].duration_s
+        );
+        let end = a.start_time_s + a.duration_s;
+        assert!(
+            (end - video_end).abs() <= 0.05,
+            "{} ends at {end} s, video at {video_end} s",
+            a.title
+        );
+    }
+}
+
+#[test]
+fn writes_named_audio_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    // Every encoder packet, the priming one (~21 ms before start) included.
+    let info = write_av_clip(dir.path(), 7_000_000, i64::MIN);
+    assert!(
+        info.start_us < 7_000_000 && info.start_us >= 7_000_000 - 22_000,
+        "{info:?}"
+    );
+    assert_named_tracks(&info.path);
+}
+
+#[test]
+fn audio_cut_at_video_keyframe_stays_aligned() {
+    // What `ReplayBuffer::snapshot` gives: no audio before the keyframe, so
+    // the priming packet is dropped and the clip starts on the video.
+    let dir = tempfile::tempdir().unwrap();
+    let info = write_av_clip(dir.path(), 7_000_000, 7_000_000);
+    assert_eq!(info.start_us, 7_000_000);
+    assert_named_tracks(&info.path);
+    let probe = ffprobe_json(&info.path);
+    for s in &probe.streams {
+        assert!(s.start_time_s.abs() < 0.03, "{s:?}");
+    }
 }
 
 #[test]
