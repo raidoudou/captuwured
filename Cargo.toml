@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/clipper-core", "crates/clipper-cli", "app/src-tauri"]
+members = ["crates/clipper-core", "crates/clipper-library", "crates/clipper-cli", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -20,6 +20,8 @@ serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 # Same toml_datetime / toml_parser as toml 0.9: comment-preserving writes of the settings.
 toml_edit = { version = "0.23", default-features = false, features = ["parse", "display"] }
+# SQLite compiled in (no system library): the media index.
+rusqlite = { version = "0.44", features = ["bundled"] }
 clap = { version = "4", features = ["derive"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ctrlc = { version = "3", features = ["termination"] }
@@ -49,6 +51,9 @@ windows = { version = "0.101", features = [
     "Win32_System_Console",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    # Library index: file creation time in local time, renames that never replace.
+    "Win32_System_Time",
+    "Win32_Storage_FileSystem",
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
     "Win32_UI_HiDpi",
