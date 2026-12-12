@@ -6,7 +6,7 @@
 
 **Architecture:** Workspace Cargo. La crate `clipper-core` contient toute la logique, indépendante de Tauri ; `clipper-cli` est un mince exécutable de test. Les images restent sur le GPU : la texture capturée par Windows.Graphics.Capture est copiée dans une frame D3D11 du pool FFmpeg puis envoyée à `hevc_amf`. Les paquets encodés vont dans un anneau en RAM ; à la sauvegarde, une copie des paquets (depuis une keyframe) est muxée dans un thread à part.
 
-**Tech Stack:** Rust stable (1.100), `windows-capture` (WGC), `windows` (windows-rs, D3D11/Win32), `ffmpeg-next` + `ffmpeg-sys-next` (FFmpeg partagé LGPL, encodeurs `hevc_amf`/`h264_amf`/`av1_amf`), `thiserror`, `tracing`, `clap`.
+**Tech Stack:** Rust stable (1.100), `windows` (windows-rs : WGC, D3D11/Win32 ; *amendé* : `windows-capture` écarté, voir Amendements), `ffmpeg-next` + `ffmpeg-sys-next` (FFmpeg partagé LGPL, encodeurs `hevc_amf`/`h264_amf`/`av1_amf`), `thiserror`, `tracing`, `clap`.
 
 **Spec:** `docs/superpowers/specs/2026-12-12-raidtech-clipper-v1-design.md`
 
@@ -23,7 +23,7 @@
 
 - Windows 11 x64 (principal) et Windows 10 22H2 x64 ; GPU AMD via AMF, derrière une abstraction `VideoEncoder` (NVENC/QSV en V2).
 - **Aucune injection** dans le processus du jeu : capture uniquement via Windows.Graphics.Capture (repli DXGI Desktop Duplication en V1.x si WGC échoue sur l'écran).
-- Bordure jaune désactivée (`DrawBorderSettings::WithoutBorder`).
+- Bordure jaune désactivée (`GraphicsCaptureSession::IsBorderRequired = false`, après demande d'accès « borderless » ; *amendé*, voir Amendements).
 - Les images ne quittent jamais la VRAM pendant l'enregistrement (pas de lecture GPU→CPU par frame).
 - Défauts vidéo : résolution native, **60 fps**, **HEVC 8 bits**, VBR haute qualité, **~50 Mbps à 3440×1440@60** (débit proportionnel aux pixels/s), **keyframe toutes les 1 s**, buffer **120 s** en RAM.
 - Sauvegarde < 1 s pour un clip de 2 min ; écriture atomique (fichier `.part` puis renommage) ; l'encodage ne s'interrompt jamais.
@@ -33,7 +33,7 @@
 ## Review Focus
 
 - **Changement de résolution / de taille de fenêtre en cours d'enregistrement** (alt-tab, passage en plein écran) : l'encodeur se réinitialise, le buffer est vidé, l'enregistrement continue sans planter.
-- **Sauvegarde demandée juste après le démarrage** (buffer plus court que N) : le clip contient ce qui existe, pas d'erreur.
+- **Sauvegarde demandée juste après le démarrage** (buffer plus court que N) : le clip contient ce qui existe ; seul un buffer vide renvoie `CoreError::NothingToSave` (*amendé*).
 - **Deux sauvegardes très rapprochées** (double appui) : deux fichiers valides aux noms distincts, aucun écrasement.
 - **Dossier de sortie absent ou disque plein** : erreur claire, aucun fichier `.part` laissé derrière.
 - **Fenêtre capturée fermée** (le jeu quitte) : la session s'arrête proprement et le CLI le signale, sans panique.
@@ -177,7 +177,7 @@ fn ffmpeg_initializes_and_has_amf_encoders() {
   - `fn write_clip(path: &Path, streams: &[StreamParams], packets: &[EncodedPacket]) -> Result<ClipInfo, CoreError>`
   - `struct ClipInfo { path: PathBuf, duration_us: i64, bytes: u64 }`
   - `CoreError::Io`, `CoreError::Ffmpeg`
-- Règles : écrit dans `<path>.part`, MP4 avec option `movflags=+faststart`, rebase les timestamps pour que le clip commence à 0, rescale de 1/1 000 000 vers la time base du flux, `write_interleaved`, puis `std::fs::rename` vers `path`. En cas d'erreur, supprime le `.part`. Si `path` existe déjà, ajoute ` (2)`, ` (3)`… au nom (jamais d'écrasement).
+- Règles : écrit dans `<path>.part`, MP4 **sans** faststart (moov en fin de fichier ; *amendé*, voir Amendements), rebase les timestamps pour que le clip commence à 0, rescale de 1/1 000 000 vers la time base du flux, `write_interleaved`, puis `std::fs::rename` vers `path`. En cas d'erreur, supprime le `.part`. Si `path` existe déjà, ajoute ` (2)`, ` (3)`… au nom (jamais d'écrasement).
 
 - [ ] **Step 1: Écrire les tests qui échouent**
 
@@ -265,10 +265,10 @@ fn encodes_two_seconds_of_hevc_from_d3d11_textures() {
 - Consumes: `d3d::create_device` (Task 5).
 - Produces:
   - `enum CaptureTarget { Monitor(usize), Window(isize /* HWND */) }` ; `fn list_monitors() -> Vec<MonitorInfo>` ; `struct MonitorInfo { index: usize, name: String, width: u32, height: u32, primary: bool }`
-  - `struct CaptureSession` : `fn start(target: CaptureTarget, device: &ID3D11Device) -> Result<Self, CoreError>`, `fn latest(&self) -> Option<CapturedFrame>`, `fn size(&self) -> (u32, u32)`, `fn is_closed(&self) -> bool`, `fn stop(self)`
+  - `struct CaptureSession` : `fn start(target: CaptureTarget, device: &ID3D11Device, fps: u32) -> Result<Self, CoreError>` (*amendé* : `fps` ajouté pour `MinUpdateInterval`), `fn latest(&self) -> Option<CapturedFrame>`, `fn size(&self) -> (u32, u32)`, `fn is_closed(&self) -> bool`, `fn stop(self)`
   - `struct CapturedFrame { texture: ID3D11Texture2D, width: u32, height: u32, qpc_us: i64 }` — copie possédée par la session (texture « latest » double-bufferisée), sur **le même device** que l'encodeur.
   - `CoreError::Capture(String)`, `CoreError::TargetClosed`
-- Approche : WGC ne livre une frame que quand l'écran change ; la session garde seulement la **dernière** frame (copie GPU→GPU vers une texture qu'elle possède). La cadence fixe est assurée par le Recorder (Task 7). Réglages : `CursorCaptureSettings::WithCursor` pour un écran, `WithoutCursor` pour un jeu en fenêtre, `DrawBorderSettings::WithoutBorder`, `ColorFormat::Bgra8`, `MinimumUpdateIntervalSettings::Custom(1/fps)`. **Device partagé** : utiliser le device exposé par `windows-capture` s'il permet de fournir le nôtre ; sinon, implémenter la session directement avec `windows-rs` (`Direct3D11CaptureFramePool::CreateFreeThreaded` sur notre device) — choisir après avoir lu la doc de la version utilisée.
+- Approche : WGC ne livre une frame que quand l'écran change ; la session garde seulement la **dernière** frame (copie GPU→GPU vers une texture qu'elle possède). La cadence fixe est assurée par le Recorder (Task 7). Réglages : `CursorCaptureSettings::WithCursor` pour un écran, `WithoutCursor` pour un jeu en fenêtre, `IsBorderRequired = false` (*amendé* ; à l'origine `DrawBorderSettings::WithoutBorder`), `ColorFormat::Bgra8`, `MinimumUpdateIntervalSettings::Custom(1/fps)`. **Device partagé** : utiliser le device exposé par `windows-capture` s'il permet de fournir le nôtre ; sinon, implémenter la session directement avec `windows-rs` (`Direct3D11CaptureFramePool::CreateFreeThreaded` sur notre device) — choisir après avoir lu la doc de la version utilisée.
 
 - [ ] **Step 1: Écrire les tests qui échouent**
 
@@ -277,7 +277,7 @@ fn encodes_two_seconds_of_hevc_from_d3d11_textures() {
 fn captures_primary_monitor_frames() {
     let (dev, _) = d3d::create_device().unwrap();
     let primary = list_monitors().into_iter().find(|m| m.primary).unwrap();
-    let s = CaptureSession::start(CaptureTarget::Monitor(primary.index), &dev).unwrap();
+    let s = CaptureSession::start(CaptureTarget::Monitor(primary.index), &dev, 60).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let f = s.latest().expect("no frame");
     assert_eq!((f.width, f.height), (primary.width, primary.height));
@@ -380,3 +380,17 @@ fn window_resize_reinitializes_encoder() { // Review Focus : changement de réso
 - [ ] **Step 3: Mesures** — FPS moyen avec PresentMon sur 2 min, enregistrement Adrenalin **désactivé**, avec puis sans `clipper-cli` (cible : < 3 % de perte) ; CPU et RAM de `clipper-cli` dans le Gestionnaire des tâches (cibles : < 2 %, < 50 Mo hors buffer).
 - [ ] **Step 4: Qualité** — même scène enregistrée à 50 Mbps avec Adrenalin et `clipper-cli` (HEVC) ; comparaison côte à côte et VMAF (`ffmpeg -lavfi libvmaf` sur les deux par rapport à une capture de référence à haut débit). Consigner les résultats.
 - [ ] **Step 5: Commit** — `git add docs/benchmarks && git commit -m "docs: mesures du moteur vidéo (plan 1)"`
+
+---
+
+## Amendements pendant l'exécution
+
+Décisions prises pendant l'exécution du plan ; le code fait foi. Détails et points restants : `docs/superpowers/plans/2026-12-12-plan-1-suivi.md`.
+
+- **Pas de faststart pour le clip local** (Task 4) : le MP4 est écrit avec le moov en fin de fichier. Le faststart réécrirait tout le fichier et menacerait la cible < 1 s ; la lecture et l'éditeur locaux accèdent au fichier en accès direct, donc il n'apporte rien ici. La copie H.264 de partage (Plan 6) sera, elle, faststart.
+- **`windows-capture` écarté** (Task 6) : la crate dépendait d'une autre version de la crate `windows` et créait son propre device D3D11. La capture est implémentée directement avec windows-rs (`Direct3D11CaptureFramePool::CreateFreeThreaded` sur notre device). Une seule version de `windows` dans le graphe.
+- **Bordure jaune** : `GraphicsCaptureSession::IsBorderRequired = false`, après une demande d'accès « borderless » (`GraphicsCaptureAccess::RequestAccessAsync`), au lieu de `DrawBorderSettings::WithoutBorder`.
+- **`CaptureSession::start(target, device, fps)`** : paramètre `fps` ajouté pour régler `MinUpdateInterval`.
+- **Sauvegarde juste après le démarrage** : le clip contient ce qui existe ; seul un buffer vide renvoie `CoreError::NothingToSave` (le CLI affiche « Nothing to save yet »).
+- **Tailles de fenêtre impaires** : encodées à la taille arrondie au pair inférieur (copie GPU d'une boîte), l'encodeur exigeant des dimensions paires.
+- **Contournements Windows** : `GraphicsCapture.dll` est épinglée (jamais déchargée) et l'appartement MTA du processus est maintenu en vie (`keep_mta_alive`), pour éviter des violations d'accès observées sur Windows 11 26300 (DLL de capture ou DLL WinRT déchargées alors que du code ou des fabriques en cache les utilisent encore, entre deux sessions).

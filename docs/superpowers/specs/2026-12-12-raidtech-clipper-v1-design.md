@@ -106,7 +106,8 @@ la partie riche en fonctionnalités.
    circulaire) pour les longues durées. *Mon choix* : le buffer ne tourne **que pendant un jeu** (détecté ou ajouté
    à la main), pas sur le bureau.
 5. **Sauvegarde** : à la touche, copie de la fenêtre de paquets depuis la keyframe la plus proche avant `now − N`, mux MP4
-   (faststart) dans un thread séparé ; l'encodage continue sans interruption. Cible < 1 s, écriture atomique (fichier
+   dans un thread séparé ; l'encodage continue sans interruption. Le clip local est écrit **sans faststart** (moov en fin
+   de fichier) pour tenir la sauvegarde < 1 s ; la copie H.264 de partage (Plan 6) est, elle, faststart. Cible < 1 s, écriture atomique (fichier
    temporaire puis renommage) pour ne jamais laisser de clip corrompu.
 
 ### Audio
@@ -153,8 +154,8 @@ la partie riche en fonctionnalités.
   La réponse ne donne pas le lien : calculer l'id = **xxh3_128 des 16 premiers Mo**, puis interroger
   `GET /api/upload/token/exists?video_id=<hex>` jusqu'à obtenir `url` (`/w/<id>`) ; 409 = déjà présent → récupérer l'existant.
   Screenshots acceptés si `IMAGE_DIRECTORY` est configuré côté serveur (sinon message clair).
-- **Avant envoi** : copie H.264 (AMF, débit adapté au partage) avec une seule piste audio, la piste mix, pour être lue
-  partout ; l'original HEVC reste intact.
+- **Avant envoi** : copie H.264 (AMF, débit adapté au partage) avec une seule piste audio, la piste mix, muxée en MP4
+  **faststart** (moov en tête, lecture web immédiate), pour être lue partout ; l'original HEVC reste intact.
 - File d'attente persistée avec reprises, upload auto optionnel par profil.
 - Pistes envoyées (*mon choix*) : par défaut le mix complet, tel que l'utilisateur l'entend ; option par profil
   « retirer voix/micro » → le mix de la copie est recalculé sans ces pistes.
