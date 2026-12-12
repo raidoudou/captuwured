@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use clipper_core::config::{Config, ConfigPaths, load_config};
 use clipper_core::engine::{
-    EVENT_QUEUE, Engine, EngineAction, EngineEvent, NO_BUFFER, SETTINGS_PENDING, StopReason,
+    EVENT_QUEUE, Engine, EngineAction, EngineEvent, HOTKEYS_BACK, NO_BUFFER, SETTINGS_PENDING,
+    StopReason,
 };
 use clipper_core::hotkey::Hotkey;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -194,13 +195,14 @@ fn a_full_event_queue_never_blocks_the_engine() {
     assert_eq!(kept[0], EngineEvent::Warning(NO_BUFFER.into()));
 
     // Once the queue has room again, the engine says how many were lost.
-    let (engine, events) = Engine::start(config, paths).unwrap();
+    let (mut engine, events) = Engine::start(config.clone(), paths).unwrap();
     for _ in 0..300 {
         engine.request(EngineAction::SaveClip);
     }
-    // Read only once the engine has gone through them all: the queue is
-    // full and the rest is lost.
-    std::thread::sleep(Duration::from_millis(500));
+    // Read only once the engine has gone through them all (`apply_config`
+    // returns after the requests sent before it): the queue is full and
+    // the rest is lost.
+    engine.apply_config(config).unwrap();
     assert_eq!(events.try_iter().take(EVENT_QUEUE).count(), EVENT_QUEUE);
     engine.request(EngineAction::SaveClip);
     let dropped = wait_for(
@@ -412,4 +414,64 @@ fn a_profile_changed_in_place_is_read_again() {
     );
     println!("{warning:?}");
     engine.stop();
+}
+
+#[test]
+#[ignore = "needs desktop"]
+fn lost_hotkeys_are_reported_once_and_registered_again() {
+    let lost =
+        |e: &EngineEvent| matches!(e, EngineEvent::Error(m) if m.contains("no longer registered"));
+    let temp = tempfile::tempdir().unwrap();
+    let (config, paths, _library) = test_config(temp.path());
+    let (mut engine, events) = Engine::start(config, paths).unwrap();
+
+    // Another program takes a combination while the hotkey picker has
+    // them suspended: the resume fails, and says so on the event stream.
+    engine.suspend_hotkeys(true).unwrap();
+    assert!(hold(1, TOGGLE));
+    assert!(engine.suspend_hotkeys(false).is_err());
+    let error = wait_for(
+        &events,
+        Duration::from_secs(2),
+        "the lost hotkeys error",
+        lost,
+    );
+    println!("{error:?}");
+    assert!(matches!(&error, EngineEvent::Error(m) if m.contains(TOGGLE)));
+
+    // Tried again every 5 s, without saying it again (`wait_for` panics
+    // on an error): one attempt fails here.
+    std::thread::sleep(Duration::from_millis(6500));
+    assert!(is_free(CLIP), "nothing is registered while one is taken");
+    assert_eq!(events.try_iter().count(), 0);
+
+    // Free again: registered at the next attempt.
+    release(1);
+    wait_for(&events, Duration::from_secs(7), "the hotkeys back", |e| {
+        *e == EngineEvent::Warning(HOTKEYS_BACK.into())
+    });
+    for held in [CLIP, SCREENSHOT, TOGGLE] {
+        assert!(!is_free(held), "{held} should be held again");
+    }
+
+    // Suspended on purpose: not lost, never retried.
+    engine.suspend_hotkeys(true).unwrap();
+    std::thread::sleep(Duration::from_millis(6500));
+    assert!(is_free(CLIP));
+
+    // New settings that cannot be registered while they are suspended:
+    // refused, and the hotkeys in use are registered again.
+    assert!(hold(1, "Ctrl+Alt+Shift+F19"));
+    let (mut taken, _, _) = test_config(temp.path());
+    taken.hotkeys.clip = "Ctrl+Alt+Shift+F19".into();
+    assert!(engine.apply_config(taken).is_err());
+    release(1);
+    for held in [CLIP, SCREENSHOT, TOGGLE] {
+        assert!(
+            !is_free(held),
+            "{held} should be held after a refused apply_config"
+        );
+    }
+    engine.stop();
+    assert_eq!(events.try_iter().count(), 0);
 }

@@ -23,9 +23,9 @@ mod state;
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -155,10 +155,17 @@ const HOTKEY_TOGGLE: u32 = 3;
 /// Detection poll, profile and recorder checks.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Delay between two attempts at registering hotkeys that were lost.
+const HOTKEY_RETRY: Duration = Duration::from_secs(5);
+
+/// The [`EngineEvent::Warning`] that ends an
+/// `Error("the hotkeys are no longer registered: …")`.
+pub const HOTKEYS_BACK: &str = "hotkeys registered again";
+
 enum Request {
     Action(EngineAction),
-    /// New settings, and their library root.
-    Config(Box<Config>, PathBuf),
+    /// New settings and their library root; answered once applied.
+    Config(Box<Config>, PathBuf, SyncSender<()>),
     /// An event of the [`Engine`] handle, which holds no end of the event
     /// queue: the queue closes when the engine thread ends, whatever the
     /// handle does.
@@ -259,6 +266,61 @@ impl Drop for HotkeyRelay {
     }
 }
 
+/// The hotkeys of the engine: owned by the [`Engine`] handle, which
+/// registers and releases them, and shared with the engine thread, which
+/// tries again when they were lost.
+struct Hotkeys {
+    /// The combinations of the settings in use.
+    set: [Hotkey; 3],
+    /// `None` while they are not registered: suspended, or lost.
+    relay: Option<HotkeyRelay>,
+    /// Released on purpose ([`Engine::suspend_hotkeys`]): not wanted.
+    suspended: bool,
+    /// They are lost (wanted, but another program holds one), which was
+    /// reported: when to try again.
+    retry_at: Option<Instant>,
+}
+
+impl Hotkeys {
+    /// `relay` holds `set`: they are in use. Says so if they were lost.
+    fn registered(&mut self, set: [Hotkey; 3], relay: HotkeyRelay, requests: &Sender<Request>) {
+        self.set = set;
+        self.relay = Some(relay);
+        self.suspended = false;
+        if self.retry_at.take().is_some() {
+            let _ = requests.send(Request::Report(EngineEvent::Warning(HOTKEYS_BACK.into())));
+        }
+    }
+
+    /// Registers the combinations in use, which are wanted from now on. If
+    /// one is taken, they are lost: reported once in an
+    /// [`EngineEvent::Error`], then tried again every [`HOTKEY_RETRY`] by
+    /// the engine thread.
+    fn register(&mut self, requests: &Sender<Request>) -> Result<(), CoreError> {
+        self.suspended = false;
+        match HotkeyRelay::spawn(self.set, requests.clone()) {
+            Ok(relay) => {
+                self.registered(self.set, relay, requests);
+                Ok(())
+            }
+            Err(e) => {
+                if self.retry_at.is_none() {
+                    let _ = requests.send(Request::Report(EngineEvent::Error(format!(
+                        "the hotkeys are no longer registered: {e}"
+                    ))));
+                }
+                self.retry_at = Some(Instant::now() + HOTKEY_RETRY);
+                Err(e)
+            }
+        }
+    }
+
+    /// Whether it is time to try registering lost hotkeys again.
+    fn retry_due(&self, now: Instant) -> bool {
+        !self.suspended && self.relay.is_none() && self.retry_at.is_some_and(|at| now >= at)
+    }
+}
+
 /// The library root of `config`.
 fn library_root(config: &Config) -> Result<PathBuf, CoreError> {
     match &config.library_dir {
@@ -272,12 +334,7 @@ fn library_root(config: &Config) -> Result<PathBuf, CoreError> {
 pub struct Engine {
     requests: Sender<Request>,
     thread: Option<JoinHandle<()>>,
-    /// The combinations of the settings in use.
-    hotkey_set: [Hotkey; 3],
-    /// `None` while they are not registered: suspended
-    /// ([`suspend_hotkeys`](Self::suspend_hotkeys)), or lost (see
-    /// [`apply_config`](Self::apply_config)).
-    hotkeys: Option<HotkeyRelay>,
+    hotkeys: Arc<Mutex<Hotkeys>>,
 }
 
 impl Engine {
@@ -298,20 +355,36 @@ impl Engine {
         let (events, events_rx) = Events::new();
         let (requests_tx, requests_rx) = mpsc::channel();
 
-        let hotkeys = HotkeyRelay::spawn(hotkey_set, requests_tx.clone())?;
-        // If it cannot be spawned, `hotkeys` is dropped: released.
+        let relay = HotkeyRelay::spawn(hotkey_set, requests_tx.clone())?;
+        let hotkeys = Arc::new(Mutex::new(Hotkeys {
+            set: hotkey_set,
+            relay: Some(relay),
+            suspended: false,
+            retry_at: None,
+        }));
+        let core_hotkeys = Arc::clone(&hotkeys);
+        let core_requests = requests_tx.clone();
+        // If it cannot be spawned, the closure and its hotkeys are dropped:
+        // released.
         let thread = std::thread::Builder::new()
             .name("clipper-engine".into())
-            .spawn(move || Core::new(config, paths, library, events).run(requests_rx))?;
+            .spawn(move || {
+                Core::new(config, paths, library, events, core_hotkeys, core_requests)
+                    .run(requests_rx)
+            })?;
         Ok((
             Engine {
                 requests: requests_tx,
                 thread: Some(thread),
-                hotkey_set,
-                hotkeys: Some(hotkeys),
+                hotkeys,
             },
             events_rx,
         ))
+    }
+
+    fn hotkeys(&self) -> MutexGuard<'_, Hotkeys> {
+        // Its state is whole between two statements: usable after a panic.
+        self.hotkeys.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Takes new settings without restarting: the buffer that runs is kept.
@@ -320,73 +393,84 @@ impl Engine {
     /// before the new ones are registered (so that two actions can swap
     /// their combinations); if one is invalid or taken by another program,
     /// the old ones are registered again, the error is returned and nothing
-    /// of `config` is applied. Should even the old ones fail then (taken
-    /// meanwhile), the engine goes on without hotkeys and says so in an
-    /// [`EngineEvent::Error`]; the next call, or
-    /// [`suspend_hotkeys(false)`](Self::suspend_hotkeys), tries again.
+    /// of `config` is applied. While the combinations change hands (a few
+    /// milliseconds), none is registered: a press made just then is lost.
     ///
-    /// This also ends a suspension of the hotkeys; if it fails while they
-    /// are suspended, they stay suspended.
+    /// This also ends a suspension of the hotkeys, whether it succeeds
+    /// (the new ones are registered) or not (the old ones are).
+    ///
+    /// The hotkeys are never left unregistered silently. Should the old
+    /// ones fail too (taken meanwhile), they are lost: the engine goes on
+    /// without them, says so once in an
+    /// `EngineEvent::Error("the hotkeys are no longer registered: …")`,
+    /// tries again every 5 s, and reports its success in a
+    /// [`HOTKEYS_BACK`] warning.
     ///
     /// Then the rest, on the engine thread: the library folder, the sound,
     /// the clipboard and the exclusions at once, the hotsampling of the
     /// current game at its next screenshot, `auto_buffer` at the next game
     /// start. The recording settings wait for the next start of the buffer:
     /// if it runs and they changed, a [`SETTINGS_PENDING`] warning says so.
+    /// Returns once the engine thread has taken them: what is asked after
+    /// that uses the new settings. If the engine thread is gone (it
+    /// panicked), there is nothing to apply them to and this still returns
+    /// `Ok`: the closed event queue is what tells that the engine stopped.
     ///
-    /// May take as long as [`start`](Self::start) to register the hotkeys:
+    /// Waits for the hotkeys to be registered, as [`start`](Self::start)
+    /// does, and for the engine thread, which may be starting a recorder:
     /// not for a UI thread.
     pub fn apply_config(&mut self, config: Config) -> Result<(), CoreError> {
         let wanted = config.hotkeys()?;
         let library = library_root(&config)?;
-        if wanted != self.hotkey_set || self.hotkeys.is_none() {
-            let suspended = self.hotkeys.is_none();
-            self.hotkeys = None;
-            match HotkeyRelay::spawn(wanted, self.requests.clone()) {
-                Ok(relay) => {
-                    self.hotkeys = Some(relay);
-                    self.hotkey_set = wanted;
-                }
-                Err(e) => {
-                    if !suspended {
-                        self.restore_hotkeys();
+        {
+            let mut hotkeys = self.hotkeys();
+            if wanted != hotkeys.set || hotkeys.relay.is_none() {
+                // Released first: two actions can swap their combinations.
+                hotkeys.relay = None;
+                match HotkeyRelay::spawn(wanted, self.requests.clone()) {
+                    Ok(relay) => hotkeys.registered(wanted, relay, &self.requests),
+                    Err(e) => {
+                        // The old ones, or the report that they are lost.
+                        let _ = hotkeys.register(&self.requests);
+                        return Err(e);
                     }
-                    return Err(e);
                 }
             }
         }
-        let _ = self
+        let (done, applied) = mpsc::sync_channel(1);
+        if self
             .requests
-            .send(Request::Config(Box::new(config), library));
-        Ok(())
-    }
-
-    /// Registers the hotkeys in use again, after an attempt at others.
-    fn restore_hotkeys(&mut self) {
-        match HotkeyRelay::spawn(self.hotkey_set, self.requests.clone()) {
-            Ok(relay) => self.hotkeys = Some(relay),
-            Err(e) => {
-                let _ = self
-                    .requests
-                    .send(Request::Report(EngineEvent::Error(format!(
-                        "the hotkeys are no longer registered: {e}"
-                    ))));
-            }
+            .send(Request::Config(Box::new(config), library, done))
+            .is_ok()
+        {
+            // An error: the engine thread ended without answering.
+            let _ = applied.recv();
         }
+        Ok(())
     }
 
     /// `true` releases the hotkeys: the combinations are no longer
     /// reserved nor watched, so that a window of this process can receive
     /// them (the hotkey picker of the settings). `false` registers them
-    /// again, which fails, leaving them released, if another program took
-    /// one meanwhile. Asking for the state already there does nothing.
+    /// again. Asking for the state already there does nothing.
+    ///
+    /// If another program took one meanwhile, `false` fails and the
+    /// hotkeys are lost, as described in
+    /// [`apply_config`](Self::apply_config): reported in an
+    /// [`EngineEvent::Error`] (a caller that cannot show the returned
+    /// error, such as a window being closed, need not), then tried again
+    /// every 5 s.
     pub fn suspend_hotkeys(&mut self, suspended: bool) -> Result<(), CoreError> {
+        let mut hotkeys = self.hotkeys();
         if suspended {
-            self.hotkeys = None;
-        } else if self.hotkeys.is_none() {
-            self.hotkeys = Some(HotkeyRelay::spawn(self.hotkey_set, self.requests.clone())?);
+            hotkeys.suspended = true;
+            hotkeys.relay = None;
+            Ok(())
+        } else if hotkeys.relay.is_none() {
+            hotkeys.register(&self.requests)
+        } else {
+            Ok(())
         }
-        Ok(())
     }
 
     /// Asks for `action`, as its hotkey would.
@@ -407,7 +491,8 @@ impl Engine {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        self.hotkeys = None;
+        // After the engine thread, which may have been registering them.
+        self.hotkeys().relay = None;
     }
 }
 
@@ -486,10 +571,21 @@ struct Core {
     /// The `clipper-save` and `clipper-shot` threads not yet seen ended:
     /// waited for before the engine stops.
     workers: Vec<JoinHandle<()>>,
+    /// The hotkeys of the [`Engine`] handle, to register them again when
+    /// they were lost, and the channel their presses are sent on.
+    hotkeys: Arc<Mutex<Hotkeys>>,
+    requests: Sender<Request>,
 }
 
 impl Core {
-    fn new(config: Config, paths: ConfigPaths, library: PathBuf, events: Events) -> Self {
+    fn new(
+        config: Config,
+        paths: ConfigPaths,
+        library: PathBuf,
+        events: Events,
+        hotkeys: Arc<Mutex<Hotkeys>>,
+        requests: Sender<Request>,
+    ) -> Self {
         let lists = GameLists::new(&[], &config.detection.exclude);
         let mut core = Core {
             config,
@@ -506,6 +602,8 @@ impl Core {
             last: None,
             shot_busy: Arc::new(AtomicBool::new(false)),
             workers: Vec::new(),
+            hotkeys,
+            requests,
         };
         core.reload_profiles();
         core
@@ -517,7 +615,10 @@ impl Core {
             let wait = next_poll.saturating_duration_since(Instant::now());
             match requests.recv_timeout(wait) {
                 Ok(Request::Action(action)) => self.act(action),
-                Ok(Request::Config(config, library)) => self.apply_config(*config, library),
+                Ok(Request::Config(config, library, done)) => {
+                    self.apply_config(*config, library);
+                    let _ = done.try_send(());
+                }
                 Ok(Request::Report(event)) => self.emit(event),
                 Ok(Request::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {}
@@ -577,6 +678,7 @@ impl Core {
     fn poll(&mut self, now: Instant) {
         self.workers.retain(|worker| !worker.is_finished());
         self.events.report_dropped();
+        self.retry_hotkeys(now);
         // A file added, removed, or rewritten in place.
         if profiles_stamp(&self.paths.profiles_dir()) != self.profiles_stamp {
             let before = self.recording_profile();
@@ -649,6 +751,17 @@ impl Core {
                     }
                 }
             }
+        }
+    }
+
+    /// Tries to register lost hotkeys again, every [`HOTKEY_RETRY`].
+    fn retry_hotkeys(&self, now: Instant) {
+        // `try_lock`: never waits for the handle, which holds the lock
+        // while it registers or releases them. Next poll then.
+        if let Ok(mut hotkeys) = self.hotkeys.try_lock()
+            && hotkeys.retry_due(now)
+        {
+            let _ = hotkeys.register(&self.requests);
         }
     }
 
