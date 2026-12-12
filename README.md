@@ -68,12 +68,17 @@ Options (toutes facultatives) :
 | `--fps N` | images par seconde, 1 à 240 | 60 |
 | `--codec hevc\|h264\|av1` | codec vidéo | `hevc` |
 | `--bitrate-mbps N` | débit en Mbps | proportionnel à la résolution et aux fps (~50 Mbps à 3440×1440@60) |
-| `--out DIR` | dossier des clips | `%USERPROFILE%\Videos\Raidtech Clipper` |
+| `--out DIR` | racine de la bibliothèque : les clips vont dans `DIR\<nom>\` | `%USERPROFILE%\Videos\Raidtech Clipper` |
 | `--clip-key KEYS` | raccourci de sauvegarde | `Alt+F10` |
 
 `--monitor` et `--window-title` s'excluent. Pendant l'enregistrement, `Alt+F10` (ou la touche de `--clip-key`) écrit les
-dernières secondes dans le dossier de sortie ; le nom du clip commence par `Desktop` (écran) ou par le titre de la
-fenêtre. `Ctrl+C` arrête proprement. Journal détaillé : variable `RUST_LOG` (ex. `$env:RUST_LOG = "info"`).
+dernières secondes dans `<racine>\<nom>\<nom> AAAA-MM-JJ HH-MM-SS.mp4`, où `<nom>` est `Bureau` pour un écran et le
+titre de la fenêtre pour `--window-title` (depuis le Plan 3 : avant, les clips allaient directement dans `--out` et
+commençaient par `Desktop`). `Ctrl+C` arrête proprement. Journal détaillé : variable `RUST_LOG`
+(ex. `$env:RUST_LOG = "info"`).
+
+Ces options ne s'emploient que sans sous-commande ; les sous-commandes (`daemon`, `screenshot`, `games`, `detect`) sont
+décrites plus bas.
 
 ### Audio
 
@@ -98,7 +103,8 @@ Les pistes se choisissent ainsi (par défaut : les cinq) :
 | `--game-exe NOM.exe` | exécutable du jeu, pour les pistes Jeu et Jeu + Voix + Micro |
 | `--no-audio` | aucune piste audio (incompatible avec les options ci-dessus) |
 
-Le processus du jeu vient de la fenêtre capturée avec `--window-title`, ou de `--game-exe` (prioritaire). Avec
+Le processus du jeu vient de la fenêtre capturée avec `--window-title`, ou de `--game-exe` (prioritaire ; c'est la
+racine de l'arbre des processus de cet exécutable qui est suivie). Avec
 `--monitor` sans `--game-exe`, il n'y a pas de jeu connu : les pistes Jeu et Jeu + Voix + Micro sont absentes, avec un
 avertissement. Si l'exécutable de `--game-exe` n'est pas lancé, l'enregistrement démarre quand même, sans lui
 (avertissement). De même, sans Discord lancé au démarrage la piste Voix est absente, et sans micro la piste Micro.
@@ -119,3 +125,87 @@ Exemples :
 # Fenêtre du jeu, seulement le mix et le micro
 .\target\release\clipper-cli.exe --window-title "Helldivers" --tracks mix,mic
 ```
+
+## Daemon, screenshots et profils
+
+### Commandes
+
+```powershell
+# Daemon : détecte le jeu au premier plan, démarre le buffer avec son profil, clips et screenshots aux raccourcis
+.\target\release\clipper-cli.exe daemon
+
+# Un screenshot de l'écran sous la souris (ou --monitor N, ou --window-title "texte")
+.\target\release\clipper-cli.exe screenshot
+# Screenshot agrandi 2× d'une fenêtre (hotsampling, jeu fenêtré ou sans bordure), copié dans le presse-papier
+.\target\release\clipper-cli.exe screenshot --window-title "Star Citizen" --hotsample 2 --clipboard
+
+# Jeux intégrés, profils et exécutables exclus ; ajouter un profil
+.\target\release\clipper-cli.exe games list
+.\target\release\clipper-cli.exe games add ARCRaiders.exe --name "ARC Raiders"
+
+# Ce que la détection voit au premier plan, chaque seconde (pour relever le nom d'exécutable d'un jeu)
+.\target\release\clipper-cli.exe detect
+```
+
+Toutes ces commandes acceptent `--config-dir DIR` pour lire les réglages ailleurs que dans
+`%APPDATA%\Raidtech Clipper` (tests). `daemon` et `detect` s'arrêtent avec `Ctrl+C`.
+
+Au démarrage, `daemon` affiche le chemin de `config.toml`, le dossier des profils, la bibliothèque et les trois
+raccourcis, puis une ligne horodatée par événement : jeu lancé ou arrêté, buffer démarré (taille, fps, codec, débit,
+pistes) ou arrêté (et pourquoi), clip ou screenshot enregistré (chemin, temps), avertissements (dont
+« HDR non pris en charge en V1 ») et erreurs.
+
+`detect` attend 3 s avant sa première ligne (le temps de mesurer l'utilisation 3D d'une fenêtre inconnue), puis affiche
+chaque seconde : l'exécutable et le PID de la fenêtre au premier plan, si elle couvre son écran, le verdict (jeu connu,
+pas un jeu, candidat), l'utilisation 3D, la décision et le jeu courant.
+
+### Détection et buffer
+
+- Un exécutable connu (jeu intégré, voir `games list`, ou jeu avec un profil) est un jeu, même fenêtré.
+- Une autre fenêtre est un jeu si elle couvre tout son écran (plein écran ou sans bordure) et utilise le moteur 3D du
+  GPU. Navigateurs, Discord, lecteurs vidéo, explorateur… ne le sont jamais (liste intégrée, plus
+  `[detection] exclude` de `config.toml`).
+- Aucun handle n'est ouvert sur le processus du jeu, rien n'y est injecté.
+- Jeu détecté : le buffer démarre avec le profil du jeu (`auto_buffer = true`). Jeu quitté : le buffer s'arrête, mais
+  reste sauvegardable 60 s (`Alt+F10`).
+- `Alt+F9` démarre ou arrête le buffer ; sans jeu, il enregistre l'écran sous la souris dans le dossier `Bureau`.
+- `Alt+F1` : en jeu, screenshot de la fenêtre du jeu (agrandi si le profil a `hotsampling = true`) ; hors jeu, de
+  l'écran sous la souris. PNG sans perte, curseur jamais dessiné.
+
+Fichiers : `%USERPROFILE%\Videos\Raidtech Clipper\<Jeu>\<Jeu> AAAA-MM-JJ HH-MM-SS.mp4|png` (` (2)`… si le nom est
+pris), `<Jeu>` = `Bureau` hors jeu. La racine se change avec `library_dir` dans `config.toml`.
+
+### Raccourcis
+
+| Action | Défaut | Clé de `[hotkeys]` |
+|---|---|---|
+| Enregistrer un clip | `Alt+F10` | `clip` |
+| Screenshot | `Alt+F1` | `screenshot` |
+| Démarrer / arrêter le buffer | `Alt+F9` | `toggle_buffer` |
+
+Si une combinaison est déjà prise par un autre programme, le daemon refuse de démarrer et le dit : en choisir une autre
+dans `config.toml`, par exemple `screenshot = "Ctrl+Alt+F1"` (modificateurs `Ctrl`, `Alt`, `Shift`, `Win`, touches
+`F1` à `F24`, lettres, chiffres).
+
+### Réglages et profils
+
+- `%APPDATA%\Raidtech Clipper\config.toml` : réglages généraux et profil par défaut `[profile]`. Écrit avec ses
+  commentaires au premier lancement. S'il est invalide, le daemon ne démarre pas et indique la ligne et la colonne.
+- `%APPDATA%\Raidtech Clipper\profiles\<exe>.toml` : un fichier par jeu, qui ne contient que ce qui change par rapport à
+  `[profile]`. Un profil invalide (clé mal écrite, valeur hors limites) est ignoré avec un avertissement qui nomme le
+  fichier et la clé. Un profil ajouté pendant que le daemon tourne est pris en compte dans la seconde.
+
+Exemple, `profiles\StarCitizen.toml` :
+
+```toml
+exe = "StarCitizen.exe"
+name = "Star Citizen"
+fps = 120
+codec = "av1"
+resolution = "1440p"     # native, 720p, 1080p, 1440p, 2160p (jamais d'agrandissement)
+hotsampling = true       # screenshots agrandis (jeu fenêtré ou sans bordure)
+hotsampling_factor = 2   # 2 à 4
+```
+
+Clés d'un profil : `auto_buffer`, `buffer_seconds`, `resolution`, `fps`, `bitrate_mbps` (`"auto"` ou un nombre),
+`codec`, `tracks`, `mic`, `voice`, `hotsampling`, `hotsampling_factor` (voir les commentaires de `config.toml`).

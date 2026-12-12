@@ -194,6 +194,7 @@ dependencies = [
  "clap",
  "clipper-core",
  "ctrlc",
+ "tempfile",
  "tracing-subscriber",
  "windows",
 ]

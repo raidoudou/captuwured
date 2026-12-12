@@ -1,20 +1,36 @@
-//! `clipper-cli`: records a monitor or a window into the replay buffer and
+//! `clipper-cli`: the daemon (game detection, clips, screenshots), one-shot
+//! screenshots, game profiles and a detection diagnostic; without a
+//! subcommand, records a monitor or a window into the replay buffer and
 //! saves a clip each time the clip hotkey is pressed.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use clipper_core::CoreError;
-use clipper_core::audio::process::process_id_by_exe;
+use clipper_core::audio::process::find_root_process;
 use clipper_core::capture::{CaptureTarget, list_monitors};
+use clipper_core::config::profile::{add_game_profile, load_game_profiles};
+use clipper_core::config::{Config, ConfigPaths, load_config};
+use clipper_core::display::{
+    HDR_WARNING, hdr_active, init_dpi_awareness, monitor_of_window, monitor_or_primary,
+    monitor_under_cursor,
+};
+use clipper_core::engine::{Engine, EngineEvent, StopReason};
+use clipper_core::game::{
+    Detector, GameEvent, GameLists, ProbeReport, Verdict, builtin_exclusions, builtin_games,
+};
 use clipper_core::hotkey::{Hotkey, HotkeyListener};
-use clipper_core::library::{default_library_dir, sanitize_name};
+use clipper_core::hotsample::hotsample_screenshot;
+use clipper_core::library::{
+    DESKTOP_NAME, default_library_dir, local_now, media_dir, sanitize_name,
+};
 use clipper_core::recorder::Recorder;
+use clipper_core::screenshot::{capture_once, copy_to_clipboard, encode_png, save_png};
 use clipper_core::settings::{AudioSettings, Codec, Track, VideoSettings};
 use tracing_subscriber::EnvFilter;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
@@ -28,13 +44,128 @@ use windows::core::BOOL;
 const CLIP_HOTKEY: u32 = 1;
 /// How often the recorder status and Ctrl+C are checked.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// `detect`: polls before the first line, so that a window still being
+/// measured (3D use) has its verdict.
+const DETECT_WARMUP_POLLS: u32 = 3;
+/// `detect`: one poll per second, like the daemon.
+const DETECT_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Parser)]
 #[command(
     version,
-    about = "Raidtech Clipper: records the screen and saves the last seconds on a hotkey"
+    about = "Raidtech Clipper: records the screen and saves the last seconds on a hotkey",
+    long_about = "Raidtech Clipper: records the screen and saves the last seconds on a hotkey.\n\n\
+                  Without a subcommand, records a monitor or a window with the options below \
+                  (Alt+F10 saves a clip). The daemon subcommand detects games and records them \
+                  with their profile.",
+    args_conflicts_with_subcommands = true
 )]
-struct Args {
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+    #[command(flatten)]
+    record: RecordArgs,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Detect the game in the foreground and record it with its profile;
+    /// clips, screenshots and the buffer on hotkeys. Ctrl+C to quit.
+    Daemon(DaemonArgs),
+    /// Take one screenshot (PNG) into the library. Without a target: the
+    /// monitor under the mouse cursor.
+    Screenshot(ScreenshotArgs),
+    /// List the known games or add a game profile.
+    Games {
+        #[command(subcommand)]
+        command: GamesCommand,
+    },
+    /// Show every second what the detection sees in the foreground, to find
+    /// a game's executable name. Ctrl+C to quit.
+    Detect(DetectArgs),
+}
+
+#[derive(Subcommand)]
+enum GamesCommand {
+    /// The built-in games, the game profiles and the excluded executables.
+    List {
+        #[command(flatten)]
+        config: ConfigDirArg,
+    },
+    /// Create a game profile (profiles\<EXE>.toml), so that the game is
+    /// detected even windowed.
+    Add {
+        /// Executable of the game, e.g. StarCitizen.exe (see `detect`).
+        #[arg(value_name = "EXE")]
+        exe: String,
+        /// Name of the game, also its folder in the library [default: from
+        /// the executable].
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        config: ConfigDirArg,
+    },
+}
+
+/// Where the settings are read from.
+#[derive(clap::Args)]
+struct ConfigDirArg {
+    /// Settings folder (config.toml and profiles\) [default: %APPDATA%\Raidtech Clipper].
+    #[arg(long, value_name = "DIR")]
+    config_dir: Option<PathBuf>,
+}
+
+impl ConfigDirArg {
+    fn paths(&self) -> Result<ConfigPaths, String> {
+        match &self.config_dir {
+            Some(dir) => Ok(ConfigPaths { dir: dir.clone() }),
+            None => ConfigPaths::default_dir().map_err(|e| format!("{e}; pass --config-dir <DIR>")),
+        }
+    }
+}
+
+#[derive(clap::Args)]
+struct DaemonArgs {
+    #[command(flatten)]
+    config: ConfigDirArg,
+}
+
+#[derive(clap::Args)]
+struct DetectArgs {
+    #[command(flatten)]
+    config: ConfigDirArg,
+}
+
+#[derive(clap::Args)]
+struct ScreenshotArgs {
+    /// Monitor to capture (see --list-monitors) [default: the one under the mouse cursor].
+    #[arg(long, conflicts_with = "window_title")]
+    monitor: Option<usize>,
+    /// Capture the first visible window whose title contains this text (case-insensitive).
+    #[arg(long, value_name = "TEXT")]
+    window_title: Option<String>,
+    /// Also copy the screenshot to the clipboard (always done when
+    /// [screenshots] clipboard = true in config.toml).
+    #[arg(long)]
+    clipboard: bool,
+    /// Take the screenshot larger than the screen: the window is enlarged
+    /// FACTOR times for a moment (borderless or windowed games only).
+    #[arg(
+        long,
+        value_name = "FACTOR",
+        requires = "window_title",
+        // clap drops a requirement that conflicts with a present argument.
+        conflicts_with = "monitor",
+        value_parser = clap::value_parser!(u32).range(2..=4)
+    )]
+    hotsample: Option<u32>,
+    #[command(flatten)]
+    config: ConfigDirArg,
+}
+
+/// The recording options, used without a subcommand.
+#[derive(clap::Args)]
+struct RecordArgs {
     /// Monitor to record (see --list-monitors). Default: the primary one.
     #[arg(long, conflicts_with = "window_title")]
     monitor: Option<usize>,
@@ -53,7 +184,8 @@ struct Args {
     /// Bitrate in Mbps [default: proportional to the resolution and frame rate].
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=1000))]
     bitrate_mbps: Option<u64>,
-    /// Output folder [default: %USERPROFILE%\Videos\Raidtech Clipper].
+    /// Library root: clips go into <DIR>\<name>\, <name> being the window
+    /// title or Bureau for a monitor [default: %USERPROFILE%\Videos\Raidtech Clipper].
     #[arg(long, value_name = "DIR")]
     out: Option<PathBuf>,
     /// Hotkey that saves a clip.
@@ -79,8 +211,9 @@ struct Args {
     #[arg(long)]
     no_voice: bool,
     /// Executable of the game, whose audio goes to the Game tracks (needed with
-    /// --monitor). Overrides the captured window's process [default: the
-    /// captured window's process with --window-title].
+    /// --monitor); the root of its process tree is followed. Overrides the
+    /// captured window's process [default: the captured window's process
+    /// with --window-title].
     #[arg(long, value_name = "NAME.exe")]
     game_exe: Option<String>,
 }
@@ -137,14 +270,21 @@ struct Target {
 }
 
 fn main() -> ExitCode {
-    let args = Args::parse();
+    let cli = Cli::parse();
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
         )
         .with_writer(std::io::stderr)
         .init();
-    match run(args) {
+    // Physical pixels everywhere (window sizes, detection, hotsampling),
+    // before any window exists.
+    init_dpi_awareness();
+    let result = match cli.command {
+        Some(command) => run_command(command),
+        None => record(cli.record),
+    };
+    match result {
         Ok(code) => code,
         Err(message) => {
             eprintln!("error: {message}");
@@ -153,7 +293,382 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: Args) -> Result<ExitCode, String> {
+fn run_command(command: Command) -> Result<ExitCode, String> {
+    match command {
+        Command::Daemon(args) => daemon(&args.config),
+        Command::Screenshot(args) => screenshot(&args),
+        Command::Games {
+            command: GamesCommand::List { config },
+        } => games_list(&config),
+        Command::Games {
+            command: GamesCommand::Add { exe, name, config },
+        } => {
+            let file = add_game_profile(&config.paths()?, &exe, name.as_deref())
+                .map_err(|e| e.to_string())?;
+            println!("Profile created: {}", file.display());
+            println!(
+                "Add the settings that change for this game to it (see the [profile] section of config.toml)."
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Detect(args) => detect(&args.config),
+    }
+}
+
+/// A Ctrl+C flag.
+fn ctrl_c_flag() -> Result<Arc<AtomicBool>, String> {
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&interrupted);
+    ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))
+        .map_err(|e| format!("cannot install the Ctrl+C handler: {e}"))?;
+    Ok(interrupted)
+}
+
+/// The library root of `config`.
+fn library_root(config: &Config) -> Result<PathBuf, String> {
+    match &config.library_dir {
+        Some(dir) => Ok(dir.clone()),
+        None => default_library_dir().map_err(|e| e.to_string()),
+    }
+}
+
+/// Local time, `HH:MM:SS`, at the start of the daemon and `detect` lines.
+fn clock() -> String {
+    let t = local_now();
+    format!("{:02}:{:02}:{:02}", t.wHour, t.wMinute, t.wSecond)
+}
+
+fn daemon(config_dir: &ConfigDirArg) -> Result<ExitCode, String> {
+    clipper_core::init().map_err(|e| e.to_string())?;
+    let paths = config_dir.paths()?;
+    let config = load_config(&paths).map_err(|e| e.to_string())?;
+    let library = library_root(&config)?;
+    println!("Settings: {}", paths.config_file().display());
+    println!("Game profiles: {}", paths.profiles_dir().display());
+    println!("Library: {}", library.display());
+    println!(
+        "Hotkeys: {} clip, {} screenshot, {} buffer on/off",
+        config.hotkeys.clip, config.hotkeys.screenshot, config.hotkeys.toggle_buffer
+    );
+    let interrupted = ctrl_c_flag()?;
+    let config_file = paths.config_file();
+    let (engine, events) = Engine::start(config, paths).map_err(|e| match e {
+        CoreError::Hotkey(message) => format!(
+            "{message}; choose another combination in the [hotkeys] section of {}",
+            config_file.display()
+        ),
+        other => format!("cannot start the daemon: {other}"),
+    })?;
+    println!("Waiting for a game. Ctrl+C to quit.");
+
+    let print = |event: &EngineEvent| {
+        let line = format!("{} {}", clock(), describe(event));
+        match event {
+            EngineEvent::Warning(_) | EngineEvent::Error(_) => eprintln!("{line}"),
+            _ => println!("{line}"),
+        }
+    };
+    loop {
+        match events.recv_timeout(POLL_INTERVAL) {
+            Ok(event) => print(&event),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                engine.stop();
+                return Err("the engine stopped".into());
+            }
+        }
+        if interrupted.load(Ordering::SeqCst) {
+            println!("Stopping…");
+            engine.stop();
+            // What the work in progress reported while the engine stopped.
+            for event in events.try_iter() {
+                print(&event);
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
+}
+
+/// One line describing `event` (English, the HDR warning as is).
+fn describe(event: &EngineEvent) -> String {
+    match event {
+        EngineEvent::GameStarted { name, exe, pid } => {
+            format!("Game started: {name} ({exe}, PID {pid})")
+        }
+        EngineEvent::GameStopped { name } => format!("Game stopped: {name}"),
+        EngineEvent::BufferStarted {
+            target,
+            width,
+            height,
+            fps,
+            codec,
+            bitrate_bps,
+            seconds,
+            audio_tracks,
+        } => {
+            let audio = if audio_tracks.is_empty() {
+                "no audio".to_string()
+            } else {
+                format!("audio: {}", audio_tracks.join(", "))
+            };
+            format!(
+                "Buffer started: {target} ({width}x{height} @ {fps} fps, {codec:?}, {} Mbps, last {seconds} s, {audio})",
+                bitrate_bps / 1_000_000
+            )
+        }
+        EngineEvent::BufferStopped { reason } => {
+            let reason = match reason {
+                StopReason::Toggled => "turned off".to_string(),
+                StopReason::GameExited => {
+                    "the game ended (its buffer stays saveable for 60 s)".to_string()
+                }
+                StopReason::Replaced => "replaced by another recording".to_string(),
+                StopReason::Failed(error) => format!("error: {error}"),
+            };
+            format!("Buffer stopped: {reason}")
+        }
+        EngineEvent::ClipSaved { info, elapsed } => format!(
+            "Clip saved: {} ({} ms, {:.1} s, {:.1} MB)",
+            info.path.display(),
+            elapsed.as_millis(),
+            info.duration_us as f64 / 1_000_000.0,
+            info.bytes as f64 / 1_000_000.0
+        ),
+        EngineEvent::ScreenshotSaved {
+            info,
+            clipboard,
+            hotsampled,
+            elapsed,
+        } => {
+            let mut extras = String::new();
+            if *hotsampled {
+                extras.push_str(", hotsampled");
+            }
+            if *clipboard {
+                extras.push_str(", copied to the clipboard");
+            }
+            format!(
+                "Screenshot saved: {} ({}x{}, {} ms, {:.1} MB{extras})",
+                info.path.display(),
+                info.width,
+                info.height,
+                elapsed.as_millis(),
+                info.bytes as f64 / 1_000_000.0
+            )
+        }
+        EngineEvent::Warning(message) => format!("Warning: {message}"),
+        EngineEvent::Error(message) => format!("Error: {message}"),
+    }
+}
+
+fn screenshot(args: &ScreenshotArgs) -> Result<ExitCode, String> {
+    let paths = args.config.paths()?;
+    let config = load_config(&paths).map_err(|e| e.to_string())?;
+    let root = library_root(&config)?;
+    let start = Instant::now();
+
+    // What to capture: its capture target, its name in the library, its
+    // monitor (for the HDR warning) and, for a window, its handle.
+    let (target, name, monitor, hwnd) = match (&args.window_title, args.monitor) {
+        (Some(text), _) => {
+            let (hwnd, title) = find_window(text)
+                .ok_or_else(|| format!("no visible window whose title contains \"{text}\""))?;
+            let hwnd = hwnd.0 as isize;
+            (
+                CaptureTarget::Window(hwnd),
+                sanitize_name(&title),
+                monitor_of_window(hwnd),
+                Some(hwnd),
+            )
+        }
+        (None, Some(index)) => {
+            if !list_monitors().iter().any(|m| m.index == index) {
+                return Err(format!("no monitor {index} (see --list-monitors)"));
+            }
+            (
+                CaptureTarget::Monitor(index),
+                DESKTOP_NAME.to_string(),
+                Some(index),
+                None,
+            )
+        }
+        (None, None) => {
+            let index = monitor_or_primary(monitor_under_cursor());
+            (
+                CaptureTarget::Monitor(index),
+                DESKTOP_NAME.to_string(),
+                Some(index),
+                None,
+            )
+        }
+    };
+
+    let mut hotsampled = false;
+    let image = match (args.hotsample, hwnd) {
+        (Some(factor), Some(hwnd)) => match hotsample_screenshot(hwnd, factor, None) {
+            Ok(image) => {
+                hotsampled = true;
+                image
+            }
+            Err(e) => {
+                eprintln!("Warning: {e}; taking a normal screenshot instead");
+                capture_once(target).map_err(|e| e.to_string())?
+            }
+        },
+        _ => capture_once(target).map_err(|e| e.to_string())?,
+    };
+    if monitor.and_then(hdr_active) == Some(true) {
+        eprintln!("Warning: {HDR_WARNING}");
+    }
+    let png = encode_png(&image).map_err(|e| e.to_string())?;
+    let dir = media_dir(&root, &name);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let info = save_png(&png, image.width, image.height, &dir, &name).map_err(|e| e.to_string())?;
+    let clipboard = (args.clipboard || config.screenshots.clipboard)
+        && match copy_to_clipboard(&image, &png) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("Warning: screenshot not copied to the clipboard: {e}");
+                false
+            }
+        };
+    println!(
+        "{}",
+        describe(&EngineEvent::ScreenshotSaved {
+            info,
+            clipboard,
+            hotsampled,
+            elapsed: start.elapsed(),
+        })
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn games_list(config_dir: &ConfigDirArg) -> Result<ExitCode, String> {
+    let paths = config_dir.paths()?;
+    let config = load_config(&paths).map_err(|e| e.to_string())?;
+    let (profiles, warnings) = load_game_profiles(&paths);
+    for warning in &warnings {
+        eprintln!("Warning: {warning}");
+    }
+    println!("Built-in games (detected even windowed):");
+    for (exe, name) in builtin_games() {
+        println!("  {exe}  {name}");
+    }
+    println!("Game profiles ({}):", paths.profiles_dir().display());
+    if profiles.is_empty() {
+        println!("  (none)");
+    }
+    for profile in &profiles {
+        let name = profile.name.as_deref().unwrap_or("-");
+        println!("  {}  {name}  {}", profile.exe, profile.file.display());
+    }
+    println!("Never taken for a game (built-in):");
+    println!("  {}", builtin_exclusions().join(", "));
+    println!(
+        "Never taken for a game ([detection] exclude of {}):",
+        paths.config_file().display()
+    );
+    if config.detection.exclude.is_empty() {
+        println!("  (none)");
+    } else {
+        println!("  {}", config.detection.exclude.join(", "));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn detect(config_dir: &ConfigDirArg) -> Result<ExitCode, String> {
+    let paths = config_dir.paths()?;
+    let config = load_config(&paths).map_err(|e| e.to_string())?;
+    let (profiles, warnings) = load_game_profiles(&paths);
+    for warning in &warnings {
+        eprintln!("Warning: {warning}");
+    }
+    let mut detector = Detector::new(GameLists::new(&profiles, &config.detection.exclude));
+    let interrupted = ctrl_c_flag()?;
+    println!(
+        "Put the game in the foreground. First line in {} s, then one per second; Ctrl+C to quit.",
+        DETECT_WARMUP_POLLS
+    );
+    let mut polls = 0u32;
+    while !interrupted.load(Ordering::SeqCst) {
+        let started = Instant::now();
+        for event in detector.poll(started) {
+            println!("{} {}", clock(), describe_game_event(&event));
+        }
+        polls = polls.saturating_add(1);
+        if polls >= DETECT_WARMUP_POLLS {
+            let current = match detector.current() {
+                Some(game) => format!("{} ({}, PID {})", game.name, game.exe, game.pid),
+                None => "none".to_string(),
+            };
+            println!(
+                "{} {} | current game: {current}",
+                clock(),
+                describe_probe(detector.last_probe().as_ref())
+            );
+        }
+        // Sleep in small steps so that Ctrl+C is quick.
+        while started.elapsed() < DETECT_INTERVAL && !interrupted.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// One line for a detection change.
+fn describe_game_event(event: &GameEvent) -> String {
+    match event {
+        GameEvent::Started(game) => {
+            format!(
+                "Game started: {} ({}, PID {})",
+                game.name, game.exe, game.pid
+            )
+        }
+        GameEvent::Stopped(game) => format!("Game stopped: {} ({})", game.name, game.exe),
+        GameEvent::WindowChanged(game) => {
+            format!("Game window changed: {} ({})", game.name, game.exe)
+        }
+    }
+}
+
+/// What the detection saw in the foreground.
+fn describe_probe(probe: Option<&ProbeReport>) -> String {
+    let Some(probe) = probe else {
+        return "no foreground window".to_string();
+    };
+    let facts = &probe.facts;
+    let verdict = match probe.verdict {
+        Verdict::Game => "known game",
+        Verdict::NotGame => "not a game",
+        Verdict::NeedsGpuCheck => "candidate (3D use decides)",
+    };
+    let gpu = match probe.gpu_3d_percent {
+        Some(percent) => format!("{percent:.1} %"),
+        None => "-".to_string(),
+    };
+    let is_game = match probe.is_game {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "measuring",
+    };
+    let mut state = String::new();
+    if facts.minimized {
+        state.push_str(", minimized");
+    }
+    if facts.cloaked {
+        state.push_str(", cloaked");
+    }
+    format!(
+        "{} (PID {}), covers its monitor: {}{state}, verdict: {verdict}, 3D: {gpu}, game: {is_game}",
+        facts.exe,
+        facts.pid,
+        if facts.covers_monitor { "yes" } else { "no" },
+    )
+}
+
+/// Records without a subcommand (the options of Plans 1 and 2).
+fn record(args: RecordArgs) -> Result<ExitCode, String> {
     clipper_core::init().map_err(|e| e.to_string())?;
 
     if args.list_monitors {
@@ -167,26 +682,24 @@ fn run(args: Args) -> Result<ExitCode, String> {
     let clip_key = Hotkey::parse(&args.clip_key).map_err(|e| e.to_string())?;
     let target = resolve_target(&args)?;
     let settings = settings_for(&args, &target);
-    let (audio, game_exe_warning) = audio_settings_for(&args, process_id_by_exe);
+    // The root of the game's process tree, as the daemon follows it.
+    let (audio, game_exe_warning) =
+        audio_settings_for(&args, |exe: &str| find_root_process(&[exe]));
     if let Some(warning) = game_exe_warning {
         eprintln!("Audio warning: {warning}");
     }
     let audio_wanted = !audio.tracks.is_empty();
-    let out_dir = match &args.out {
+    let root = match &args.out {
         Some(dir) => dir.clone(),
         None => default_library_dir().map_err(|e| format!("{e}; pass --out <DIR>"))?,
     };
+    let out_dir = media_dir(&root, &target.name);
     std::fs::create_dir_all(&out_dir)
         .map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
 
     let (_hotkeys, presses) =
         HotkeyListener::spawn(vec![(CLIP_HOTKEY, clip_key)]).map_err(|e| e.to_string())?;
-    let interrupted = Arc::new(AtomicBool::new(false));
-    {
-        let interrupted = Arc::clone(&interrupted);
-        ctrlc::set_handler(move || interrupted.store(true, Ordering::SeqCst))
-            .map_err(|e| format!("cannot install the Ctrl+C handler: {e}"))?;
-    }
+    let interrupted = ctrl_c_flag()?;
 
     let recorder = Recorder::start(target.capture, settings.clone(), audio)
         .map_err(|e| format!("cannot start recording: {e}"))?;
@@ -245,7 +758,7 @@ fn print_new_warnings(warnings: &[String], shown: &mut usize) {
     *shown = (*shown).max(warnings.len());
 }
 
-fn save_clip(recorder: &Recorder, dir: &std::path::Path, name: &str) {
+fn save_clip(recorder: &Recorder, dir: &Path, name: &str) {
     let started = Instant::now();
     match recorder.save_clip(dir, name) {
         Ok(clip) => println!(
@@ -259,7 +772,7 @@ fn save_clip(recorder: &Recorder, dir: &std::path::Path, name: &str) {
     }
 }
 
-fn resolve_target(args: &Args) -> Result<Target, String> {
+fn resolve_target(args: &RecordArgs) -> Result<Target, String> {
     if let Some(text) = &args.window_title {
         let (hwnd, title) = find_window(text)
             .ok_or_else(|| format!("no visible window whose title contains \"{text}\""))?;
@@ -286,14 +799,14 @@ fn resolve_target(args: &Args) -> Result<Target, String> {
     })?;
     Ok(Target {
         capture: CaptureTarget::Monitor(monitor.index),
-        name: "Desktop".into(),
+        name: DESKTOP_NAME.into(),
         width: monitor.width,
         height: monitor.height,
     })
 }
 
 /// Defaults for the target's size, then the command-line overrides.
-fn settings_for(args: &Args, target: &Target) -> VideoSettings {
+fn settings_for(args: &RecordArgs, target: &Target) -> VideoSettings {
     let mut settings = VideoSettings::default_for(target.width, target.height);
     if let Some(seconds) = args.seconds {
         settings.buffer_seconds = seconds;
@@ -316,7 +829,7 @@ fn settings_for(args: &Args, target: &Target) -> VideoSettings {
 /// found by `find_exe` for `--game-exe`. The second value is a warning when
 /// that executable is not running (the recording goes on without it).
 fn audio_settings_for(
-    args: &Args,
+    args: &RecordArgs,
     find_exe: impl Fn(&str) -> Option<u32>,
 ) -> (AudioSettings, Option<String>) {
     if args.no_audio {
@@ -420,6 +933,8 @@ fn select_window<'a>(
 
 #[cfg(test)]
 mod tests {
+    use clipper_core::mux::ClipInfo;
+    use clipper_core::screenshot::ScreenshotInfo;
     use clipper_core::settings::encoder_settings;
 
     use super::*;
@@ -467,11 +982,11 @@ mod tests {
     fn overrides_apply_on_top_of_size_defaults() {
         let target = Target {
             capture: CaptureTarget::Monitor(0),
-            name: "Desktop".into(),
+            name: DESKTOP_NAME.into(),
             width: 3440,
             height: 1440,
         };
-        let args = Args::parse_from([
+        let args = Cli::parse_from([
             "clipper-cli",
             "--fps",
             "120",
@@ -479,14 +994,15 @@ mod tests {
             "av1",
             "--seconds",
             "30",
-        ]);
+        ])
+        .record;
         let s = settings_for(&args, &target);
         assert_eq!((s.fps, s.codec, s.buffer_seconds), (120, Codec::Av1, 30));
         // The bitrate is left to the recorder: it follows the size and fps.
         assert!(s.auto_bitrate);
         assert_eq!(encoder_settings(&s, (3440, 1440)).bitrate_bps, 100_000_000);
 
-        let args = Args::parse_from(["clipper-cli", "--bitrate-mbps", "40", "--fps", "120"]);
+        let args = Cli::parse_from(["clipper-cli", "--bitrate-mbps", "40", "--fps", "120"]).record;
         let s = settings_for(&args, &target);
         assert!(!s.auto_bitrate);
         assert_eq!(s.bitrate_bps, 40_000_000);
@@ -494,9 +1010,9 @@ mod tests {
     }
 
     fn audio(argv: &[&str]) -> (AudioSettings, Option<String>) {
-        let args = Args::try_parse_from(std::iter::once("clipper-cli").chain(argv.iter().copied()))
+        let args = Cli::try_parse_from(std::iter::once("clipper-cli").chain(argv.iter().copied()))
             .expect("valid arguments");
-        audio_settings_for(&args, |exe| (exe == "game.exe").then_some(42))
+        audio_settings_for(&args.record, |exe| (exe == "game.exe").then_some(42))
     }
 
     #[test]
@@ -542,7 +1058,7 @@ mod tests {
 
     #[test]
     fn unknown_tracks_are_rejected_clearly() {
-        let error = Args::try_parse_from(["clipper-cli", "--tracks", "mix,music"])
+        let error = Cli::try_parse_from(["clipper-cli", "--tracks", "mix,music"])
             .err()
             .expect("an error")
             .to_string();
@@ -553,7 +1069,188 @@ mod tests {
     #[test]
     fn no_audio_disables_everything() {
         assert_eq!(audio(&["--no-audio"]), (AudioSettings::disabled(), None));
-        assert!(Args::try_parse_from(["clipper-cli", "--no-audio", "--no-mic"]).is_err());
+        assert!(Cli::try_parse_from(["clipper-cli", "--no-audio", "--no-mic"]).is_err());
+    }
+
+    fn cli(argv: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(std::iter::once("clipper-cli").chain(argv.iter().copied()))
+    }
+
+    #[test]
+    fn daemon_takes_a_config_dir() {
+        match cli(&["daemon", "--config-dir", r"D:\cfg"]).unwrap().command {
+            Some(Command::Daemon(daemon)) => {
+                assert_eq!(daemon.config.config_dir, Some(PathBuf::from(r"D:\cfg")));
+            }
+            _ => panic!("expected the daemon command"),
+        }
+        match cli(&["daemon"]).unwrap().command {
+            Some(Command::Daemon(daemon)) => assert_eq!(daemon.config.config_dir, None),
+            _ => panic!("expected the daemon command"),
+        }
+    }
+
+    #[test]
+    fn without_a_subcommand_the_options_still_record() {
+        let parsed = cli(&["--monitor", "1"]).unwrap();
+        assert!(parsed.command.is_none());
+        assert_eq!(parsed.record.monitor, Some(1));
+        // Recording options do not mix with a subcommand.
+        assert!(cli(&["--monitor", "1", "daemon"]).is_err());
+    }
+
+    #[test]
+    fn screenshot_targets_are_exclusive() {
+        assert!(cli(&["screenshot", "--monitor", "0", "--window-title", "x"]).is_err());
+        assert!(cli(&["screenshot", "--monitor", "0"]).is_ok());
+        assert!(cli(&["screenshot"]).is_ok());
+    }
+
+    #[test]
+    fn hotsampling_needs_a_window() {
+        assert!(cli(&["screenshot", "--hotsample", "2"]).is_err());
+        assert!(cli(&["screenshot", "--hotsample", "2", "--monitor", "0"]).is_err());
+        match cli(&[
+            "screenshot",
+            "--hotsample",
+            "2",
+            "--window-title",
+            "Star Citizen",
+        ])
+        .unwrap()
+        .command
+        {
+            Some(Command::Screenshot(shot)) => {
+                assert_eq!(shot.hotsample, Some(2));
+                assert_eq!(shot.window_title.as_deref(), Some("Star Citizen"));
+            }
+            _ => panic!("expected the screenshot command"),
+        }
+    }
+
+    #[test]
+    fn games_add_creates_the_profile_in_the_config_dir() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("Raidtech Clipper");
+        let dir_arg = dir.to_str().unwrap();
+        let parsed = cli(&[
+            "games",
+            "add",
+            "StarCitizen.exe",
+            "--name",
+            "Star Citizen",
+            "--config-dir",
+            dir_arg,
+        ])
+        .unwrap();
+        let command = parsed.command.expect("a subcommand");
+        assert!(matches!(run_command(command), Ok(ExitCode::SUCCESS)));
+        let file = dir.join("profiles").join("StarCitizen.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("StarCitizen.exe"), "{text}");
+        assert!(text.contains("Star Citizen"), "{text}");
+        // A second time: refused, the file is kept.
+        let again = cli(&["games", "add", "StarCitizen.exe", "--config-dir", dir_arg]).unwrap();
+        assert!(run_command(again.command.unwrap()).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    }
+
+    #[test]
+    fn games_list_reads_the_config_dir() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("cfg");
+        let parsed = cli(&["games", "list", "--config-dir", dir.to_str().unwrap()]).unwrap();
+        assert!(matches!(
+            run_command(parsed.command.unwrap()),
+            Ok(ExitCode::SUCCESS)
+        ));
+        // Reading the settings wrote the model there, not in %APPDATA%.
+        assert!(dir.join("config.toml").is_file());
+    }
+
+    #[test]
+    fn a_saved_clip_is_described_with_its_path_and_time() {
+        let path = PathBuf::from(r"C:\Clips\Star Citizen\Star Citizen 2026-12-12 21-04-05.mp4");
+        let text = describe(&EngineEvent::ClipSaved {
+            info: ClipInfo {
+                path: path.clone(),
+                duration_us: 120_000_000,
+                bytes: 750_000_000,
+                start_us: 0,
+            },
+            elapsed: Duration::from_millis(412),
+        });
+        assert!(text.contains(&path.display().to_string()), "{text}");
+        assert!(text.contains("412 ms"), "{text}");
+        assert!(!text.contains('\n'), "{text}");
+    }
+
+    #[test]
+    fn the_hdr_warning_is_shown_as_is() {
+        let text = describe(&EngineEvent::Warning(HDR_WARNING.into()));
+        assert!(text.contains("HDR non pris en charge en V1"), "{text}");
+    }
+
+    #[test]
+    fn every_event_is_one_line() {
+        let events = [
+            EngineEvent::GameStarted {
+                name: "Star Citizen".into(),
+                exe: "StarCitizen.exe".into(),
+                pid: 1234,
+            },
+            EngineEvent::GameStopped {
+                name: "Star Citizen".into(),
+            },
+            EngineEvent::BufferStarted {
+                target: "Star Citizen".into(),
+                width: 3440,
+                height: 1440,
+                fps: 60,
+                codec: Codec::Hevc,
+                bitrate_bps: 50_000_000,
+                seconds: 120,
+                audio_tracks: vec!["Mix".into(), "Game".into()],
+            },
+            EngineEvent::BufferStopped {
+                reason: StopReason::Failed("capture lost".into()),
+            },
+            EngineEvent::ScreenshotSaved {
+                info: ScreenshotInfo {
+                    path: PathBuf::from(r"C:\Clips\Bureau\Bureau 2026-12-12 21-04-05.png"),
+                    width: 6880,
+                    height: 2880,
+                    bytes: 20_000_000,
+                },
+                clipboard: true,
+                hotsampled: true,
+                elapsed: Duration::from_millis(1500),
+            },
+            EngineEvent::Error("screenshot not taken".into()),
+        ];
+        for event in &events {
+            let text = describe(event);
+            assert!(
+                !text.is_empty() && !text.contains('\n'),
+                "{event:?}: {text}"
+            );
+        }
+        let started = describe(&events[0]);
+        assert!(
+            started.contains("StarCitizen.exe") && started.contains("1234"),
+            "{started}"
+        );
+        let buffer = describe(&events[2]);
+        assert!(
+            buffer.contains("3440x1440") && buffer.contains("50 Mbps"),
+            "{buffer}"
+        );
+        assert!(describe(&events[3]).contains("capture lost"));
+        let shot = describe(&events[4]);
+        assert!(
+            shot.contains("6880x2880") && shot.contains("clipboard"),
+            "{shot}"
+        );
     }
 
     #[test]
