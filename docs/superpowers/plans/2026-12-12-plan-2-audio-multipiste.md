@@ -3,7 +3,7 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** chaque clip contient, en plus de la vidéo, des pistes audio AAC séparées (mix, jeu, voix/Discord, micro,
-autres sons), synchronisées avec l'image.
+jeu + voix + micro), synchronisées avec l'image.
 
 **Architecture:** un thread audio, à côté du thread vidéo du recorder, lit les sources WASAPI (loopback par processus
 et micro), remet chaque source sur une ligne de temps continue à 48 kHz (silence dans les trous), calcule la piste mix,
@@ -20,10 +20,10 @@ paquets sur une même horloge QPC, dont l'origine est prise au démarrage du rec
 
 - Pas d'injection dans le processus du jeu : uniquement les API audio publiques de Windows (WASAPI).
 - Audio : 48 kHz, stéréo, AAC (encodeur FFmpeg natif `aac`), 192 kbit/s pour le mix, 160 kbit/s pour les autres pistes.
-- Ordre des pistes du MP4 : vidéo, puis audio dans l'ordre fixe **1 = Mix, 2 = Jeu, 3 = Voix, 4 = Micro, 5 = Autres** ;
-  une piste désactivée ou sans source est absente et les suivantes remontent. Seule la piste Mix porte la disposition
-  « default », pour que tout lecteur ne joue qu'elle. Chaque piste audio a un titre (`title`) : `Mix`, `Jeu`, `Voix`,
-  `Micro`, `Autres`.
+- Ordre des pistes du MP4 : vidéo, puis audio dans l'ordre fixe **1 = Mix, 2 = Jeu, 3 = Voix, 4 = Micro,
+  5 = Jeu + Voix + Micro** ; une piste désactivée ou sans source est absente et les suivantes remontent. Seule la piste
+  Mix porte la disposition « default », pour que tout lecteur ne joue qu'elle. Chaque piste audio a un titre (`title`) :
+  `Mix`, `Jeu`, `Voix`, `Micro`, `Jeu + Voix + Micro`.
 - Horodatage commun : microsecondes depuis l'origine QPC du recorder (même base que la vidéo du Plan 1).
 - Encodage vidéo jamais bloqué par l'audio : le thread audio est distinct ; il ne prend le verrou du buffer que pour
   pousser ses paquets.
@@ -33,22 +33,26 @@ paquets sur une même horloge QPC, dont l'origine est prise au démarrage du rec
 - Une panne audio (périphérique, source) ne doit jamais arrêter l'enregistrement vidéo.
 - Pas de commit de `.superpowers/` ni de `third_party/`.
 
-### Définition des pistes (décidée ici, à valider par l'utilisateur)
+### Définition des pistes (validée par l'utilisateur le 2026-12-12)
 
-WASAPI ne sait exclure qu'**un** arbre de processus par capture. D'où :
+La spec prévoyait une piste 5 « autres sons système » ; l'utilisateur l'a remplacée par une piste qui regroupe jeu,
+voix et micro, sans les autres sons du PC (musique, notifications).
 
 | Piste | Source |
 |---|---|
-| Mix | loopback de tout le système sauf notre processus (= ce que l'utilisateur entend) + micro si la piste Micro est active |
+| Mix | loopback de tout le système sauf notre processus (= ce que l'utilisateur entend) + micro si une source micro est ouverte |
 | Jeu | loopback incluant l'arbre de processus du jeu (PID) |
 | Voix | loopback incluant l'arbre du processus Discord racine (`Discord.exe`, `DiscordPTB.exe`, `DiscordCanary.exe`) |
 | Micro | micro par défaut de Windows (rôle console) |
-| Autres | loopback de tout le système sauf l'arbre du jeu (contient donc aussi Discord) |
+| Jeu + Voix + Micro | somme, dans notre code, des lignes de temps Jeu, Voix et Micro (celles qui ont une source) |
+
+Chaque source est capturée une seule fois, même si plusieurs pistes l'utilisent (ex. Jeu sert aux pistes 2 et 5) ; une
+piste mixée peut exister même si la piste simple correspondante est désactivée.
 
 Les loopbacks par processus suivent l'audio du processus quel que soit le périphérique de sortie : brancher un casque en
 cours de partie ne casse que le micro, qui est rouvert sur le nouveau micro par défaut.
 
-Jeu et Autres exigent un PID de jeu ; Voix exige un Discord lancé au démarrage. Sinon la piste est absente
+Jeu et Jeu + Voix + Micro exigent un PID de jeu ; Voix exige un Discord lancé au démarrage. Sinon la piste est absente
 (avertissement). Le PID du jeu vient de la fenêtre capturée (`--window-title`) ou de `--game-exe` (avec `--monitor`).
 
 ## Review Focus
@@ -208,7 +212,7 @@ Jeu et Autres exigent un PID de jeu ; Voix exige un Discord lancé au démarrage
 
 **Interfaces:**
 - Consumes: `Clock` (T1), `AacEncoder` (T2), `StreamParams` titrés (T3), `AudioTimeline`/`mix_into` (T4), `AudioCapture`/`process` (T5).
-- Produces (`settings.rs`) : `pub enum Track { Mix, Game, Voice, Mic, Other }` (ordre ci-dessus) et
+- Produces (`settings.rs`) : `pub enum Track { Mix, Game, Voice, Mic, GameVoiceMic }` (ordre ci-dessus) et
   `pub struct AudioSettings { pub tracks: Vec<Track>, pub game_pid: Option<u32> }` ; `AudioSettings::default()` = les
   cinq pistes, sans PID ; `AudioSettings::disabled()` = aucune piste.
 - Produces: `Recorder::start(target, video: VideoSettings, audio: AudioSettings)` ; `RecorderStatus.audio_tracks: Vec<String>`
@@ -217,7 +221,8 @@ Jeu et Autres exigent un PID de jeu ; Voix exige un Discord lancé au démarrage
   - au démarrage, résoudre les sources (piste sans source → absente + avertissement ; build < 19041 → aucune piste) ;
     si `game_pid` est `None` et que la cible est une fenêtre, le prendre de la fenêtre ;
   - un thread `clipper-audio` toutes les 10 ms : lit chaque capture, pousse dans sa ligne de temps, tire jusqu'à
-    `now_us() - 100 ms` (marge pour les retardataires), calcule Mix = tout-sauf-nous (+ micro si actif), encode chaque
+    `now_us() - 100 ms` (marge pour les retardataires), calcule Mix = tout-sauf-nous (+ micro si ouvert) et
+    Jeu + Voix + Micro = somme des sources disponibles parmi les trois, encode chaque
     piste, pousse les paquets dans le buffer ;
   - `AudioDeviceLost` sur le micro → réouverture sur le micro par défaut, au plus une tentative par seconde, silence
     entre-temps ; toute autre erreur d'une source → cette source devient du silence + avertissement ; jamais d'arrêt de
@@ -246,7 +251,7 @@ Jeu et Autres exigent un PID de jeu ; Voix exige un Discord lancé au démarrage
 **Interfaces:**
 - Consumes: `AudioSettings`, `Track`, `RecorderStatus.audio_tracks/audio_warnings` (T6).
 - Options : `--no-audio`, `--no-mic`, `--no-voice`, `--game-exe <NOM.exe>` (PID du jeu avec `--monitor`),
-  `--tracks mix,game,voice,mic,other` (sous-ensemble, ordre imposé par la règle des pistes). La ligne de démarrage
+  `--tracks mix,game,voice,mic,gvm` (sous-ensemble, ordre imposé par la règle des pistes ; `gvm` = Jeu + Voix + Micro). La ligne de démarrage
   affiche les pistes enregistrées, puis les avertissements.
 
 - [ ] **Step 1: tests du parsing** : `--tracks mix,mic` → `[Mix, Mic]` ; `--no-mic` retire `Mic` ; `--tracks` inconnu → erreur
