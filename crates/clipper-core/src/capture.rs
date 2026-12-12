@@ -6,7 +6,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use windows::Foundation::Metadata::ApiInformation;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
@@ -357,25 +357,6 @@ fn pin_capture_dll() {
     };
 }
 
-/// Keeps the COM multithreaded apartment alive until the process exits.
-///
-/// windows-rs caches the WinRT activation factories for the whole process,
-/// and only pins the MTA itself when COM is not initialized at all at that
-/// moment. If the MTA exists just because another component holds it for a
-/// while (the input stack of a window, a driver thread…), it is torn down
-/// when that component lets go: Windows then unloads the WinRT DLLs
-/// (`WinTypes.dll`…) and the next use of a cached factory is an access
-/// violation (observed on Windows 11 build 26300: a window capture, then
-/// another capture once the window's thread had cleaned up).
-fn keep_mta_alive() {
-    static PINNED: Once = Once::new();
-    PINNED.call_once(|| {
-        if let Err(e) = windows::core::init_mta() {
-            tracing::warn!("cannot keep the COM multithreaded apartment alive: {e}");
-        }
-    });
-}
-
 /// Whether this Windows version has `GraphicsCaptureSession.<property>`.
 fn session_has(property: &str) -> bool {
     ApiInformation::IsPropertyPresent(
@@ -450,7 +431,7 @@ impl CaptureSession {
             return Err(CoreError::Capture("fps must be greater than 0".into()));
         }
         // The free-threaded frame pool needs no DispatcherQueue, only the MTA.
-        keep_mta_alive();
+        crate::init_com();
         let interop: IGraphicsCaptureItemInterop =
             windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
                 .map_err(|e| capture_err("GraphicsCaptureItem factory", e))?;

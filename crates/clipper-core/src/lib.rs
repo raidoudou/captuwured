@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 pub use ffmpeg_next;
 
 pub mod capture;
+pub mod clock;
 pub mod d3d;
 pub mod encode;
 pub mod hotkey;
@@ -47,4 +48,25 @@ pub fn init() -> Result<(), CoreError> {
         Ok(())
     }))
     .map_err(CoreError::FfmpegInit)
+}
+
+static COM_INIT: OnceLock<()> = OnceLock::new();
+
+/// Keeps the COM multithreaded apartment alive until the process exits.
+/// Safe to call repeatedly; capture and audio call it before using COM.
+///
+/// windows-rs caches the WinRT activation factories for the whole process,
+/// and only pins the MTA itself when COM is not initialized at all at that
+/// moment. If the MTA exists just because another component holds it for a
+/// while (the input stack of a window, a driver thread…), it is torn down
+/// when that component lets go: Windows then unloads the WinRT DLLs
+/// (`WinTypes.dll`…) and the next use of a cached factory is an access
+/// violation (observed on Windows 11 build 26300: a window capture, then
+/// another capture once the window's thread had cleaned up).
+pub fn init_com() {
+    COM_INIT.get_or_init(|| {
+        if let Err(e) = windows::core::init_mta() {
+            tracing::warn!("cannot keep the COM multithreaded apartment alive: {e}");
+        }
+    });
 }

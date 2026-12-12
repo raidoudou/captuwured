@@ -27,6 +27,7 @@ use windows::core::PCWSTR;
 
 use crate::CoreError;
 use crate::capture::{CaptureSession, CaptureTarget, CapturedFrame};
+use crate::clock::Clock;
 use crate::d3d;
 use crate::encode::VideoEncoder;
 use crate::encode::amf::AmfEncoder;
@@ -57,11 +58,34 @@ pub struct RecorderStatus {
     pub last_error: Option<String>,
 }
 
-/// The replay buffer with the parameters of the stream its packets belong
-/// to; both change together when the encoder is recreated.
+/// The replay buffer with the parameters of the streams its packets belong
+/// to: the video first, then the audio tracks. The video entry and the
+/// packets change together when the video encoder is recreated.
 struct Buffered {
     packets: ReplayBuffer,
-    stream: Option<StreamParams>,
+    streams: Vec<StreamParams>,
+}
+
+impl Buffered {
+    /// Makes `video` stream 0, dropping the buffered packets (a clip cannot
+    /// mix two video streams); the audio streams stay.
+    fn set_video_stream(&mut self, video: StreamParams) {
+        self.packets.clear();
+        if self.streams.is_empty() {
+            self.streams.push(video);
+        } else {
+            self.streams[0] = video;
+        }
+    }
+
+    /// Replaces the audio streams (everything after the video).
+    fn set_audio_streams(&mut self, audio: Vec<StreamParams>) {
+        // The video is published before the recorder starts, so it is
+        // always there; without it the audio would take its position.
+        debug_assert!(!self.streams.is_empty(), "audio streams before the video");
+        self.streams.truncate(1);
+        self.streams.extend(audio);
+    }
 }
 
 /// What the encoding thread reports, besides the buffer.
@@ -87,12 +111,20 @@ impl Shared {
     fn progress(&self) -> MutexGuard<'_, Progress> {
         self.progress.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Makes `audio` the audio streams clips are saved with, after the
+    /// video (which keeps position 0).
+    #[allow(dead_code)] // called by the audio thread (Plan 2, Task 6)
+    fn set_audio_streams(&self, audio: Vec<StreamParams>) {
+        self.buffered().set_audio_streams(audio);
+    }
 }
 
 /// Records a monitor or a window into an in-memory replay buffer, from
 /// which clips are saved.
 pub struct Recorder {
     shared: Arc<Shared>,
+    clock: Clock,
     buffer_us: i64,
     thread: Option<JoinHandle<()>>,
 }
@@ -102,10 +134,11 @@ impl Recorder {
     /// up, or with the error that prevented it.
     pub fn start(target: CaptureTarget, settings: VideoSettings) -> Result<Self, CoreError> {
         let buffer_us = i64::from(settings.buffer_seconds) * 1_000_000;
+        let clock = Clock::start();
         let shared = Arc::new(Shared {
             buffered: Mutex::new(Buffered {
                 packets: ReplayBuffer::new(buffer_us),
-                stream: None,
+                streams: Vec::new(),
             }),
             progress: Mutex::new(Progress {
                 running: false,
@@ -120,12 +153,13 @@ impl Recorder {
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let thread = {
             let shared = Arc::clone(&shared);
+            let clock = clock.clone();
             std::thread::Builder::new()
                 .name("clipper-recorder".into())
                 .spawn(move || {
                     // Captured frames are not `Send`: the capture session
                     // lives and dies on this thread.
-                    let mut pipeline = match Pipeline::new(target, settings, shared) {
+                    let mut pipeline = match Pipeline::new(target, settings, shared, clock) {
                         Ok(pipeline) => pipeline,
                         Err(e) => {
                             let _ = ready_tx.send(Err(e));
@@ -148,6 +182,7 @@ impl Recorder {
         match ready_rx.recv() {
             Ok(Ok(())) => Ok(Self {
                 shared,
+                clock,
                 buffer_us,
                 thread: Some(thread),
             }),
@@ -169,17 +204,23 @@ impl Recorder {
     /// The file is written on the calling thread while recording goes on.
     /// Fails with [`CoreError::NothingToSave`] if nothing is buffered yet.
     pub fn save_clip(&self, dir: &Path, name_prefix: &str) -> Result<ClipInfo, CoreError> {
-        let (stream, packets) = {
+        let (streams, packets) = {
             let buffered = self.shared.buffered();
             (
-                buffered.stream.clone(),
+                buffered.streams.clone(),
                 buffered.packets.snapshot(self.buffer_us),
             )
         };
         // SAFETY: no precondition.
         let now = unsafe { GetLocalTime() };
         let path = dir.join(clip_file_name(name_prefix, &now));
-        write_clip(&path, stream.as_slice(), &packets)
+        write_clip(&path, &streams, &packets)
+    }
+
+    /// The clock the buffered packets are dated with (microseconds since
+    /// the recorder started).
+    pub fn clock(&self) -> &Clock {
+        &self.clock
     }
 
     pub fn status(&self) -> RecorderStatus {
@@ -307,6 +348,7 @@ impl Drop for TickTimer {
 struct Pipeline {
     settings: VideoSettings,
     shared: Arc<Shared>,
+    clock: Clock,
     timer: TickTimer,
     // Field order is drop order: the encoder and the capture go before the
     // device they use.
@@ -323,6 +365,7 @@ impl Pipeline {
         target: CaptureTarget,
         settings: VideoSettings,
         shared: Arc<Shared>,
+        clock: Clock,
     ) -> Result<Self, CoreError> {
         let timer = TickTimer::new()?;
         let (device, context) = d3d::create_device()?;
@@ -333,6 +376,7 @@ impl Pipeline {
         let pipeline = Self {
             settings,
             shared,
+            clock,
             timer,
             encoder: Box::new(encoder),
             cropped: None,
@@ -350,6 +394,8 @@ impl Pipeline {
     fn run(&mut self) -> Result<(), CoreError> {
         let fps = self.settings.fps;
         let start = Instant::now();
+        // Frames are dated on the recorder's clock, shared with the audio.
+        let base_us = self.clock.instant_to_us(start);
         let mut tick = 0;
         loop {
             self.timer.wait_until(start + tick_offset(tick, fps));
@@ -365,7 +411,7 @@ impl Pipeline {
             // Nothing before the first frame arrives; afterwards the latest
             // frame, again if the screen did not change.
             if let Some(frame) = self.capture.latest() {
-                self.encode_frame(&frame, pts_us(tick, fps))?;
+                self.encode_frame(&frame, base_us + pts_us(tick, fps))?;
             }
             let (next, skipped) = next_tick(tick, start.elapsed(), fps);
             if skipped > 0 {
@@ -456,11 +502,9 @@ impl Pipeline {
 
     /// Makes the current encoder's stream the one clips are saved with.
     fn publish_encoder(&self) {
-        {
-            let mut buffered = self.shared.buffered();
-            buffered.packets.clear();
-            buffered.stream = Some(self.encoder.stream_params());
-        }
+        self.shared
+            .buffered()
+            .set_video_stream(self.encoder.stream_params());
         let (width, height) = self.encoder.size();
         let mut progress = self.shared.progress();
         progress.width = width;
@@ -481,12 +525,60 @@ impl Pipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::replay::StreamKind;
 
     #[test]
     fn recorder_can_be_shared_between_threads() {
         // The hotkey thread saves clips while another thread owns the recorder.
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<Recorder>();
+    }
+
+    fn stream(kind: StreamKind) -> StreamParams {
+        StreamParams {
+            kind,
+            parameters: ffmpeg_next::codec::Parameters::new(),
+        }
+    }
+
+    fn kinds(buffered: &Buffered) -> Vec<StreamKind> {
+        buffered.streams.iter().map(|s| s.kind).collect()
+    }
+
+    #[test]
+    fn video_stays_first_and_audio_survives_a_video_rebuild() {
+        let mut buffered = Buffered {
+            packets: ReplayBuffer::new(1_000_000),
+            streams: Vec::new(),
+        };
+        buffered.set_video_stream(stream(StreamKind::Video));
+        buffered.set_audio_streams(vec![
+            stream(StreamKind::Audio(1)),
+            stream(StreamKind::Audio(2)),
+        ]);
+        assert_eq!(
+            kinds(&buffered),
+            [
+                StreamKind::Video,
+                StreamKind::Audio(1),
+                StreamKind::Audio(2)
+            ]
+        );
+        // A video encoder rebuild replaces only the video stream.
+        buffered.set_video_stream(stream(StreamKind::Video));
+        assert_eq!(
+            kinds(&buffered),
+            [
+                StreamKind::Video,
+                StreamKind::Audio(1),
+                StreamKind::Audio(2)
+            ]
+        );
+        // New audio streams replace the old ones.
+        buffered.set_audio_streams(vec![stream(StreamKind::Audio(1))]);
+        assert_eq!(kinds(&buffered), [StreamKind::Video, StreamKind::Audio(1)]);
+        buffered.set_audio_streams(Vec::new());
+        assert_eq!(kinds(&buffered), [StreamKind::Video]);
     }
 
     #[test]
