@@ -122,8 +122,16 @@ pub fn outer_size(window: RECT, client: (u32, u32), target_client: (u32, u32)) -
 /// - `no frame at WxH within 3 s`: the window has the size, but the game
 ///   presented nothing at it;
 ///
+/// - `the recorder cannot be frozen` (a freeze guard was never dropped):
+///   the window is not touched;
+///
 /// with [`CoreError::TargetClosed`] if the window goes away, or with a
 /// capture error. The caller can then take a normal screenshot.
+///
+/// The recorder is unfrozen only once its own capture is back to its size
+/// (or it stopped, as it does when the window closes: its buffer is then
+/// whole). A game that takes long to give the window its size back keeps
+/// this call waiting, up to the 15 s a freeze may last.
 pub fn hotsample_screenshot(
     hwnd: isize,
     factor: u32,
@@ -173,6 +181,15 @@ pub fn hotsample_screenshot(
 
     let recorder = recorder.map(|recorder| (recorder, recorder.capture_size()));
     let freeze = recorder.map(|(recorder, _)| recorder.freeze());
+    if let Some((recorder, _)) = recorder {
+        // An older guard that was never dropped: its freeze ended by
+        // itself and nothing freezes while it lives. Enlarging the window
+        // now would make the recorder start a new video.
+        let status = recorder.status();
+        if status.running && !status.frozen {
+            return Err(hotsample_err("the recorder cannot be frozen"));
+        }
+    }
     set_window_pos(window, rect.left, rect.top, outer).map_err(|e| {
         if e.code() == ERROR_ACCESS_DENIED.to_hresult() {
             hotsample_err("game runs as administrator: hotsampling is not possible")
@@ -253,17 +270,17 @@ struct Restore<'a> {
     /// The recorder to keep frozen, with what it captured before the
     /// enlargement.
     recorder: Option<(&'a Recorder, Option<CaptureSize>)>,
-    /// Dropped last, once the capture is back to its size: unfreezing
-    /// sooner would make the recorder follow the large size, with a new
-    /// encoder and an empty replay buffer.
+    /// Dropped last, once the recorder's capture is back to its size or
+    /// the recorder stopped: unfreezing sooner would make it follow the
+    /// large size, with a new encoder and an empty replay buffer.
     _freeze: Option<FreezeGuard<'a>>,
 }
 
 impl Restore<'_> {
     /// Asks the window to take its rectangle back and waits, for at most
-    /// [`RESTORE_TIMEOUT`], until its captures show it. Returns what is
+    /// [`RESTORE_TIMEOUT`], until its capture shows it. Returns what is
     /// wrong otherwise.
-    fn restore(&self) -> Result<(), String> {
+    fn restore_window(&self) -> Result<(), String> {
         let deadline = Instant::now() + RESTORE_TIMEOUT;
         let size = (
             self.rect.right - self.rect.left,
@@ -286,7 +303,7 @@ impl Restore<'_> {
                 Err(e) => return Err(e.to_string()),
             }
         }
-        // … then what is captured of it: a whole frame of the first size…
+        // … then what is captured of it: a whole frame of the first size.
         let remaining = deadline.saturating_duration_since(Instant::now());
         let restored = self
             .grabber
@@ -295,24 +312,48 @@ impl Restore<'_> {
         if !restored {
             return Err(format!("no frame at {}x{}", self.frame.0, self.frame.1));
         }
-        // … in the recorder's own capture too.
+        Ok(())
+    }
+
+    /// Waits until the recorder can be unfrozen without starting a new
+    /// video (which empties the replay buffer): the window has its
+    /// rectangle back and the recorder's own capture shows a whole frame
+    /// of the size it had, or the recorder stopped. Not on a timer: a game
+    /// slow to answer keeps the recorder frozen, for as long as a freeze
+    /// may last ([`Recorder::set_freeze_limit`], 15 s).
+    ///
+    /// Once the window is gone, the recorder is about to stop on its
+    /// closed target: it is given [`RESTORE_TIMEOUT`] to do so, frozen, so
+    /// that it encodes nothing of the enlarged window before it notices.
+    fn wait_for_recorder(&self) {
+        // Nothing captured before the enlargement: nothing buffered.
         let Some((recorder, Some(before))) = self.recorder else {
-            return Ok(());
+            return;
         };
-        let wanted = CaptureSize {
+        let wanted = Some(CaptureSize {
             complete: true,
             ..before
-        };
+        });
+        let mut gone_deadline = None;
         loop {
-            let captured = recorder.capture_size();
-            if captured == Some(wanted) {
-                return Ok(());
+            let status = recorder.status();
+            // Stopped, or the freeze reached its limit.
+            if !status.running || !status.frozen {
+                return;
             }
-            if !recorder.status().running {
-                return Err("the recorder stopped".into());
-            }
-            if Instant::now() >= deadline {
-                return Err(format!("the recorder still captures {captured:?}"));
+            match window_rect(self.window) {
+                Ok(rect) => {
+                    if rect == self.rect && recorder.capture_size() == wanted {
+                        return;
+                    }
+                }
+                Err(_) => {
+                    let deadline =
+                        *gone_deadline.get_or_insert_with(|| Instant::now() + RESTORE_TIMEOUT);
+                    if Instant::now() >= deadline {
+                        return;
+                    }
+                }
             }
             std::thread::sleep(POLL);
         }
@@ -321,18 +362,18 @@ impl Restore<'_> {
 
 impl Drop for Restore<'_> {
     fn drop(&mut self) {
-        if let Err(problem) = self.restore() {
+        if let Err(problem) = self.restore_window()
             // SAFETY: accepts any value.
-            if !unsafe { IsWindow(Some(self.window)) }.as_bool() {
-                // Closed meanwhile: nothing to give a size back to.
-                return;
-            }
+            && unsafe { IsWindow(Some(self.window)) }.as_bool()
+        {
+            // Not for a window closed meanwhile: nothing to give a size
+            // back to.
             tracing::warn!(
-                "hotsampling: the window was not seen back at its size within {} s ({problem}); \
-                 the replay buffer may restart",
+                "hotsampling: the window was not seen back at its size within {} s ({problem})",
                 RESTORE_TIMEOUT.as_secs()
             );
         }
+        self.wait_for_recorder();
     }
 }
 

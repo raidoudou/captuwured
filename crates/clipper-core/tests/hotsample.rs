@@ -14,7 +14,7 @@ use clipper_core::settings::{AudioSettings, VideoSettings};
 use windows::Win32::UI::WindowsAndMessaging::{SW_MINIMIZE, ShowWindow};
 
 mod common;
-use common::{Presenter, TestWindow, pump_until};
+use common::{Presenter, TestWindow, ffprobe_json, pump_until, tmp};
 
 /// Moves `window` astride the right edge of the primary monitor (200 px of
 /// it stay on that monitor) and shows white images in it as a game would.
@@ -195,6 +195,9 @@ fn a_window_closed_during_hotsampling_is_a_clean_error() {
     let window = TestWindow::open(400, 300);
     let (presenter, _) = play_astride_the_screen_edge(&window);
     let rec = record(&window);
+    thread::sleep(Duration::from_secs(2));
+    let before = rec.status();
+    assert!(before.buffered_us >= 1_900_000, "{before:?}");
     let hwnd = window.handle();
     // Closes the window as soon as it is enlarged.
     let closer = thread::spawn(move || {
@@ -218,7 +221,59 @@ fn a_window_closed_during_hotsampling_is_a_clean_error() {
     println!("closed during hotsampling: {error} (after {elapsed:?})");
     assert!(matches!(error, CoreError::TargetClosed), "{error:?}");
     assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
-    assert!(!rec.status().frozen, "{:?}", rec.status());
+    // The recorder stopped on the closed window, at its size, with its
+    // buffer whole: the clip of the crash can still be saved.
+    let after = rec.status();
+    assert!(!after.frozen && !after.running, "{after:?}");
+    assert_eq!(after.last_error.as_deref(), Some("target closed"));
+    assert_eq!((after.width, after.height), (400, 300), "{after:?}");
+    assert!(
+        after.buffered_us >= before.buffered_us,
+        "before {before:?}, after {after:?}"
+    );
+    let clip = rec.save_clip(&tmp("hotsample-closed"), "Closed").unwrap();
+    let probe = ffprobe_json(&clip.path);
+    assert_eq!(
+        (probe.streams[0].width, probe.streams[0].height),
+        (400, 300),
+        "{probe:?}"
+    );
+    assert!(probe.duration_s >= 1.9, "{probe:?}");
+}
+
+#[test]
+#[ignore = "needs desktop + GPU"]
+fn a_recorder_that_cannot_be_frozen_is_not_hotsampled() {
+    // Its buffer would be emptied by the change of size.
+    init_dpi_awareness();
+    let window = TestWindow::open(400, 300);
+    let (_presenter, rect) = play_astride_the_screen_edge(&window);
+    let rec = record(&window);
+    // A guard that was never dropped: its freeze ended by itself, and
+    // nothing freezes while it lives.
+    rec.set_freeze_limit(Duration::from_millis(200));
+    let leaked = rec.freeze();
+    assert!(
+        pump_until(Duration::from_secs(2), || !rec.status().frozen),
+        "{:?}",
+        rec.status()
+    );
+    let before = rec.status();
+
+    let message = hotsample_error(hotsample_screenshot(window.handle(), 2, Some(&rec)));
+
+    assert_eq!(message, "the recorder cannot be frozen");
+    assert_eq!(window.rect(), rect);
+    thread::sleep(Duration::from_millis(300));
+    let after = rec.status();
+    assert!(after.running, "{after:?}");
+    assert_eq!((after.width, after.height), (400, 300), "{after:?}");
+    assert!(
+        after.buffered_us >= before.buffered_us,
+        "before {before:?}, after {after:?}"
+    );
+    drop(leaked);
+    rec.stop().unwrap();
 }
 
 #[test]
