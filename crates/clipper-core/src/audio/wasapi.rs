@@ -25,7 +25,7 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
-use windows::Win32::System::Com::{BLOB, CLSCTX_ALL, CoCreateInstance};
+use windows::Win32::System::Com::{BLOB, CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{HRESULT, IUnknown, Interface, Ref, implement};
 
@@ -236,6 +236,27 @@ fn audio_error(what: &str, e: &windows::core::Error) -> CoreError {
         CoreError::AudioDeviceLost
     } else {
         CoreError::Audio(format!("{what}: {e}"))
+    }
+}
+
+/// Endpoint ID of the default microphone (console role), or `None` when
+/// there is none. Cheap: used to notice that the user picked another default
+/// microphone, which WASAPI does not report as an error on the open stream.
+pub fn default_microphone_id() -> Option<String> {
+    crate::init_com();
+    // SAFETY: COM is initialized (`init_com`, or the caller's own apartment:
+    // the objects are created and released on this thread). `GetId` returns
+    // a COM-allocated string, read once then freed with `CoTaskMemFree`.
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let device = enumerator
+            .GetDefaultAudioEndpoint(eCapture, eConsole)
+            .ok()?;
+        let id = device.GetId().ok()?;
+        let text = id.to_string().ok();
+        CoTaskMemFree(Some(id.0.cast_const().cast()));
+        text
     }
 }
 

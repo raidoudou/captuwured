@@ -1,4 +1,4 @@
-//! Video settings and default bitrate computation.
+//! Video and audio settings, and default bitrate computation.
 
 /// Reference point: 50 Mbps at 3440x1440@60.
 const REFERENCE_BITRATE_BPS: u128 = 50_000_000;
@@ -55,6 +55,81 @@ impl VideoSettings {
     }
 }
 
+/// An audio track of the clips, in their fixed MP4 order (after the video).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Track {
+    /// Everything the user hears (all the system but us) plus the microphone.
+    Mix,
+    /// The game's process tree.
+    Game,
+    /// The Discord process tree.
+    Voice,
+    /// The default microphone.
+    Mic,
+    /// Game, voice and microphone summed (without the other system sounds).
+    GameVoiceMic,
+}
+
+impl Track {
+    /// Every track, in MP4 order.
+    pub const ALL: [Track; 5] = [
+        Track::Mix,
+        Track::Game,
+        Track::Voice,
+        Track::Mic,
+        Track::GameVoiceMic,
+    ];
+
+    /// Title of the MP4 track.
+    pub fn title(self) -> &'static str {
+        match self {
+            Track::Mix => "Mix",
+            Track::Game => "Jeu",
+            Track::Voice => "Voix",
+            Track::Mic => "Micro",
+            Track::GameVoiceMic => "Jeu + Voix + Micro",
+        }
+    }
+
+    /// AAC bitrate: 192 kbit/s for the mix, 160 kbit/s for the others.
+    pub fn bitrate_bps(self) -> u64 {
+        match self {
+            Track::Mix => 192_000,
+            _ => 160_000,
+        }
+    }
+}
+
+/// Which audio tracks to record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioSettings {
+    /// Wanted tracks (any order; recorded in [`Track::ALL`] order).
+    pub tracks: Vec<Track>,
+    /// Process of the game, for [`Track::Game`] and [`Track::GameVoiceMic`].
+    /// `None`: taken from the captured window, if a window is captured.
+    pub game_pid: Option<u32>,
+}
+
+impl Default for AudioSettings {
+    /// The five tracks, game process taken from the captured window.
+    fn default() -> Self {
+        AudioSettings {
+            tracks: Track::ALL.to_vec(),
+            game_pid: None,
+        }
+    }
+}
+
+impl AudioSettings {
+    /// No audio at all.
+    pub fn disabled() -> Self {
+        AudioSettings {
+            tracks: Vec::new(),
+            game_pid: None,
+        }
+    }
+}
+
 /// Default bitrate: 50 Mbps at 3440x1440@60, scaled by pixel rate, rounded,
 /// clamped to [8 Mbps, 150 Mbps].
 pub fn default_bitrate_bps(width: u32, height: u32, fps: u32) -> u64 {
@@ -86,6 +161,22 @@ mod tests {
     fn bitrate_has_floor_and_ceiling() {
         assert_eq!(default_bitrate_bps(640, 360, 30), 8_000_000);
         assert_eq!(default_bitrate_bps(7680, 4320, 120), 150_000_000);
+    }
+
+    #[test]
+    fn audio_defaults_and_track_properties() {
+        let all = AudioSettings::default();
+        assert_eq!(all.tracks, Track::ALL);
+        assert_eq!(all.game_pid, None);
+        assert!(AudioSettings::disabled().tracks.is_empty());
+        assert_eq!(AudioSettings::disabled().game_pid, None);
+        let titles: Vec<_> = Track::ALL.iter().map(|t| t.title()).collect();
+        assert_eq!(
+            titles,
+            ["Mix", "Jeu", "Voix", "Micro", "Jeu + Voix + Micro"]
+        );
+        let bitrates: Vec<_> = Track::ALL.iter().map(|t| t.bitrate_bps()).collect();
+        assert_eq!(bitrates, [192_000, 160_000, 160_000, 160_000, 160_000]);
     }
 
     #[test]

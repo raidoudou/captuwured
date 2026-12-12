@@ -287,3 +287,14 @@ fn a_process_that_does_not_exist_delivers_nothing() {
         Err(e) => assert!(matches!(e, clipper_core::CoreError::Audio(_)), "{e}"),
     }
 }
+
+#[test]
+#[ignore = "needs a microphone"]
+fn the_default_microphone_has_a_stable_id() {
+    let id = clipper_core::audio::wasapi::default_microphone_id().expect("a microphone");
+    assert!(!id.is_empty());
+    assert_eq!(
+        clipper_core::audio::wasapi::default_microphone_id(),
+        Some(id)
+    );
+}

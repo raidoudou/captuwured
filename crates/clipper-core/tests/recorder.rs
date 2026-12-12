@@ -2,12 +2,28 @@
 //! `-- --ignored --test-threads=1`.
 
 use std::collections::HashSet;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use clipper_core::CoreError;
+use clipper_core::audio::recorder::{AudioBackend, AudioInput};
+use clipper_core::audio::wasapi::{AudioChunk, AudioSource};
+use clipper_core::audio::{CHANNELS, SAMPLE_RATE};
 use clipper_core::capture::{CaptureTarget, list_monitors};
+use clipper_core::clock::Clock;
 use clipper_core::recorder::Recorder;
-use clipper_core::settings::VideoSettings;
+use clipper_core::settings::{AudioSettings, Track, VideoSettings};
+use windows::Win32::Media::Audio::{
+    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator,
+    MMDeviceEnumerator, WAVEFORMATEX, eConsole, eRender,
+};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
 };
@@ -20,7 +36,12 @@ use common::{create_test_window, ffprobe_json, pump_until, tmp};
 fn record_test_window(width: i32, height: i32) -> (windows::Win32::Foundation::HWND, Recorder) {
     let hwnd = create_test_window(width, height);
     let settings = VideoSettings::default_for(width as u32, height as u32);
-    let rec = Recorder::start(CaptureTarget::Window(hwnd.0 as isize), settings).unwrap();
+    let rec = Recorder::start(
+        CaptureTarget::Window(hwnd.0 as isize),
+        settings,
+        AudioSettings::disabled(),
+    )
+    .unwrap();
     assert!(
         pump_until(Duration::from_secs(3), || rec.status().buffered_us > 0),
         "nothing buffered: {:?}",
@@ -35,7 +56,12 @@ fn saves_last_n_seconds_fast() {
     let primary = list_monitors().into_iter().find(|m| m.primary).unwrap();
     let mut s = VideoSettings::default_for(primary.width, primary.height);
     s.buffer_seconds = 5;
-    let rec = Recorder::start(CaptureTarget::Monitor(primary.index), s).unwrap();
+    let rec = Recorder::start(
+        CaptureTarget::Monitor(primary.index),
+        s,
+        AudioSettings::disabled(),
+    )
+    .unwrap();
     std::thread::sleep(Duration::from_secs(10));
 
     let status = rec.status();
@@ -102,7 +128,12 @@ fn twenty_consecutive_saves_are_all_valid() {
     let primary = list_monitors().into_iter().find(|m| m.primary).unwrap();
     let mut s = VideoSettings::default_for(primary.width, primary.height);
     s.buffer_seconds = 2;
-    let rec = Recorder::start(CaptureTarget::Monitor(primary.index), s).unwrap();
+    let rec = Recorder::start(
+        CaptureTarget::Monitor(primary.index),
+        s,
+        AudioSettings::disabled(),
+    )
+    .unwrap();
     std::thread::sleep(Duration::from_secs(3));
 
     let dir = tmp("recorder-twenty");
@@ -203,7 +234,12 @@ fn save_errors_are_clear_and_leave_nothing_behind() {
     // Review Focus: save right after start, missing output directory.
     let primary = list_monitors().into_iter().find(|m| m.primary).unwrap();
     let s = VideoSettings::default_for(primary.width, primary.height);
-    let rec = Recorder::start(CaptureTarget::Monitor(primary.index), s).unwrap();
+    let rec = Recorder::start(
+        CaptureTarget::Monitor(primary.index),
+        s,
+        AudioSettings::disabled(),
+    )
+    .unwrap();
 
     // Nothing encoded yet, or a very short clip: never a panic.
     let dir = tmp("recorder-errors");
@@ -223,8 +259,264 @@ fn save_errors_are_clear_and_leave_nothing_behind() {
     let err = Recorder::start(
         CaptureTarget::Monitor(999),
         VideoSettings::default_for(64, 64),
+        AudioSettings::disabled(),
     )
     .err()
     .expect("monitor 999 accepted");
     assert!(matches!(err, CoreError::Capture(_)), "{err:?}");
+}
+
+const TONE_HZ: f32 = 1_000.0;
+/// -20 dBFS peak.
+const TONE_AMPLITUDE: f32 = 0.1;
+
+/// Plays a 1 kHz sine on the default output from this process, on its own
+/// thread, for `duration`. Sends the instant playback started.
+/// (Same renderer as `tests/audio_capture.rs`.)
+fn play_tone(duration: Duration) -> (JoinHandle<()>, mpsc::Receiver<Instant>) {
+    let (started_tx, started_rx) = mpsc::channel();
+    let thread = thread::spawn(move || {
+        clipper_core::init_com();
+        let block_align = (CHANNELS * size_of::<f32>()) as u16;
+        let format = WAVEFORMATEX {
+            wFormatTag: 3, // WAVE_FORMAT_IEEE_FLOAT
+            nChannels: CHANNELS as u16,
+            nSamplesPerSec: SAMPLE_RATE,
+            nAvgBytesPerSec: SAMPLE_RATE * u32::from(block_align),
+            nBlockAlign: block_align,
+            wBitsPerSample: 32,
+            cbSize: 0,
+        };
+        let total = (duration.as_secs_f64() * f64::from(SAMPLE_RATE)) as u32;
+        // SAFETY: plain WASAPI rendering on live objects; `format` outlives
+        // Initialize; each GetBuffer(n) gives room for n stereo f32 frames
+        // until the matching ReleaseBuffer.
+        unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).unwrap();
+            let device = enumerator
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .expect("default audio output");
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None).unwrap();
+            client
+                .Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                    1_000_000,
+                    0,
+                    &format,
+                    None,
+                )
+                .unwrap();
+            let render: IAudioRenderClient = client.GetService().unwrap();
+            let capacity = client.GetBufferSize().unwrap();
+            let mut written = 0u32;
+            let mut started = false;
+            while written < total {
+                let free = capacity - client.GetCurrentPadding().unwrap();
+                let n = free.min(total - written);
+                if n > 0 {
+                    let data = render.GetBuffer(n).unwrap().cast::<f32>();
+                    for i in 0..n {
+                        let t = (written + i) as f32 / SAMPLE_RATE as f32;
+                        let v = TONE_AMPLITUDE * (std::f32::consts::TAU * TONE_HZ * t).sin();
+                        for c in 0..CHANNELS {
+                            data.add(i as usize * CHANNELS + c).write_unaligned(v);
+                        }
+                    }
+                    render.ReleaseBuffer(n, 0).unwrap();
+                    written += n;
+                }
+                if !started {
+                    client.Start().unwrap();
+                    let _ = started_tx.send(Instant::now());
+                    started = true;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            while client.GetCurrentPadding().unwrap() > 0 {
+                thread::sleep(Duration::from_millis(5));
+            }
+            client.Stop().unwrap();
+        }
+    });
+    (thread, started_rx)
+}
+
+/// Left channel of audio stream `audio_index` (0 = first audio track) of
+/// the clip, decoded by the `ffmpeg` CLI as 48 kHz f32.
+fn decode_left_channel(path: &Path, audio_index: usize) -> Vec<f32> {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", &format!("0:a:{audio_index}")])
+        .args(["-f", "f32le", "-c:a", "pcm_f32le", "-ar", "48000", "-"])
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    assert!(
+        out.status.success(),
+        "ffmpeg failed on {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .step_by(CHANNELS)
+        .collect()
+}
+
+#[test]
+#[ignore = "needs AMD GPU + desktop with audio output and a microphone"]
+fn clip_has_synced_audio_tracks() {
+    let primary = list_monitors().into_iter().find(|m| m.primary).unwrap();
+    let mut video = VideoSettings::default_for(primary.width, primary.height);
+    video.buffer_seconds = 30;
+    // The "game" is this test: it plays the tone. The mix leaves our own
+    // process out, so the tone is measured on the Jeu track.
+    let audio = AudioSettings {
+        tracks: vec![Track::Mix, Track::Game, Track::Mic],
+        game_pid: Some(std::process::id()),
+    };
+    let started = Instant::now();
+    let rec = Recorder::start(CaptureTarget::Monitor(primary.index), video, audio).unwrap();
+    let status = rec.status();
+    assert_eq!(status.audio_tracks, ["Mix", "Jeu", "Micro"], "{status:?}");
+
+    thread::sleep(Duration::from_millis(2_500));
+    let (tone, tone_started) = play_tone(Duration::from_secs(1));
+    let t0 = tone_started.recv().unwrap();
+    tone.join().unwrap();
+    thread::sleep(Duration::from_secs(6).saturating_sub(started.elapsed()));
+
+    let clip = rec.save_clip(&tmp("recorder-audio"), "Audio").unwrap();
+    let status = rec.status();
+    println!("status: {status:?}");
+    assert!(status.running, "{status:?}");
+    let tone_at_us = rec.clock().instant_to_us(t0) - clip.start_us;
+    rec.stop().unwrap();
+
+    let p = ffprobe_json(&clip.path);
+    println!("{p:#?}");
+    let summary: Vec<_> = p
+        .streams
+        .iter()
+        .map(|s| (s.codec_type.as_str(), s.title.as_str(), s.default))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("video", "", true),
+            ("audio", "Mix", true),
+            ("audio", "Jeu", false),
+            ("audio", "Micro", false),
+        ]
+    );
+    let video_s = p.streams[0].duration_s;
+    for s in &p.streams[1..] {
+        assert_eq!(s.codec_name, "aac");
+        assert!(
+            (s.duration_s - video_s).abs() <= 0.1,
+            "{}: {} s of audio for {video_s} s of video",
+            s.title,
+            s.duration_s
+        );
+    }
+
+    // Where the tone starts in the Jeu track, in clip time.
+    let jeu = decode_left_channel(&clip.path, 1);
+    let peak = jeu.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    assert!(peak > TONE_AMPLITUDE / 2.0, "Jeu peak {peak}");
+    let onset = jeu
+        .iter()
+        .position(|s| s.abs() > peak / 4.0)
+        .expect("tone onset");
+    let onset_us =
+        (p.streams[2].start_time_s * 1e6) as i64 + onset as i64 * 1_000_000 / SAMPLE_RATE as i64;
+    println!("tone played at {tone_at_us} µs, heard at {onset_us} µs in the clip");
+    assert!(
+        (onset_us - tone_at_us).abs() <= 60_000,
+        "tone played at {tone_at_us} µs, heard at {onset_us} µs"
+    );
+}
+
+/// A source that always fails.
+struct Broken;
+
+impl AudioInput for Broken {
+    fn read(&mut self, _clock: &Clock) -> Result<Vec<AudioChunk>, CoreError> {
+        Err(CoreError::Audio("simulated failure".into()))
+    }
+}
+
+/// Opens only [`Broken`] sources; there is a microphone and no Discord.
+#[derive(Default)]
+struct BrokenBackend {
+    opens: AtomicUsize,
+}
+
+impl AudioBackend for BrokenBackend {
+    fn open(&self, _source: AudioSource) -> Result<Box<dyn AudioInput>, CoreError> {
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(Broken))
+    }
+
+    fn default_microphone_id(&self) -> Option<String> {
+        Some("simulated microphone".into())
+    }
+
+    fn loopback_supported(&self) -> bool {
+        true
+    }
+
+    fn voice_process(&self) -> Option<u32> {
+        None
+    }
+}
+
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
+fn audio_failure_never_stops_video() {
+    let primary = list_monitors().into_iter().find(|m| m.primary).unwrap();
+    let video = VideoSettings::default_for(primary.width, primary.height);
+    let audio = AudioSettings {
+        tracks: vec![Track::Mix, Track::Mic],
+        game_pid: None,
+    };
+    let backend = Arc::new(BrokenBackend::default());
+    let rec = Recorder::start_with_audio_backend(
+        CaptureTarget::Monitor(primary.index),
+        video,
+        audio,
+        Arc::clone(&backend) as Arc<dyn AudioBackend>,
+    )
+    .unwrap();
+    thread::sleep(Duration::from_secs(3));
+
+    let status = rec.status();
+    println!("status: {status:?}");
+    assert!(status.running, "{status:?}");
+    assert_eq!(status.last_error, None);
+    assert_eq!(status.audio_tracks, ["Mix", "Micro"]);
+    assert!(!status.audio_warnings.is_empty(), "{status:?}");
+    // Two sources, each reopened at most once per second.
+    let opens = backend.opens.load(Ordering::SeqCst);
+    assert!((2..=8).contains(&opens), "{opens} opens in 3 s");
+
+    let clip = rec
+        .save_clip(&tmp("recorder-audio-failure"), "Broken")
+        .unwrap();
+    rec.stop().unwrap();
+    let p = ffprobe_json(&clip.path);
+    let types: Vec<_> = p.streams.iter().map(|s| s.codec_type.as_str()).collect();
+    assert_eq!(types, ["video", "audio", "audio"]);
+    // The tracks are silence, but whole.
+    for s in &p.streams[1..] {
+        assert!(
+            (s.duration_s - p.streams[0].duration_s).abs() <= 0.1,
+            "{p:?}"
+        );
+    }
 }

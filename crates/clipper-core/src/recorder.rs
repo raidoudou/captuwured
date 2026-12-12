@@ -7,6 +7,10 @@
 //! and pushes the packets into the replay buffer. Saving copies the wanted
 //! packets under the buffer lock and writes the file on the caller's thread,
 //! so encoding never waits for the disk.
+//!
+//! The audio tracks are recorded by their own thread
+//! ([`crate::audio::recorder`]), which only takes the buffer lock to push
+//! its packets: the video never waits for the audio.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,14 +30,18 @@ use windows::Win32::System::Threading::{
 use windows::core::PCWSTR;
 
 use crate::CoreError;
+use crate::audio::process::window_process_id;
+use crate::audio::recorder::{
+    self as audio_recorder, AudioBackend, AudioSink, Environment, WasapiBackend, plan_tracks,
+};
 use crate::capture::{CaptureSession, CaptureTarget, CapturedFrame};
 use crate::clock::Clock;
 use crate::d3d;
 use crate::encode::VideoEncoder;
 use crate::encode::amf::AmfEncoder;
 use crate::mux::{ClipInfo, StreamParams, write_clip};
-use crate::replay::{EncodedPacket, ReplayBuffer};
-use crate::settings::VideoSettings;
+use crate::replay::{EncodedPacket, ReplayBuffer, StreamKind};
+use crate::settings::{AudioSettings, VideoSettings};
 
 /// What [`RecorderStatus::last_error`] says once the captured window or
 /// monitor is gone.
@@ -56,6 +64,10 @@ pub struct RecorderStatus {
     pub dropped_frames: u64,
     /// Why the recorder stopped, if it did.
     pub last_error: Option<String>,
+    /// Titles of the audio tracks being recorded, in clip order.
+    pub audio_tracks: Vec<String>,
+    /// Audio problems: missing tracks, failed sources. The video goes on.
+    pub audio_warnings: Vec<String>,
 }
 
 /// The replay buffer with the parameters of the streams its packets belong
@@ -97,9 +109,17 @@ struct Progress {
     last_error: Option<String>,
 }
 
+/// What the audio side reports.
+#[derive(Default)]
+struct AudioStatus {
+    tracks: Vec<String>,
+    warnings: Vec<String>,
+}
+
 struct Shared {
     buffered: Mutex<Buffered>,
     progress: Mutex<Progress>,
+    audio: Mutex<AudioStatus>,
     stop: AtomicBool,
 }
 
@@ -112,11 +132,37 @@ impl Shared {
         self.progress.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn audio(&self) -> MutexGuard<'_, AudioStatus> {
+        self.audio.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Makes `audio` the audio streams clips are saved with, after the
     /// video (which keeps position 0).
-    #[allow(dead_code)] // called by the audio thread (Plan 2, Task 6)
     fn set_audio_streams(&self, audio: Vec<StreamParams>) {
         self.buffered().set_audio_streams(audio);
+    }
+}
+
+impl AudioSink for Arc<Shared> {
+    fn publish_streams(&self, streams: Vec<StreamParams>) {
+        self.set_audio_streams(streams);
+    }
+
+    fn push(&self, packets: Vec<EncodedPacket>) {
+        let mut buffered = self.buffered();
+        for packet in packets {
+            buffered.packets.push(packet);
+        }
+    }
+
+    fn warn(&self, message: String) {
+        self.audio().warnings.push(message);
+    }
+
+    /// Asked to stop, or the video stopped on an error: audio alone would
+    /// grow the buffer forever (only video keyframes evict it).
+    fn stopping(&self) -> bool {
+        self.stop.load(Ordering::SeqCst) || !self.progress().running
     }
 }
 
@@ -127,12 +173,81 @@ pub struct Recorder {
     clock: Clock,
     buffer_us: i64,
     thread: Option<JoinHandle<()>>,
+    audio_thread: Option<JoinHandle<()>>,
 }
 
 impl Recorder {
-    /// Starts capturing and encoding `target`. Returns once the pipeline is
-    /// up, or with the error that prevented it.
-    pub fn start(target: CaptureTarget, settings: VideoSettings) -> Result<Self, CoreError> {
+    /// Starts capturing and encoding `target`, with the `audio` tracks that
+    /// can be recorded (see [`RecorderStatus::audio_warnings`] for the
+    /// others). Returns once the video pipeline is up, or with the error that
+    /// prevented it; audio problems never prevent it.
+    pub fn start(
+        target: CaptureTarget,
+        video: VideoSettings,
+        audio: AudioSettings,
+    ) -> Result<Self, CoreError> {
+        Self::start_with_audio_backend(target, video, audio, Arc::new(WasapiBackend))
+    }
+
+    /// [`start`](Self::start), with the audio sources taken from `backend`
+    /// instead of WASAPI (simulated sources in tests).
+    pub fn start_with_audio_backend(
+        target: CaptureTarget,
+        video: VideoSettings,
+        audio: AudioSettings,
+        backend: Arc<dyn AudioBackend>,
+    ) -> Result<Self, CoreError> {
+        let mut recorder = Self::start_video(target, video)?;
+        recorder.audio_thread = recorder.start_audio(target, &audio, backend);
+        Ok(recorder)
+    }
+
+    /// Resolves the audio tracks and starts the audio thread, if any track
+    /// can be recorded. Problems end up in the status, never in an error.
+    fn start_audio(
+        &self,
+        target: CaptureTarget,
+        audio: &AudioSettings,
+        backend: Arc<dyn AudioBackend>,
+    ) -> Option<JoinHandle<()>> {
+        if audio.tracks.is_empty() {
+            return None;
+        }
+        let game_pid = audio.game_pid.or(match target {
+            CaptureTarget::Window(hwnd) => window_process_id(hwnd),
+            CaptureTarget::Monitor(_) => None,
+        });
+        let environment = Environment {
+            loopback_supported: backend.loopback_supported(),
+            own_pid: std::process::id(),
+            game_pid,
+            voice_pid: backend.voice_process(),
+            microphone: backend.default_microphone_id().is_some(),
+        };
+        let plan = plan_tracks(&audio.tracks, &environment);
+        for warning in &plan.warnings {
+            tracing::warn!("{warning}");
+        }
+        self.shared.audio().warnings = plan.warnings.clone();
+        match audio_recorder::spawn(&plan, self.clock.clone(), backend, Arc::clone(&self.shared)) {
+            Ok(Some(running)) => {
+                tracing::info!("recording audio tracks {:?}", running.titles);
+                self.shared.audio().tracks = running.titles;
+                Some(running.thread)
+            }
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!("audio disabled: {e}");
+                self.shared
+                    .audio()
+                    .warnings
+                    .push(format!("audio disabled: {e}"));
+                None
+            }
+        }
+    }
+
+    fn start_video(target: CaptureTarget, settings: VideoSettings) -> Result<Self, CoreError> {
         let buffer_us = i64::from(settings.buffer_seconds) * 1_000_000;
         let clock = Clock::start();
         let shared = Arc::new(Shared {
@@ -147,6 +262,7 @@ impl Recorder {
                 dropped_frames: 0,
                 last_error: None,
             }),
+            audio: Mutex::new(AudioStatus::default()),
             stop: AtomicBool::new(false),
         });
 
@@ -185,6 +301,7 @@ impl Recorder {
                 clock,
                 buffer_us,
                 thread: Some(thread),
+                audio_thread: None,
             }),
             Ok(Err(e)) => {
                 let _ = thread.join();
@@ -204,13 +321,14 @@ impl Recorder {
     /// The file is written on the calling thread while recording goes on.
     /// Fails with [`CoreError::NothingToSave`] if nothing is buffered yet.
     pub fn save_clip(&self, dir: &Path, name_prefix: &str) -> Result<ClipInfo, CoreError> {
-        let (streams, packets) = {
+        let (streams, mut packets) = {
             let buffered = self.shared.buffered();
             (
                 buffered.streams.clone(),
                 buffered.packets.snapshot(self.buffer_us),
             )
         };
+        end_with_the_audio(&mut packets);
         // SAFETY: no precondition.
         let now = unsafe { GetLocalTime() };
         let path = dir.join(clip_file_name(name_prefix, &now));
@@ -228,6 +346,10 @@ impl Recorder {
             let buffered = self.shared.buffered();
             (buffered.packets.span_us(), buffered.packets.len_bytes())
         };
+        let (audio_tracks, audio_warnings) = {
+            let audio = self.shared.audio();
+            (audio.tracks.clone(), audio.warnings.clone())
+        };
         let progress = self.shared.progress();
         RecorderStatus {
             running: progress.running,
@@ -237,6 +359,8 @@ impl Recorder {
             height: progress.height,
             dropped_frames: progress.dropped_frames,
             last_error: progress.last_error.clone(),
+            audio_tracks,
+            audio_warnings,
         }
     }
 
@@ -248,10 +372,9 @@ impl Recorder {
 
     fn shutdown(&mut self) -> std::thread::Result<()> {
         self.shared.stop.store(true, Ordering::SeqCst);
-        match self.thread.take() {
-            Some(thread) => thread.join(),
-            None => Ok(()),
-        }
+        let audio = self.audio_thread.take().map_or(Ok(()), JoinHandle::join);
+        let video = self.thread.take().map_or(Ok(()), JoinHandle::join);
+        video.and(audio)
     }
 }
 
@@ -271,6 +394,45 @@ fn clip_file_name(prefix: &str, t: &SYSTEMTIME) -> String {
         "{prefix} {:04}-{:02}-{:02} {:02}-{:02}-{:02}.mp4",
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
     )
+}
+
+/// Most video dropped from the end of a clip to end it with its audio.
+const MAX_VIDEO_TAIL_TRIM_US: i64 = 500_000;
+
+/// Ends the clip where its audio ends. The audio is encoded about 150 ms
+/// behind the video (margin for late chunks, AAC look-ahead), so the last
+/// video frames would have no sound: the video packets decoded at or after
+/// the end of the shortest audio track are dropped (decode order, so what
+/// remains still decodes). Left whole without audio, or when that would drop
+/// more than [`MAX_VIDEO_TAIL_TRIM_US`] or all the video (stalled audio).
+fn end_with_the_audio(packets: &mut Vec<EncodedPacket>) {
+    let mut track_ends: Vec<(StreamKind, i64)> = Vec::new();
+    let mut video_end = None;
+    for p in packets.iter() {
+        let end = p.pts + p.duration;
+        if p.stream == StreamKind::Video {
+            video_end = Some(video_end.map_or(end, |v: i64| v.max(end)));
+        } else if let Some(entry) = track_ends.iter_mut().find(|(k, _)| *k == p.stream) {
+            entry.1 = entry.1.max(end);
+        } else {
+            track_ends.push((p.stream, end));
+        }
+    }
+    let (Some(audio_end), Some(video_end)) = (track_ends.iter().map(|&(_, e)| e).min(), video_end)
+    else {
+        return;
+    };
+    if video_end <= audio_end || video_end - audio_end > MAX_VIDEO_TAIL_TRIM_US {
+        return;
+    }
+    let cut = |p: &EncodedPacket| p.stream == StreamKind::Video && p.dts >= audio_end;
+    if packets
+        .iter()
+        .all(|p| p.stream != StreamKind::Video || cut(p))
+    {
+        return;
+    }
+    packets.retain(|p| !cut(p));
 }
 
 /// Presentation time of tick `tick` at `fps`, in microseconds (rounded).
@@ -525,7 +687,6 @@ impl Pipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::replay::StreamKind;
 
     #[test]
     fn recorder_can_be_shared_between_threads() {
@@ -581,6 +742,72 @@ mod tests {
         assert_eq!(kinds(&buffered), [StreamKind::Video, StreamKind::Audio(1)]);
         buffered.set_audio_streams(Vec::new());
         assert_eq!(kinds(&buffered), [StreamKind::Video]);
+    }
+
+    fn packet(stream: StreamKind, pts: i64, duration: i64) -> EncodedPacket {
+        EncodedPacket {
+            stream,
+            data: bytes::Bytes::from_static(&[0]),
+            pts,
+            dts: pts,
+            duration,
+            keyframe: true,
+        }
+    }
+
+    /// 1 s of video at 60 fps, with audio tracks ending at `audio_ends`.
+    fn clip(audio_ends: &[i64]) -> Vec<EncodedPacket> {
+        let mut packets: Vec<_> = (0..60)
+            .map(|i| packet(StreamKind::Video, pts_us(i, 60), 16_667))
+            .collect();
+        for (track, &end) in audio_ends.iter().enumerate() {
+            let mut pts = 0;
+            while pts + 21_333 <= end {
+                packets.push(packet(StreamKind::Audio(track as u8 + 1), pts, 21_333));
+                pts += 21_333;
+            }
+        }
+        packets.sort_by_key(|p| p.dts);
+        packets
+    }
+
+    fn video_end(packets: &[EncodedPacket]) -> i64 {
+        packets
+            .iter()
+            .filter(|p| p.stream == StreamKind::Video)
+            .map(|p| p.pts + p.duration)
+            .max()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_clip_ends_with_its_audio() {
+        // Audio encoded ~150 ms behind the video: the tail is cut where the
+        // shortest track ends, to the frame.
+        let mut packets = clip(&[853_320, 874_653]);
+        end_with_the_audio(&mut packets);
+        let end = video_end(&packets);
+        assert!(
+            (853_320..853_320 + 16_667).contains(&end),
+            "video ends at {end}"
+        );
+        // The audio is untouched.
+        assert_eq!(
+            packets
+                .iter()
+                .filter(|p| p.stream != StreamKind::Video)
+                .count(),
+            clip(&[853_320, 874_653]).len() - 60
+        );
+    }
+
+    #[test]
+    fn a_clip_without_audio_or_with_stalled_audio_is_left_whole() {
+        for audio_ends in [&[][..], &[213_330], &[1_100_000]] {
+            let mut packets = clip(audio_ends);
+            end_with_the_audio(&mut packets);
+            assert_eq!(packets, clip(audio_ends), "audio ends {audio_ends:?}");
+        }
     }
 
     #[test]

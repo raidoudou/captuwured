@@ -3,6 +3,7 @@
 pub mod aac;
 pub mod mix;
 pub mod process;
+pub mod recorder;
 pub mod timeline;
 pub mod wasapi;
 

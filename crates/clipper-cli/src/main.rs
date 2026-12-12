@@ -13,7 +13,7 @@ use clipper_core::CoreError;
 use clipper_core::capture::{CaptureTarget, list_monitors};
 use clipper_core::hotkey::{Hotkey, HotkeyListener};
 use clipper_core::recorder::Recorder;
-use clipper_core::settings::{Codec, VideoSettings};
+use clipper_core::settings::{AudioSettings, Codec, VideoSettings};
 use tracing_subscriber::EnvFilter;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::System::Console::GetConsoleWindow;
@@ -134,7 +134,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
             .map_err(|e| format!("cannot install the Ctrl+C handler: {e}"))?;
     }
 
-    let recorder = Recorder::start(target.capture, settings.clone())
+    let recorder = Recorder::start(target.capture, settings.clone(), AudioSettings::disabled())
         .map_err(|e| format!("cannot start recording: {e}"))?;
     println!(
         "Recording {} ({}x{} @ {} fps, {:?}, {} Mbps, last {} s) into {}",
