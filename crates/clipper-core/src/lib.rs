@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 pub use ffmpeg_next;
 
+pub mod capture;
 pub mod d3d;
 pub mod encode;
 pub mod mux;
@@ -23,6 +24,10 @@ pub enum CoreError {
     NothingToSave,
     #[error("encoder error: {0}")]
     Encoder(String),
+    #[error("capture error: {0}")]
+    Capture(String),
+    #[error("capture target closed")]
+    TargetClosed,
 }
 
 static FFMPEG_INIT: OnceLock<Result<(), ffmpeg_next::Error>> = OnceLock::new();
