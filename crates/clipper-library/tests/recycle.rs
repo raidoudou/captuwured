@@ -45,9 +45,17 @@ fn test_file(dir: &Path) -> (PathBuf, String) {
 /// name is the original file name or its full path, with or without the
 /// extension, depending on the item and on the Explorer settings.
 fn in_recycle_bin(stem: &str) -> usize {
+    /// Leaves COM when dropped, a failed `unwrap` included.
+    struct Com;
+    impl Drop for Com {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() };
+        }
+    }
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).unwrap();
-        let count = {
+        let _com = Com;
+        {
             let bin: IShellItem =
                 SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None).unwrap();
             let items: IEnumShellItems = bin.BindToHandler(None, &BHID_EnumItems).unwrap();
@@ -64,9 +72,7 @@ fn in_recycle_bin(stem: &str) -> usize {
                 CoTaskMemFree(Some(name.0 as *const _));
             }
             count
-        };
-        CoUninitialize();
-        count
+        }
     }
 }
 

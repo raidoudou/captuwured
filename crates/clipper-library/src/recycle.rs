@@ -32,6 +32,9 @@ use windows::core::{HRESULT, HSTRING, PCWSTR, Ref, implement};
 
 use crate::LibraryError;
 
+/// Reason given for a file that left its folder without reaching the recycle bin.
+const NOT_IN_BIN: &str = "deleted without going to the recycle bin";
+
 /// Reason given for a file the shell would have deleted for good.
 const NO_RECYCLE_BIN: &str = "the recycle bin cannot take this file; it was not deleted";
 
@@ -50,8 +53,10 @@ pub struct RecycleReport {
 /// A path that cannot go (missing, open in another program, on a volume
 /// without recycle bin, too large for it, a folder…) stays where it is and
 /// comes back in `kept` with the reason; the others still go. A path given
-/// twice is handled once. `Err` only when COM or the shell operation itself
-/// cannot be set up: no file was touched then.
+/// twice (whatever the case of its letters) is handled once. `Err` only when
+/// COM or the shell operation itself cannot be set up, and no file was touched
+/// then; or when the thread of the operation panicked, and files may already
+/// be in the recycle bin then.
 ///
 /// Blocks until the shell is done; callable from any thread, whose COM state
 /// is left alone.
@@ -59,7 +64,8 @@ pub fn move_to_recycle_bin(paths: &[PathBuf]) -> Result<RecycleReport, LibraryEr
     let mut seen = HashSet::new();
     let mut fates: Vec<(PathBuf, Fate)> = Vec::with_capacity(paths.len());
     for path in paths {
-        if seen.insert(path.as_path()) {
+        // Windows paths: the same file whatever the case.
+        if seen.insert(path.to_string_lossy().to_lowercase()) {
             let fate = match refusal(path) {
                 Some(why) => Fate::Kept(why.into()),
                 None => Fate::Undecided,
@@ -187,10 +193,17 @@ fn settle(path: &Path, outcome: Outcome, result: HRESULT) -> Fate {
         Outcome::Vetoed => Fate::Kept(NO_RECYCLE_BIN.into()),
         Outcome::NotReached if result.is_err() => Fate::Kept(reason(result)),
         Outcome::NotReached => Fate::Kept("not handled by the shell".into()),
-        Outcome::Done(hr) if hr.is_err() => Fate::Kept(reason(hr)),
-        // Reported as recycled only once it has left its folder.
-        Outcome::Done(_) => match std::fs::symlink_metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Fate::Recycled,
+        Outcome::Done { result, .. } if result.is_err() => Fate::Kept(reason(result)),
+        // Reported as recycled only once it has left its folder for the recycle bin.
+        Outcome::Done { in_bin, .. } => match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && in_bin => Fate::Recycled,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                tracing::error!(
+                    "{} was deleted without going to the recycle bin",
+                    path.display()
+                );
+                Fate::Kept(NOT_IN_BIN.into())
+            }
             _ => Fate::Kept("still in place after the operation".into()),
         },
     }
@@ -203,11 +216,24 @@ enum Outcome {
     NotReached,
     /// The shell was about to delete it for good: refused by [`Sink`].
     Vetoed,
-    /// The result of the delete.
-    Done(HRESULT),
+    /// The result of the delete, and whether the shell handed back the item
+    /// that now stands for the file in the recycle bin.
+    Done { result: HRESULT, in_bin: bool },
 }
 
-type Outcomes = Arc<Mutex<Vec<Outcome>>>;
+/// What the sinks of one operation saw.
+struct Seen {
+    /// One outcome per item, in the order of the operation.
+    items: Vec<Outcome>,
+    /// The operation-wide sink refused a delete.
+    guard_vetoed: bool,
+}
+
+type Shared = Arc<Mutex<Seen>>;
+
+fn seen(shared: &Shared) -> std::sync::MutexGuard<'_, Seen> {
+    shared.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Runs one shell operation that recycles `items`, and returns the outcome of
 /// each one (same order) with the result of the operation as a whole.
@@ -216,7 +242,10 @@ fn run_operation(items: &[(usize, IShellItem)]) -> Result<(Vec<Outcome>, HRESULT
     let setup = |e: windows::core::Error| {
         LibraryError::Recycle(format!("cannot set up the shell file operation: {e}"))
     };
-    let outcomes: Outcomes = Arc::new(Mutex::new(vec![Outcome::NotReached; items.len()]));
+    let shared: Shared = Arc::new(Mutex::new(Seen {
+        items: vec![Outcome::NotReached; items.len()],
+        guard_vetoed: false,
+    }));
 
     // SAFETY: COM calls on the apartment thread, with live interface pointers.
     let result = unsafe {
@@ -227,51 +256,80 @@ fn run_operation(items: &[(usize, IShellItem)]) -> Result<(Vec<Outcome>, HRESULT
         operation
             .SetOperationFlags(FOF_ALLOWUNDO | FOF_NO_UI | FOFX_RECYCLEONDELETE)
             .map_err(setup)?;
+        // Two guards against a delete for good: a sink for the operation as a
+        // whole, and one per item. Either veto is enough, whichever sinks the
+        // shell (or a shell extension) chooses to notify.
+        let guard: IFileOperationProgressSink = Sink {
+            slot: None,
+            shared: shared.clone(),
+        }
+        .into();
+        let cookie = operation.Advise(&guard).map_err(setup)?;
 
         let mut queued = 0;
         for (slot, (_, item)) in items.iter().enumerate() {
             let sink: IFileOperationProgressSink = Sink {
-                slot,
-                outcomes: outcomes.clone(),
+                slot: Some(slot),
+                shared: shared.clone(),
             }
             .into();
             match operation.DeleteItem(item, &sink) {
                 Ok(()) => queued += 1,
-                Err(e) => set_outcome(&outcomes, slot, Outcome::Done(e.code())),
+                Err(e) => {
+                    seen(&shared).items[slot] = Outcome::Done {
+                        result: e.code(),
+                        in_bin: false,
+                    }
+                }
             }
         }
-        if queued == 0 {
+        let result = if queued == 0 {
             S_OK
         } else {
             match operation.PerformOperations() {
                 Ok(()) => S_OK,
                 Err(e) => e.code(),
             }
+        };
+        if let Err(e) = operation.Unadvise(cookie) {
+            tracing::warn!("cannot detach the sink of the shell file operation: {e}");
         }
+        result
     };
 
-    let outcomes = outcomes.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    Ok((outcomes, result))
+    let mut seen = seen(&shared);
+    if seen.guard_vetoed {
+        // The veto of the operation-wide sink ends the operation before the
+        // sink of the item hears of it.
+        for outcome in &mut seen.items {
+            if *outcome == Outcome::NotReached {
+                *outcome = Outcome::Vetoed;
+            }
+        }
+    }
+    Ok((seen.items.clone(), result))
 }
 
-fn set_outcome(outcomes: &Outcomes, slot: usize, outcome: Outcome) {
-    outcomes.lock().unwrap_or_else(|e| e.into_inner())[slot] = outcome;
-}
-
-/// Follows the delete of one item: vetoes it unless the shell recycles, and
-/// notes its result. (`#[implement]` declares the object agile: its state is
-/// behind a mutex, although the shell only calls it on the apartment thread.)
+/// Vetoes every delete the shell does not announce as a recycling. With a
+/// `slot`, it follows that item of the operation and notes its result; without
+/// one, it watches the operation as a whole (`IFileOperation::Advise`).
+/// (`#[implement]` declares the object agile: its state is behind a mutex,
+/// although the shell only calls it on the apartment thread.)
 #[implement(IFileOperationProgressSink)]
 struct Sink {
-    slot: usize,
-    outcomes: Outcomes,
+    slot: Option<usize>,
+    shared: Shared,
 }
 
 impl IFileOperationProgressSink_Impl for Sink_Impl {
     fn PreDeleteItem(&self, dwflags: u32, _item: Ref<IShellItem>) -> windows::core::Result<()> {
         if dwflags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
             // The shell is about to delete for good: never.
-            set_outcome(&self.outcomes, self.slot, Outcome::Vetoed);
+            let mut seen = seen(&self.shared);
+            match self.slot {
+                Some(slot) => seen.items[slot] = Outcome::Vetoed,
+                None => seen.guard_vetoed = true,
+            }
             return Err(E_ABORT.into());
         }
         Ok(())
@@ -282,12 +340,24 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         _flags: u32,
         _item: Ref<IShellItem>,
         hrdelete: HRESULT,
-        _in_recycle_bin: Ref<IShellItem>,
+        in_recycle_bin: Ref<IShellItem>,
     ) -> windows::core::Result<()> {
-        let mut outcomes = self.outcomes.lock().unwrap_or_else(|e| e.into_inner());
-        if outcomes[self.slot] != Outcome::Vetoed {
-            outcomes[self.slot] = Outcome::Done(hrdelete);
+        let Some(slot) = self.slot else {
+            return Ok(());
+        };
+        let mut seen = seen(&self.shared);
+        if seen.items[slot] == Outcome::Vetoed {
+            return Ok(());
         }
+        seen.items[slot] = if seen.guard_vetoed && hrdelete.is_err() {
+            // The failure is the veto of the operation-wide sink.
+            Outcome::Vetoed
+        } else {
+            Outcome::Done {
+                result: hrdelete,
+                in_bin: in_recycle_bin.is_some(),
+            }
+        };
         Ok(())
     }
 
@@ -446,6 +516,18 @@ mod tests {
         let report = move_to_recycle_bin(std::slice::from_ref(&path)).unwrap();
         assert!(report.recycled.is_empty());
         assert_eq!(report.kept, [(path, "not an absolute path".to_owned())]);
+    }
+
+    #[test]
+    fn a_path_given_twice_is_handled_once_whatever_the_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("clipper-test-folder");
+        std::fs::create_dir(&folder).unwrap();
+        let upper = PathBuf::from(folder.to_str().unwrap().to_uppercase());
+
+        let report = move_to_recycle_bin(&[folder.clone(), upper, folder.clone()]).unwrap();
+
+        assert_eq!(report.kept, [(folder, "not a file".to_owned())]);
     }
 
     #[test]
