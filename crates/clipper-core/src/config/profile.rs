@@ -1,0 +1,832 @@
+//! Recording profiles: the built-in one, the default `[profile]` of
+//! `config.toml` and one file per game in `profiles\`, each holding only what
+//! it changes. [`resolve`] layers them: built-in ← `[profile]` ← game.
+
+use std::fmt;
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use serde::de::{self, Deserializer, Unexpected, Visitor};
+use serde::{Deserialize, Serialize};
+
+use super::{ConfigPaths, describe_toml_error};
+use crate::CoreError;
+use crate::library::sanitize_name;
+use crate::scale::output_size;
+use crate::settings::{AudioSettings, Codec, Track, VideoSettings, default_bitrate_bps};
+
+/// Smallest height a profile can ask the encoded video to be scaled to.
+pub const MIN_OUTPUT_HEIGHT: u32 = 144;
+
+/// Height of the encoded video. Written `native`, `720p`, `1080p`, `1440p`
+/// or `2160p` in the profiles. Never an enlargement: a height at or above
+/// the captured one is the native size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolution {
+    Native,
+    Height(u32),
+}
+
+/// The values a profile accepts for `resolution`.
+const RESOLUTIONS: &[&str] = &["native", "720p", "1080p", "1440p", "2160p"];
+
+impl Resolution {
+    /// [`VideoSettings::output_height`] for this resolution.
+    pub fn output_height(self) -> Option<u32> {
+        match self {
+            Resolution::Native => None,
+            Resolution::Height(height) => Some(height),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Resolution {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        match text.as_str() {
+            "native" => Ok(Resolution::Native),
+            "720p" => Ok(Resolution::Height(720)),
+            "1080p" => Ok(Resolution::Height(1080)),
+            "1440p" => Ok(Resolution::Height(1440)),
+            "2160p" => Ok(Resolution::Height(2160)),
+            other => Err(de::Error::unknown_variant(other, RESOLUTIONS)),
+        }
+    }
+}
+
+/// Video bitrate. Written `"auto"` (follows the encoded size and the frame
+/// rate) or a whole number of Mbit/s in the profiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bitrate {
+    Auto,
+    Mbps(u64),
+}
+
+impl<'de> Deserialize<'de> for Bitrate {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct BitrateVisitor;
+
+        impl Visitor<'_> for BitrateVisitor {
+            type Value = Bitrate;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("\"auto\" or a whole number of Mbit/s")
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Bitrate, E> {
+                if v == "auto" {
+                    Ok(Bitrate::Auto)
+                } else {
+                    Err(E::invalid_value(Unexpected::Str(v), &self))
+                }
+            }
+
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Bitrate, E> {
+                u64::try_from(v)
+                    .map(Bitrate::Mbps)
+                    .map_err(|_| E::invalid_value(Unexpected::Signed(v), &self))
+            }
+
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Bitrate, E> {
+                Ok(Bitrate::Mbps(v))
+            }
+        }
+
+        deserializer.deserialize_any(BitrateVisitor)
+    }
+}
+
+/// What a profile sets: `[profile]` of `config.toml`, or a game file. `None`:
+/// inherited.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileOverrides {
+    /// Start the buffer when the game is detected.
+    pub auto_buffer: Option<bool>,
+    pub buffer_seconds: Option<u32>,
+    pub resolution: Option<Resolution>,
+    pub fps: Option<u32>,
+    pub bitrate_mbps: Option<Bitrate>,
+    pub codec: Option<Codec>,
+    pub tracks: Option<Vec<Track>>,
+    pub mic: Option<bool>,
+    pub voice: Option<bool>,
+    /// Enlarged screenshots (windowed or borderless games only).
+    pub hotsampling: Option<bool>,
+    pub hotsampling_factor: Option<u32>,
+    /// Reserved for the automatic upload (Plan 6): read, then ignored.
+    pub upload_auto: Option<bool>,
+}
+
+impl ProfileOverrides {
+    /// Checks the ranges: 1 to 3600 s of buffer, 1 to 240 fps, 1 to 1000
+    /// Mbit/s, a hotsampling factor of 2 to 4, an output height of at least
+    /// [`MIN_OUTPUT_HEIGHT`]. The error names the key.
+    pub fn validate(&self) -> Result<(), String> {
+        fn in_range(key: &str, value: Option<u64>, min: u64, max: u64) -> Result<(), String> {
+            match value {
+                Some(v) if !(min..=max).contains(&v) => {
+                    Err(format!("{key} = {v}: expected {min} to {max}"))
+                }
+                _ => Ok(()),
+            }
+        }
+        in_range(
+            "buffer_seconds",
+            self.buffer_seconds.map(u64::from),
+            1,
+            3600,
+        )?;
+        in_range("fps", self.fps.map(u64::from), 1, 240)?;
+        if let Some(Bitrate::Mbps(mbps)) = self.bitrate_mbps {
+            in_range("bitrate_mbps", Some(mbps), 1, 1000)?;
+        }
+        in_range(
+            "hotsampling_factor",
+            self.hotsampling_factor.map(u64::from),
+            2,
+            4,
+        )?;
+        if let Some(Resolution::Height(height)) = self.resolution
+            && height < MIN_OUTPUT_HEIGHT
+        {
+            return Err(format!(
+                "resolution = {height}p: the height must be at least {MIN_OUTPUT_HEIGHT}"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A resolved profile: every value known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    pub auto_buffer: bool,
+    pub buffer_seconds: u32,
+    pub resolution: Resolution,
+    pub fps: u32,
+    pub bitrate_mbps: Bitrate,
+    pub codec: Codec,
+    pub tracks: Vec<Track>,
+    pub mic: bool,
+    pub voice: bool,
+    pub hotsampling: bool,
+    pub hotsampling_factor: u32,
+    /// Reserved (Plan 6).
+    pub upload_auto: bool,
+}
+
+impl Profile {
+    /// The values of the model's `[profile]`, used for any key it leaves
+    /// out.
+    pub fn builtin() -> Profile {
+        Profile {
+            auto_buffer: true,
+            buffer_seconds: 120,
+            resolution: Resolution::Native,
+            fps: 60,
+            bitrate_mbps: Bitrate::Auto,
+            codec: Codec::Hevc,
+            tracks: Track::ALL.to_vec(),
+            mic: true,
+            voice: true,
+            hotsampling: false,
+            hotsampling_factor: 2,
+            upload_auto: false,
+        }
+    }
+
+    /// Replaces the values `overrides` sets.
+    fn apply(&mut self, overrides: &ProfileOverrides) {
+        // No `..`: a new field must be handled here.
+        let ProfileOverrides {
+            auto_buffer,
+            buffer_seconds,
+            resolution,
+            fps,
+            bitrate_mbps,
+            codec,
+            tracks,
+            mic,
+            voice,
+            hotsampling,
+            hotsampling_factor,
+            upload_auto,
+        } = overrides;
+        if let Some(v) = auto_buffer {
+            self.auto_buffer = *v;
+        }
+        if let Some(v) = buffer_seconds {
+            self.buffer_seconds = *v;
+        }
+        if let Some(v) = resolution {
+            self.resolution = *v;
+        }
+        if let Some(v) = fps {
+            self.fps = *v;
+        }
+        if let Some(v) = bitrate_mbps {
+            self.bitrate_mbps = *v;
+        }
+        if let Some(v) = codec {
+            self.codec = *v;
+        }
+        if let Some(v) = tracks {
+            self.tracks = v.clone();
+        }
+        if let Some(v) = mic {
+            self.mic = *v;
+        }
+        if let Some(v) = voice {
+            self.voice = *v;
+        }
+        if let Some(v) = hotsampling {
+            self.hotsampling = *v;
+        }
+        if let Some(v) = hotsampling_factor {
+            self.hotsampling_factor = *v;
+        }
+        if let Some(v) = upload_auto {
+            self.upload_auto = *v;
+        }
+    }
+
+    /// The encoding settings for a capture of `captured` pixels. With an
+    /// automatic bitrate, `bitrate_bps` is the estimate for the encoded size
+    /// (the encoder computes its own, [`crate::settings::encoder_settings`]).
+    pub fn video_settings(&self, captured: (u32, u32)) -> VideoSettings {
+        let mut settings = VideoSettings::default_for(captured.0, captured.1);
+        settings.codec = self.codec;
+        settings.fps = self.fps;
+        settings.buffer_seconds = self.buffer_seconds;
+        settings.output_height = self.resolution.output_height();
+        match self.bitrate_mbps {
+            Bitrate::Auto => {
+                let (width, height) = output_size(captured, settings.output_height);
+                settings.auto_bitrate = true;
+                settings.bitrate_bps = default_bitrate_bps(width, height, self.fps);
+            }
+            Bitrate::Mbps(mbps) => {
+                settings.auto_bitrate = false;
+                settings.bitrate_bps = mbps * 1_000_000;
+            }
+        }
+        settings
+    }
+
+    /// The audio settings, for the game process `game_pid` (`None`: taken
+    /// from the captured window).
+    pub fn audio_settings(&self, game_pid: Option<u32>) -> AudioSettings {
+        AudioSettings::with_tracks(&self.tracks, self.mic, self.voice, game_pid)
+    }
+}
+
+/// The profile of a game: built-in ← `default` (`[profile]`) ← `game`.
+pub fn resolve(default: &ProfileOverrides, game: Option<&ProfileOverrides>) -> Profile {
+    let mut profile = Profile::builtin();
+    profile.apply(default);
+    if let Some(game) = game {
+        profile.apply(game);
+    }
+    profile
+}
+
+/// A game file as written: `exe`, `name` and the profile keys.
+/// `#[serde(flatten)]` cannot be combined with `deny_unknown_fields`, hence
+/// the repeated fields; [`GameFile::into_parts`] keeps them in step with
+/// [`ProfileOverrides`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GameFile {
+    exe: String,
+    name: Option<String>,
+    auto_buffer: Option<bool>,
+    buffer_seconds: Option<u32>,
+    resolution: Option<Resolution>,
+    fps: Option<u32>,
+    bitrate_mbps: Option<Bitrate>,
+    codec: Option<Codec>,
+    tracks: Option<Vec<Track>>,
+    mic: Option<bool>,
+    voice: Option<bool>,
+    hotsampling: Option<bool>,
+    hotsampling_factor: Option<u32>,
+    upload_auto: Option<bool>,
+}
+
+impl GameFile {
+    fn into_parts(self) -> (String, Option<String>, ProfileOverrides) {
+        // No `..` on either side: the compiler catches a field missing here
+        // or in `ProfileOverrides`.
+        let GameFile {
+            exe,
+            name,
+            auto_buffer,
+            buffer_seconds,
+            resolution,
+            fps,
+            bitrate_mbps,
+            codec,
+            tracks,
+            mic,
+            voice,
+            hotsampling,
+            hotsampling_factor,
+            upload_auto,
+        } = self;
+        let overrides = ProfileOverrides {
+            auto_buffer,
+            buffer_seconds,
+            resolution,
+            fps,
+            bitrate_mbps,
+            codec,
+            tracks,
+            mic,
+            voice,
+            hotsampling,
+            hotsampling_factor,
+            upload_auto,
+        };
+        (exe, name, overrides)
+    }
+}
+
+/// What [`add_game_profile`] writes.
+#[derive(Serialize)]
+struct NewGameFile<'a> {
+    exe: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<&'a str>,
+}
+
+/// A game file of `profiles\`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameProfile {
+    /// Executable name, e.g. `StarCitizen.exe`.
+    pub exe: String,
+    /// Name of the game's folder in the library (`None`: from the built-in
+    /// list, or the executable).
+    pub name: Option<String>,
+    pub overrides: ProfileOverrides,
+    /// The file it was read from.
+    pub file: PathBuf,
+}
+
+/// Reads every `profiles\*.toml`, in file name order. An invalid file is
+/// skipped with a warning that names it; a second file for the same `exe`
+/// too (the first one wins). No folder: no profiles.
+pub fn load_game_profiles(paths: &ConfigPaths) -> (Vec<GameProfile>, Vec<String>) {
+    let dir = paths.profiles_dir();
+    let mut warnings = Vec::new();
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return (Vec::new(), warnings),
+        Err(e) => {
+            warnings.push(format!("{}: {e}", dir.display()));
+            return (Vec::new(), warnings);
+        }
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+        })
+        .collect();
+    files.sort_by_key(|path| path.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    let mut profiles: Vec<GameProfile> = Vec::new();
+    for file in files {
+        match read_game_file(&file) {
+            Ok(profile) => match find_profile(&profiles, &profile.exe) {
+                Some(first) => warnings.push(format!(
+                    "{}: {} already has a profile in {}; this file is ignored",
+                    file.display(),
+                    profile.exe,
+                    first.file.display()
+                )),
+                None => profiles.push(profile),
+            },
+            Err(warning) => warnings.push(format!("{warning}; this profile is ignored")),
+        }
+    }
+    (profiles, warnings)
+}
+
+/// One game file, or the warning that says why it cannot be used.
+fn read_game_file(file: &Path) -> Result<GameProfile, String> {
+    let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let text = super::strip_bom(&text);
+    let game: GameFile = toml::from_str(text).map_err(|e| describe_toml_error(file, text, &e))?;
+    let (exe, name, overrides) = game.into_parts();
+    let exe = exe.trim().to_string();
+    if exe.is_empty() {
+        return Err(format!("{}: exe is empty", file.display()));
+    }
+    overrides
+        .validate()
+        .map_err(|message| format!("{}: {message}", file.display()))?;
+    Ok(GameProfile {
+        exe,
+        name,
+        overrides,
+        file: file.to_path_buf(),
+    })
+}
+
+/// The profile of `exe`, case-insensitive.
+pub fn find_profile<'a>(profiles: &'a [GameProfile], exe: &str) -> Option<&'a GameProfile> {
+    let exe = exe.to_lowercase();
+    profiles.iter().find(|p| p.exe.to_lowercase() == exe)
+}
+
+/// Creates `profiles\<exe without .exe>.toml` with `exe` and `name`.
+/// Refused when `exe` already has a profile, or the file exists.
+pub fn add_game_profile(
+    paths: &ConfigPaths,
+    exe: &str,
+    name: Option<&str>,
+) -> Result<PathBuf, CoreError> {
+    let exe = exe.trim();
+    if exe.is_empty() {
+        return Err(CoreError::Config("the executable name is empty".into()));
+    }
+    let (profiles, _) = load_game_profiles(paths);
+    if let Some(existing) = find_profile(&profiles, exe) {
+        return Err(CoreError::Config(format!(
+            "{exe} already has a profile: {}",
+            existing.file.display()
+        )));
+    }
+    let stem = match exe
+        .len()
+        .checked_sub(4)
+        .and_then(|i| exe.get(i..).map(|ext| (i, ext)))
+    {
+        Some((i, ext)) if ext.eq_ignore_ascii_case(".exe") => &exe[..i],
+        _ => exe,
+    };
+    let dir = paths.profiles_dir();
+    fs::create_dir_all(&dir)?;
+    let file = dir.join(format!("{}.toml", sanitize_name(stem)));
+    let content = toml::to_string(&NewGameFile { exe, name })
+        .map_err(|e| CoreError::Config(format!("{}: {e}", file.display())))?;
+    let mut out = match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+    {
+        Ok(out) => out,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            return Err(CoreError::Config(format!(
+                "{} already exists",
+                file.display()
+            )));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    out.write_all(content.as_bytes())?;
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn overrides(text: &str) -> Result<ProfileOverrides, String> {
+        toml::from_str(text).map_err(|e| e.to_string())
+    }
+
+    fn temp_paths() -> (tempfile::TempDir, ConfigPaths) {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = ConfigPaths {
+            dir: temp.path().to_path_buf(),
+        };
+        (temp, paths)
+    }
+
+    fn write_profile(paths: &ConfigPaths, file: &str, text: &str) {
+        fs::create_dir_all(paths.profiles_dir()).unwrap();
+        fs::write(paths.profiles_dir().join(file), text).unwrap();
+    }
+
+    #[test]
+    fn builtin_values() {
+        assert_eq!(
+            Profile::builtin(),
+            Profile {
+                auto_buffer: true,
+                buffer_seconds: 120,
+                resolution: Resolution::Native,
+                fps: 60,
+                bitrate_mbps: Bitrate::Auto,
+                codec: Codec::Hevc,
+                tracks: Track::ALL.to_vec(),
+                mic: true,
+                voice: true,
+                hotsampling: false,
+                hotsampling_factor: 2,
+                upload_auto: false,
+            }
+        );
+        // The model's [profile] gives the same profile.
+        assert_eq!(
+            resolve(&super::super::Config::default().profile, None),
+            Profile::builtin()
+        );
+    }
+
+    #[test]
+    fn profiles_inherit_builtin_then_default_then_game() {
+        let default = overrides("fps = 120\nbuffer_seconds = 60").unwrap();
+        let game = overrides("codec = \"av1\"\nbuffer_seconds = 30").unwrap();
+        let profile = resolve(&default, Some(&game));
+        assert_eq!(
+            profile,
+            Profile {
+                fps: 120,
+                codec: Codec::Av1,
+                buffer_seconds: 30,
+                ..Profile::builtin()
+            }
+        );
+        assert_eq!(
+            resolve(&default, None),
+            Profile {
+                fps: 120,
+                buffer_seconds: 60,
+                ..Profile::builtin()
+            }
+        );
+    }
+
+    #[test]
+    fn every_key_overrides() {
+        let game = overrides(
+            "auto_buffer = false\nbuffer_seconds = 30\nresolution = \"1440p\"\nfps = 144\n\
+             bitrate_mbps = 80\ncodec = \"h264\"\ntracks = [\"gvm\", \"mix\"]\nmic = false\n\
+             voice = false\nhotsampling = true\nhotsampling_factor = 4\nupload_auto = true\n",
+        )
+        .unwrap();
+        assert_eq!(
+            resolve(&ProfileOverrides::default(), Some(&game)),
+            Profile {
+                auto_buffer: false,
+                buffer_seconds: 30,
+                resolution: Resolution::Height(1440),
+                fps: 144,
+                bitrate_mbps: Bitrate::Mbps(80),
+                codec: Codec::H264,
+                tracks: vec![Track::GameVoiceMic, Track::Mix],
+                mic: false,
+                voice: false,
+                hotsampling: true,
+                hotsampling_factor: 4,
+                upload_auto: true,
+            }
+        );
+    }
+
+    #[test]
+    fn bitrate_is_auto_or_a_number() {
+        assert_eq!(
+            overrides("bitrate_mbps = \"auto\"").unwrap().bitrate_mbps,
+            Some(Bitrate::Auto)
+        );
+        assert_eq!(
+            overrides("bitrate_mbps = 40").unwrap().bitrate_mbps,
+            Some(Bitrate::Mbps(40))
+        );
+        for bad in ["\"fast\"", "-5", "4.5"] {
+            let error = overrides(&format!("bitrate_mbps = {bad}")).unwrap_err();
+            assert!(error.contains("auto"), "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_resolution_lists_the_allowed_ones() {
+        assert_eq!(
+            overrides("resolution = \"1080p\"").unwrap().resolution,
+            Some(Resolution::Height(1080))
+        );
+        let error = overrides("resolution = \"999p\"").unwrap_err();
+        for allowed in RESOLUTIONS {
+            assert!(error.contains(allowed), "{error}");
+        }
+        assert!(error.contains("999p"), "{error}");
+    }
+
+    #[test]
+    fn unknown_codecs_and_tracks_are_refused() {
+        assert!(overrides("codec = \"vp9\"").unwrap_err().contains("hevc"));
+        let error = overrides("tracks = [\"mix\", \"music\"]").unwrap_err();
+        assert!(error.contains("gvm"), "{error}");
+    }
+
+    #[test]
+    fn validation_checks_the_ranges() {
+        assert_eq!(super::super::Config::default().profile.validate(), Ok(()));
+        let valid = [
+            "buffer_seconds = 1",
+            "buffer_seconds = 3600",
+            "fps = 1",
+            "fps = 240",
+            "bitrate_mbps = 1",
+            "bitrate_mbps = 1000",
+            "hotsampling_factor = 2",
+            "hotsampling_factor = 4",
+            "resolution = \"720p\"",
+        ];
+        for text in valid {
+            assert_eq!(overrides(text).unwrap().validate(), Ok(()), "{text}");
+        }
+        let invalid = [
+            ("buffer_seconds = 0", "buffer_seconds"),
+            ("buffer_seconds = 3601", "buffer_seconds"),
+            ("fps = 0", "fps"),
+            ("fps = 241", "fps"),
+            ("bitrate_mbps = 0", "bitrate_mbps"),
+            ("bitrate_mbps = 1001", "bitrate_mbps"),
+            ("hotsampling_factor = 1", "hotsampling_factor"),
+            ("hotsampling_factor = 5", "hotsampling_factor"),
+        ];
+        for (text, key) in invalid {
+            let error = overrides(text).unwrap().validate().unwrap_err();
+            assert!(error.contains(key), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_too_small_output_height_is_refused() {
+        for height in [0, 1, 2, MIN_OUTPUT_HEIGHT - 1] {
+            let profile = ProfileOverrides {
+                resolution: Some(Resolution::Height(height)),
+                ..ProfileOverrides::default()
+            };
+            let error = profile.validate().unwrap_err();
+            assert!(error.contains("resolution"), "{height}: {error}");
+        }
+        let smallest = ProfileOverrides {
+            resolution: Some(Resolution::Height(MIN_OUTPUT_HEIGHT)),
+            ..ProfileOverrides::default()
+        };
+        assert_eq!(smallest.validate(), Ok(()));
+    }
+
+    #[test]
+    fn video_settings_follow_the_profile() {
+        let native = Profile::builtin().video_settings((3440, 1440));
+        assert_eq!(
+            native,
+            VideoSettings {
+                codec: Codec::Hevc,
+                fps: 60,
+                bitrate_bps: 50_000_000,
+                auto_bitrate: true,
+                output_height: None,
+                keyframe_interval_s: 1,
+                buffer_seconds: 120,
+            }
+        );
+        let profile = Profile {
+            resolution: Resolution::Height(720),
+            fps: 120,
+            bitrate_mbps: Bitrate::Mbps(40),
+            codec: Codec::Av1,
+            buffer_seconds: 30,
+            ..Profile::builtin()
+        };
+        let s = profile.video_settings((3440, 1440));
+        assert_eq!(
+            (
+                s.codec,
+                s.fps,
+                s.bitrate_bps,
+                s.auto_bitrate,
+                s.output_height,
+                s.buffer_seconds
+            ),
+            (Codec::Av1, 120, 40_000_000, false, Some(720), 30)
+        );
+        // Automatic bitrate: estimated for the encoded size.
+        let auto_720 = Profile {
+            resolution: Resolution::Height(720),
+            ..Profile::builtin()
+        }
+        .video_settings((3440, 1440));
+        assert!(auto_720.auto_bitrate);
+        assert_eq!(auto_720.bitrate_bps, default_bitrate_bps(1720, 720, 60));
+    }
+
+    #[test]
+    fn audio_settings_follow_the_profile() {
+        let profile = Profile {
+            mic: false,
+            ..Profile::builtin()
+        };
+        let audio = profile.audio_settings(Some(42));
+        assert!(!audio.tracks.contains(&Track::Mic), "{audio:?}");
+        assert!(!audio.mic && audio.voice);
+        assert_eq!(audio.game_pid, Some(42));
+        assert_eq!(
+            Profile::builtin().audio_settings(None),
+            AudioSettings::default()
+        );
+    }
+
+    #[test]
+    fn no_profiles_folder_means_no_profiles() {
+        let (_temp, paths) = temp_paths();
+        assert_eq!(load_game_profiles(&paths), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn an_invalid_game_file_is_skipped_with_a_warning() {
+        let (_temp, paths) = temp_paths();
+        write_profile(&paths, "typo.toml", "exe = \"typo.exe\"\nfsp = 60\n");
+        write_profile(&paths, "zero.toml", "exe = \"zero.exe\"\nfps = 0\n");
+        write_profile(&paths, "noexe.toml", "fps = 30\n");
+        write_profile(
+            &paths,
+            "good.toml",
+            "exe = \"good.exe\"\nname = \"Good\"\nfps = 30\n",
+        );
+        write_profile(&paths, "notes.txt", "not a profile");
+        let (profiles, warnings) = load_game_profiles(&paths);
+        assert_eq!(
+            profiles,
+            [GameProfile {
+                exe: "good.exe".into(),
+                name: Some("Good".into()),
+                overrides: ProfileOverrides {
+                    fps: Some(30),
+                    ..ProfileOverrides::default()
+                },
+                file: paths.profiles_dir().join("good.toml"),
+            }]
+        );
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        let typo = warnings.iter().find(|w| w.contains("typo.toml")).unwrap();
+        assert!(typo.contains("fsp") && typo.contains("line 2"), "{typo}");
+        let zero = warnings.iter().find(|w| w.contains("zero.toml")).unwrap();
+        assert!(zero.contains("fps"), "{zero}");
+        let noexe = warnings.iter().find(|w| w.contains("noexe.toml")).unwrap();
+        assert!(noexe.contains("exe"), "{noexe}");
+    }
+
+    #[test]
+    fn the_first_file_wins_for_a_game_with_two() {
+        let (_temp, paths) = temp_paths();
+        write_profile(&paths, "b.toml", "exe = \"starcitizen.exe\"\nfps = 30\n");
+        write_profile(&paths, "a.toml", "exe = \"StarCitizen.exe\"\nfps = 144\n");
+        let (profiles, warnings) = load_game_profiles(&paths);
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].overrides.fps, Some(144));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("b.toml"), "{}", warnings[0]);
+        assert!(warnings[0].contains("a.toml"), "{}", warnings[0]);
+    }
+
+    #[test]
+    fn profiles_are_found_whatever_the_case() {
+        let (_temp, paths) = temp_paths();
+        write_profile(&paths, "sc.toml", "exe = \"StarCitizen.exe\"\n");
+        let (profiles, _) = load_game_profiles(&paths);
+        let found = find_profile(&profiles, "starcitizen.EXE").unwrap();
+        assert_eq!(found.exe, "StarCitizen.exe");
+        assert!(find_profile(&profiles, "other.exe").is_none());
+    }
+
+    #[test]
+    fn a_game_profile_is_added_once() {
+        let (_temp, paths) = temp_paths();
+        let file = add_game_profile(&paths, "StarCitizen.exe", Some("Star \"Citizen\"")).unwrap();
+        assert_eq!(file, paths.profiles_dir().join("StarCitizen.toml"));
+        let (profiles, warnings) = load_game_profiles(&paths);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            profiles,
+            [GameProfile {
+                exe: "StarCitizen.exe".into(),
+                name: Some("Star \"Citizen\"".into()),
+                overrides: ProfileOverrides::default(),
+                file: file.clone(),
+            }]
+        );
+        assert!(matches!(
+            add_game_profile(&paths, "starcitizen.exe", None),
+            Err(CoreError::Config(_))
+        ));
+        let other = add_game_profile(&paths, "Other", None).unwrap();
+        assert_eq!(other, paths.profiles_dir().join("Other.toml"));
+        let (profiles, _) = load_game_profiles(&paths);
+        assert_eq!(find_profile(&profiles, "other").unwrap().name, None);
+        assert!(matches!(
+            add_game_profile(&paths, "  ", None),
+            Err(CoreError::Config(_))
+        ));
+    }
+}

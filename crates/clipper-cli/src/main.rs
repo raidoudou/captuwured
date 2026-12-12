@@ -322,13 +322,10 @@ fn audio_settings_for(
     if args.no_audio {
         return (AudioSettings::disabled(), None);
     }
-    let mut tracks: Vec<Track> = match &args.tracks {
+    let tracks: Vec<Track> = match &args.tracks {
         Some(tracks) => tracks.iter().map(|&t| t.into()).collect(),
         None => Track::ALL.to_vec(),
     };
-    tracks.sort();
-    tracks.dedup();
-    tracks.retain(|&t| !(args.no_mic && t == Track::Mic || args.no_voice && t == Track::Voice));
     let mut warning = None;
     let game_pid = args.game_exe.as_deref().and_then(|exe| {
         let pid = find_exe(exe);
@@ -337,12 +334,7 @@ fn audio_settings_for(
         }
         pid
     });
-    let settings = AudioSettings {
-        tracks,
-        game_pid,
-        mic: !args.no_mic,
-        voice: !args.no_voice,
-    };
+    let settings = AudioSettings::with_tracks(&tracks, !args.no_mic, !args.no_voice, game_pid);
     (settings, warning)
 }
 

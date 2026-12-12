@@ -8,6 +8,7 @@ pub use ffmpeg_next;
 pub mod audio;
 pub mod capture;
 pub mod clock;
+pub mod config;
 pub mod d3d;
 pub mod display;
 pub mod encode;
@@ -46,6 +47,9 @@ pub enum CoreError {
     Hotkey(String),
     #[error("screenshot error: {0}")]
     Screenshot(String),
+    /// An invalid settings file; the message names the file and the key.
+    #[error("{0}")]
+    Config(String),
 }
 
 static FFMPEG_INIT: OnceLock<Result<(), ffmpeg_next::Error>> = OnceLock::new();

@@ -1,0 +1,40 @@
+# Raidtech Clipper : réglages généraux.
+# Profils par jeu : dossier « profiles » à côté de ce fichier, un fichier par jeu
+# qui ne contient que ce qui change par rapport à [profile]. Exemple :
+#   exe = "StarCitizen.exe"
+#   name = "Star Citizen"
+#   hotsampling = true
+
+# Dossier des clips et screenshots (défaut : %USERPROFILE%\Videos\Raidtech Clipper).
+# library_dir = 'D:\Clips'
+
+# Son court quand un clip ou un screenshot est enregistré, ou échoue.
+feedback_sound = true
+
+[hotkeys]
+clip = "Alt+F10"
+screenshot = "Alt+F1"
+toggle_buffer = "Alt+F9"
+
+[screenshots]
+# Copier aussi chaque screenshot dans le presse-papier.
+clipboard = false
+
+[detection]
+# Exécutables à ne jamais prendre pour un jeu, en plus de la liste intégrée.
+exclude = []
+
+# Profil par défaut, hérité par tous les jeux.
+[profile]
+auto_buffer = true       # démarrer le buffer quand le jeu est détecté
+buffer_seconds = 120
+resolution = "native"    # native, 720p, 1080p, 1440p, 2160p (jamais d'agrandissement)
+fps = 60
+bitrate_mbps = "auto"    # "auto" ou un nombre de Mbit/s
+codec = "hevc"           # hevc, h264, av1
+tracks = ["mix", "game", "voice", "mic", "gvm"]
+mic = true
+voice = true
+hotsampling = false      # screenshots agrandis, fenêtré ou sans bordure seulement
+hotsampling_factor = 2   # 2 à 4
+# upload_auto = false    # réservé : upload Fireshare (plan 6)

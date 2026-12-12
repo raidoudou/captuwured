@@ -6,8 +6,10 @@ const REFERENCE_PIXEL_RATE: u128 = 3440 * 1440 * 60;
 const MIN_BITRATE_BPS: u64 = 8_000_000;
 const MAX_BITRATE_BPS: u64 = 150_000_000;
 
-/// Video codec, encoded with the AMD AMF hardware encoder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Video codec, encoded with the AMD AMF hardware encoder. Written `hevc`,
+/// `h264` or `av1` in the profiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Codec {
     Hevc,
     H264,
@@ -69,7 +71,9 @@ impl VideoSettings {
 }
 
 /// An audio track of the clips, in their fixed MP4 order (after the video).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// Written `mix`, `game`, `voice`, `mic` or `gvm` in the profiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Track {
     /// Everything the user hears (all the system but us) plus the microphone.
     Mix,
@@ -80,6 +84,7 @@ pub enum Track {
     /// The default microphone.
     Mic,
     /// Game, voice and microphone summed (without the other system sounds).
+    #[serde(rename = "gvm")]
     GameVoiceMic,
 }
 
@@ -142,6 +147,26 @@ impl Default for AudioSettings {
 }
 
 impl AudioSettings {
+    /// The `tracks` in MP4 order without duplicates, minus [`Track::Mic`]
+    /// when `!mic` and [`Track::Voice`] when `!voice`.
+    pub fn with_tracks(
+        tracks: &[Track],
+        mic: bool,
+        voice: bool,
+        game_pid: Option<u32>,
+    ) -> AudioSettings {
+        let mut tracks = tracks.to_vec();
+        tracks.sort();
+        tracks.dedup();
+        tracks.retain(|&t| !(!mic && t == Track::Mic || !voice && t == Track::Voice));
+        AudioSettings {
+            tracks,
+            game_pid,
+            mic,
+            voice,
+        }
+    }
+
     /// No audio at all.
     pub fn disabled() -> Self {
         AudioSettings {
@@ -242,6 +267,33 @@ mod tests {
         );
         let bitrates: Vec<_> = Track::ALL.iter().map(|t| t.bitrate_bps()).collect();
         assert_eq!(bitrates, [192_000, 160_000, 160_000, 160_000, 160_000]);
+    }
+
+    #[test]
+    fn with_tracks_sorts_dedups_and_drops_the_disabled_sources() {
+        let all = AudioSettings::with_tracks(&Track::ALL, true, true, Some(7));
+        assert_eq!(
+            all,
+            AudioSettings {
+                tracks: Track::ALL.to_vec(),
+                game_pid: Some(7),
+                mic: true,
+                voice: true,
+            }
+        );
+        let some = AudioSettings::with_tracks(
+            &[Track::GameVoiceMic, Track::Mic, Track::Mix, Track::Mic],
+            true,
+            true,
+            None,
+        );
+        assert_eq!(some.tracks, [Track::Mix, Track::Mic, Track::GameVoiceMic]);
+        let without = AudioSettings::with_tracks(&Track::ALL, false, false, None);
+        assert_eq!(
+            without.tracks,
+            [Track::Mix, Track::Game, Track::GameVoiceMic]
+        );
+        assert!(!without.mic && !without.voice);
     }
 
     #[test]
