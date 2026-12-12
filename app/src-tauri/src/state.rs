@@ -16,7 +16,8 @@
 //!   ([`AppState::rescan`]) nor while they go to the recycle bin.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clipper_core::CoreError;
 use clipper_core::config::{Config, ConfigPaths};
@@ -41,6 +42,20 @@ pub struct AppState {
     pub library: Mutex<Result<Library, String>>,
     /// [`Thumbnailer::get`] blocks: not for the UI thread.
     pub thumbs: Thumbnailer,
+    /// The library is being moved to another folder ([`MoveGuard`]): no
+    /// rescan meanwhile, it would drop the rows of the files in transit.
+    pub moving: Arc<AtomicBool>,
+}
+
+/// Held while the library moves to another folder; dropped, the move is
+/// over. See [`AppState::begin_move`].
+#[derive(Debug)]
+pub struct MoveGuard(Arc<AtomicBool>);
+
+impl Drop for MoveGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Payload of the `library-changed` event.
@@ -114,6 +129,48 @@ impl AppState {
         let cache = plan.probe();
         self.with_library(|library| library.rescan_with(cache))
     }
+
+    /// [`rescan`](Self::rescan), then the thumbnails of the media gone are
+    /// deleted and the failed ones will be tried again. Blocks: not for the
+    /// UI thread. `Err`: the message to show.
+    pub fn rescan_and_tidy(&self) -> Result<RescanReport, String> {
+        let report = self
+            .rescan()?
+            .map_err(|e| format!("La bibliothèque n'a pas pu être relue : {e}"))?;
+        for id in &report.removed {
+            self.thumbs.forget(*id);
+        }
+        self.thumbs.clear_failures();
+        Ok(report)
+    }
+
+    /// Marks the library as moving; `None` if it already is.
+    pub fn begin_move(&self) -> Option<MoveGuard> {
+        self.moving
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| MoveGuard(Arc::clone(&self.moving)))
+    }
+
+    /// Whether the library is being moved to another folder.
+    pub fn is_moving(&self) -> bool {
+        self.moving.load(Ordering::SeqCst)
+    }
+
+    /// A state for the tests: settings in `dir`, default settings.
+    #[cfg(test)]
+    pub(crate) fn for_tests(dir: &std::path::Path, library: Result<Library, String>) -> AppState {
+        AppState {
+            paths: ConfigPaths {
+                dir: dir.join("config"),
+            },
+            config: Mutex::new(Ok(Config::default())),
+            host: EngineHost::default(),
+            library: Mutex::new(library),
+            thumbs: Thumbnailer::new(dir.join("thumbs")),
+            moving: Arc::default(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -129,7 +186,20 @@ mod tests {
             host: EngineHost::default(),
             library: Mutex::new(library),
             thumbs: Thumbnailer::new(thumbs),
+            moving: Arc::default(),
         }
+    }
+
+    #[test]
+    fn one_move_of_the_library_at_a_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state(Err("none".into()), temp.path().join("thumbs"));
+        let guard = state.begin_move().unwrap();
+        assert!(state.is_moving());
+        assert!(state.begin_move().is_none());
+        drop(guard);
+        assert!(!state.is_moving());
+        assert!(state.begin_move().is_some());
     }
 
     #[test]

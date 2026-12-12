@@ -1,0 +1,16 @@
+{
+  "buffer": {
+    "bitrate_bps": 50000000,
+    "codec": "hevc",
+    "fps": 60,
+    "height": 1440,
+    "seconds": 120,
+    "target": "Star Citizen (monitor 1)",
+    "width": 3440
+  },
+  "error": null,
+  "game": "Star Citizen",
+  "game_exe": "StarCitizen.exe",
+  "pending_settings": false,
+  "running": true
+}

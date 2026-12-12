@@ -3,8 +3,10 @@
 //! with toasts, and opens the library and settings windows on demand
 //! ([`windows`]). With no window open, only the engine works.
 
+pub mod commands;
 pub mod host;
 pub mod logging;
+pub mod protocol;
 pub mod state;
 pub mod status;
 pub mod tray;
@@ -83,7 +85,13 @@ pub(crate) fn restart_engine(app: &AppHandle) {
         // Released before the host is called (lock order of `state`).
         *lock(&state.config) = config.clone();
         match config {
-            Ok(config) => state.host.start(&app, config, state.paths.clone()),
+            Ok(config) => {
+                // The settings window shows what was read.
+                if let Err(e) = app.emit(commands::CONFIG_CHANGED, &config) {
+                    tracing::warn!("{} not sent: {e}", commands::CONFIG_CHANGED);
+                }
+                state.host.start(&app, config, state.paths.clone());
+            }
             Err(message) => state.host.fail(&app, message),
         }
     });
@@ -115,7 +123,9 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         host: EngineHost::default(),
         library: Mutex::new(library),
         thumbs: Thumbnailer::new(thumbs_dir),
+        moving: Default::default(),
     });
+    app.manage(protocol::ThumbPool::default());
     let state = app.state::<AppState>();
 
     tray::create(app, &state.host.status(), &state.host.hotkeys())
@@ -138,8 +148,8 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         // Files added, moved or deleted while the app was not running.
         let rescan_app = app.clone();
         spawn("clipper-app-rescan", move || {
-            match rescan_app.state::<AppState>().rescan() {
-                Ok(Ok(report)) => {
+            match rescan_app.state::<AppState>().rescan_and_tidy() {
+                Ok(report) => {
                     tracing::info!(
                         "library rescan: {} added, {} updated, {} removed",
                         report.added.len(),
@@ -150,7 +160,6 @@ fn setup(app: &AppHandle) -> Result<(), String> {
                         tracing::warn!("{LIBRARY_CHANGED} not sent: {e}");
                     }
                 }
-                Ok(Err(e)) => tracing::warn!("library rescan: {e}"),
                 Err(message) => tracing::warn!("library rescan: {message}"),
             }
         });
@@ -179,6 +188,30 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
+        .invoke_handler(tauri::generate_handler![
+            commands::library::library_list,
+            commands::library::library_games,
+            commands::library::library_rename,
+            commands::library::library_delete,
+            commands::library::library_reveal,
+            commands::library::library_open,
+            commands::library::library_rescan,
+            commands::settings::settings_get,
+            commands::settings::settings_save,
+            commands::settings::settings_reset,
+            commands::settings::buffer_estimate,
+            commands::settings::open_config_file,
+            commands::settings::profiles_list,
+            commands::settings::profile_add,
+            commands::settings::profile_save,
+            commands::settings::profile_delete,
+            commands::settings::hotkeys_check,
+            commands::engine::hotkeys_suspend,
+            commands::engine::engine_request,
+            commands::engine::engine_status,
+            commands::engine::open_window,
+        ])
         .on_window_event(windows::on_window_event)
         .setup(|app| {
             if let Err(message) = setup(app.handle()) {

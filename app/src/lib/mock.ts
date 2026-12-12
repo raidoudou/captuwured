@@ -1,0 +1,235 @@
+// The fake backend of `npm run dev` in a browser (outside Tauri): the
+// fixtures of the contract test, 5 000 media generated for the grid, and
+// thumbnails as plain-colored SVG. In memory only; for looking at the pages,
+// not for testing the core.
+//
+// Development data, not style: the colors of the fake thumbnails are the
+// only colors of the front outside `theme.css`.
+
+import type { Backend, Unlisten } from './api'
+import engineStatusFixture from './fixtures/engine_status.json'
+import mediaItemFixture from './fixtures/media_item.json'
+import profilesViewFixture from './fixtures/profiles_view.json'
+import settingsViewFixture from './fixtures/settings_view.json'
+import type {
+  Config,
+  DeleteResult,
+  EngineStatus,
+  GameCount,
+  GameProfile,
+  HotkeyConfig,
+  LibraryQuery,
+  MediaItem,
+  ProfileOverrides,
+  ProfilesView,
+  RescanReport,
+  SettingsView,
+} from './types'
+
+/// Number of media of the fake library.
+export const MOCK_MEDIA_COUNT = 5000
+
+const GAMES = ['Star Citizen', 'Elden Ring', 'Cyberpunk 2077', 'Helldivers 2', 'Bureau']
+const LIBRARY_DIR = 'C:\\Users\\Exemple\\Videos\\Raidtech Clipper'
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/// `[taken_at, name stamp]` of a local date: `YYYY-MM-DD HH:MM:SS`,
+/// `YYYY-MM-DD HH-MM-SS`.
+function stamps(date: Date): [string, string] {
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+  const hms = [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad)
+  return [`${day} ${hms.join(':')}`, `${day} ${hms.join('-')}`]
+}
+
+/// `count` media, most recent first, one every 37 minutes back from the
+/// fixture's date; one in four is a screenshot, one in fifty is shared.
+export function generateMedia(count: number): MediaItem[] {
+  const base = mediaItemFixture as MediaItem
+  const start = new Date(2026, 11, 12, 21, 4, 33).getTime()
+  const items: MediaItem[] = []
+  for (let i = 0; i < count; i++) {
+    const game = GAMES[i % GAMES.length]
+    const date = new Date(start - i * 37 * 60_000)
+    const [taken_at, stamp] = stamps(date)
+    const clip = i % 4 !== 3
+    const name = `${game} ${stamp}.${clip ? 'mp4' : 'png'}`
+    const shared = i % 50 === 7
+    items.push({
+      ...base,
+      id: count - i,
+      path: `${LIBRARY_DIR}\\${game}\\${name}`,
+      name,
+      game,
+      kind: clip ? 'clip' : 'screenshot',
+      taken_at,
+      duration_ms: clip ? 30_000 + (i % 10) * 9_000 : null,
+      bytes: clip ? 180_000_000 + (i % 7) * 90_000_000 : 3_000_000 + (i % 5) * 400_000,
+      width: i % 3 === 0 ? 2560 : 3440,
+      height: 1440,
+      upload_status: shared ? 'done' : 'none',
+      share_url: shared ? `https://clips.example.com/s/${count - i}` : null,
+      mtime_ms: date.getTime(),
+    })
+  }
+  return items
+}
+
+/// Same rules as `Library::list` (see `matchesQuery` of the library page).
+function matches(item: MediaItem, query: LibraryQuery): boolean {
+  const day = item.taken_at.slice(0, 10)
+  const search = query.search?.toLowerCase()
+  return (
+    (!query.game || item.game.toLowerCase() === query.game.toLowerCase()) &&
+    (!query.kind || item.kind === query.kind) &&
+    (!query.from || day >= query.from) &&
+    (!query.to || day <= query.to) &&
+    (!search || item.name.toLowerCase().includes(search))
+  )
+}
+
+/// Same message as `Config::hotkeys` for a combination used twice.
+function checkHotkeys(hotkeys: HotkeyConfig): void {
+  const named: [string, string][] = [
+    ['clip', hotkeys.clip],
+    ['screenshot', hotkeys.screenshot],
+    ['toggle_buffer', hotkeys.toggle_buffer],
+  ]
+  named.forEach(([key, text], i) => {
+    if (!text.trim()) throw `config.toml: [hotkeys] ${key}: empty hotkey`
+    const other = named.slice(0, i).find(([, t]) => t.toLowerCase() === text.toLowerCase())
+    if (other) throw `config.toml: [hotkeys] ${key}: "${text}" is already the ${other[0]} hotkey`
+  })
+}
+
+const clone = <T>(value: T): T => structuredClone(value)
+
+const media = generateMedia(MOCK_MEDIA_COUNT)
+let settings = clone(settingsViewFixture as SettingsView)
+const profiles = clone(profilesViewFixture as ProfilesView)
+const status = clone(engineStatusFixture as EngineStatus)
+const listeners = new Map<string, Set<(payload: unknown) => void>>()
+
+function emit(event: string, payload: unknown): void {
+  listeners.get(event)?.forEach((callback) => callback(clone(payload)))
+}
+
+function findProfile(exe: string): GameProfile {
+  const found = profiles.profiles.find((p) => p.exe.toLowerCase() === exe.toLowerCase())
+  if (!found) throw `Aucun profil pour ${exe}`
+  return found
+}
+
+type Args = Record<string, unknown>
+
+const commands: Record<string, (args: Args) => unknown> = {
+  library_list: (args) => media.filter((item) => matches(item, (args.query ?? {}) as LibraryQuery)),
+  library_games: (): GameCount[] =>
+    [...new Set(media.map((item) => item.game))]
+      .sort((a, b) => a.localeCompare(b))
+      .map((game) => ({ game, count: media.filter((item) => item.game === game).length })),
+  library_rename: (args): MediaItem => {
+    const item = media.find((m) => m.id === args.id)
+    if (!item) throw "Ce média n'est plus dans la bibliothèque"
+    const name = String(args.name).trim()
+    if (!name) throw "Ce nom n'est pas valide"
+    const ext = item.name.slice(item.name.lastIndexOf('.'))
+    item.name = name + ext
+    item.path = item.path.slice(0, item.path.lastIndexOf('\\') + 1) + item.name
+    return item
+  },
+  library_delete: (args): DeleteResult => {
+    const ids = args.ids as number[]
+    const deleted = ids.filter((id) => media.some((m) => m.id === id))
+    for (const id of deleted) media.splice(media.findIndex((m) => m.id === id), 1)
+    return { deleted, kept: [] }
+  },
+  library_reveal: () => undefined,
+  library_open: () => undefined,
+  library_rescan: (): RescanReport => ({
+    added: [],
+    updated: [],
+    removed: [],
+    parts_deleted: 0,
+    root_missing: false,
+  }),
+  settings_get: () => settings,
+  settings_save: (args): SettingsView => {
+    const config = args.config as Config
+    settings = { ...settings, config, autostart: Boolean(args.autostart), library_dir: config.library_dir ?? LIBRARY_DIR }
+    emit('config-changed', config)
+    return settings
+  },
+  settings_reset: (): SettingsView => {
+    settings = clone(settingsViewFixture as SettingsView)
+    emit('config-changed', settings.config)
+    return settings
+  },
+  buffer_estimate: (args): number => {
+    const merged: ProfileOverrides = { ...(args.profile as ProfileOverrides), ...((args.game ?? {}) as ProfileOverrides) }
+    const mbps = typeof merged.bitrate_mbps === 'number' ? merged.bitrate_mbps : 50
+    return ((mbps * 1_000_000) / 8) * (merged.buffer_seconds ?? 120)
+  },
+  open_config_file: () => undefined,
+  profiles_list: () => profiles,
+  profile_add: (args): GameProfile => {
+    const exe = String(args.exe).split(/[\\/]/).pop()!.trim()
+    if (profiles.profiles.some((p) => p.exe.toLowerCase() === exe.toLowerCase())) {
+      throw `Le profil n'a pas été créé : ${exe} already has a profile`
+    }
+    const stem = exe.replace(/\.exe$/i, '')
+    const profile: GameProfile = {
+      exe,
+      name: (args.name as string | null) || null,
+      overrides: {},
+      file: `C:\\Users\\Exemple\\AppData\\Roaming\\Raidtech Clipper\\profiles\\${stem}.toml`,
+    }
+    profiles.profiles.push(profile)
+    return profile
+  },
+  profile_save: (args): GameProfile => {
+    const sent = args.profile as GameProfile
+    const found = findProfile(sent.exe)
+    found.name = sent.name
+    found.overrides = sent.overrides
+    return found
+  },
+  profile_delete: (args) => {
+    const found = findProfile(String(args.exe))
+    profiles.profiles.splice(profiles.profiles.indexOf(found), 1)
+  },
+  hotkeys_check: (args) => checkHotkeys(args.hotkeys as HotkeyConfig),
+  hotkeys_suspend: () => undefined,
+  engine_request: () => undefined,
+  engine_status: () => status,
+  open_window: (args) => {
+    window.open(`${String(args.kind)}.html`, '_blank')
+  },
+}
+
+/// Thumbnail of a fake media: a plain color per game, lighter or darker
+/// per media.
+function mockThumbUrl(item: MediaItem): string {
+  const hue = (GAMES.indexOf(item.game) * 67 + 200) % 360
+  const light = 30 + (item.id % 5) * 6
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270">` +
+    `<rect width="480" height="270" fill="hsl(${hue} 40% ${light}%)"/></svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+
+export const mockBackend: Backend = {
+  async invoke<T>(command: string, args: Args = {}): Promise<T> {
+    const run = commands[command]
+    if (!run) throw `Commande inconnue du faux backend : ${command}`
+    return clone(run(args)) as T
+  },
+  async listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten> {
+    const set = listeners.get(event) ?? new Set()
+    listeners.set(event, set)
+    const listener = callback as (payload: unknown) => void
+    set.add(listener)
+    return () => set.delete(listener)
+  },
+  thumbUrl: mockThumbUrl,
+}

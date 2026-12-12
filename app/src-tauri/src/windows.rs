@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
 
 use crate::host::notify;
+use crate::protocol::ThumbPool;
 use crate::state::{AppState, lock};
 use crate::status::Toast;
 
@@ -96,13 +97,21 @@ pub fn open_later(app: &AppHandle, kind: WindowKind) {
     crate::spawn("clipper-app-window", move || open_or_report(&app, kind));
 }
 
-/// Window events of the app. The settings window destroyed: the hotkeys
+/// Window events of the app. The library window destroyed: its thumbnails
+/// still queued are not made. The settings window destroyed: the hotkeys
 /// its picker may have released are registered again (safety net, whatever
 /// the page did).
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
-    if !matches!(event, WindowEvent::Destroyed)
-        || window.label() != WindowKind::Settings.spec().label
-    {
+    if !matches!(event, WindowEvent::Destroyed) {
+        return;
+    }
+    if window.label() == WindowKind::Library.spec().label {
+        if let Some(pool) = window.try_state::<ThumbPool>() {
+            pool.cancel_pending();
+        }
+        return;
+    }
+    if window.label() != WindowKind::Settings.spec().label {
         return;
     }
     let app = window.app_handle().clone();

@@ -493,6 +493,19 @@ impl EngineHost {
         }
     }
 
+    /// Gives new settings to the engine if one runs, as
+    /// [`apply_config`](Self::apply_config) does; `None` when none runs
+    /// (nothing is started). Not for the UI thread; the caller must not
+    /// hold the `config` lock of the [`AppState`].
+    pub fn apply_if_running(&self, app: &AppHandle, config: Config) -> Option<Result<(), String>> {
+        let applied = self.apply_running(config)?;
+        if applied.is_ok() {
+            // The menu shows the new hotkeys.
+            self.publish(&AppSink(app.clone()));
+        }
+        Some(applied)
+    }
+
     /// Asks the engine for `action`, as its hotkey would. May wait for
     /// settings being applied: not for the UI thread.
     pub fn request(&self, action: EngineAction) -> Result<(), String> {

@@ -1,0 +1,251 @@
+//! The `thumb` protocol: `http://thumb.localhost/<id>-<mtime_ms>` (WebView2)
+//! is the JPEG thumbnail of a media of the index, made on demand.
+//!
+//! [`Thumbnailer::get`](clipper_library::Thumbnailer::get) blocks (up to
+//! 10 s for a generation): the requests are served by a pool of
+//! [`WORKERS`] threads below normal priority, started with the first
+//! request, through a queue of at most [`QUEUE`] requests (more: `503`).
+//! When the library window is destroyed, the requests still queued are
+//! answered `404` without any work ([`ThumbPool::cancel_pending`]).
+//!
+//! The URL carries the modification time: a file changed since the page
+//! got its item is another URL, so the answer can be cached for good. A
+//! media unknown, or whose `mtime_ms` is no longer that of the URL: `404`.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use tauri::http::{Request, Response, StatusCode, header};
+use tauri::{AppHandle, Manager, UriSchemeContext, UriSchemeResponder};
+
+use crate::state::{AppState, lock};
+
+/// Name of the protocol.
+pub const SCHEME: &str = "thumb";
+
+/// Threads that serve the thumbnails.
+const WORKERS: usize = 2;
+
+/// Requests waiting for a thread, at most.
+const QUEUE: usize = 512;
+
+/// A thumbnail is never changed under its URL.
+const CACHE_FOREVER: &str = "max-age=31536000, immutable";
+
+/// `(id, mtime_ms)` of the path `/<id>-<mtime_ms>`.
+pub(crate) fn parse_path(path: &str) -> Option<(i64, i64)> {
+    let (id, mtime_ms) = path.strip_prefix('/')?.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let unsigned = mtime_ms.strip_prefix('-').unwrap_or(mtime_ms);
+    if !digits(id) || !digits(unsigned) {
+        return None;
+    }
+    Some((id.parse().ok()?, mtime_ms.parse().ok()?))
+}
+
+/// An empty answer with `status`.
+fn empty(status: StatusCode) -> Response<Vec<u8>> {
+    let mut response = Response::new(Vec::new());
+    *response.status_mut() = status;
+    response
+}
+
+/// The answer to `/<id>-<mtime_ms>`. Blocks while the thumbnail is made.
+pub(crate) fn thumb_response(state: &AppState, id: i64, mtime_ms: i64) -> Response<Vec<u8>> {
+    // The library lock is released before the thumbnail is made.
+    let item = match state.with_library(|library| library.get(id)) {
+        Ok(Ok(item)) if item.mtime_ms == mtime_ms => item,
+        _ => return empty(StatusCode::NOT_FOUND),
+    };
+    let jpeg = match state
+        .thumbs
+        .get(&item)
+        .and_then(|file| Ok(std::fs::read(file)?))
+    {
+        Ok(jpeg) => jpeg,
+        Err(e) => {
+            tracing::debug!("no thumbnail for media {id}: {e}");
+            return empty(StatusCode::NOT_FOUND);
+        }
+    };
+    let mut response = Response::new(jpeg);
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, "image/jpeg".parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, CACHE_FOREVER.parse().unwrap());
+    response
+}
+
+/// The handler of the protocol: the request is queued for the pool, never
+/// served on the thread that received it.
+pub fn handle(
+    ctx: UriSchemeContext<'_, tauri::Wry>,
+    request: Request<Vec<u8>>,
+    responder: UriSchemeResponder,
+) {
+    let app = ctx.app_handle();
+    let (Some((id, mtime_ms)), Some(pool)) = (
+        parse_path(request.uri().path()),
+        app.try_state::<ThumbPool>(),
+    ) else {
+        responder.respond(empty(StatusCode::NOT_FOUND));
+        return;
+    };
+    pool.submit(Job {
+        generation: pool.generation(),
+        id,
+        mtime_ms,
+        app: app.clone(),
+        responder,
+    });
+}
+
+/// The threads that serve the thumbnails, and their queue.
+#[derive(Default)]
+pub struct ThumbPool {
+    /// Requests older than this belong to a window that is gone.
+    generation: Arc<AtomicU64>,
+    queue: OnceLock<SyncSender<Job>>,
+}
+
+struct Job {
+    generation: u64,
+    id: i64,
+    mtime_ms: i64,
+    app: AppHandle,
+    responder: UriSchemeResponder,
+}
+
+impl ThumbPool {
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    fn is_current(&self, generation: u64) -> bool {
+        generation == self.generation()
+    }
+
+    /// The library window is gone: the requests still queued are answered
+    /// `404` without making their thumbnails. A thumbnail being made goes
+    /// on (it is kept in the cache).
+    pub fn cancel_pending(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Queues `job`; the threads are started with the first one. A full
+    /// queue, or no thread: `503` at once.
+    fn submit(&self, job: Job) {
+        let queue = self.queue.get_or_init(|| {
+            let (sender, receiver) = sync_channel(QUEUE);
+            let receiver = Arc::new(Mutex::new(receiver));
+            for i in 0..WORKERS {
+                let receiver = Arc::clone(&receiver);
+                let generation = Arc::clone(&self.generation);
+                crate::spawn(&format!("clipper-app-thumb-{i}"), move || {
+                    serve(&receiver, &generation)
+                });
+            }
+            sender
+        });
+        match queue.try_send(job) {
+            Ok(()) => {}
+            Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) => {
+                job.responder
+                    .respond(empty(StatusCode::SERVICE_UNAVAILABLE));
+            }
+        }
+    }
+}
+
+/// A thread of the pool: below normal priority, so that the thumbnails
+/// never take the CPU from a game.
+fn serve(receiver: &Mutex<Receiver<Job>>, generation: &AtomicU64) {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+    // SAFETY: the pseudo-handle of the calling thread is always valid.
+    if let Err(e) = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) } {
+        tracing::warn!("thumbnail thread at normal priority: {e}");
+    }
+    loop {
+        // Released before the job is served: the other thread takes the
+        // next one meanwhile.
+        let job = match lock(receiver).recv() {
+            Ok(job) => job,
+            Err(_) => return,
+        };
+        let response = if job.generation == generation.load(Ordering::SeqCst) {
+            thumb_response(&job.app.state::<AppState>(), job.id, job.mtime_ms)
+        } else {
+            empty(StatusCode::NOT_FOUND)
+        };
+        job.responder.respond(response);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::testing::{indexed, state_with_library, write_png};
+
+    #[test]
+    fn the_path_carries_the_id_and_the_modification_time() {
+        assert_eq!(parse_path("/12-1765540800123"), Some((12, 1765540800123)));
+        assert_eq!(parse_path("/7--5"), Some((7, -5)));
+        for bad in [
+            "/12", "/12-", "/-3", "/a-1", "/12-1/x", "12-1", "/12-1x", "",
+        ] {
+            assert_eq!(parse_path(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_known_media_gets_its_jpeg_cached_for_good() {
+        clipper_core::init().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Bureau").join("shot.png"));
+        let state = state_with_library(temp.path(), &root);
+        let item = indexed(&state).remove(0);
+
+        let response = thumb_response(&state, item.id, item.mtime_ms);
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], CACHE_FOREVER);
+        assert_eq!(&response.body()[..2], [0xFF, 0xD8], "a JPEG");
+    }
+
+    #[test]
+    fn an_unknown_or_changed_media_is_not_found() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Bureau").join("shot.png"));
+        let state = state_with_library(temp.path(), &root);
+        let item = indexed(&state).remove(0);
+        let not_found = |response: Response<Vec<u8>>| {
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert!(response.headers().get(header::CACHE_CONTROL).is_none());
+        };
+        not_found(thumb_response(&state, item.id + 1, item.mtime_ms));
+        not_found(thumb_response(&state, item.id, item.mtime_ms - 1));
+
+        // A file that cannot be decoded.
+        std::fs::write(&item.path, b"not a png").unwrap();
+        let broken = state.rescan_and_tidy().unwrap().updated.remove(0);
+        not_found(thumb_response(&state, broken.id, broken.mtime_ms));
+
+        let no_index = AppState::for_tests(temp.path(), Err("x".into()));
+        not_found(thumb_response(&no_index, item.id, item.mtime_ms));
+    }
+
+    #[test]
+    fn queued_requests_of_a_closed_window_are_dropped() {
+        let pool = ThumbPool::default();
+        let generation = pool.generation();
+        assert!(pool.is_current(generation));
+        pool.cancel_pending();
+        assert!(!pool.is_current(generation));
+        assert!(pool.is_current(pool.generation()));
+    }
+}

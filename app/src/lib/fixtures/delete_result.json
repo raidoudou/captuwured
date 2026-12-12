@@ -1,0 +1,11 @@
+{
+  "deleted": [
+    42
+  ],
+  "kept": [
+    {
+      "id": 43,
+      "reason": "the file is open in another program"
+    }
+  ]
+}

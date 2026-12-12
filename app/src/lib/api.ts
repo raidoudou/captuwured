@@ -1,0 +1,150 @@
+// The front's only way to the core: one typed function per Tauri command,
+// one subscription per event. Outside Tauri (`npm run dev` in a browser),
+// everything goes to the fake backend of `mock.ts`, loaded on demand so
+// that it never weighs on the app.
+//
+// Errors are French messages ready to be shown (the rejected value of the
+// promise is a string).
+
+import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+
+import type {
+  Config,
+  DeleteResult,
+  EngineRequest,
+  EngineStatus,
+  GameCount,
+  GameProfile,
+  HotkeyConfig,
+  LibraryChange,
+  LibraryQuery,
+  MediaItem,
+  MoveProgress,
+  MoveReport,
+  ProfileOverrides,
+  ProfilesView,
+  RescanReport,
+  SettingsView,
+  WindowKind,
+} from './types'
+
+/// Stops listening to an event.
+export type Unlisten = () => void
+
+/// What `api.ts` needs of a backend: Tauri, or the fake one.
+export interface Backend {
+  invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>
+  listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten>
+  thumbUrl(item: MediaItem): string
+}
+
+/// Whether the page runs in a Tauri window.
+export function isTauri(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+}
+
+const tauriBackend: Backend = {
+  invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+    return invoke<T>(command, args)
+  },
+  listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten> {
+    return listen<T>(event, (e) => callback(e.payload))
+  },
+  /// `http://thumb.localhost/<id>-<mtime_ms>` under WebView2.
+  thumbUrl(item: MediaItem): string {
+    return convertFileSrc(`${item.id}-${item.mtime_ms}`, 'thumb')
+  },
+}
+
+let fakeBackend: Backend | undefined
+let loading: Promise<Backend> | undefined
+
+/// The backend, loaded once.
+function backend(): Promise<Backend> {
+  loading ??= isTauri()
+    ? Promise.resolve(tauriBackend)
+    : import('./mock').then((mock) => (fakeBackend = mock.mockBackend))
+  return loading
+}
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return (await backend()).invoke<T>(command, args)
+}
+
+async function on<T>(event: string, callback: (payload: T) => void): Promise<Unlisten> {
+  return (await backend()).listen<T>(event, callback)
+}
+
+// Library. Argument names are in camelCase: Tauri maps them to the
+// snake_case parameters of the commands.
+
+export const libraryList = (query: LibraryQuery = {}) => call<MediaItem[]>('library_list', { query })
+export const libraryGames = () => call<GameCount[]>('library_games')
+export const libraryRename = (id: number, name: string) => call<MediaItem>('library_rename', { id, name })
+/// To the recycle bin, never deleted for good.
+export const libraryDelete = (ids: number[]) => call<DeleteResult>('library_delete', { ids })
+/// The file selected in the Explorer; without `id`, the library folder.
+export const libraryReveal = (id: number | null = null) => call<void>('library_reveal', { id })
+/// The file in its default application.
+export const libraryOpen = (id: number) => call<void>('library_open', { id })
+/// To call when the library window opens (catches up a lost event). Empty
+/// while the library moves to another folder.
+export const libraryRescan = () => call<RescanReport>('library_rescan')
+
+// Settings.
+
+export const settingsGet = () => call<SettingsView>('settings_get')
+/// Returns once applied and written; a move of the files goes on after
+/// (`onMoveProgress`, `onMoveDone`).
+export const settingsSave = (config: Config, autostart: boolean, moveFiles: boolean) =>
+  call<SettingsView>('settings_save', { config, autostart, moveFiles })
+/// `config.toml` put aside as `config.toml.bak`, the model written instead.
+export const settingsReset = () => call<SettingsView>('settings_reset')
+/// Bytes of memory the buffer would take, for the main screen.
+export const bufferEstimate = (profile: ProfileOverrides, game: ProfileOverrides | null = null) =>
+  call<number>('buffer_estimate', { profile, game })
+export const openConfigFile = () => call<void>('open_config_file')
+
+// Game profiles.
+
+export const profilesList = () => call<ProfilesView>('profiles_list')
+/// `exe` may be a full path (file picker): only its file name is kept.
+export const profileAdd = (exe: string, name: string | null = null) =>
+  call<GameProfile>('profile_add', { exe, name })
+/// Written to the file of its `exe`, whatever its `file` says.
+export const profileSave = (profile: GameProfile) => call<GameProfile>('profile_save', { profile })
+/// The file goes to the recycle bin.
+export const profileDelete = (exe: string) => call<void>('profile_delete', { exe })
+
+// Hotkeys.
+
+/// Rejects with the reason (English, names the key) when invalid or used twice.
+export const hotkeysCheck = (hotkeys: HotkeyConfig) => call<void>('hotkeys_check', { hotkeys })
+/// `true` while the hotkey picker listens; `false` when it ends.
+export const hotkeysSuspend = (suspended: boolean) => call<void>('hotkeys_suspend', { suspended })
+
+// Engine and windows.
+
+export const engineRequest = (action: EngineRequest) => call<void>('engine_request', { action })
+export const engineStatus = () => call<EngineStatus>('engine_status')
+export const openWindow = (kind: WindowKind) => call<void>('open_window', { kind })
+
+// Events.
+
+export const onEngineStatus = (callback: (status: EngineStatus) => void) =>
+  on<EngineStatus>('engine-status', callback)
+export const onLibraryChanged = (callback: (change: LibraryChange) => void) =>
+  on<LibraryChange>('library-changed', callback)
+export const onConfigChanged = (callback: (config: Config) => void) =>
+  on<Config>('config-changed', callback)
+export const onMoveProgress = (callback: (progress: MoveProgress) => void) =>
+  on<MoveProgress>('library-move-progress', callback)
+export const onMoveDone = (callback: (report: MoveReport) => void) =>
+  on<MoveReport>('library-move-done', callback)
+
+/// URL of the thumbnail of `item` (`thumb` protocol). The items come from
+/// the backend, which is loaded by then.
+export function thumbUrl(item: MediaItem): string {
+  return isTauri() ? tauriBackend.thumbUrl(item) : (fakeBackend?.thumbUrl(item) ?? '')
+}

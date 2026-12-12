@@ -16,6 +16,8 @@ tauri-build = { version = "2", features = [] }
 clipper-core = { path = "../../crates/clipper-core" }
 clipper-library = { path = "../../crates/clipper-library" }
 serde.workspace = true
+# Payloads of the events sent by the commands.
+serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
@@ -29,5 +31,4 @@ tracing-subscriber.workspace = true
 windows.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true

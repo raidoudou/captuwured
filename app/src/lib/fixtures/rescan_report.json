@@ -1,0 +1,44 @@
+{
+  "added": [
+    {
+      "bytes": 3400000,
+      "duration_ms": null,
+      "game": "Bureau",
+      "hdr": false,
+      "height": 1440,
+      "id": 43,
+      "kind": "screenshot",
+      "mtime_ms": 1765570202000,
+      "name": "Bureau 2026-12-12 21-10-02.png",
+      "path": "C:\\Users\\Exemple\\Videos\\Raidtech Clipper\\Bureau\\Bureau 2026-12-12 21-10-02.png",
+      "share_url": "https://clips.example.com/s/abc",
+      "taken_at": "2026-12-12 21:10:02",
+      "upload_status": "done",
+      "width": 2560
+    }
+  ],
+  "parts_deleted": 1,
+  "removed": [
+    7,
+    8
+  ],
+  "root_missing": false,
+  "updated": [
+    {
+      "bytes": 742000000,
+      "duration_ms": 120000,
+      "game": "Star Citizen",
+      "hdr": false,
+      "height": 1440,
+      "id": 42,
+      "kind": "clip",
+      "mtime_ms": 1765569873000,
+      "name": "Star Citizen 2026-12-12 21-04-33.mp4",
+      "path": "C:\\Users\\Exemple\\Videos\\Raidtech Clipper\\Star Citizen\\Star Citizen 2026-12-12 21-04-33.mp4",
+      "share_url": null,
+      "taken_at": "2026-12-12 21:04:33",
+      "upload_status": "none",
+      "width": 3440
+    }
+  ]
+}

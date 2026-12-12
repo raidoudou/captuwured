@@ -1,0 +1,39 @@
+{
+  "detection": {
+    "exclude": [
+      "obs64.exe"
+    ]
+  },
+  "feedback_sound": true,
+  "hotkeys": {
+    "clip": "Ctrl+Shift+F10",
+    "screenshot": "Alt+F1",
+    "toggle_buffer": "Alt+F9"
+  },
+  "library_dir": "D:\\Clips",
+  "profile": {
+    "auto_buffer": true,
+    "bitrate_mbps": "auto",
+    "buffer_seconds": 120,
+    "codec": "hevc",
+    "fps": 60,
+    "hotsampling": false,
+    "hotsampling_factor": 2,
+    "mic": true,
+    "resolution": "native",
+    "tracks": [
+      "mix",
+      "game",
+      "voice",
+      "mic",
+      "gvm"
+    ],
+    "voice": true
+  },
+  "screenshots": {
+    "clipboard": false
+  },
+  "ui": {
+    "theme": "system"
+  }
+}

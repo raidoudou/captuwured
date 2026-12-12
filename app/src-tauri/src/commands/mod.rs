@@ -1,0 +1,153 @@
+//! The commands of the front (`invoke`), each a thin `#[tauri::command]`
+//! around a `*_impl` function tested without a Tauri runtime.
+//!
+//! Every command is `async` and does its work on Tauri's blocking pool
+//! ([`blocking`]): a command without `async` runs on the UI thread, and
+//! most of these wait for a lock, the disk or the engine. Errors are French
+//! messages, ready to be shown (an English detail of the engine or of
+//! Windows may follow a colon).
+//!
+//! The JSON forms are the Rust structures serialized; `app/src/lib/types.ts`
+//! copies them, and the contract test of this module keeps the copies in
+//! step (`app/src/lib/fixtures/`).
+
+pub mod engine;
+pub mod library;
+pub mod settings;
+
+#[cfg(test)]
+mod contract;
+
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{AppHandle, Emitter};
+
+/// Name of the event that carries the [`clipper_core::config::Config`]
+/// saved.
+pub const CONFIG_CHANGED: &str = "config-changed";
+
+/// Name of the event sent once per file while the library moves
+/// ([`clipper_library::MoveProgress`]).
+pub const LIBRARY_MOVE_PROGRESS: &str = "library-move-progress";
+
+/// Name of the event sent when the library has moved
+/// ([`clipper_library::MoveReport`]).
+pub const LIBRARY_MOVE_DONE: &str = "library-move-done";
+
+/// Where the commands send their events: the windows, or a recorder in the
+/// tests.
+pub(crate) trait Events {
+    fn send_value(&self, event: &str, payload: Value);
+}
+
+impl Events for AppHandle {
+    fn send_value(&self, event: &str, payload: Value) {
+        if let Err(e) = self.emit(event, payload) {
+            tracing::warn!("{event} not sent: {e}");
+        }
+    }
+}
+
+/// Sends `payload` as `event`.
+pub(crate) fn send(events: &dyn Events, event: &str, payload: &impl Serialize) {
+    match serde_json::to_value(payload) {
+        Ok(value) => events.send_value(event, value),
+        Err(e) => tracing::warn!("{event} not sent: {e}"),
+    }
+}
+
+/// Runs `work` on Tauri's blocking pool and returns what it returns.
+pub(crate) async fn blocking<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&AppHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || work(&app))
+        .await
+        .map_err(|e| format!("La commande a été interrompue : {e}"))?
+}
+
+/// `error` under the French `title`.
+pub(crate) fn titled(title: &str, error: impl std::fmt::Display) -> String {
+    format!("{title} : {error}")
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    use clipper_core::screenshot::{BgraImage, encode_png};
+    use clipper_library::{Library, LibraryQuery, MediaItem};
+    use serde_json::Value;
+
+    use super::Events;
+    use crate::state::AppState;
+
+    /// Writes a small grey PNG at `path` (folders created).
+    pub(crate) fn write_png(path: &Path) {
+        let image = BgraImage {
+            width: 64,
+            height: 36,
+            data: vec![128; 64 * 36 * 4],
+        };
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, encode_png(&image).unwrap()).unwrap();
+    }
+
+    /// A state whose settings are in `temp\config` and whose library is
+    /// `root`, rescanned.
+    pub(crate) fn state_with_library(temp: &Path, root: &Path) -> AppState {
+        let library = Library::open(&temp.join("library.db"), root.to_path_buf()).unwrap();
+        let state = AppState::for_tests(temp, Ok(library));
+        state.rescan_and_tidy().unwrap();
+        state
+    }
+
+    /// Every indexed media, by name.
+    pub(crate) fn indexed(state: &AppState) -> Vec<MediaItem> {
+        let mut items = state
+            .with_library(|library| library.list(&LibraryQuery::default()))
+            .unwrap()
+            .unwrap();
+        items.sort_by(|a, b| a.name.cmp(&b.name));
+        items
+    }
+
+    /// Records the events sent, in order; `on_send` runs after each one.
+    #[derive(Default)]
+    pub(crate) struct Recorder<'a> {
+        pub sent: Mutex<Vec<(String, Value)>>,
+        #[allow(clippy::type_complexity)]
+        pub on_send: Option<Box<dyn Fn(&str) + 'a>>,
+    }
+
+    impl Recorder<'_> {
+        pub(crate) fn names(&self) -> Vec<String> {
+            self.sent
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect()
+        }
+
+        pub(crate) fn payloads(&self, event: &str) -> Vec<Value> {
+            self.sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(name, _)| name == event)
+                .map(|(_, value)| value.clone())
+                .collect()
+        }
+    }
+
+    impl Events for Recorder<'_> {
+        fn send_value(&self, event: &str, payload: Value) {
+            self.sent.lock().unwrap().push((event.into(), payload));
+            if let Some(on_send) = &self.on_send {
+                on_send(event);
+            }
+        }
+    }
+}

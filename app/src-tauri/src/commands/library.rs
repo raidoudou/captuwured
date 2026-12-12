@@ -1,0 +1,449 @@
+//! Commands of the library window: list, rename, delete (recycle bin),
+//! show in the Explorer, open, rescan.
+
+use std::path::{Path, PathBuf};
+
+use clipper_library::{
+    GameCount, LibraryError, LibraryQuery, MediaItem, RecycleReport, RescanReport,
+    move_to_recycle_bin,
+};
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_opener::OpenerExt;
+
+use super::{Events, blocking, send, titled};
+use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange};
+
+/// Sends files to the recycle bin ([`move_to_recycle_bin`], or a fake in
+/// the tests).
+pub(crate) type Recycle<'a> = &'a dyn Fn(&[PathBuf]) -> Result<RecycleReport, LibraryError>;
+
+/// What `library_delete` did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct DeleteResult {
+    /// In the recycle bin, and out of the index.
+    pub deleted: Vec<i64>,
+    /// Still in place, and still in the index.
+    pub kept: Vec<KeptMedia>,
+}
+
+/// A media that could not go to the recycle bin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeptMedia {
+    pub id: i64,
+    /// Why (from Windows, in English, or in French from the app).
+    pub reason: String,
+}
+
+/// Reason given for an id that is not in the index.
+const NOT_IN_LIBRARY: &str = "ce média n'est plus dans la bibliothèque";
+
+fn read_failed(e: LibraryError) -> String {
+    titled("La bibliothèque n'a pas pu être lue", e)
+}
+
+pub(crate) fn library_list_impl(
+    state: &AppState,
+    query: &LibraryQuery,
+) -> Result<Vec<MediaItem>, String> {
+    state
+        .with_library(|library| library.list(query))?
+        .map_err(read_failed)
+}
+
+pub(crate) fn library_games_impl(state: &AppState) -> Result<Vec<GameCount>, String> {
+    state
+        .with_library(|library| library.games())?
+        .map_err(read_failed)
+}
+
+/// Renames the file of `id` to `name` (cleaned, its extension kept). The
+/// modification time does not change: the thumbnail stays.
+pub(crate) fn library_rename_impl(
+    state: &AppState,
+    id: i64,
+    name: &str,
+) -> Result<MediaItem, String> {
+    state
+        .with_library(|library| library.rename(id, name))?
+        .map_err(|e| match e {
+            LibraryError::NameTaken(path) => format!(
+                "Ce nom est déjà pris : {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ),
+            LibraryError::InvalidName => "Ce nom n'est pas valide".into(),
+            LibraryError::NotFound(_) => "Ce média n'est plus dans la bibliothèque".into(),
+            other => titled("Le renommage a échoué", other),
+        })
+}
+
+/// Sends the files of `ids` to the recycle bin (never deleted for good):
+/// those that went leave the index and their thumbnails are deleted; the
+/// others stay, listed with the reason. The library lock is not held while
+/// the shell works.
+pub(crate) fn library_delete_impl(
+    state: &AppState,
+    ids: &[i64],
+    recycle: Recycle<'_>,
+) -> Result<DeleteResult, String> {
+    let mut result = DeleteResult::default();
+    let found: Vec<(i64, PathBuf)> = state.with_library(|library| {
+        let mut found = Vec::new();
+        for &id in ids {
+            match library.get(id) {
+                Ok(item) => found.push((id, item.path)),
+                Err(_) => result.kept.push(KeptMedia {
+                    id,
+                    reason: NOT_IN_LIBRARY.into(),
+                }),
+            }
+        }
+        found
+    })?;
+    if found.is_empty() {
+        return Ok(result);
+    }
+    let paths: Vec<PathBuf> = found.iter().map(|(_, path)| path.clone()).collect();
+    let report = recycle(&paths).map_err(|e| titled("La suppression a échoué", e))?;
+    let id_of = |path: &PathBuf| found.iter().find(|(_, p)| p == path).map(|(id, _)| *id);
+    // Only what is in the recycle bin leaves the index.
+    result.deleted = report.recycled.iter().filter_map(id_of).collect();
+    for (path, reason) in &report.kept {
+        if let Some(id) = id_of(path) {
+            result.kept.push(KeptMedia {
+                id,
+                reason: reason.clone(),
+            });
+        }
+    }
+    let forgotten = state.with_library(|library| library.forget(&result.deleted))?;
+    if let Err(e) = forgotten {
+        // The files are gone: the next rescan drops their rows.
+        tracing::warn!("deleted media still indexed: {e}");
+    }
+    for id in &result.deleted {
+        state.thumbs.forget(*id);
+    }
+    Ok(result)
+}
+
+/// Brings the index in line with the disk (files saved while an event was
+/// lost, changed by hand…) and tells the windows what changed. Blocks.
+/// While the library moves to another folder, does nothing and returns an
+/// empty report: the rows of the files in transit would be dropped.
+pub(crate) fn library_rescan_impl(
+    state: &AppState,
+    events: &dyn Events,
+) -> Result<RescanReport, String> {
+    if state.is_moving() {
+        return Ok(RescanReport::default());
+    }
+    let report = state.rescan_and_tidy()?;
+    if !report.is_empty() {
+        let change = LibraryChange {
+            added: report.added.clone(),
+            updated: report.updated.clone(),
+            removed: report.removed.clone(),
+            reset: false,
+        };
+        send(events, LIBRARY_CHANGED, &change);
+    }
+    Ok(report)
+}
+
+/// The command line of the Explorer: the file selected in its folder, or
+/// the folder itself. Quoted by hand: the Explorer does not read the quotes
+/// Rust puts around a whole `/select,…` argument.
+pub(crate) fn reveal_argument(path: &Path, select: bool) -> String {
+    if select {
+        format!("/select,\"{}\"", path.display())
+    } else {
+        format!("\"{}\"", path.display())
+    }
+}
+
+/// Opens the Explorer on `argument` ([`reveal_argument`]); it is not
+/// waited for.
+fn explorer(argument: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("explorer.exe")
+        .raw_arg(argument)
+        .spawn()
+        .map(drop)
+        .map_err(|e| titled("L'Explorateur n'a pas pu être ouvert", e))
+}
+
+#[tauri::command]
+pub async fn library_list(app: AppHandle, query: LibraryQuery) -> Result<Vec<MediaItem>, String> {
+    blocking(app, move |app| {
+        library_list_impl(&app.state::<AppState>(), &query)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn library_games(app: AppHandle) -> Result<Vec<GameCount>, String> {
+    blocking(app, |app| library_games_impl(&app.state::<AppState>())).await
+}
+
+#[tauri::command]
+pub async fn library_rename(app: AppHandle, id: i64, name: String) -> Result<MediaItem, String> {
+    blocking(app, move |app| {
+        library_rename_impl(&app.state::<AppState>(), id, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn library_delete(app: AppHandle, ids: Vec<i64>) -> Result<DeleteResult, String> {
+    blocking(app, move |app| {
+        library_delete_impl(&app.state::<AppState>(), &ids, &move_to_recycle_bin)
+    })
+    .await
+}
+
+/// The file of `id` selected in the Explorer; without `id`, the library
+/// folder.
+#[tauri::command]
+pub async fn library_reveal(app: AppHandle, id: Option<i64>) -> Result<(), String> {
+    blocking(app, move |app| {
+        let state = app.state::<AppState>();
+        let argument = match id {
+            Some(id) => {
+                let item = state
+                    .with_library(|library| library.get(id))?
+                    .map_err(read_failed)?;
+                reveal_argument(&item.path, true)
+            }
+            None => {
+                let root = state.with_library(|library| library.root().to_path_buf())?;
+                reveal_argument(&root, false)
+            }
+        };
+        explorer(argument)
+    })
+    .await
+}
+
+/// The file of `id` in its default application (video player, viewer).
+#[tauri::command]
+pub async fn library_open(app: AppHandle, id: i64) -> Result<(), String> {
+    blocking(app, move |app| {
+        let item = app
+            .state::<AppState>()
+            .with_library(|library| library.get(id))?
+            .map_err(read_failed)?;
+        app.opener()
+            .open_path(item.path.to_string_lossy(), None::<&str>)
+            .map_err(|e| titled("Le fichier n'a pas pu être ouvert", e))
+    })
+    .await
+}
+
+/// To call when the library window opens: a `ClipSaved` lost in a full
+/// event queue is caught up here.
+#[tauri::command]
+pub async fn library_rescan(app: AppHandle) -> Result<RescanReport, String> {
+    blocking(app, |app| {
+        library_rescan_impl(&app.state::<AppState>(), app)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::commands::testing::{Recorder, indexed, state_with_library, write_png};
+
+    const IN_USE: &str = "the file is open in another program";
+
+    /// Sends `a.png` to the "recycle bin" (deleted here) and keeps the rest,
+    /// as for a file open in a player.
+    fn recycle_only_a(paths: &[PathBuf]) -> Result<RecycleReport, LibraryError> {
+        let mut report = RecycleReport::default();
+        for path in paths {
+            if path.ends_with("a.png") {
+                fs::remove_file(path).unwrap();
+                report.recycled.push(path.clone());
+            } else {
+                report.kept.push((path.clone(), IN_USE.into()));
+            }
+        }
+        Ok(report)
+    }
+
+    #[test]
+    fn a_file_kept_open_stays_with_its_reason_and_its_row() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Jeu").join("a.png"));
+        write_png(&root.join("Jeu").join("b.png"));
+        let state = state_with_library(temp.path(), &root);
+        let [a, b] = <[MediaItem; 2]>::try_from(indexed(&state)).unwrap();
+
+        let result = library_delete_impl(&state, &[a.id, b.id], &recycle_only_a).unwrap();
+        assert_eq!(
+            result,
+            DeleteResult {
+                deleted: vec![a.id],
+                kept: vec![KeptMedia {
+                    id: b.id,
+                    reason: IN_USE.into()
+                }],
+            }
+        );
+        assert_eq!(indexed(&state), std::slice::from_ref(&b));
+        assert!(b.path.is_file());
+    }
+
+    #[test]
+    fn an_unknown_media_is_kept_and_never_sent_to_the_bin() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Jeu").join("a.png"));
+        let state = state_with_library(temp.path(), &root);
+        let a = indexed(&state).remove(0);
+        let given = std::cell::RefCell::new(Vec::new());
+        let recycle = |paths: &[PathBuf]| {
+            given.borrow_mut().extend_from_slice(paths);
+            recycle_only_a(paths)
+        };
+        let result = library_delete_impl(&state, &[a.id, 999], &recycle).unwrap();
+        assert_eq!(result.deleted, [a.id]);
+        assert_eq!(
+            result.kept,
+            [KeptMedia {
+                id: 999,
+                reason: NOT_IN_LIBRARY.into()
+            }]
+        );
+        assert_eq!(*given.borrow(), [a.path]);
+    }
+
+    #[test]
+    fn a_recycle_bin_that_fails_leaves_the_index_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Jeu").join("a.png"));
+        let state = state_with_library(temp.path(), &root);
+        let a = indexed(&state).remove(0);
+        let refuse = |_: &[PathBuf]| -> Result<RecycleReport, LibraryError> {
+            Err(LibraryError::Recycle("CoInitializeEx failed".into()))
+        };
+        let error = library_delete_impl(&state, &[a.id], &refuse).unwrap_err();
+        assert!(error.starts_with("La suppression a échoué : "), "{error}");
+        assert!(error.contains("CoInitializeEx"), "{error}");
+        assert_eq!(indexed(&state), [a]);
+    }
+
+    #[test]
+    fn a_rescan_is_skipped_while_the_library_moves() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Jeu").join("a.png"));
+        let state = state_with_library(temp.path(), &root);
+        let a = indexed(&state).remove(0);
+        fs::remove_file(&a.path).unwrap();
+
+        let events = Recorder::default();
+        let guard = state.begin_move().unwrap();
+        let report = library_rescan_impl(&state, &events).unwrap();
+        assert_eq!(report, RescanReport::default());
+        assert_eq!(indexed(&state), std::slice::from_ref(&a), "nothing removed");
+        assert!(events.names().is_empty());
+
+        drop(guard);
+        let report = library_rescan_impl(&state, &events).unwrap();
+        assert_eq!(report.removed, [a.id]);
+        assert!(indexed(&state).is_empty());
+        assert_eq!(
+            events.payloads(LIBRARY_CHANGED),
+            [serde_json::json!({ "added": [], "updated": [], "removed": [a.id], "reset": false })]
+        );
+    }
+
+    #[test]
+    fn a_rescan_adds_the_files_saved_meanwhile() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        fs::create_dir_all(&root).unwrap();
+        let state = state_with_library(temp.path(), &root);
+        // A `ClipSaved` lost in a full event queue.
+        write_png(&root.join("Bureau").join("shot.png"));
+        let events = Recorder::default();
+        let report = library_rescan_impl(&state, &events).unwrap();
+        assert_eq!(report.added.len(), 1);
+        let sent = events.payloads(LIBRARY_CHANGED);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["added"][0]["name"], "shot.png");
+        assert_eq!(sent[0]["reset"], false);
+    }
+
+    #[test]
+    fn list_games_and_rename() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Jeu").join("a.png"));
+        write_png(&root.join("Jeu").join("b.png"));
+        write_png(&root.join("Autre").join("c.png"));
+        let state = state_with_library(temp.path(), &root);
+        let query = LibraryQuery {
+            game: Some("jeu".into()),
+            ..LibraryQuery::default()
+        };
+        assert_eq!(library_list_impl(&state, &query).unwrap().len(), 2);
+        let games = library_games_impl(&state).unwrap();
+        assert_eq!(
+            games,
+            [
+                GameCount {
+                    game: "Autre".into(),
+                    count: 1
+                },
+                GameCount {
+                    game: "Jeu".into(),
+                    count: 2
+                }
+            ]
+        );
+
+        let a = indexed(&state).remove(0);
+        let renamed = library_rename_impl(&state, a.id, "Victoire").unwrap();
+        assert_eq!(renamed.name, "Victoire.png");
+        assert!(renamed.path.is_file());
+        let taken = library_rename_impl(&state, a.id, "b").unwrap_err();
+        assert!(taken.starts_with("Ce nom est déjà pris"), "{taken}");
+        let invalid = library_rename_impl(&state, a.id, "??").unwrap_err();
+        assert_eq!(invalid, "Ce nom n'est pas valide");
+        let gone = library_rename_impl(&state, 999, "x").unwrap_err();
+        assert_eq!(gone, "Ce média n'est plus dans la bibliothèque");
+    }
+
+    #[test]
+    fn without_an_index_the_commands_say_why() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_tests(
+            temp.path(),
+            Err("La bibliothèque n'a pas pu être ouverte : x".into()),
+        );
+        let error = library_list_impl(&state, &LibraryQuery::default()).unwrap_err();
+        assert_eq!(error, "La bibliothèque n'a pas pu être ouverte : x");
+        let events = Recorder::default();
+        assert!(library_rescan_impl(&state, &events).is_err());
+    }
+
+    #[test]
+    fn the_explorer_selects_the_file_or_opens_the_folder() {
+        let path = Path::new(r"C:\Users\Exemple\Videos\Raidtech Clipper\Star Citizen\a b.mp4");
+        assert_eq!(
+            reveal_argument(path, true),
+            r#"/select,"C:\Users\Exemple\Videos\Raidtech Clipper\Star Citizen\a b.mp4""#
+        );
+        assert_eq!(
+            reveal_argument(Path::new(r"D:\Clips"), false),
+            r#""D:\Clips""#
+        );
+    }
+}
