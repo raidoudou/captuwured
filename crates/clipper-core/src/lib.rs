@@ -17,6 +17,8 @@ pub enum CoreError {
     Io(#[from] std::io::Error),
     #[error("FFmpeg error: {0}")]
     Ffmpeg(#[from] ffmpeg_next::Error),
+    #[error("nothing to save: replay buffer is empty")]
+    NothingToSave,
 }
 
 static FFMPEG_INIT: OnceLock<Result<(), ffmpeg_next::Error>> = OnceLock::new();
@@ -24,7 +26,7 @@ static FFMPEG_INIT: OnceLock<Result<(), ffmpeg_next::Error>> = OnceLock::new();
 /// Initializes FFmpeg once per process. Safe to call repeatedly.
 ///
 /// FFmpeg's own logging is limited to warnings and errors (its info-level
-/// messages, e.g. on every MP4 faststart pass, are noise for the engine).
+/// messages are noise for the engine).
 pub fn init() -> Result<(), CoreError> {
     (*FFMPEG_INIT.get_or_init(|| {
         ffmpeg_next::init()?;

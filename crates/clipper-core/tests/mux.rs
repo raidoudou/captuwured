@@ -106,6 +106,56 @@ fn mux_failure_errors_and_leaves_no_part_file() {
 }
 
 #[test]
+fn empty_packets_returns_nothing_to_save() {
+    let (params, _) = encode_mpeg4_test_pattern(320, 240, 30, 1);
+    let dir = tempfile::tempdir().unwrap();
+    let err = write_clip(&dir.path().join("a.mp4"), &[params], &[]).unwrap_err();
+    assert!(matches!(err, CoreError::NothingToSave), "{err:?}");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// ~200 MB / 120 s clip built from one encoded GOP repeated with padded
+/// payloads (the container stays valid). Prints the save time; no timing
+/// assertion, to stay non-flaky.
+#[test]
+#[ignore = "writes ~200 MB to the temp dir"]
+fn large_clip_writes_fast() {
+    const GOPS: i64 = 120;
+    const PAYLOAD: usize = 55_000;
+    let (params, gop) = encode_mpeg4_test_pattern(320, 240, 30, 30);
+    let padded: Vec<bytes::Bytes> = gop
+        .iter()
+        .map(|p| {
+            let mut v = p.data.to_vec();
+            v.resize(v.len().max(PAYLOAD), 0);
+            bytes::Bytes::from(v)
+        })
+        .collect();
+    let packets: Vec<_> = (0..GOPS)
+        .flat_map(|g| {
+            gop.iter().zip(&padded).map(move |(p, data)| {
+                let mut p = p.clone();
+                p.data = data.clone();
+                p.pts += g * 1_000_000;
+                p.dts += g * 1_000_000;
+                p
+            })
+        })
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let start = std::time::Instant::now();
+    let info = write_clip(&dir.path().join("big.mp4"), &[params], &packets).unwrap();
+    let elapsed = start.elapsed();
+    eprintln!(
+        "large_clip_writes_fast: {} MB in {elapsed:?}",
+        info.bytes / 1_000_000
+    );
+    assert!(info.bytes > 190_000_000);
+    let probe = ffprobe_json(&info.path);
+    assert!((probe.duration_s - 120.0).abs() < 0.5, "{probe:?}");
+}
+
+#[test]
 fn timestamps_start_at_zero() {
     let (params, mut packets) = encode_mpeg4_test_pattern(320, 240, 30, 60);
     for p in &mut packets {

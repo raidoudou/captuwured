@@ -9,7 +9,7 @@ use std::fs::OpenOptions;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use ffmpeg_next::{Dictionary, Packet, Rational, codec, format};
+use ffmpeg_next::{Packet, Rational, codec, format};
 
 use crate::CoreError;
 use crate::replay::{EncodedPacket, StreamKind};
@@ -40,11 +40,20 @@ pub struct ClipInfo {
 /// Timestamps are rebased so the clip starts at 0. If `path` already exists,
 /// ` (2)`, ` (3)`… is appended to the file stem; the returned [`ClipInfo`]
 /// holds the path actually written. On error no `.part` file is left behind.
+/// An empty `packets` slice is rejected with [`CoreError::NothingToSave`].
+///
+/// The `moov` atom is written at the end of the file (no faststart): moving
+/// it to the front would rewrite the whole `mdat` and break the < 1 s save
+/// target. Local clips are read with random access; the share copy is
+/// faststart.
 pub fn write_clip(
     path: &Path,
     streams: &[StreamParams],
     packets: &[EncodedPacket],
 ) -> Result<ClipInfo, CoreError> {
+    if packets.is_empty() {
+        return Err(CoreError::NothingToSave);
+    }
     crate::init()?;
     let (final_path, part_path) = reserve_path(path)?;
     let result = mux(&part_path, streams, packets).and_then(|duration_us| {
@@ -132,9 +141,9 @@ fn mux(part: &Path, streams: &[StreamParams], packets: &[EncodedPacket]) -> Resu
         unsafe { (*(*stream.as_mut_ptr()).codecpar).codec_tag = 0 };
     }
 
-    let mut opts = Dictionary::new();
-    opts.set("movflags", "+faststart");
-    octx.write_header_with(opts)?;
+    // Deliberately no `movflags=+faststart`: it would re-copy the whole file
+    // in `write_trailer` (~750 MB for a 2 min clip), breaking the < 1 s save.
+    octx.write_header()?;
 
     let time_bases: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
     let origin = packets.iter().map(|p| p.dts).min().unwrap_or(0);
