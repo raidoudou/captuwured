@@ -13,6 +13,7 @@ use clipper_core::CoreError;
 use clipper_core::audio::process::process_id_by_exe;
 use clipper_core::capture::{CaptureTarget, list_monitors};
 use clipper_core::hotkey::{Hotkey, HotkeyListener};
+use clipper_core::library::{default_library_dir, sanitize_name};
 use clipper_core::recorder::Recorder;
 use clipper_core::settings::{AudioSettings, Codec, Track, VideoSettings};
 use tracing_subscriber::EnvFilter;
@@ -173,7 +174,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
     let audio_wanted = !audio.tracks.is_empty();
     let out_dir = match &args.out {
         Some(dir) => dir.clone(),
-        None => default_out_dir()?,
+        None => default_library_dir().map_err(|e| format!("{e}; pass --out <DIR>"))?,
     };
     std::fs::create_dir_all(&out_dir)
         .map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
@@ -268,7 +269,7 @@ fn resolve_target(args: &Args) -> Result<Target, String> {
             .map_err(|e| format!("cannot read the size of \"{title}\": {e}"))?;
         return Ok(Target {
             capture: CaptureTarget::Window(hwnd.0 as isize),
-            name: clip_name_for_window(&title),
+            name: sanitize_name(&title),
             width: (rect.right - rect.left).max(0) as u32,
             height: (rect.bottom - rect.top).max(0) as u32,
         });
@@ -345,14 +346,6 @@ fn audio_settings_for(
         voice: !args.no_voice,
     };
     (settings, warning)
-}
-
-fn default_out_dir() -> Result<PathBuf, String> {
-    let profile =
-        std::env::var_os("USERPROFILE").ok_or("USERPROFILE is not set; pass --out <DIR>")?;
-    Ok(PathBuf::from(profile)
-        .join("Videos")
-        .join("Raidtech Clipper"))
 }
 
 /// The first visible top-level window whose title contains `text`
@@ -435,47 +428,9 @@ fn select_window<'a>(
         .or_else(|| eligible().find(|w| w.title.to_lowercase().contains(&needle)))
 }
 
-/// Longest clip name prefix, in characters (keeps file names well under the
-/// NTFS component limit).
-const MAX_CLIP_NAME_CHARS: usize = 80;
-
-/// The window title without the characters Windows forbids in file names,
-/// cut to [`MAX_CLIP_NAME_CHARS`].
-fn clip_name_for_window(title: &str) -> String {
-    let name: String = title
-        .chars()
-        .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
-        .filter(|c| !c.is_control())
-        .collect();
-    let name: String = name.trim().chars().take(MAX_CLIP_NAME_CHARS).collect();
-    match name.trim() {
-        "" => "Window".into(),
-        name => name.into(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn window_titles_become_valid_file_names() {
-        assert_eq!(
-            clip_name_for_window("  Game: \"Part 2\" <beta>?  "),
-            "Game Part 2 beta"
-        );
-        assert_eq!(clip_name_for_window("a/b\\c|d*"), "abcd");
-        assert_eq!(clip_name_for_window(" ?? "), "Window");
-    }
-
-    #[test]
-    fn clip_names_are_truncated_at_a_char_boundary() {
-        let long = "é".repeat(100);
-        assert_eq!(clip_name_for_window(&long), "é".repeat(80));
-        // Trimmed again after the cut.
-        let spaced = format!("{} tail", "a".repeat(79));
-        assert_eq!(clip_name_for_window(&spaced), "a".repeat(79));
-    }
 
     fn candidate(hwnd: isize, pid: u32, title: &str) -> WindowCandidate {
         WindowCandidate {

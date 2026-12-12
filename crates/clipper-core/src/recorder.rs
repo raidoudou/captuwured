@@ -18,11 +18,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, SYSTEMTIME};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BOX, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
-use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, INFINITE, SetWaitableTimer,
     TIMER_ALL_ACCESS, WaitForSingleObject,
@@ -37,6 +36,7 @@ use crate::clock::Clock;
 use crate::d3d;
 use crate::encode::VideoEncoder;
 use crate::encode::amf::AmfEncoder;
+use crate::library::{local_now, media_file_name};
 use crate::mux::{ClipInfo, StreamParams, write_clip};
 use crate::replay::{EncodedPacket, ReplayBuffer, StreamKind};
 use crate::settings::{AudioSettings, VideoSettings};
@@ -307,7 +307,8 @@ impl Recorder {
 
     /// Saves the last `buffer_seconds` of video (less if the recording is
     /// shorter) as `<dir>/<name_prefix> YYYY-MM-DD HH-MM-SS.mp4` (local
-    /// time; ` (2)`, ` (3)`… is appended if that name is taken).
+    /// time; ` (2)`, ` (3)`… is appended if that name is taken; the prefix
+    /// is cleaned by [`crate::library::sanitize_name`]).
     ///
     /// The file is written on the calling thread while recording goes on.
     /// Fails with [`CoreError::NothingToSave`] if nothing is buffered yet.
@@ -320,9 +321,7 @@ impl Recorder {
             )
         };
         end_with_the_audio(&mut packets);
-        // SAFETY: no precondition.
-        let now = unsafe { GetLocalTime() };
-        let path = dir.join(clip_file_name(name_prefix, &now));
+        let path = dir.join(media_file_name(name_prefix, &local_now(), "mp4"));
         write_clip(&path, &streams, &packets)
     }
 
@@ -377,14 +376,6 @@ impl Drop for Recorder {
 
 fn thread_panicked() -> CoreError {
     CoreError::Encoder("the recorder thread panicked".into())
-}
-
-/// `<prefix> YYYY-MM-DD HH-MM-SS.mp4`
-fn clip_file_name(prefix: &str, t: &SYSTEMTIME) -> String {
-    format!(
-        "{prefix} {:04}-{:02}-{:02} {:02}-{:02}-{:02}.mp4",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
-    )
 }
 
 /// Most video dropped from the end of a clip to end it with its audio.
@@ -803,7 +794,7 @@ mod tests {
 
     #[test]
     fn clip_names_carry_the_local_date_and_time() {
-        let t = SYSTEMTIME {
+        let t = windows::Win32::Foundation::SYSTEMTIME {
             wYear: 2026,
             wMonth: 3,
             wDay: 7,
@@ -813,7 +804,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            clip_file_name("Raidtech", &t),
+            crate::library::media_file_name("Raidtech", &t, "mp4"),
             "Raidtech 2026-03-07 09-04-05.mp4"
         );
     }

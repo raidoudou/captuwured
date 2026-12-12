@@ -3,15 +3,14 @@
 //! The clip is written to `<final>.part` and renamed once complete. The
 //! `.part` file is created exclusively before muxing, which reserves the
 //! final name: concurrent saves to the same path pick distinct names and
-//! never overwrite an existing clip.
+//! never overwrite an existing clip (see [`crate::library`]).
 
-use std::fs::OpenOptions;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use ffmpeg_next::{Packet, Rational, codec, format};
 
 use crate::CoreError;
+use crate::library::reserve_path;
 use crate::replay::{EncodedPacket, StreamKind};
 
 /// Time base of [`EncodedPacket`] timestamps.
@@ -80,51 +79,6 @@ pub fn write_clip(
         let _ = std::fs::remove_file(&part_path);
     }
     result
-}
-
-/// Picks the first free name among `path`, `stem (2).ext`, `stem (3).ext`…
-/// and reserves it by exclusively creating its `.part` file.
-fn reserve_path(path: &Path) -> Result<(PathBuf, PathBuf), CoreError> {
-    for n in 1u32.. {
-        let candidate = numbered(path, n);
-        if candidate.exists() {
-            continue;
-        }
-        let part = part_path(&candidate);
-        match OpenOptions::new().write(true).create_new(true).open(&part) {
-            Ok(_) => {
-                // Another writer may have renamed its `.part` onto `candidate`
-                // between our existence check and the reservation.
-                if candidate.exists() {
-                    let _ = std::fs::remove_file(&part);
-                    continue;
-                }
-                return Ok((candidate, part));
-            }
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e.into()),
-        }
-    }
-    unreachable!("ran out of clip names")
-}
-
-/// `dir/stem.ext` for `n == 1`, `dir/stem (n).ext` otherwise.
-fn numbered(path: &Path, n: u32) -> PathBuf {
-    if n == 1 {
-        return path.to_path_buf();
-    }
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let name = match path.extension() {
-        Some(ext) => format!("{stem} ({n}).{}", ext.to_string_lossy()),
-        None => format!("{stem} ({n})"),
-    };
-    path.with_file_name(name)
-}
-
-fn part_path(path: &Path) -> PathBuf {
-    let mut s = path.as_os_str().to_owned();
-    s.push(".part");
-    PathBuf::from(s)
 }
 
 /// Muxes the packets into an MP4 at `part`, timestamps rebased so `origin`

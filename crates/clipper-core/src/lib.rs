@@ -1,4 +1,5 @@
-//! Raidtech Clipper engine: capture, hardware encoding, replay buffer, clip saving.
+//! Raidtech Clipper engine: capture, hardware encoding, replay buffer, clip
+//! saving, screenshots.
 
 use std::sync::OnceLock;
 
@@ -10,9 +11,11 @@ pub mod clock;
 pub mod d3d;
 pub mod encode;
 pub mod hotkey;
+pub mod library;
 pub mod mux;
 pub mod recorder;
 pub mod replay;
+pub mod screenshot;
 pub mod settings;
 
 /// Errors produced by the clipper engine.
@@ -38,6 +41,8 @@ pub enum CoreError {
     TargetClosed,
     #[error("{0}")]
     Hotkey(String),
+    #[error("screenshot error: {0}")]
+    Screenshot(String),
 }
 
 static FFMPEG_INIT: OnceLock<Result<(), ffmpeg_next::Error>> = OnceLock::new();
