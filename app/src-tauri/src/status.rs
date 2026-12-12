@@ -1,0 +1,533 @@
+//! What the app shows of the engine, computed from its [`EngineEvent`]s:
+//! the state sent to the windows (`engine-status`), the toasts and the
+//! tooltip of the notification-area icon. Pure logic, no Tauri.
+
+use std::path::Path;
+
+use clipper_core::display::HDR_WARNING;
+use clipper_core::engine::{EngineEvent, HOTKEYS_BACK, NO_BUFFER, SETTINGS_PENDING, SHOT_BUSY};
+use clipper_core::settings::Codec;
+use serde::Serialize;
+
+/// Title of the toasts that are not about a saved file.
+const APP_TITLE: &str = "Raidtech Clipper";
+
+/// Longest tooltip of a notification-area icon, in UTF-16 units
+/// (`NOTIFYICONDATA::szTip` holds 128 with its terminator).
+const TOOLTIP_MAX_UTF16: usize = 127;
+
+/// State of the engine, payload of the `engine-status` event.
+#[derive(Debug, Serialize, Clone, Default, PartialEq)]
+pub struct EngineStatus {
+    /// The engine runs (it may be waiting for a game).
+    pub running: bool,
+    /// Why it does not: invalid settings, hotkey taken by another program…
+    pub error: Option<String>,
+    /// The game detected, and its executable.
+    pub game: Option<String>,
+    pub game_exe: Option<String>,
+    /// The buffer that records, if any.
+    pub buffer: Option<BufferStatus>,
+    /// Recording settings changed while the buffer runs: they wait for its
+    /// next start.
+    pub pending_settings: bool,
+}
+
+/// The buffer that records.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct BufferStatus {
+    /// What is recorded, as the engine names it (`Bureau (monitor 1)`).
+    pub target: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    /// `hevc`, `h264` or `av1`, as written in the settings.
+    pub codec: String,
+    pub bitrate_bps: u64,
+    /// Length of the buffer.
+    pub seconds: u32,
+}
+
+/// The name of `codec` in the settings files and in the JSON of the front.
+fn codec_name(codec: Codec) -> &'static str {
+    match codec {
+        Codec::Hevc => "hevc",
+        Codec::H264 => "h264",
+        Codec::Av1 => "av1",
+    }
+}
+
+impl EngineStatus {
+    /// Takes `event` into account. `running` and `error` are not events of
+    /// the engine: its host sets them.
+    pub fn apply(&mut self, event: &EngineEvent) {
+        match event {
+            EngineEvent::GameStarted { name, exe, .. } => {
+                self.game = Some(name.clone());
+                self.game_exe = Some(exe.clone());
+            }
+            EngineEvent::GameStopped { .. } => {
+                self.game = None;
+                self.game_exe = None;
+            }
+            EngineEvent::BufferStarted {
+                target,
+                width,
+                height,
+                fps,
+                codec,
+                bitrate_bps,
+                seconds,
+                ..
+            } => {
+                self.buffer = Some(BufferStatus {
+                    target: target.clone(),
+                    width: *width,
+                    height: *height,
+                    fps: *fps,
+                    codec: codec_name(*codec).into(),
+                    bitrate_bps: *bitrate_bps,
+                    seconds: *seconds,
+                });
+                // It started with the settings in use.
+                self.pending_settings = false;
+            }
+            EngineEvent::BufferStopped { .. } => {
+                self.buffer = None;
+                self.pending_settings = false;
+            }
+            EngineEvent::Warning(message) if message == SETTINGS_PENDING => {
+                self.pending_settings = true;
+            }
+            EngineEvent::ClipSaved { .. }
+            | EngineEvent::ScreenshotSaved { .. }
+            | EngineEvent::Warning(_)
+            | EngineEvent::Error(_) => {}
+        }
+    }
+}
+
+/// A Windows notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Toast {
+    pub title: String,
+    pub body: String,
+}
+
+impl Toast {
+    fn new(title: &str, body: impl Into<String>) -> Toast {
+        Toast {
+            title: title.into(),
+            body: body.into(),
+        }
+    }
+
+    /// The toast of an error: the engine's message (English) under a French
+    /// title.
+    pub fn error(message: impl Into<String>) -> Toast {
+        Toast::new("Raidtech Clipper : erreur", message)
+    }
+}
+
+/// File name of `path`, as shown in a toast.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The toast `event` deserves: saved files, errors, and the warnings that
+/// answer a key press. The other warnings only go to the log and the state.
+pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
+    match event {
+        EngineEvent::ClipSaved { info, .. } => {
+            let seconds = (info.duration_us as f64 / 1_000_000.0).round() as i64;
+            Some(Toast::new(
+                "Clip enregistré",
+                format!("{} · {seconds} s", file_name(&info.path)),
+            ))
+        }
+        EngineEvent::ScreenshotSaved {
+            info, clipboard, ..
+        } => {
+            let mut body = file_name(&info.path);
+            if *clipboard {
+                body.push_str(" · copié dans le presse-papier");
+            }
+            Some(Toast::new("Screenshot enregistré", body))
+        }
+        EngineEvent::Error(message) => Some(Toast::error(message.clone())),
+        EngineEvent::Warning(message) => {
+            let body = match message.as_str() {
+                NO_BUFFER => "Aucun buffer en cours",
+                SHOT_BUSY => "Screenshot déjà en cours",
+                HDR_WARNING => "HDR non pris en charge en V1",
+                // Ends the error toast "the hotkeys are no longer registered".
+                HOTKEYS_BACK => "Les raccourcis sont de nouveau actifs",
+                _ => return None,
+            };
+            Some(Toast::new(APP_TITLE, body))
+        }
+        EngineEvent::GameStarted { .. }
+        | EngineEvent::GameStopped { .. }
+        | EngineEvent::BufferStarted { .. }
+        | EngineEvent::BufferStopped { .. } => None,
+    }
+}
+
+/// The file `event` says was saved: to be added to the library index.
+pub fn media_path(event: &EngineEvent) -> Option<&Path> {
+    match event {
+        EngineEvent::ClipSaved { info, .. } => Some(&info.path),
+        EngineEvent::ScreenshotSaved { info, .. } => Some(&info.path),
+        _ => None,
+    }
+}
+
+/// Tooltip of the notification-area icon, at most 127 UTF-16 units (what
+/// Windows shows), cut between two characters.
+pub fn tray_tooltip(status: &EngineStatus) -> String {
+    let text = match (&status.buffer, status.running, &status.error) {
+        (Some(buffer), true, _) => format!(
+            "{APP_TITLE} — buffer : {}, {} s",
+            buffer.target, buffer.seconds
+        ),
+        (None, true, _) => format!("{APP_TITLE} — en attente d'un jeu"),
+        (_, false, Some(error)) => format!("{APP_TITLE} — moteur arrêté : {error}"),
+        (_, false, None) => format!("{APP_TITLE} — moteur arrêté"),
+    };
+    let mut units = 0;
+    text.chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= TOOLTIP_MAX_UTF16
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    use clipper_core::engine::StopReason;
+    use clipper_core::mux::ClipInfo;
+    use clipper_core::screenshot::ScreenshotInfo;
+
+    use super::*;
+
+    fn clip_saved(path: &str, duration_us: i64) -> EngineEvent {
+        EngineEvent::ClipSaved {
+            info: ClipInfo {
+                path: PathBuf::from(path),
+                duration_us,
+                bytes: 1_000,
+                start_us: 0,
+            },
+            elapsed: Duration::from_millis(300),
+        }
+    }
+
+    fn screenshot_saved(path: &str, clipboard: bool) -> EngineEvent {
+        EngineEvent::ScreenshotSaved {
+            info: ScreenshotInfo {
+                path: PathBuf::from(path),
+                width: 3440,
+                height: 1440,
+                bytes: 1_000,
+            },
+            clipboard,
+            hotsampled: false,
+            elapsed: Duration::from_millis(80),
+        }
+    }
+
+    fn buffer_started(target: &str) -> EngineEvent {
+        EngineEvent::BufferStarted {
+            target: target.into(),
+            width: 3440,
+            height: 1440,
+            fps: 60,
+            codec: Codec::Hevc,
+            bitrate_bps: 50_000_000,
+            seconds: 120,
+            audio_tracks: vec!["Mix".into()],
+        }
+    }
+
+    fn toast(title: &str, body: &str) -> Option<Toast> {
+        Some(Toast {
+            title: title.into(),
+            body: body.into(),
+        })
+    }
+
+    #[test]
+    fn a_saved_clip_is_announced_with_its_name_and_rounded_length() {
+        let event = clip_saved(
+            r"C:\Videos\Raidtech Clipper\Bureau\Bureau 2026-12-13 10-00-00.mp4",
+            119_600_000,
+        );
+        assert_eq!(
+            toast_for(&event),
+            toast("Clip enregistré", "Bureau 2026-12-13 10-00-00.mp4 · 120 s")
+        );
+    }
+
+    #[test]
+    fn a_saved_screenshot_is_announced_with_its_name() {
+        let path = r"C:\Videos\Raidtech Clipper\Bureau\Bureau 2026-12-13 10-00-00.png";
+        assert_eq!(
+            toast_for(&screenshot_saved(path, false)),
+            toast("Screenshot enregistré", "Bureau 2026-12-13 10-00-00.png")
+        );
+        assert_eq!(
+            toast_for(&screenshot_saved(path, true)),
+            toast(
+                "Screenshot enregistré",
+                "Bureau 2026-12-13 10-00-00.png · copié dans le presse-papier"
+            )
+        );
+    }
+
+    #[test]
+    fn an_error_is_shown_as_is_under_a_french_title() {
+        assert_eq!(
+            toast_for(&EngineEvent::Error("recorder: device lost".into())),
+            toast("Raidtech Clipper : erreur", "recorder: device lost")
+        );
+    }
+
+    #[test]
+    fn the_warnings_that_answer_a_key_press_are_toasts() {
+        let warning = |m: &str| toast_for(&EngineEvent::Warning(m.into()));
+        assert_eq!(
+            warning(NO_BUFFER),
+            toast("Raidtech Clipper", "Aucun buffer en cours")
+        );
+        assert_eq!(
+            warning(SHOT_BUSY),
+            toast("Raidtech Clipper", "Screenshot déjà en cours")
+        );
+        assert_eq!(
+            warning(HDR_WARNING),
+            toast("Raidtech Clipper", "HDR non pris en charge en V1")
+        );
+    }
+
+    #[test]
+    fn hotkeys_registered_again_are_announced() {
+        // The error that precedes it is an `Error`, hence a toast too.
+        assert_eq!(
+            toast_for(&EngineEvent::Warning(HOTKEYS_BACK.into())),
+            toast("Raidtech Clipper", "Les raccourcis sont de nouveau actifs")
+        );
+    }
+
+    #[test]
+    fn the_other_events_are_not_toasts() {
+        for event in [
+            EngineEvent::Warning(SETTINGS_PENDING.into()),
+            EngineEvent::Warning("3 engine events dropped".into()),
+            EngineEvent::GameStarted {
+                name: "Star Citizen".into(),
+                exe: "StarCitizen.exe".into(),
+                pid: 4,
+            },
+            EngineEvent::GameStopped {
+                name: "Star Citizen".into(),
+            },
+            buffer_started("Star Citizen"),
+            EngineEvent::BufferStopped {
+                reason: StopReason::Toggled,
+            },
+        ] {
+            assert_eq!(toast_for(&event), None, "{event:?}");
+        }
+    }
+
+    #[test]
+    fn the_buffer_is_known_between_its_start_and_its_stop() {
+        let mut status = EngineStatus::default();
+        status.apply(&buffer_started("Bureau (monitor 1)"));
+        assert_eq!(
+            status.buffer,
+            Some(BufferStatus {
+                target: "Bureau (monitor 1)".into(),
+                width: 3440,
+                height: 1440,
+                fps: 60,
+                codec: "hevc".into(),
+                bitrate_bps: 50_000_000,
+                seconds: 120,
+            })
+        );
+        status.apply(&EngineEvent::BufferStopped {
+            reason: StopReason::Failed("device lost".into()),
+        });
+        assert_eq!(status.buffer, None);
+    }
+
+    #[test]
+    fn the_codec_has_its_name_of_the_settings() {
+        for (codec, name) in [
+            (Codec::Hevc, "hevc"),
+            (Codec::H264, "h264"),
+            (Codec::Av1, "av1"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(codec).unwrap(),
+                serde_json::Value::String(name.into()),
+                "the settings name of {codec:?} changed"
+            );
+            assert_eq!(codec_name(codec), name);
+        }
+    }
+
+    #[test]
+    fn the_game_is_known_between_its_start_and_its_stop() {
+        let mut status = EngineStatus::default();
+        status.apply(&EngineEvent::GameStarted {
+            name: "Star Citizen".into(),
+            exe: "StarCitizen.exe".into(),
+            pid: 4,
+        });
+        assert_eq!(status.game.as_deref(), Some("Star Citizen"));
+        assert_eq!(status.game_exe.as_deref(), Some("StarCitizen.exe"));
+        status.apply(&EngineEvent::GameStopped {
+            name: "Star Citizen".into(),
+        });
+        assert_eq!(status.game, None);
+        assert_eq!(status.game_exe, None);
+    }
+
+    #[test]
+    fn pending_settings_last_until_the_buffer_starts_or_stops() {
+        let pending = EngineEvent::Warning(SETTINGS_PENDING.into());
+        let mut status = EngineStatus::default();
+        status.apply(&buffer_started("Bureau (monitor 1)"));
+        status.apply(&pending);
+        assert!(status.pending_settings);
+        // Told twice (two saves): one stop still clears it.
+        status.apply(&pending);
+        status.apply(&EngineEvent::BufferStopped {
+            reason: StopReason::Toggled,
+        });
+        assert!(!status.pending_settings);
+
+        status.apply(&pending);
+        status.apply(&buffer_started("Bureau (monitor 1)"));
+        assert!(!status.pending_settings);
+    }
+
+    #[test]
+    fn other_events_leave_the_state_alone() {
+        let mut status = EngineStatus {
+            running: true,
+            ..EngineStatus::default()
+        };
+        status.apply(&buffer_started("Bureau (monitor 1)"));
+        let before = status.clone();
+        status.apply(&EngineEvent::Warning(NO_BUFFER.into()));
+        status.apply(&EngineEvent::Error("clip: disk full".into()));
+        status.apply(&clip_saved(r"C:\a\b.mp4", 1_000_000));
+        assert_eq!(status, before);
+    }
+
+    #[test]
+    fn the_status_is_sent_with_these_json_names() {
+        let mut status = EngineStatus {
+            running: true,
+            ..EngineStatus::default()
+        };
+        status.apply(&buffer_started("Bureau (monitor 1)"));
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            serde_json::json!({
+                "running": true,
+                "error": null,
+                "game": null,
+                "game_exe": null,
+                "buffer": {
+                    "target": "Bureau (monitor 1)",
+                    "width": 3440,
+                    "height": 1440,
+                    "fps": 60,
+                    "codec": "hevc",
+                    "bitrate_bps": 50_000_000,
+                    "seconds": 120,
+                },
+                "pending_settings": false,
+            })
+        );
+    }
+
+    #[test]
+    fn the_tooltip_tells_the_state() {
+        let mut status = EngineStatus::default();
+        assert_eq!(tray_tooltip(&status), "Raidtech Clipper — moteur arrêté");
+        status.error = Some("config.toml: line 3, column 7: invalid key".into());
+        assert_eq!(
+            tray_tooltip(&status),
+            "Raidtech Clipper — moteur arrêté : config.toml: line 3, column 7: invalid key"
+        );
+        status = EngineStatus {
+            running: true,
+            ..EngineStatus::default()
+        };
+        assert_eq!(
+            tray_tooltip(&status),
+            "Raidtech Clipper — en attente d'un jeu"
+        );
+        status.apply(&buffer_started("Star Citizen"));
+        assert_eq!(
+            tray_tooltip(&status),
+            "Raidtech Clipper — buffer : Star Citizen, 120 s"
+        );
+    }
+
+    #[test]
+    fn a_long_tooltip_is_cut_between_two_characters() {
+        let mut status = EngineStatus {
+            running: true,
+            ..EngineStatus::default()
+        };
+        status.apply(&buffer_started(&"é".repeat(200)));
+        let tooltip = tray_tooltip(&status);
+        assert_eq!(tooltip.encode_utf16().count(), 127);
+        assert!(tooltip.chars().count() <= 127);
+        assert!(tooltip.ends_with('é'), "{tooltip}");
+        assert!(tooltip.starts_with("Raidtech Clipper — buffer : é"));
+    }
+
+    #[test]
+    fn a_tooltip_never_ends_in_half_a_character() {
+        // Characters of two UTF-16 units: 127 falls in the middle of one.
+        let mut status = EngineStatus {
+            running: true,
+            ..EngineStatus::default()
+        };
+        status.apply(&buffer_started(&"🎮".repeat(100)));
+        let tooltip = tray_tooltip(&status);
+        let prefix = "Raidtech Clipper — buffer : ".encode_utf16().count();
+        assert_eq!(prefix % 2, 0, "the case this test is about");
+        assert_eq!(tooltip.encode_utf16().count(), 126);
+        assert!(tooltip.ends_with('🎮'));
+    }
+
+    #[test]
+    fn the_saved_file_is_the_path_of_the_event() {
+        let path = r"C:\Videos\Raidtech Clipper\Bureau\Bureau 2026-12-13 10-00-00.mp4";
+        assert_eq!(
+            media_path(&clip_saved(path, 1_000_000)),
+            Some(Path::new(path))
+        );
+        let shot = r"C:\Videos\Raidtech Clipper\Bureau\Bureau 2026-12-13 10-00-00.png";
+        assert_eq!(
+            media_path(&screenshot_saved(shot, true)),
+            Some(Path::new(shot))
+        );
+        assert_eq!(media_path(&EngineEvent::Warning(NO_BUFFER.into())), None);
+    }
+}

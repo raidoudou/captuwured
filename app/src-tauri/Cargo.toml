@@ -13,4 +13,18 @@ name = "clipper_app"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+clipper-core = { path = "../../crates/clipper-core" }
+clipper-library = { path = "../../crates/clipper-library" }
+serde.workspace = true
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tracing.workspace = true
+tracing-appender = "0.2"
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

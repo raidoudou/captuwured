@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Permissions of the library and settings windows",
   "windows": ["library", "settings"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-set-theme", "dialog:default"]
 }
