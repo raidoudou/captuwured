@@ -25,7 +25,10 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
-use windows::Win32::System::Com::{BLOB, CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::System::Com::{
+    APTTYPE_CURRENT, APTTYPE_MAINSTA, APTTYPE_STA, APTTYPEQUALIFIER_NONE, BLOB, CLSCTX_ALL,
+    CoCreateInstance, CoGetApartmentType, CoTaskMemFree,
+};
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{HRESULT, IUnknown, Interface, Ref, implement};
 
@@ -86,7 +89,17 @@ impl AudioCapture {
     /// ([`process_loopback_supported`](super::process::process_loopback_supported)).
     /// A process that plays nothing, or does not exist, still gives a source:
     /// it delivers silence, or nothing at all, depending on the Windows build.
+    ///
+    /// Refused on a thread of a single-threaded apartment (a UI thread):
+    /// the interface pointers would belong to that thread alone, and the
+    /// capture is read from another one.
     pub fn open(source: AudioSource) -> Result<Self, CoreError> {
+        // Before any COM call, `init_com` included.
+        if on_sta_thread() {
+            return Err(CoreError::Audio(
+                "audio capture cannot be opened on an STA thread".into(),
+            ));
+        }
         crate::init_com();
         let (client, loopback) = match source {
             AudioSource::ProcessTree(pid) => (
@@ -231,6 +244,17 @@ fn duration_us(chunk: &AudioChunk) -> i64 {
     (chunk.samples.len() / CHANNELS) as i64 * 1_000_000 / i64::from(SAMPLE_RATE)
 }
 
+/// Whether the current thread is in a single-threaded apartment. A thread
+/// that did not initialize COM is not (`CoGetApartmentType` fails, or
+/// reports the multithreaded apartment another thread keeps alive).
+fn on_sta_thread() -> bool {
+    let mut apartment = APTTYPE_CURRENT;
+    let mut qualifier = APTTYPEQUALIFIER_NONE;
+    // SAFETY: both out pointers are valid for the call.
+    unsafe { CoGetApartmentType(&mut apartment, &mut qualifier) }.is_ok()
+        && (apartment == APTTYPE_STA || apartment == APTTYPE_MAINSTA)
+}
+
 fn audio_error(what: &str, e: &windows::core::Error) -> CoreError {
     if e.code() == AUDCLNT_E_DEVICE_INVALIDATED {
         CoreError::AudioDeviceLost
@@ -373,6 +397,34 @@ mod tests {
 
     fn dates(chunks: &[AudioChunk]) -> Vec<i64> {
         chunks.iter().map(|c| c.at_us).collect()
+    }
+
+    #[test]
+    fn opening_on_an_sta_thread_is_refused() {
+        use windows::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
+        };
+        let result = std::thread::spawn(|| {
+            // SAFETY: balanced by the `CoUninitialize` below, on this thread.
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+                .ok()
+                .unwrap();
+            let result = AudioCapture::open(AudioSource::Microphone).map(|_| ());
+            // SAFETY: COM was initialized above on this thread.
+            unsafe { CoUninitialize() };
+            result
+        })
+        .join()
+        .unwrap();
+        match result {
+            Err(CoreError::Audio(message)) => assert!(message.contains("STA"), "{message}"),
+            other => panic!("expected the STA error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_thread_without_com_is_not_an_sta() {
+        assert!(!std::thread::spawn(on_sta_thread).join().unwrap());
     }
 
     #[test]

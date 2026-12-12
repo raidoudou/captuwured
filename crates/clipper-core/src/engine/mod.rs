@@ -8,25 +8,35 @@
 //! for requests in between. Whatever may take long runs on a thread of its
 //! own: clip saving (`clipper-save`) and screenshots (`clipper-shot`,
 //! hotsampling may take seconds).
+//!
+//! The events go through a queue of [`EVENT_QUEUE`] entries that no thread
+//! of the engine ever waits on: a reader that falls behind loses events
+//! (and is told how many), it never stalls a clip or the detection.
+//!
+//! New settings are taken without restarting ([`Engine::apply_config`], or
+//! a game profile changed on disk): the buffer that runs is never stopped
+//! for them, and what it cannot change while running waits for its next
+//! start ([`SETTINGS_PENDING`]).
 
 mod state;
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsIconic, IsWindow, MB_ICONHAND, MB_OK, MESSAGEBOX_STYLE,
+    GetForegroundWindow, IsIconic, IsWindow, MB_ICONHAND, MB_OK, MESSAGEBOX_STYLE,
 };
 
 use crate::CoreError;
+use crate::audio::process::window_process_id;
 use crate::capture::{CaptureTarget, list_monitors};
 use crate::config::profile::{GameProfile, Profile, find_profile, load_game_profiles, resolve};
 use crate::config::{Config, ConfigPaths};
@@ -36,7 +46,7 @@ use crate::display::{
 };
 use crate::game::probe::client_rect_on_screen;
 use crate::game::{Detector, GameEvent, GameLists};
-use crate::hotkey::HotkeyListener;
+use crate::hotkey::{Hotkey, HotkeyListener};
 use crate::library::{DESKTOP_NAME, default_library_dir, media_dir};
 use crate::mux::ClipInfo;
 use crate::recorder::Recorder;
@@ -44,8 +54,27 @@ use crate::screenshot::ScreenshotInfo;
 use crate::settings::{AudioSettings, Codec, Track};
 use crate::shot::{HotsampleRequest, ShotRequest, ShotSource, take_screenshot};
 use state::{
-    Action, ClipSource, Input, RecordTarget, SessionState, keeps_older_buffer, pick_clip_source,
+    Action, ClipSource, Input, RecordTarget, SessionState, ShotSubject, keeps_older_buffer,
+    pick_clip_source, screenshot_subject,
 };
+
+/// How many [`EngineEvent`]s wait for the reader at most. One that finds
+/// the queue full is lost; the engine then reports how many were, in a
+/// [`EngineEvent::Warning`] `"<n> engine events dropped"`, once there is
+/// room again.
+pub const EVENT_QUEUE: usize = 256;
+
+/// The [`EngineEvent::Warning`] of a clip asked while no buffer holds
+/// anything.
+pub const NO_BUFFER: &str = "no buffer running";
+/// The [`EngineEvent::Warning`] of a screenshot asked while another one is
+/// being taken.
+pub const SHOT_BUSY: &str = "screenshot already in progress";
+/// The [`EngineEvent::Warning`] of recording settings (buffer length,
+/// resolution, frame rate, bitrate, codec, tracks, microphone, voice) that
+/// changed while the buffer runs: it goes on as it was started.
+pub const SETTINGS_PENDING: &str =
+    "recording settings changed: they apply when the buffer restarts";
 
 /// What the engine can be asked to do, by a hotkey or by the app (menu of
 /// the notification area).
@@ -53,7 +82,8 @@ use state::{
 pub enum EngineAction {
     /// Save the replay buffer as a clip.
     SaveClip,
-    /// Take a screenshot: of the game, or of the monitor under the cursor.
+    /// Take a screenshot: of the game when its window is in the
+    /// foreground, else of the monitor under the cursor.
     Screenshot,
     /// Start or stop the buffer (of the game, or of the desktop).
     ToggleBuffer,
@@ -127,7 +157,114 @@ const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 enum Request {
     Action(EngineAction),
+    /// New settings, and their library root.
+    Config(Box<Config>, PathBuf),
+    /// An event of the [`Engine`] handle, which holds no end of the event
+    /// queue: the queue closes when the engine thread ends, whatever the
+    /// handle does.
+    Report(EngineEvent),
     Stop,
+}
+
+/// The sending side of the event queue, shared by every thread of the
+/// engine. Never blocks.
+#[derive(Clone)]
+struct Events {
+    queue: SyncSender<EngineEvent>,
+    /// Events lost since the last report.
+    dropped: Arc<AtomicUsize>,
+}
+
+impl Events {
+    fn new() -> (Events, Receiver<EngineEvent>) {
+        let (queue, receiver) = mpsc::sync_channel(EVENT_QUEUE);
+        let events = Events {
+            queue,
+            dropped: Arc::new(AtomicUsize::new(0)),
+        };
+        (events, receiver)
+    }
+
+    /// Queues `event`; lost, and counted, when the queue is full.
+    fn send(&self, event: EngineEvent) {
+        if let Err(TrySendError::Full(_)) = self.queue.try_send(event) {
+            self.dropped.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Reports the events lost, if any and if the queue has room now.
+    fn report_dropped(&self) {
+        let dropped = self.dropped.swap(0, Ordering::SeqCst);
+        if dropped == 0 {
+            return;
+        }
+        let report = EngineEvent::Warning(format!("{dropped} engine events dropped"));
+        if let Err(TrySendError::Full(_)) = self.queue.try_send(report) {
+            // Still full: told later, with those lost meanwhile.
+            self.dropped.fetch_add(dropped, Ordering::SeqCst);
+        }
+    }
+}
+
+/// The registered hotkeys and the thread (`clipper-hotkeys-fwd`) that
+/// turns their presses into requests. Dropping it releases the
+/// combinations, keyboard hook included, and ends the thread.
+struct HotkeyRelay {
+    listener: Option<HotkeyListener>,
+    forwarder: Option<JoinHandle<()>>,
+}
+
+impl HotkeyRelay {
+    /// Registers `hotkeys` (clip, screenshot, buffer toggle). Fails, with
+    /// nothing left registered, if one of them is taken.
+    fn spawn(hotkeys: [Hotkey; 3], requests: Sender<Request>) -> Result<Self, CoreError> {
+        let [clip, screenshot, toggle] = hotkeys;
+        let (listener, presses) = HotkeyListener::spawn(vec![
+            (HOTKEY_CLIP, clip),
+            (HOTKEY_SCREENSHOT, screenshot),
+            (HOTKEY_TOGGLE, toggle),
+        ])?;
+        // Hotkeys and requests reach the engine through one channel. If the
+        // thread cannot be spawned, `listener` is dropped: nothing stays
+        // registered.
+        let forwarder = std::thread::Builder::new()
+            .name("clipper-hotkeys-fwd".into())
+            .spawn(move || {
+                for id in presses {
+                    let action = match id {
+                        HOTKEY_CLIP => EngineAction::SaveClip,
+                        HOTKEY_SCREENSHOT => EngineAction::Screenshot,
+                        HOTKEY_TOGGLE => EngineAction::ToggleBuffer,
+                        _ => continue,
+                    };
+                    if requests.send(Request::Action(action)).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(HotkeyRelay {
+            listener: Some(listener),
+            forwarder: Some(forwarder),
+        })
+    }
+}
+
+impl Drop for HotkeyRelay {
+    fn drop(&mut self) {
+        // The listener's channel closes with it, which ends the forwarder.
+        drop(self.listener.take());
+        if let Some(forwarder) = self.forwarder.take() {
+            let _ = forwarder.join();
+        }
+    }
+}
+
+/// The library root of `config`.
+fn library_root(config: &Config) -> Result<PathBuf, CoreError> {
+    match &config.library_dir {
+        Some(dir) => Ok(dir.clone()),
+        None => default_library_dir(),
+    }
 }
 
 /// A running session engine. Stops when [`stop`](Self::stop)ped or
@@ -135,8 +272,12 @@ enum Request {
 pub struct Engine {
     requests: Sender<Request>,
     thread: Option<JoinHandle<()>>,
-    hotkeys: Option<HotkeyListener>,
-    forwarder: Option<JoinHandle<()>>,
+    /// The combinations of the settings in use.
+    hotkey_set: [Hotkey; 3],
+    /// `None` while they are not registered: suspended
+    /// ([`suspend_hotkeys`](Self::suspend_hotkeys)), or lost (see
+    /// [`apply_config`](Self::apply_config)).
+    hotkeys: Option<HotkeyRelay>,
 }
 
 impl Engine {
@@ -152,58 +293,100 @@ impl Engine {
         paths: ConfigPaths,
     ) -> Result<(Engine, Receiver<EngineEvent>), CoreError> {
         init_dpi_awareness();
-        let [clip, screenshot, toggle] = config.hotkeys()?;
-        let library = match &config.library_dir {
-            Some(dir) => dir.clone(),
-            None => default_library_dir()?,
-        };
-        let (events_tx, events_rx) = mpsc::channel();
+        let hotkey_set = config.hotkeys()?;
+        let library = library_root(&config)?;
+        let (events, events_rx) = Events::new();
         let (requests_tx, requests_rx) = mpsc::channel();
 
-        let (hotkeys, presses) = HotkeyListener::spawn(vec![
-            (HOTKEY_CLIP, clip),
-            (HOTKEY_SCREENSHOT, screenshot),
-            (HOTKEY_TOGGLE, toggle),
-        ])?;
-        // Hotkeys and requests reach the engine through one channel.
-        let forwarder = {
-            let requests = requests_tx.clone();
-            std::thread::Builder::new()
-                .name("clipper-hotkeys-fwd".into())
-                .spawn(move || {
-                    for id in presses {
-                        let action = match id {
-                            HOTKEY_CLIP => EngineAction::SaveClip,
-                            HOTKEY_SCREENSHOT => EngineAction::Screenshot,
-                            HOTKEY_TOGGLE => EngineAction::ToggleBuffer,
-                            _ => continue,
-                        };
-                        if requests.send(Request::Action(action)).is_err() {
-                            break;
-                        }
-                    }
-                })?
-        };
+        let hotkeys = HotkeyRelay::spawn(hotkey_set, requests_tx.clone())?;
+        // If it cannot be spawned, `hotkeys` is dropped: released.
         let thread = std::thread::Builder::new()
             .name("clipper-engine".into())
-            .spawn(move || Core::new(config, paths, library, events_tx).run(requests_rx));
-        let thread = match thread {
-            Ok(thread) => thread,
-            Err(e) => {
-                drop(hotkeys);
-                let _ = forwarder.join();
-                return Err(e.into());
-            }
-        };
+            .spawn(move || Core::new(config, paths, library, events).run(requests_rx))?;
         Ok((
             Engine {
                 requests: requests_tx,
                 thread: Some(thread),
+                hotkey_set,
                 hotkeys: Some(hotkeys),
-                forwarder: Some(forwarder),
             },
             events_rx,
         ))
+    }
+
+    /// Takes new settings without restarting: the buffer that runs is kept.
+    ///
+    /// The hotkeys first. When they change, the old ones are released
+    /// before the new ones are registered (so that two actions can swap
+    /// their combinations); if one is invalid or taken by another program,
+    /// the old ones are registered again, the error is returned and nothing
+    /// of `config` is applied. Should even the old ones fail then (taken
+    /// meanwhile), the engine goes on without hotkeys and says so in an
+    /// [`EngineEvent::Error`]; the next call, or
+    /// [`suspend_hotkeys(false)`](Self::suspend_hotkeys), tries again.
+    ///
+    /// This also ends a suspension of the hotkeys; if it fails while they
+    /// are suspended, they stay suspended.
+    ///
+    /// Then the rest, on the engine thread: the library folder, the sound,
+    /// the clipboard and the exclusions at once, the hotsampling of the
+    /// current game at its next screenshot, `auto_buffer` at the next game
+    /// start. The recording settings wait for the next start of the buffer:
+    /// if it runs and they changed, a [`SETTINGS_PENDING`] warning says so.
+    ///
+    /// May take as long as [`start`](Self::start) to register the hotkeys:
+    /// not for a UI thread.
+    pub fn apply_config(&mut self, config: Config) -> Result<(), CoreError> {
+        let wanted = config.hotkeys()?;
+        let library = library_root(&config)?;
+        if wanted != self.hotkey_set || self.hotkeys.is_none() {
+            let suspended = self.hotkeys.is_none();
+            self.hotkeys = None;
+            match HotkeyRelay::spawn(wanted, self.requests.clone()) {
+                Ok(relay) => {
+                    self.hotkeys = Some(relay);
+                    self.hotkey_set = wanted;
+                }
+                Err(e) => {
+                    if !suspended {
+                        self.restore_hotkeys();
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        let _ = self
+            .requests
+            .send(Request::Config(Box::new(config), library));
+        Ok(())
+    }
+
+    /// Registers the hotkeys in use again, after an attempt at others.
+    fn restore_hotkeys(&mut self) {
+        match HotkeyRelay::spawn(self.hotkey_set, self.requests.clone()) {
+            Ok(relay) => self.hotkeys = Some(relay),
+            Err(e) => {
+                let _ = self
+                    .requests
+                    .send(Request::Report(EngineEvent::Error(format!(
+                        "the hotkeys are no longer registered: {e}"
+                    ))));
+            }
+        }
+    }
+
+    /// `true` releases the hotkeys: the combinations are no longer
+    /// reserved nor watched, so that a window of this process can receive
+    /// them (the hotkey picker of the settings). `false` registers them
+    /// again, which fails, leaving them released, if another program took
+    /// one meanwhile. Asking for the state already there does nothing.
+    pub fn suspend_hotkeys(&mut self, suspended: bool) -> Result<(), CoreError> {
+        if suspended {
+            self.hotkeys = None;
+        } else if self.hotkeys.is_none() {
+            self.hotkeys = Some(HotkeyRelay::spawn(self.hotkey_set, self.requests.clone())?);
+        }
+        Ok(())
     }
 
     /// Asks for `action`, as its hotkey would.
@@ -224,11 +407,7 @@ impl Engine {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        // The listener's channel closes with it, which ends the forwarder.
-        drop(self.hotkeys.take());
-        if let Some(forwarder) = self.forwarder.take() {
-            let _ = forwarder.join();
-        }
+        self.hotkeys = None;
     }
 }
 
@@ -289,14 +468,14 @@ struct Core {
     config: Config,
     paths: ConfigPaths,
     library: PathBuf,
-    events: Sender<EngineEvent>,
+    events: Events,
     session: SessionState,
     detector: Detector,
     profiles: Vec<GameProfile>,
     /// Warnings of the last profile reading (only new ones are reported).
     profile_warnings: Vec<String>,
-    /// Modification time of `profiles\` at the last reading.
-    profiles_stamp: Option<SystemTime>,
+    /// What `profiles\` held at the last reading.
+    profiles_stamp: ProfilesStamp,
     /// The resolved profile of the current game.
     game_profile: Option<Profile>,
     current: Option<Running>,
@@ -310,12 +489,7 @@ struct Core {
 }
 
 impl Core {
-    fn new(
-        config: Config,
-        paths: ConfigPaths,
-        library: PathBuf,
-        events: Sender<EngineEvent>,
-    ) -> Self {
+    fn new(config: Config, paths: ConfigPaths, library: PathBuf, events: Events) -> Self {
         let lists = GameLists::new(&[], &config.detection.exclude);
         let mut core = Core {
             config,
@@ -326,7 +500,7 @@ impl Core {
             detector: Detector::new(lists),
             profiles: Vec::new(),
             profile_warnings: Vec::new(),
-            profiles_stamp: None,
+            profiles_stamp: ProfilesStamp::default(),
             game_profile: None,
             current: None,
             last: None,
@@ -343,6 +517,8 @@ impl Core {
             let wait = next_poll.saturating_duration_since(Instant::now());
             match requests.recv_timeout(wait) {
                 Ok(Request::Action(action)) => self.act(action),
+                Ok(Request::Config(config, library)) => self.apply_config(*config, library),
+                Ok(Request::Report(event)) => self.emit(event),
                 Ok(Request::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -382,7 +558,7 @@ impl Core {
     }
 
     fn emit(&self, event: EngineEvent) {
-        let _ = self.events.send(event);
+        self.events.send(event);
     }
 
     fn warn(&self, message: impl Into<String>) {
@@ -400,8 +576,12 @@ impl Core {
     /// The once-per-second work: profiles, detection, recorder health.
     fn poll(&mut self, now: Instant) {
         self.workers.retain(|worker| !worker.is_finished());
-        if profiles_stamp(&self.paths) != self.profiles_stamp {
+        self.events.report_dropped();
+        // A file added, removed, or rewritten in place.
+        if profiles_stamp(&self.paths.profiles_dir()) != self.profiles_stamp {
+            let before = self.recording_profile();
             self.reload_profiles();
+            self.settings_changed(before);
         }
         // The detector first: a game that ended is a normal exit, not a
         // recorder that lost its window.
@@ -442,10 +622,7 @@ impl Core {
                     self.reload_profiles();
                     game.name = GameLists::new(&self.profiles, &self.config.detection.exclude)
                         .display_name(&game.exe);
-                    let profile = resolve(
-                        &self.config.profile,
-                        find_profile(&self.profiles, &game.exe).map(|p| &p.overrides),
-                    );
+                    let profile = self.profile_of(&game.exe);
                     let auto_buffer = profile.auto_buffer;
                     self.game_profile = Some(profile);
                     let recorder_live = self.recorder_live();
@@ -475,9 +652,56 @@ impl Core {
         }
     }
 
+    /// The profile of the game `exe`, with the settings as they are now.
+    fn profile_of(&self, exe: &str) -> Profile {
+        resolve(
+            &self.config.profile,
+            find_profile(&self.profiles, exe).map(|p| &p.overrides),
+        )
+    }
+
+    /// The profile the current recorder would be started with now; `None`
+    /// without one.
+    fn recording_profile(&self) -> Option<Profile> {
+        let running = self.current.as_ref()?;
+        Some(match (running.captured, &self.game_profile) {
+            (Captured::GameWindow(_) | Captured::GameMonitor(_), Some(profile)) => profile.clone(),
+            _ => resolve(&self.config.profile, None),
+        })
+    }
+
+    /// New settings from [`Engine::apply_config`].
+    fn apply_config(&mut self, config: Config, library: PathBuf) {
+        let before = self.recording_profile();
+        self.config = config;
+        self.library = library;
+        self.detector.set_lists(GameLists::new(
+            &self.profiles,
+            &self.config.detection.exclude,
+        ));
+        self.settings_changed(before);
+    }
+
+    /// After the settings or the game profiles changed: resolves the
+    /// profile of the current game again (its hotsampling counts from the
+    /// next screenshot; its `auto_buffer` does not start or stop anything,
+    /// it is read when a game starts), and warns if the recorder that runs,
+    /// whose profile was `before`, would now be started differently. It is
+    /// left running: the new settings wait for its next start.
+    fn settings_changed(&mut self, before: Option<Profile>) {
+        if let Some(game) = self.session.game() {
+            self.game_profile = Some(self.profile_of(&game.exe));
+        }
+        if let (Some(before), Some(after)) = (before, self.recording_profile())
+            && !before.same_recording(&after)
+        {
+            self.warn(SETTINGS_PENDING);
+        }
+    }
+
     /// Reads the game profiles again and gives the detector its new lists.
     fn reload_profiles(&mut self) {
-        self.profiles_stamp = profiles_stamp(&self.paths);
+        self.profiles_stamp = profiles_stamp(&self.paths.profiles_dir());
         let (profiles, warnings) = load_game_profiles(&self.paths);
         for warning in &warnings {
             if !self.profile_warnings.contains(warning) {
@@ -684,7 +908,7 @@ impl Core {
             ClipSource::None => None,
         };
         let Some(running) = running else {
-            self.refuse("no buffer running");
+            self.refuse(NO_BUFFER);
             return;
         };
         let recorder = Arc::clone(&running.recorder);
@@ -705,7 +929,7 @@ impl Core {
                 Err(e) => EngineEvent::Error(format!("clip not saved: {e}")),
             };
             beep(sound, matches!(event, EngineEvent::ClipSaved { .. }));
-            let _ = events.send(event);
+            events.send(event);
         });
         if let Err(e) = spawned {
             self.emit(EngineEvent::Error(format!("clip not saved: {e}")));
@@ -714,7 +938,7 @@ impl Core {
 
     fn screenshot(&mut self) {
         if self.shot_busy.swap(true, Ordering::SeqCst) {
-            self.refuse("screenshot already in progress");
+            self.refuse(SHOT_BUSY);
             return;
         }
         let busy = BusyFlag(Arc::clone(&self.shot_busy));
@@ -743,7 +967,13 @@ impl Core {
             sound: self.config.feedback_sound,
             events: self.events.clone(),
         };
-        let Some(game) = self.session.game() else {
+        // The game only while it is in front: behind another window, what
+        // the user sees, and wants, is the screen.
+        let game = match screenshot_subject(self.session.game(), foreground_pid()) {
+            ShotSubject::Game => self.session.game(),
+            ShotSubject::Desktop => None,
+        };
+        let Some(game) = game else {
             let monitor = monitor_or_primary(monitor_under_cursor());
             return common(
                 DESKTOP_NAME.to_string(),
@@ -795,16 +1025,14 @@ impl Drop for BusyFlag {
 struct Screenshot {
     request: ShotRequest,
     sound: bool,
-    events: Sender<EngineEvent>,
+    events: Events,
 }
 
 impl Screenshot {
     fn take(self) {
         let start = Instant::now();
         let events = &self.events;
-        let mut warn = |message: String| {
-            let _ = events.send(EngineEvent::Warning(message));
-        };
+        let mut warn = |message: String| events.send(EngineEvent::Warning(message));
         let event = match take_screenshot(&self.request, &mut warn) {
             Ok(outcome) => EngineEvent::ScreenshotSaved {
                 info: outcome.info,
@@ -818,16 +1046,49 @@ impl Screenshot {
             self.sound,
             matches!(event, EngineEvent::ScreenshotSaved { .. }),
         );
-        let _ = self.events.send(event);
+        self.events.send(event);
     }
 }
 
-/// Modification time of `profiles\` (changes when a file is added,
-/// removed or renamed). `None` without the folder.
-fn profiles_stamp(paths: &ConfigPaths) -> Option<SystemTime> {
-    std::fs::metadata(paths.profiles_dir())
-        .and_then(|meta| meta.modified())
-        .ok()
+/// What the profiles folder holds, to notice any change: a file added,
+/// removed or renamed, and a file rewritten in place (which leaves the
+/// folder's own date alone).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ProfilesStamp {
+    /// Modification time of the folder; `None` without it.
+    dir: Option<SystemTime>,
+    /// Name, modification time and size of its `*.toml` files, sorted.
+    files: Vec<(String, Option<SystemTime>, u64)>,
+}
+
+/// The stamp of the profiles folder `dir`. Reads the folder's listing
+/// only, no file is opened.
+fn profiles_stamp(dir: &Path) -> ProfilesStamp {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_toml = Path::new(&name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"));
+            let meta = entry.metadata().ok().filter(|meta| meta.is_file())?;
+            is_toml.then(|| (name, meta.modified().ok(), meta.len()))
+        })
+        .collect();
+    files.sort();
+    ProfilesStamp {
+        dir: std::fs::metadata(dir).and_then(|meta| meta.modified()).ok(),
+        files,
+    }
+}
+
+/// The process of the foreground window, `None` without one.
+fn foreground_pid() -> Option<u32> {
+    // SAFETY: no precondition.
+    let hwnd = unsafe { GetForegroundWindow() };
+    window_process_id(hwnd.0 as isize)
 }
 
 fn handle(hwnd: isize) -> HWND {
@@ -870,4 +1131,53 @@ fn beep(enabled: bool, success: bool) {
     let style: MESSAGEBOX_STYLE = if success { MB_OK } else { MB_ICONHAND };
     // SAFETY: no precondition. A sound that cannot be played is no error.
     let _ = unsafe { MessageBeep(style) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_rewritten_in_place_changes_the_stamp() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("profiles");
+        // No folder yet.
+        assert_eq!(profiles_stamp(&dir), ProfilesStamp::default());
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("game.toml");
+        std::fs::write(&file, "exe = \"game.exe\"\nfps = 60\n").unwrap();
+        std::fs::write(dir.join("notes.txt"), "not a profile").unwrap();
+        let before = profiles_stamp(&dir);
+        assert_eq!(before.files.len(), 1, "{before:?}");
+        assert_eq!(before.files[0].0, "game.toml");
+        // Nothing changed: the same stamp.
+        assert_eq!(profiles_stamp(&dir), before);
+
+        // Same size, same name, another date: the folder's own date does not
+        // change, the stamp does.
+        std::fs::write(&file, "exe = \"game.exe\"\nfps = 30\n").unwrap();
+        let later = before.files[0].1.unwrap() + Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        let after = profiles_stamp(&dir);
+        assert_ne!(after, before);
+        let size = before.files[0].2;
+        assert_eq!(after.files[0], ("game.toml".to_string(), Some(later), size));
+        assert_eq!(after.dir, before.dir);
+        assert_eq!(profiles_stamp(&dir), after);
+
+        // Another size alone changes it too.
+        std::fs::write(&file, "exe = \"game.exe\"\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert_ne!(profiles_stamp(&dir), after);
+    }
 }

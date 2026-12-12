@@ -197,6 +197,35 @@ impl Profile {
         }
     }
 
+    /// Whether a recorder started with `other` would record the same way:
+    /// same buffer length, video and audio settings. The other values
+    /// (`auto_buffer`, hotsampling, upload) are not a recorder's.
+    pub fn same_recording(&self, other: &Profile) -> bool {
+        // No `..`: a new field must be placed on one side or the other.
+        let Profile {
+            auto_buffer: _,
+            buffer_seconds,
+            resolution,
+            fps,
+            bitrate_mbps,
+            codec,
+            tracks,
+            mic,
+            voice,
+            hotsampling: _,
+            hotsampling_factor: _,
+            upload_auto: _,
+        } = self;
+        *buffer_seconds == other.buffer_seconds
+            && *resolution == other.resolution
+            && *fps == other.fps
+            && *bitrate_mbps == other.bitrate_mbps
+            && *codec == other.codec
+            && *tracks == other.tracks
+            && *mic == other.mic
+            && *voice == other.voice
+    }
+
     /// Replaces the values `overrides` sets.
     fn apply(&mut self, overrides: &ProfileOverrides) {
         // No `..`: a new field must be handled here.
@@ -760,6 +789,58 @@ mod tests {
             Profile::builtin().audio_settings(None),
             AudioSettings::default()
         );
+    }
+
+    #[test]
+    fn same_recording_compares_what_the_recorder_uses() {
+        let base = Profile::builtin();
+        assert!(base.same_recording(&base.clone()));
+        let recorded = [
+            Profile {
+                buffer_seconds: 30,
+                ..base.clone()
+            },
+            Profile {
+                resolution: Resolution::Height(720),
+                ..base.clone()
+            },
+            Profile {
+                fps: 30,
+                ..base.clone()
+            },
+            Profile {
+                bitrate_mbps: Bitrate::Mbps(40),
+                ..base.clone()
+            },
+            Profile {
+                codec: Codec::H264,
+                ..base.clone()
+            },
+            Profile {
+                tracks: vec![Track::Mix],
+                ..base.clone()
+            },
+            Profile {
+                mic: false,
+                ..base.clone()
+            },
+            Profile {
+                voice: false,
+                ..base.clone()
+            },
+        ];
+        for other in recorded {
+            assert!(!base.same_recording(&other), "{other:?}");
+        }
+        // What a running recorder does not use.
+        let other = Profile {
+            auto_buffer: false,
+            hotsampling: true,
+            hotsampling_factor: 4,
+            upload_auto: true,
+            ..base.clone()
+        };
+        assert!(base.same_recording(&other));
     }
 
     #[test]

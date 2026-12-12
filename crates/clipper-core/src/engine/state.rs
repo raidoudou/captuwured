@@ -116,6 +116,29 @@ pub(crate) fn pick_clip_source(active_us: i64, last_us: i64) -> ClipSource {
     }
 }
 
+/// What a screenshot asked for now shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShotSubject {
+    /// The game's window, saved in the game's folder.
+    Game,
+    /// The monitor under the cursor, saved in the desktop's folder.
+    Desktop,
+}
+
+/// The game only while its window is in front: `foreground_pid` is the
+/// process of the foreground window (`None` without one). With the game in
+/// the background (alt-tab), the user is looking at something else, and
+/// that is what the screenshot shows.
+pub(crate) fn screenshot_subject(
+    game: Option<&DetectedGame>,
+    foreground_pid: Option<u32>,
+) -> ShotSubject {
+    match (game, foreground_pid) {
+        (Some(game), Some(pid)) if game.pid == pid => ShotSubject::Game,
+        _ => ShotSubject::Desktop,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Recording {
     Idle,
@@ -1178,6 +1201,20 @@ mod tests {
         let actions = s.on(Input::Toggle, t0 + Duration::from_secs(1));
         assert!(starts(&actions).is_empty());
         assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(5))).is_empty());
+    }
+
+    #[test]
+    fn a_screenshot_is_of_the_game_only_when_it_is_in_the_foreground() {
+        let game = game(7, 100);
+        assert_eq!(screenshot_subject(None, Some(7)), ShotSubject::Desktop);
+        assert_eq!(screenshot_subject(None, None), ShotSubject::Desktop);
+        assert_eq!(screenshot_subject(Some(&game), Some(7)), ShotSubject::Game);
+        // Another program in front (alt-tab), or no foreground window.
+        assert_eq!(
+            screenshot_subject(Some(&game), Some(8)),
+            ShotSubject::Desktop
+        );
+        assert_eq!(screenshot_subject(Some(&game), None), ShotSubject::Desktop);
     }
 
     #[test]

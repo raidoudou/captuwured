@@ -1,12 +1,66 @@
 //! Session engine on the real GPU and desktop. Run with
 //! `-- --ignored --test-threads=1`, with no game in the foreground.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use clipper_core::config::{ConfigPaths, load_config};
-use clipper_core::engine::{Engine, EngineAction, EngineEvent, StopReason};
+use clipper_core::config::{Config, ConfigPaths, load_config};
+use clipper_core::engine::{
+    EVENT_QUEUE, Engine, EngineAction, EngineEvent, NO_BUFFER, SETTINGS_PENDING, StopReason,
+};
+use clipper_core::hotkey::Hotkey;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    HOT_KEY_MODIFIERS, RegisterHotKey, UnregisterHotKey,
+};
+
+/// The hotkeys of the tests: unlikely to be used by anything else.
+const CLIP: &str = "Ctrl+Alt+Shift+F20";
+const SCREENSHOT: &str = "Ctrl+Alt+Shift+F21";
+const TOGGLE: &str = "Ctrl+Alt+Shift+F22";
+
+/// Settings in `temp` (silent, the test hotkeys), as read by `load_config`,
+/// with their paths and the library folder.
+fn test_config(temp: &Path) -> (Config, ConfigPaths, PathBuf) {
+    let paths = ConfigPaths {
+        dir: temp.join("config"),
+    };
+    let library = temp.join("library");
+    std::fs::create_dir_all(&paths.dir).unwrap();
+    std::fs::write(
+        paths.config_file(),
+        format!(
+            "library_dir = '{}'\nfeedback_sound = false\n\n[hotkeys]\nclip = \"{CLIP}\"\nscreenshot = \"{SCREENSHOT}\"\ntoggle_buffer = \"{TOGGLE}\"\n",
+            library.display()
+        ),
+    )
+    .unwrap();
+    let config = load_config(&paths).unwrap();
+    (config, paths, library)
+}
+
+/// Registers `combination` for this thread: `false` when someone (the
+/// engine) holds it. Released by [`release`].
+fn hold(id: i32, combination: &str) -> bool {
+    let hotkey = Hotkey::parse(combination).unwrap();
+    // SAFETY: no window: bound to this thread, which releases it.
+    unsafe { RegisterHotKey(None, id, HOT_KEY_MODIFIERS(hotkey.modifiers), hotkey.vk) }.is_ok()
+}
+
+fn release(id: i32) {
+    // SAFETY: registered by this thread.
+    unsafe { UnregisterHotKey(None, id) }.unwrap();
+}
+
+/// Whether `combination` is free: this thread can register it (and
+/// releases it at once).
+fn is_free(combination: &str) -> bool {
+    let free = hold(900, combination);
+    if free {
+        release(900);
+    }
+    free
+}
 
 /// Waits up to `timeout` for the first event `accept` takes, printing the
 /// others. Panics on an `Error` event or when the time is up.
@@ -48,20 +102,7 @@ fn assert_desktop_name(path: &Path, ext: &str) {
 #[ignore = "needs AMD GPU + desktop"]
 fn engine_records_the_desktop_on_demand() {
     let temp = tempfile::tempdir().unwrap();
-    let paths = ConfigPaths {
-        dir: temp.path().join("config"),
-    };
-    let library = temp.path().join("library");
-    std::fs::create_dir_all(&paths.dir).unwrap();
-    std::fs::write(
-        paths.config_file(),
-        format!(
-            "library_dir = '{}'\nfeedback_sound = false\n\n[hotkeys]\nclip = \"Ctrl+Alt+Shift+F20\"\nscreenshot = \"Ctrl+Alt+Shift+F21\"\ntoggle_buffer = \"Ctrl+Alt+Shift+F22\"\n",
-            library.display()
-        ),
-    )
-    .unwrap();
-    let config = load_config(&paths).unwrap();
+    let (config, paths, library) = test_config(temp.path());
     let (engine, events) = Engine::start(config, paths).unwrap();
 
     engine.request(EngineAction::ToggleBuffer);
@@ -129,4 +170,246 @@ fn engine_records_the_desktop_on_demand() {
     engine.stop();
     let elapsed = t.elapsed();
     assert!(elapsed < Duration::from_secs(2), "stop took {elapsed:?}");
+}
+
+#[test]
+#[ignore = "needs desktop"]
+fn a_full_event_queue_never_blocks_the_engine() {
+    let temp = tempfile::tempdir().unwrap();
+    let (config, paths, _library) = test_config(temp.path());
+
+    // Nobody reads the events: the engine still serves every request and
+    // stops at once.
+    let (engine, events) = Engine::start(config.clone(), paths.clone()).unwrap();
+    for _ in 0..300 {
+        engine.request(EngineAction::SaveClip);
+    }
+    let t = Instant::now();
+    engine.stop();
+    let elapsed = t.elapsed();
+    assert!(elapsed < Duration::from_secs(2), "stop took {elapsed:?}");
+    // The queue kept what it had room for, the first ones.
+    let kept: Vec<EngineEvent> = events.try_iter().collect();
+    assert_eq!(kept.len(), EVENT_QUEUE);
+    assert_eq!(kept[0], EngineEvent::Warning(NO_BUFFER.into()));
+
+    // Once the queue has room again, the engine says how many were lost.
+    let (engine, events) = Engine::start(config, paths).unwrap();
+    for _ in 0..300 {
+        engine.request(EngineAction::SaveClip);
+    }
+    // Read only once the engine has gone through them all: the queue is
+    // full and the rest is lost.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(events.try_iter().take(EVENT_QUEUE).count(), EVENT_QUEUE);
+    engine.request(EngineAction::SaveClip);
+    let dropped = wait_for(
+        &events,
+        Duration::from_millis(1500),
+        "the dropped events warning",
+        |e| matches!(e, EngineEvent::Warning(m) if m.contains("events dropped")),
+    );
+    println!("{dropped:?}");
+    // Told once.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        !events
+            .try_iter()
+            .any(|e| matches!(e, EngineEvent::Warning(m) if m.contains("events dropped")))
+    );
+    let t = Instant::now();
+    engine.stop();
+    let elapsed = t.elapsed();
+    assert!(elapsed < Duration::from_secs(2), "stop took {elapsed:?}");
+}
+
+#[test]
+#[ignore = "needs desktop"]
+fn suspended_hotkeys_are_released() {
+    let temp = tempfile::tempdir().unwrap();
+    let (config, paths, _library) = test_config(temp.path());
+    let (mut engine, _events) = Engine::start(config.clone(), paths).unwrap();
+    for held in [CLIP, SCREENSHOT, TOGGLE] {
+        assert!(!is_free(held), "{held} should be held by the engine");
+    }
+
+    engine.suspend_hotkeys(true).unwrap();
+    engine.suspend_hotkeys(true).unwrap();
+    // What the hotkey picker of the settings window does.
+    assert!(hold(1, CLIP), "{CLIP} should be free while suspended");
+    release(1);
+    for freed in [SCREENSHOT, TOGGLE] {
+        assert!(is_free(freed), "{freed} should be free while suspended");
+    }
+
+    engine.suspend_hotkeys(false).unwrap();
+    engine.suspend_hotkeys(false).unwrap();
+    for held in [CLIP, SCREENSHOT, TOGGLE] {
+        assert!(!is_free(held), "{held} should be held again");
+    }
+
+    // New settings end a suspension; ending it again changes nothing.
+    engine.suspend_hotkeys(true).unwrap();
+    engine.apply_config(config).unwrap();
+    for held in [CLIP, SCREENSHOT, TOGGLE] {
+        assert!(!is_free(held), "{held} should be held after apply_config");
+    }
+    engine.suspend_hotkeys(false).unwrap();
+    for held in [CLIP, SCREENSHOT, TOGGLE] {
+        assert!(!is_free(held), "{held} should still be held");
+    }
+
+    // A combination taken meanwhile: the suspension cannot end, and can
+    // once it is free again.
+    engine.suspend_hotkeys(true).unwrap();
+    assert!(hold(2, TOGGLE));
+    assert!(engine.suspend_hotkeys(false).is_err());
+    assert!(is_free(CLIP), "nothing is left registered after a failure");
+    release(2);
+    engine.suspend_hotkeys(false).unwrap();
+    assert!(!is_free(CLIP));
+    engine.stop();
+    for freed in [CLIP, SCREENSHOT, TOGGLE] {
+        assert!(is_free(freed), "{freed} should be free after stop");
+    }
+}
+
+#[test]
+#[ignore = "needs desktop"]
+fn a_hotkey_swap_is_applied() {
+    const OTHER: &str = "Ctrl+Alt+Shift+F19";
+    let temp = tempfile::tempdir().unwrap();
+    let (config, paths, _library) = test_config(temp.path());
+    let (mut engine, events) = Engine::start(config.clone(), paths).unwrap();
+
+    // Clip and screenshot swapped: each is taken while the other still
+    // holds it.
+    let mut swapped = config.clone();
+    swapped.hotkeys.clip = SCREENSHOT.into();
+    swapped.hotkeys.screenshot = CLIP.into();
+    engine.apply_config(swapped.clone()).unwrap();
+    for held in [CLIP, SCREENSHOT, TOGGLE] {
+        assert!(!is_free(held), "{held} should be held after the swap");
+    }
+
+    // A combination another program holds: refused, the hotkeys in use
+    // stay registered.
+    assert!(hold(1, OTHER));
+    let mut taken = swapped.clone();
+    taken.hotkeys.toggle_buffer = OTHER.into();
+    let error = engine.apply_config(taken).unwrap_err().to_string();
+    assert!(error.contains(OTHER), "{error}");
+    for held in [CLIP, SCREENSHOT, TOGGLE] {
+        assert!(!is_free(held), "{held} should still be held");
+    }
+    engine.apply_config(swapped.clone()).unwrap();
+    release(1);
+
+    // An invalid combination is refused before anything is touched.
+    let mut invalid = swapped.clone();
+    invalid.hotkeys.clip = "Alt+".into();
+    assert!(engine.apply_config(invalid).is_err());
+    for held in [CLIP, SCREENSHOT, TOGGLE] {
+        assert!(!is_free(held), "{held} should still be held");
+    }
+
+    // A new combination frees the one it replaces.
+    let mut moved = swapped;
+    moved.hotkeys.toggle_buffer = OTHER.into();
+    engine.apply_config(moved).unwrap();
+    assert!(is_free(TOGGLE));
+    assert!(!is_free(OTHER));
+
+    engine.stop();
+    for event in events.try_iter() {
+        assert!(!matches!(event, EngineEvent::Error(_)), "{event:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
+fn new_settings_keep_the_buffer() {
+    let temp = tempfile::tempdir().unwrap();
+    let (config, paths, _library) = test_config(temp.path());
+    let (mut engine, events) = Engine::start(config.clone(), paths).unwrap();
+
+    engine.request(EngineAction::ToggleBuffer);
+    let started = wait_for(&events, Duration::from_secs(5), "BufferStarted", |e| {
+        matches!(e, EngineEvent::BufferStarted { .. })
+    });
+    assert!(matches!(
+        started,
+        EngineEvent::BufferStarted { fps: 60, .. }
+    ));
+    std::thread::sleep(Duration::from_secs(3));
+
+    let mut changed = config;
+    changed.profile.fps = Some(30);
+    changed.screenshots.clipboard = true;
+    engine.apply_config(changed.clone()).unwrap();
+    // The buffer goes on, with a warning that the video settings wait.
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    let mut pending = 0;
+    while let Ok(event) = events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        match event {
+            EngineEvent::Warning(message) if message == SETTINGS_PENDING => pending += 1,
+            EngineEvent::BufferStopped { .. } | EngineEvent::Error(_) => {
+                panic!("unexpected {event:?}")
+            }
+            other => println!("event: {other:?}"),
+        }
+    }
+    assert_eq!(pending, 1);
+
+    // The same settings again: nothing new is pending.
+    engine.apply_config(changed).unwrap();
+    engine.request(EngineAction::SaveClip);
+    let clip = wait_for(&events, Duration::from_secs(5), "ClipSaved", |e| {
+        assert_ne!(*e, EngineEvent::Warning(SETTINGS_PENDING.into()));
+        matches!(e, EngineEvent::ClipSaved { .. })
+    });
+    let EngineEvent::ClipSaved { info, .. } = clip else {
+        unreachable!()
+    };
+    assert!(info.duration_us >= 3_000_000, "{info:?}");
+
+    // The next buffer has the new settings.
+    engine.request(EngineAction::ToggleBuffer);
+    wait_for(&events, Duration::from_secs(5), "BufferStopped", |e| {
+        matches!(e, EngineEvent::BufferStopped { .. })
+    });
+    engine.request(EngineAction::ToggleBuffer);
+    let restarted = wait_for(&events, Duration::from_secs(5), "BufferStarted", |e| {
+        matches!(e, EngineEvent::BufferStarted { .. })
+    });
+    assert!(
+        matches!(restarted, EngineEvent::BufferStarted { fps: 30, .. }),
+        "{restarted:?}"
+    );
+    engine.stop();
+}
+
+#[test]
+#[ignore = "needs desktop"]
+fn a_profile_changed_in_place_is_read_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let (config, paths, _library) = test_config(temp.path());
+    let file = paths.profiles_dir().join("game.toml");
+    std::fs::create_dir_all(paths.profiles_dir()).unwrap();
+    std::fs::write(&file, "exe = \"game.exe\"\nfps = 60\n").unwrap();
+    let (engine, events) = Engine::start(config, paths).unwrap();
+    // The first poll has read the profiles.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(events.try_iter().count(), 0);
+
+    // Rewritten without touching the folder: no file added or removed.
+    std::fs::write(&file, "exe = \"game.exe\"\nfps = 999\n").unwrap();
+    let warning = wait_for(
+        &events,
+        Duration::from_secs(3),
+        "the warning about game.toml",
+        |e| matches!(e, EngineEvent::Warning(m) if m.contains("game.toml")),
+    );
+    println!("{warning:?}");
+    engine.stop();
 }
