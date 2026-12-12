@@ -3,10 +3,19 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use clipper_core::ffmpeg_next::{self as ff, Rational, codec, format, frame};
 use clipper_core::mux::StreamParams;
 use clipper_core::replay::{EncodedPacket, StreamKind};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetStockObject, HBRUSH, WHITE_BRUSH};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
+    RegisterClassW, TranslateMessage, WINDOW_EX_STYLE, WNDCLASSW, WS_POPUP, WS_VISIBLE,
+};
+use windows::core::w;
 
 /// Container and stream facts reported by ffprobe.
 #[derive(Debug, Clone)]
@@ -202,4 +211,70 @@ pub fn encode_mpeg4_test_pattern(
         parameters: codec::Parameters::from(&enc),
     };
     (params, packets)
+}
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    // SAFETY: forwards the arguments the system gave us.
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+/// Creates a visible borderless white window of `width`x`height`.
+pub fn create_test_window(width: i32, height: i32) -> HWND {
+    // SAFETY: plain Win32 calls with valid arguments; the class name and the
+    // window procedure live for the whole process.
+    unsafe {
+        let instance = GetModuleHandleW(None).unwrap();
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: instance.into(),
+            lpszClassName: w!("ClipperTestWindow"),
+            hbrBackground: HBRUSH(GetStockObject(WHITE_BRUSH).0),
+            ..Default::default()
+        };
+        // Fails harmlessly when a previous test already registered the class.
+        let _ = RegisterClassW(&class);
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("ClipperTestWindow"),
+            w!("clipper test window"),
+            WS_POPUP | WS_VISIBLE,
+            100,
+            100,
+            width,
+            height,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .unwrap()
+    }
+}
+
+/// Pumps this thread's window messages until `done` returns true or
+/// `timeout` elapses. Returns whether `done` became true.
+pub fn pump_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    loop {
+        let mut msg = MSG::default();
+        // SAFETY: `msg` is a valid out pointer.
+        unsafe {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        if done() {
+            return true;
+        }
+        if start.elapsed() >= timeout {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

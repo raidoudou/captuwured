@@ -6,7 +6,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 
 use windows::Foundation::Metadata::ApiInformation;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
@@ -258,7 +258,9 @@ impl Shared {
     /// Copies the frame WGC just delivered into the back buffer and makes it
     /// the latest. Runs on a WGC worker thread.
     fn on_frame(&self, pool: &Direct3D11CaptureFramePool) -> windows::core::Result<()> {
-        let frame = pool.TryGetNextFrame()?;
+        let Some(frame) = none_if_null(pool.TryGetNextFrame())? else {
+            return Ok(()); // no frame available: nothing to do
+        };
         let content = frame.ContentSize()?;
         if content.Width <= 0 || content.Height <= 0 {
             return Ok(()); // nothing to show (e.g. minimized window)
@@ -323,6 +325,19 @@ impl Shared {
     }
 }
 
+/// Turns the "null object" result of a WinRT call into `None`.
+///
+/// windows-rs reports a null object returned with `S_OK` as an error whose
+/// code is `S_OK`. `TryGetNextFrame` does that when no frame is available,
+/// which is not a failure.
+fn none_if_null<T>(result: windows::core::Result<T>) -> windows::core::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if e.code().is_ok() => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// Keeps `GraphicsCapture.dll` loaded until the process exits.
 ///
 /// Once a captured window has been destroyed, releasing the session and
@@ -340,6 +355,25 @@ fn pin_capture_dll() {
             &mut module,
         )
     };
+}
+
+/// Keeps the COM multithreaded apartment alive until the process exits.
+///
+/// windows-rs caches the WinRT activation factories for the whole process,
+/// and only pins the MTA itself when COM is not initialized at all at that
+/// moment. If the MTA exists just because another component holds it for a
+/// while (the input stack of a window, a driver thread…), it is torn down
+/// when that component lets go: Windows then unloads the WinRT DLLs
+/// (`WinTypes.dll`…) and the next use of a cached factory is an access
+/// violation (observed on Windows 11 build 26300: a window capture, then
+/// another capture once the window's thread had cleaned up).
+fn keep_mta_alive() {
+    static PINNED: Once = Once::new();
+    PINNED.call_once(|| {
+        if let Err(e) = windows::core::init_mta() {
+            tracing::warn!("cannot keep the COM multithreaded apartment alive: {e}");
+        }
+    });
 }
 
 /// Whether this Windows version has `GraphicsCaptureSession.<property>`.
@@ -415,9 +449,8 @@ impl CaptureSession {
         if fps == 0 {
             return Err(CoreError::Capture("fps must be greater than 0".into()));
         }
-        // No apartment needs to be initialized here: windows-rs joins the
-        // MTA when it activates the first WinRT factory, and the
-        // free-threaded frame pool needs no DispatcherQueue.
+        // The free-threaded frame pool needs no DispatcherQueue, only the MTA.
+        keep_mta_alive();
         let interop: IGraphicsCaptureItemInterop =
             windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
                 .map_err(|e| capture_err("GraphicsCaptureItem factory", e))?;
@@ -633,5 +666,16 @@ mod tests {
         slot.record("device removed".into());
         slot.record("later failure".into());
         assert_eq!(slot.get().as_deref(), Some("device removed"));
+    }
+
+    #[test]
+    fn null_frame_is_not_an_error() {
+        // What windows-rs returns for a null object with S_OK.
+        let null: windows::core::Result<u32> = Err(windows::core::Error::empty());
+        assert_eq!(none_if_null(null), Ok(None));
+        assert_eq!(none_if_null(Ok(7)), Ok(Some(7)));
+        let failure =
+            windows::core::Error::from_hresult(windows::core::HRESULT(0x887A0005_u32 as i32));
+        assert_eq!(none_if_null::<u32>(Err(failure.clone())), Err(failure));
     }
 }

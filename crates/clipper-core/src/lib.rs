@@ -8,6 +8,7 @@ pub mod capture;
 pub mod d3d;
 pub mod encode;
 pub mod mux;
+pub mod recorder;
 pub mod replay;
 pub mod settings;
 

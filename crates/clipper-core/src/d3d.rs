@@ -52,14 +52,12 @@ pub fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext), CoreError>
     Ok((device, context))
 }
 
-/// Creates a BGRA texture filled with `color` (B, G, R, A), entirely on the
-/// GPU (render-target clear). Meant for tests and diagnostics.
-pub fn solid_bgra_texture(
+/// Creates an uninitialized BGRA texture usable as a copy destination and
+/// as encoder input.
+pub fn bgra_texture(
     device: &ID3D11Device,
-    context: &ID3D11DeviceContext,
     width: u32,
     height: u32,
-    color: [u8; 4],
 ) -> Result<ID3D11Texture2D, CoreError> {
     let desc = D3D11_TEXTURE2D_DESC {
         Width: width,
@@ -76,16 +74,27 @@ pub fn solid_bgra_texture(
         CPUAccessFlags: 0,
         MiscFlags: 0,
     };
+    let mut texture = None;
+    // SAFETY: `desc` and the out pointer are valid for the call.
+    unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture)) }
+        .map_err(|e| d3d_err("CreateTexture2D", e))?;
+    texture.ok_or_else(|| CoreError::Encoder("CreateTexture2D returned no texture".into()))
+}
+
+/// Creates a BGRA texture filled with `color` (B, G, R, A), entirely on the
+/// GPU (render-target clear). Meant for tests and diagnostics.
+pub fn solid_bgra_texture(
+    device: &ID3D11Device,
+    context: &ID3D11DeviceContext,
+    width: u32,
+    height: u32,
+    color: [u8; 4],
+) -> Result<ID3D11Texture2D, CoreError> {
+    let texture = bgra_texture(device, width, height)?;
     let [b, g, r, a] = color.map(|c| f32::from(c) / 255.0);
-    // SAFETY: `desc` and the out pointers are valid for the calls; the view
-    // targets the texture just created on the same device.
+    // SAFETY: the out pointer is valid for the call; the view targets the
+    // texture just created on the same device.
     unsafe {
-        let mut texture = None;
-        device
-            .CreateTexture2D(&desc, None, Some(&mut texture))
-            .map_err(|e| d3d_err("CreateTexture2D", e))?;
-        let texture = texture
-            .ok_or_else(|| CoreError::Encoder("CreateTexture2D returned no texture".into()))?;
         let mut view = None;
         device
             .CreateRenderTargetView(&texture, None, Some(&mut view))
@@ -93,6 +102,6 @@ pub fn solid_bgra_texture(
         let view = view
             .ok_or_else(|| CoreError::Encoder("CreateRenderTargetView returned no view".into()))?;
         context.ClearRenderTargetView(&view, &[r, g, b, a]);
-        Ok(texture)
     }
+    Ok(texture)
 }

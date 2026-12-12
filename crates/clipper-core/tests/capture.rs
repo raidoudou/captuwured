@@ -1,7 +1,7 @@
 //! Capture session tests. They need a real desktop session: run with
 //! `-- --ignored --test-threads=1`.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use clipper_core::CoreError;
 use clipper_core::capture::{CaptureSession, CaptureTarget, list_monitors};
@@ -9,85 +9,17 @@ use clipper_core::d3d;
 use clipper_core::encode::VideoEncoder;
 use clipper_core::encode::amf::AmfEncoder;
 use clipper_core::settings::VideoSettings;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::Win32::Graphics::Gdi::{GetStockObject, HBRUSH, WHITE_BRUSH};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
-    RegisterClassW, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, TranslateMessage, WINDOW_EX_STYLE,
-    WNDCLASSW, WS_POPUP, WS_VISIBLE,
+    DestroyWindow, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
 };
-use windows::core::{IUnknown, Interface, w};
+use windows::core::{IUnknown, Interface};
+
+mod common;
+use common::{create_test_window, pump_until};
 
 const FPS: u32 = 60;
-
-unsafe extern "system" fn wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    // SAFETY: forwards the arguments the system gave us.
-    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-}
-
-/// Creates a visible borderless white window of `width`x`height`.
-fn create_test_window(width: i32, height: i32) -> HWND {
-    // SAFETY: plain Win32 calls with valid arguments; the class name and the
-    // window procedure live for the whole process.
-    unsafe {
-        let instance = GetModuleHandleW(None).unwrap();
-        let class = WNDCLASSW {
-            lpfnWndProc: Some(wnd_proc),
-            hInstance: instance.into(),
-            lpszClassName: w!("ClipperCaptureTest"),
-            hbrBackground: HBRUSH(GetStockObject(WHITE_BRUSH).0),
-            ..Default::default()
-        };
-        // Fails harmlessly when a previous test already registered the class.
-        let _ = RegisterClassW(&class);
-        CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("ClipperCaptureTest"),
-            w!("clipper capture test"),
-            WS_POPUP | WS_VISIBLE,
-            100,
-            100,
-            width,
-            height,
-            None,
-            None,
-            Some(instance.into()),
-            None,
-        )
-        .unwrap()
-    }
-}
-
-/// Pumps this thread's window messages until `done` returns true or
-/// `timeout` elapses. Returns whether `done` became true.
-fn pump_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
-    let start = Instant::now();
-    loop {
-        let mut msg = MSG::default();
-        // SAFETY: `msg` is a valid out pointer.
-        unsafe {
-            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
-        if done() {
-            return true;
-        }
-        if start.elapsed() >= timeout {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
 
 #[test]
 #[ignore = "needs desktop"]
