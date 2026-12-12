@@ -31,13 +31,23 @@ pub(crate) enum RecordTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Input {
     /// A game started; `auto_buffer` comes from its profile.
+    /// `recorder_live`: see [`Input::Game`].
     GameStarted {
         game: DetectedGame,
         auto_buffer: bool,
+        recorder_live: bool,
     },
     /// A detector event. `Started` is taken as a game with `auto_buffer`
     /// (the default): the engine sends [`Input::GameStarted`] instead.
-    Game(GameEvent),
+    ///
+    /// `recorder_live`: whether the current recorder, if any, still
+    /// records something that exists (it runs, and the game window it is
+    /// about is still there). One that is replaced then is stopped; one
+    /// that is not (its window is gone, its buffer frozen) is kept.
+    Game {
+        event: GameEvent,
+        recorder_live: bool,
+    },
     /// The buffer hotkey, or [`super::EngineAction::ToggleBuffer`].
     Toggle,
     /// The recorder asked by the last [`Action::StartRecorder`] runs.
@@ -163,16 +173,25 @@ impl SessionState {
     pub(crate) fn on(&mut self, input: Input, now: Instant) -> Vec<Action> {
         let mut actions = Vec::new();
         match input {
-            Input::GameStarted { game, auto_buffer } => {
-                self.game_started(game, auto_buffer, now, &mut actions);
-            }
-            Input::Game(GameEvent::Started(game)) => {
-                self.game_started(game, true, now, &mut actions);
-            }
-            Input::Game(GameEvent::Stopped(game)) => self.game_stopped(&game, now, &mut actions),
-            Input::Game(GameEvent::WindowChanged(game)) => {
-                self.window_changed(game, now, &mut actions);
-            }
+            Input::GameStarted {
+                game,
+                auto_buffer,
+                recorder_live,
+            } => self.game_started(game, auto_buffer, recorder_live, now, &mut actions),
+            Input::Game {
+                event,
+                recorder_live,
+            } => match event {
+                GameEvent::Started(game) => {
+                    self.game_started(game, true, recorder_live, now, &mut actions);
+                }
+                GameEvent::Stopped(game) => {
+                    self.game_stopped(&game, recorder_live, now, &mut actions);
+                }
+                GameEvent::WindowChanged(game) => {
+                    self.window_changed(game, recorder_live, now, &mut actions);
+                }
+            },
             Input::Toggle => self.toggle(&mut actions),
             Input::RecorderStarted => {
                 if let Recording::Starting(target) = &self.recording {
@@ -191,6 +210,7 @@ impl SessionState {
         &mut self,
         game: DetectedGame,
         auto_buffer: bool,
+        recorder_live: bool,
         now: Instant,
         actions: &mut Vec<Action>,
     ) {
@@ -200,9 +220,7 @@ impl SessionState {
             pid: game.pid,
         }));
         // The buffer never runs on the desktop while a game is there.
-        if self.recording != Recording::Idle {
-            self.keep_last(StopReason::Replaced, now, actions);
-        }
+        self.replace(recorder_live, now, actions);
         self.game = Some(game.clone());
         self.wanted = auto_buffer;
         self.reset_attempts();
@@ -211,7 +229,13 @@ impl SessionState {
         }
     }
 
-    fn game_stopped(&mut self, game: &DetectedGame, now: Instant, actions: &mut Vec<Action>) {
+    fn game_stopped(
+        &mut self,
+        game: &DetectedGame,
+        recorder_live: bool,
+        now: Instant,
+        actions: &mut Vec<Action>,
+    ) {
         if self
             .game
             .as_ref()
@@ -229,11 +253,23 @@ impl SessionState {
                 reason: StopReason::GameExited,
             }));
         } else if matches!(&self.recording, Recording::Running(RecordTarget::Game(_))) {
-            self.keep_last(StopReason::GameExited, now, actions);
+            if recorder_live {
+                // Its window is still there: another game took the
+                // foreground, this one lives on.
+                self.stop(StopReason::Replaced, actions);
+            } else {
+                self.keep_last(StopReason::GameExited, now, actions);
+            }
         }
     }
 
-    fn window_changed(&mut self, changed: DetectedGame, now: Instant, actions: &mut Vec<Action>) {
+    fn window_changed(
+        &mut self,
+        changed: DetectedGame,
+        recorder_live: bool,
+        now: Instant,
+        actions: &mut Vec<Action>,
+    ) {
         // Only the window changes: the name stays the one the game started
         // with (the engine may have renamed it from a fresh profile).
         let Some(game) = self.game.as_mut().filter(|game| game.pid == changed.pid) else {
@@ -251,10 +287,23 @@ impl SessionState {
         if !self.wanted || self.gave_up {
             return;
         }
-        if self.recording != Recording::Idle {
+        self.replace(recorder_live, now, actions);
+        self.start(RecordTarget::Game(game), actions);
+    }
+
+    /// Another recording takes the place of the current one, if any: a
+    /// recorder that still records something is stopped (its buffer would
+    /// keep growing and win every clip); one whose target is gone, its
+    /// buffer frozen, is kept.
+    fn replace(&mut self, recorder_live: bool, now: Instant, actions: &mut Vec<Action>) {
+        if self.recording == Recording::Idle {
+            return;
+        }
+        if recorder_live {
+            self.stop(StopReason::Replaced, actions);
+        } else {
             self.keep_last(StopReason::Replaced, now, actions);
         }
-        self.start(RecordTarget::Game(game), actions);
     }
 
     fn toggle(&mut self, actions: &mut Vec<Action>) {
@@ -426,11 +475,42 @@ mod tests {
         }
     }
 
+    /// A game starts; any recorder running before has lost its target.
     fn started(pid: u32, auto_buffer: bool) -> Input {
         Input::GameStarted {
             game: game(pid, 100),
             auto_buffer,
+            recorder_live: false,
         }
+    }
+
+    /// A game starts while the current recorder still records.
+    fn started_live(pid: u32, auto_buffer: bool) -> Input {
+        Input::GameStarted {
+            game: game(pid, 100),
+            auto_buffer,
+            recorder_live: true,
+        }
+    }
+
+    /// A detector event; the current recorder, if any, has lost its target.
+    fn ev(event: GameEvent) -> Input {
+        Input::Game {
+            event,
+            recorder_live: false,
+        }
+    }
+
+    /// A detector event while the current recorder still records.
+    fn ev_live(event: GameEvent) -> Input {
+        Input::Game {
+            event,
+            recorder_live: true,
+        }
+    }
+
+    fn kept(actions: &[Action]) -> bool {
+        actions.contains(&Action::KeepLastBuffer)
     }
 
     fn starts(actions: &[Action]) -> Vec<RecordTarget> {
@@ -526,12 +606,12 @@ mod tests {
         let actions = s.on(Input::Toggle, t0);
         assert!(actions.contains(&Action::StopRecorder(StopReason::Toggled)));
         // New window, ticks: still off.
-        assert!(starts(&s.on(Input::Game(GameEvent::WindowChanged(game(1, 200))), t0)).is_empty());
+        assert!(starts(&s.on(ev(GameEvent::WindowChanged(game(1, 200))), t0)).is_empty());
         for i in 1..10 {
             assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(i))).is_empty());
         }
         // The game ends and comes back: auto_buffer applies again.
-        s.on(Input::Game(GameEvent::Stopped(game(1, 200))), t0);
+        s.on(ev(GameEvent::Stopped(game(1, 200))), t0);
         assert_eq!(
             starts(&s.on(started(2, true), t0)),
             vec![RecordTarget::Game(game(2, 100))]
@@ -550,17 +630,18 @@ mod tests {
     }
 
     #[test]
-    fn a_game_replaces_the_desktop_recording() {
+    fn a_game_replaces_the_desktop_recording_and_its_clips_come_from_the_game() {
         let t0 = Instant::now();
         let mut s = SessionState::new();
         s.on(Input::Toggle, t0);
         s.on(Input::RecorderStarted, t0);
-        let actions = s.on(started(1, true), t0);
-        assert!(!actions.iter().any(|a| matches!(a, Action::StopRecorder(_))));
+        // The desktop recorder still runs: stopped, not kept.
+        let actions = s.on(started_live(1, true), t0);
+        assert!(!kept(&actions));
         let stop = actions
             .iter()
-            .position(|a| *a == Action::KeepLastBuffer)
-            .expect("the desktop recording stops, kept");
+            .position(|a| *a == Action::StopRecorder(StopReason::Replaced))
+            .expect("the desktop recording stops");
         let start = actions
             .iter()
             .position(|a| *a == Action::StartRecorder(RecordTarget::Game(game(1, 100))))
@@ -572,6 +653,16 @@ mod tests {
                 reason: StopReason::Replaced
             }
         ));
+        s.on(Input::RecorderStarted, t0);
+        // A clip right after: from the game, nothing else to choose from.
+        assert_eq!(
+            s.clip_source(t0 + Duration::from_secs(1)),
+            ClipSource::Active
+        );
+        assert!(
+            !s.on(Input::Tick, t0 + Duration::from_secs(61))
+                .contains(&Action::DropLastBuffer)
+        );
     }
 
     #[test]
@@ -580,24 +671,45 @@ mod tests {
         let mut s = SessionState::new();
         s.on(Input::Toggle, t0);
         s.on(Input::RecorderStarted, t0);
-        let actions = s.on(started(1, false), t0);
-        assert!(actions.contains(&Action::KeepLastBuffer));
-        assert!(emitted(
-            &actions,
-            &EngineEvent::BufferStopped {
-                reason: StopReason::Replaced
-            }
-        ));
+        let actions = s.on(started_live(1, false), t0);
+        assert!(actions.contains(&Action::StopRecorder(StopReason::Replaced)));
+        assert!(!kept(&actions));
         assert!(starts(&actions).is_empty());
-        assert_eq!(s.clip_source(t0), ClipSource::Last);
+        assert_eq!(s.clip_source(t0), ClipSource::None);
     }
 
+    #[test]
+    fn a_game_still_running_when_another_takes_over_is_stopped() {
+        // Game 1 lives on in the background, its window still there; game
+        // 2 comes to the foreground.
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        let actions = s.on(ev_live(GameEvent::Stopped(game(1, 100))), t0);
+        assert!(actions.contains(&Action::StopRecorder(StopReason::Replaced)));
+        assert!(!kept(&actions));
+        assert_eq!(
+            starts(&s.on(started(2, true), t0)),
+            vec![RecordTarget::Game(game(2, 100))]
+        );
+        s.on(Input::RecorderStarted, t0);
+        assert_eq!(s.clip_source(t0), ClipSource::Active);
+    }
+
+    #[test]
+    fn a_new_window_while_the_old_one_exists_stops_the_old_recorder() {
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        let actions = s.on(ev_live(GameEvent::WindowChanged(game(1, 200))), t0);
+        assert!(actions.contains(&Action::StopRecorder(StopReason::Replaced)));
+        assert!(!kept(&actions));
+        assert_eq!(starts(&actions), vec![RecordTarget::Game(game(1, 200))]);
+    }
     #[test]
     fn a_game_that_exits_leaves_its_buffer_saveable_for_60_s() {
         let t0 = Instant::now();
         let mut s = recording_game(t0);
         let t1 = t0 + Duration::from_secs(30);
-        let actions = s.on(Input::Game(GameEvent::Stopped(game(1, 100))), t1);
+        let actions = s.on(ev(GameEvent::Stopped(game(1, 100))), t1);
         assert!(actions.contains(&Action::KeepLastBuffer));
         assert!(emitted(
             &actions,
@@ -636,7 +748,7 @@ mod tests {
     fn a_new_recorder_leaves_the_last_buffer_for_its_60_s() {
         let t0 = Instant::now();
         let mut s = recording_game(t0);
-        s.on(Input::Game(GameEvent::Stopped(game(1, 100))), t0);
+        s.on(ev(GameEvent::Stopped(game(1, 100))), t0);
         let t1 = t0 + Duration::from_secs(5);
         let actions = s.on(started(2, true), t1);
         assert!(!actions.contains(&Action::DropLastBuffer));
@@ -709,12 +821,12 @@ mod tests {
     }
 
     #[test]
-    fn a_new_window_restarts_the_recorder_on_it_and_keeps_the_buffer() {
+    fn a_new_window_after_the_old_one_was_destroyed_keeps_its_buffer() {
         // Alt+Enter, display mode change: the buffer of the old window
         // stays saveable.
         let t0 = Instant::now();
         let mut s = recording_game(t0);
-        let actions = s.on(Input::Game(GameEvent::WindowChanged(game(1, 200))), t0);
+        let actions = s.on(ev(GameEvent::WindowChanged(game(1, 200))), t0);
         assert!(!actions.iter().any(|a| matches!(a, Action::StopRecorder(_))));
         assert!(actions.contains(&Action::KeepLastBuffer));
         assert!(emitted(
@@ -739,7 +851,7 @@ mod tests {
         let mut s = recording_game(t0);
         s.on(Input::RecorderFailed("target closed".into()), t0);
         let t1 = t0 + Duration::from_secs(1);
-        let actions = s.on(Input::Game(GameEvent::WindowChanged(game(1, 300))), t1);
+        let actions = s.on(ev(GameEvent::WindowChanged(game(1, 300))), t1);
         assert!(!actions.contains(&Action::DropLastBuffer));
         assert_eq!(starts(&actions), vec![RecordTarget::Game(game(1, 300))]);
         // The dialog cannot be recorded: the crash buffer alone.
@@ -751,7 +863,7 @@ mod tests {
         // Or it can: both, the engine takes the longer.
         let mut s = recording_game(t0);
         s.on(Input::RecorderFailed("target closed".into()), t0);
-        s.on(Input::Game(GameEvent::WindowChanged(game(1, 300))), t1);
+        s.on(ev(GameEvent::WindowChanged(game(1, 300))), t1);
         s.on(Input::RecorderStarted, t1);
         assert_eq!(
             s.clip_source(t0 + Duration::from_secs(59)),
@@ -767,7 +879,7 @@ mod tests {
         let mut actions = s.on(Input::RecorderFailed("target closed".into()), t0);
         actions.extend(s.on(Input::Tick, t0 + Duration::from_secs(1)));
         actions.extend(s.on(
-            Input::Game(GameEvent::Stopped(game(1, 100))),
+            ev(GameEvent::Stopped(game(1, 100))),
             t0 + Duration::from_secs(2),
         ));
         actions.extend(s.on(Input::Tick, t0 + Duration::from_secs(2)));
@@ -814,7 +926,7 @@ mod tests {
         ));
         // The game shows a new window: restart there.
         let actions = s.on(
-            Input::Game(GameEvent::WindowChanged(game(1, 300))),
+            ev(GameEvent::WindowChanged(game(1, 300))),
             t0 + Duration::from_secs(3),
         );
         assert_eq!(starts(&actions), vec![RecordTarget::Game(game(1, 300))]);
@@ -822,7 +934,7 @@ mod tests {
         let mut s = recording_game(t0);
         s.on(Input::RecorderFailed("target closed".into()), t0);
         let actions = s.on(
-            Input::Game(GameEvent::Stopped(game(1, 100))),
+            ev(GameEvent::Stopped(game(1, 100))),
             t0 + Duration::from_secs(3),
         );
         assert!(starts(&actions).is_empty());
@@ -867,7 +979,7 @@ mod tests {
             let t = t4 + Duration::from_secs(i);
             assert!(starts(&s.on(Input::Tick, t)).is_empty());
         }
-        assert!(starts(&s.on(Input::Game(GameEvent::WindowChanged(game(1, 9))), t4)).is_empty());
+        assert!(starts(&s.on(ev(GameEvent::WindowChanged(game(1, 9))), t4)).is_empty());
         // Until the next toggle.
         assert_eq!(
             starts(&s.on(Input::Toggle, t4 + Duration::from_secs(200))),
@@ -895,7 +1007,7 @@ mod tests {
             s.on(Input::RecorderFailed("encoder error".into()), t0);
             s.on(Input::RecorderStarted, t0);
         }
-        s.on(Input::Game(GameEvent::Stopped(game(1, 100))), t0);
+        s.on(ev(GameEvent::Stopped(game(1, 100))), t0);
         assert_eq!(starts(&s.on(started(2, true), t0)).len(), 1);
     }
 
@@ -927,7 +1039,7 @@ mod tests {
         let mut s = SessionState::new();
         s.on(started(1, true), t0);
         s.on(Input::RecorderStartFailed("window minimized".into()), t0);
-        s.on(Input::Game(GameEvent::Stopped(game(1, 100))), t0);
+        s.on(ev(GameEvent::Stopped(game(1, 100))), t0);
         assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(3))).is_empty());
     }
 

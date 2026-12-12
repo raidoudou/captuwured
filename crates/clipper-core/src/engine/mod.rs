@@ -243,9 +243,10 @@ impl Drop for Engine {
 enum Captured {
     /// The game window `hwnd`.
     GameWindow(isize),
-    /// The game's monitor (its window could not be captured): the cursor
-    /// is in the video, and in [`Recorder::screenshot`].
-    GameMonitor,
+    /// The monitor of the game window hwnd (the window could not be
+    /// captured): the cursor is in the video, and in
+    /// [`Recorder::screenshot`].
+    GameMonitor(isize),
     Desktop,
 }
 
@@ -391,6 +392,22 @@ impl Core {
         self.feed(Input::Tick, now);
     }
 
+    /// Whether the current recorder still records something that exists:
+    /// it runs, and the game window it is about is still a window. A
+    /// recorder replaced then is stopped (it would go on filling its
+    /// buffer); otherwise its buffer is frozen and kept. Read when the
+    /// replacement happens.
+    fn recorder_live(&self) -> bool {
+        let Some(running) = &self.current else {
+            return false;
+        };
+        running.recorder.status().running
+            && match running.captured {
+                Captured::GameWindow(hwnd) | Captured::GameMonitor(hwnd) => is_window(hwnd),
+                Captured::Desktop => true,
+            }
+    }
+
     fn poll_detector(&mut self, now: Instant) {
         for event in self.detector.poll(now) {
             match event {
@@ -405,10 +422,25 @@ impl Core {
                     );
                     let auto_buffer = profile.auto_buffer;
                     self.game_profile = Some(profile);
-                    self.feed(Input::GameStarted { game, auto_buffer }, now);
+                    let recorder_live = self.recorder_live();
+                    self.feed(
+                        Input::GameStarted {
+                            game,
+                            auto_buffer,
+                            recorder_live,
+                        },
+                        now,
+                    );
                 }
                 event => {
-                    self.feed(Input::Game(event), now);
+                    let recorder_live = self.recorder_live();
+                    self.feed(
+                        Input::Game {
+                            event,
+                            recorder_live,
+                        },
+                        now,
+                    );
                     if self.session.game().is_none() {
                         self.game_profile = None;
                     }
@@ -456,8 +488,10 @@ impl Core {
                 None
             }
             Action::KeepLastBuffer => {
-                // A recorder kept because its game lost the foreground to
-                // another one goes on capturing until it is dropped.
+                // Only a recorder that lost its target is kept (see
+                // `recorder_live`): its buffer no longer grows. A game
+                // recorded through its monitor is the exception: that
+                // capture goes on until the kept recorder is dropped.
                 self.last = self.current.take();
                 None
             }
@@ -520,7 +554,7 @@ impl Core {
                             recorder,
                             &profile,
                             format!("{} (monitor {monitor})", game.name),
-                            Captured::GameMonitor,
+                            Captured::GameMonitor(hwnd),
                             game.name,
                             Some(monitor),
                         );
@@ -824,6 +858,12 @@ fn profiles_stamp(paths: &ConfigPaths) -> Option<SystemTime> {
 
 fn handle(hwnd: isize) -> HWND {
     HWND(hwnd as *mut c_void)
+}
+
+/// Whether `hwnd` is a window.
+fn is_window(hwnd: isize) -> bool {
+    // SAFETY: accepts any value.
+    unsafe { IsWindow(Some(handle(hwnd))) }.as_bool()
 }
 
 /// Whether `hwnd` is no longer a window, or is minimized: no capture can
