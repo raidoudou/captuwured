@@ -1,0 +1,10 @@
+[package]
+name = "clipper-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ffmpeg-next.workspace = true
+thiserror.workspace = true
