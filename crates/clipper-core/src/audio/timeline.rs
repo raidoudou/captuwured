@@ -6,9 +6,11 @@
 //! drifts slightly against QPC. The timeline turns that into a continuous
 //! stream in step with the video clock:
 //!
-//! - positions are counted in frames (one frame = one sample per channel) from
-//!   `start_us`, with integer math, so a long session accumulates no rounding
-//!   error;
+//! - positions are counted in frames (one frame = one sample per channel) on an
+//!   absolute grid from the recorder origin (time 0), with integer math, so a
+//!   long session accumulates no rounding error and every timeline, whenever it
+//!   was created, cuts frames at the same instants: pulling several timelines to
+//!   the same time yields the same number of frames, ready to be mixed;
 //! - each `push` is laid right after the previous one unless its timestamp is
 //!   more than [`MAX_DRIFT_US`] away from that expected position, in which case
 //!   the timeline re-anchors on the timestamp (gap → silence, overlap → the
@@ -32,24 +34,23 @@ const RATE: i64 = SAMPLE_RATE as i64;
 
 /// One audio source placed on a continuous 48 kHz stereo timeline.
 pub struct AudioTimeline {
-    /// Recorder time (µs) of frame 0.
-    start_us: i64,
-    /// Frame where the next pushed sample is expected.
+    /// Frame (absolute grid) where the next pushed sample is expected.
     next: i64,
-    /// Frames already handed out by `pull_until` (= current position).
+    /// Absolute frame up to which `pull_until` has handed samples out
+    /// (= current position).
     pulled: i64,
     /// Interleaved samples of frames `pulled .. pulled + buf.len() / CHANNELS`.
     buf: Vec<f32>,
 }
 
 impl AudioTimeline {
-    /// Creates an empty timeline whose frame 0 is at `start_us` (µs, recorder
-    /// clock).
+    /// Creates an empty timeline starting at `start_us` (µs, recorder clock),
+    /// rounded to the nearest frame of the absolute grid.
     pub fn new(start_us: i64) -> Self {
+        let start_frame = us_to_frames(start_us);
         Self {
-            start_us,
-            next: 0,
-            pulled: 0,
+            next: start_frame,
+            pulled: start_frame,
             buf: Vec::new(),
         }
     }
@@ -72,13 +73,11 @@ impl AudioTimeline {
             interleaved.len()
         );
         let frames = interleaved.len() / CHANNELS;
-        let rel_us = at_us - self.start_us;
-
         // Offset between the timestamp and the expected position, scaled by
         // 1e6 × RATE to stay exact in integers.
-        let offset = rel_us * RATE - self.next * 1_000_000;
+        let offset = at_us * RATE - self.next * 1_000_000;
         let pos = if offset.abs() > MAX_DRIFT_US * RATE {
-            let anchor = us_to_frames(rel_us);
+            let anchor = us_to_frames(at_us);
             tracing::debug!(
                 "audio timeline re-anchored by {} frames at {at_us} µs",
                 anchor - self.next
@@ -106,7 +105,7 @@ impl AudioTimeline {
     /// nothing arrived) and moves the position there. Returns an empty Vec when
     /// `until_us` is not past the current position.
     pub fn pull_until(&mut self, until_us: i64) -> Vec<f32> {
-        let target = us_to_frames(until_us - self.start_us);
+        let target = us_to_frames(until_us);
         if target <= self.pulled {
             return Vec::new();
         }
@@ -286,6 +285,32 @@ mod tests {
         // 1 ms of drift per second: a re-anchor about every 20 s.
         assert!((170..=185).contains(&re_anchors), "{re_anchors} re-anchors");
         assert!(max_offset_us >= 19_000, "max offset {max_offset_us} µs");
+    }
+
+    /// Timelines created at different times share one frame grid (frames from
+    /// the recorder origin), so pulling them to the same time always yields the
+    /// same number of frames and their outputs can be mixed sample for sample.
+    #[test]
+    fn timelines_with_different_starts_pull_the_same_lengths() {
+        let mut a = AudioTimeline::new(0);
+        let mut b = AudioTimeline::new(10);
+        // Created later, at an arbitrary offset: first pull it to where the
+        // others are, then they must stay in lockstep.
+        let mut c = AudioTimeline::new(123_457);
+        let mut until = 0;
+        let mut synced_c = false;
+        for step in 0..2_000 {
+            until += 10_010 + (step % 7) * 3;
+            let (la, lb) = (a.pull_until(until).len(), b.pull_until(until).len());
+            assert_eq!(la, lb, "a/b at {until} µs");
+            if until >= 123_457 {
+                let lc = c.pull_until(until).len();
+                if synced_c {
+                    assert_eq!(la, lc, "a/c at {until} µs");
+                }
+                synced_c = true;
+            }
+        }
     }
 
     #[test]
