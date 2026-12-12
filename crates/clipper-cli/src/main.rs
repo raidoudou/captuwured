@@ -16,8 +16,9 @@ use clipper_core::recorder::Recorder;
 use clipper_core::settings::{Codec, VideoSettings};
 use tracing_subscriber::EnvFilter;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::System::Console::GetConsoleWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetWindowTextW, IsWindowVisible,
+    EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
 };
 use windows::core::BOOL;
 
@@ -252,15 +253,10 @@ fn default_out_dir() -> Result<PathBuf, String> {
 /// The first visible top-level window whose title contains `text`
 /// (case-insensitive), with its title.
 fn find_window(text: &str) -> Option<(HWND, String)> {
-    struct Search {
-        needle: String,
-        found: Option<(HWND, String)>,
-    }
-
     unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        // SAFETY: `lparam` is the `Search` passed to EnumWindows below, alive
-        // for the whole enumeration.
-        let search = unsafe { &mut *(lparam.0 as *mut Search) };
+        // SAFETY: `lparam` is the Vec passed to EnumWindows below, alive for
+        // the whole enumeration.
+        let windows = unsafe { &mut *(lparam.0 as *mut Vec<WindowCandidate>) };
         // SAFETY: `hwnd` comes from EnumWindows.
         if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
             return true.into();
@@ -268,32 +264,85 @@ fn find_window(text: &str) -> Option<(HWND, String)> {
         let mut buf = [0u16; 512];
         // SAFETY: `hwnd` comes from EnumWindows.
         let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
-        let title = String::from_utf16_lossy(&buf[..len.max(0) as usize]);
-        if !title.is_empty() && title.to_lowercase().contains(&search.needle) {
-            search.found = Some((hwnd, title));
-            return false.into();
-        }
+        let mut pid = 0;
+        // SAFETY: `hwnd` comes from EnumWindows; `pid` is a valid u32.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        windows.push(WindowCandidate {
+            hwnd: hwnd.0 as isize,
+            pid,
+            title: String::from_utf16_lossy(&buf[..len.max(0) as usize]),
+        });
         true.into()
     }
 
-    let mut search = Search {
-        needle: text.to_lowercase(),
-        found: None,
+    let mut windows = Vec::new();
+    // SAFETY: `windows` outlives the call.
+    let _ = unsafe {
+        EnumWindows(
+            Some(visit),
+            LPARAM(&mut windows as *mut Vec<WindowCandidate> as isize),
+        )
     };
-    // EnumWindows reports an error when the callback stops it early: the
-    // result is in `search`.
-    // SAFETY: `search` outlives the call.
-    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize)) };
-    search.found
+    let own = Process {
+        pid: std::process::id(),
+        // SAFETY: no precondition (null when there is no console).
+        console: unsafe { GetConsoleWindow() }.0 as isize,
+    };
+    select_window(&windows, text, own)
+        .map(|w| (HWND(w.hwnd as *mut std::ffi::c_void), w.title.clone()))
 }
 
-/// The window title without the characters Windows forbids in file names.
+/// A visible top-level window, in Z-order.
+struct WindowCandidate {
+    hwnd: isize,
+    pid: u32,
+    title: String,
+}
+
+/// This process and its console window (0 if none), never a capture target.
+#[derive(Clone, Copy)]
+struct Process {
+    pid: u32,
+    console: isize,
+}
+
+/// The window to capture for `--window-title text`: an exact title match
+/// (case-insensitive) if there is one, else the first title containing
+/// `text`. Our own windows, our console and any terminal showing our command
+/// line (its title contains "--window-title") are skipped.
+fn select_window<'a>(
+    windows: &'a [WindowCandidate],
+    text: &str,
+    own: Process,
+) -> Option<&'a WindowCandidate> {
+    let needle = text.to_lowercase();
+    let eligible = || {
+        windows.iter().filter(move |w| {
+            let title = w.title.to_lowercase();
+            !title.is_empty()
+                && w.pid != own.pid
+                && w.hwnd != own.console
+                && !title.contains("--window-title")
+        })
+    };
+    eligible()
+        .find(|w| w.title.to_lowercase() == needle)
+        .or_else(|| eligible().find(|w| w.title.to_lowercase().contains(&needle)))
+}
+
+/// Longest clip name prefix, in characters (keeps file names well under the
+/// NTFS component limit).
+const MAX_CLIP_NAME_CHARS: usize = 80;
+
+/// The window title without the characters Windows forbids in file names,
+/// cut to [`MAX_CLIP_NAME_CHARS`].
 fn clip_name_for_window(title: &str) -> String {
     let name: String = title
         .chars()
         .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
         .filter(|c| !c.is_control())
         .collect();
+    let name: String = name.trim().chars().take(MAX_CLIP_NAME_CHARS).collect();
     match name.trim() {
         "" => "Window".into(),
         name => name.into(),
@@ -312,6 +361,54 @@ mod tests {
         );
         assert_eq!(clip_name_for_window("a/b\\c|d*"), "abcd");
         assert_eq!(clip_name_for_window(" ?? "), "Window");
+    }
+
+    #[test]
+    fn clip_names_are_truncated_at_a_char_boundary() {
+        let long = "é".repeat(100);
+        assert_eq!(clip_name_for_window(&long), "é".repeat(80));
+        // Trimmed again after the cut.
+        let spaced = format!("{} tail", "a".repeat(79));
+        assert_eq!(clip_name_for_window(&spaced), "a".repeat(79));
+    }
+
+    fn candidate(hwnd: isize, pid: u32, title: &str) -> WindowCandidate {
+        WindowCandidate {
+            hwnd,
+            pid,
+            title: title.into(),
+        }
+    }
+
+    #[test]
+    fn window_selection_skips_our_own_console_and_process() {
+        let own = Process {
+            pid: 10,
+            console: 1,
+        };
+        let windows = [
+            candidate(1, 99, "game - console"),
+            candidate(2, 10, "Game helper"),
+            candidate(3, 50, "cmd - clipper-cli --window-title game"),
+            candidate(4, 60, "My Game"),
+        ];
+        assert_eq!(select_window(&windows, "GAME", own).unwrap().hwnd, 4);
+    }
+
+    #[test]
+    fn window_selection_prefers_an_exact_title() {
+        let own = Process {
+            pid: 10,
+            console: 0,
+        };
+        let windows = [
+            candidate(1, 20, "Game Launcher"),
+            candidate(2, 30, "game"),
+            candidate(3, 40, ""),
+        ];
+        assert_eq!(select_window(&windows, "Game", own).unwrap().hwnd, 2);
+        assert_eq!(select_window(&windows, "launch", own).unwrap().hwnd, 1);
+        assert!(select_window(&windows, "nothing", own).is_none());
     }
 
     #[test]

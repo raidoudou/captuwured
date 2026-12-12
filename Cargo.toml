@@ -17,7 +17,7 @@ tempfile = "3"
 serde_json = "1"
 clap = { version = "4", features = ["derive"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ctrlc = "3"
+ctrlc = { version = "3", features = ["termination"] }
 windows = { version = "0.101", features = [
     "Foundation",
     "Foundation_Metadata",
@@ -28,6 +28,7 @@ windows = { version = "0.101", features = [
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
     "Win32_Security",
+    "Win32_System_Console",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_System_WinRT_Direct3D11",

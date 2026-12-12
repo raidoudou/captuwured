@@ -274,7 +274,8 @@ mod tests {
         let (_first, _presses) = HotkeyListener::spawn(vec![(1, key)]).unwrap();
         let err = HotkeyListener::spawn(vec![(1, key)]).err().unwrap();
         assert!(
-            err.to_string().contains("Ctrl+Alt+Shift+Win+F23"),
+            err.to_string().contains("Ctrl+Alt+Shift+Win+F23")
+                && err.to_string().contains("already registered"),
             "unexpected error: {err}"
         );
     }
