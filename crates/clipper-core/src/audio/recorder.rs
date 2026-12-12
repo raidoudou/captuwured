@@ -492,12 +492,15 @@ impl<S: AudioSink> Worker<S> {
         }
     }
 
-    /// Logs a problem and reports it once.
+    /// Logs a problem and reports it once; repeats are only logged at debug
+    /// level (a flapping source repeats them every second).
     fn warn(&mut self, message: String) {
-        tracing::warn!("{message}");
         if self.warnings.len() < MAX_WARNINGS && !self.warnings.contains(&message) {
+            tracing::warn!("{message}");
             self.warnings.push(message.clone());
             self.sink.warn(message);
+        } else {
+            tracing::debug!("{message}");
         }
     }
 }
@@ -536,6 +539,13 @@ fn source_label(source: AudioSource) -> String {
     }
 }
 
+/// How long the opener waits for a request at `now`: until the next
+/// microphone poll, or `None` (block until a request comes) when there is no
+/// microphone to poll.
+fn request_wait(has_microphone: bool, next_poll: Instant, now: Instant) -> Option<Duration> {
+    has_microphone.then(|| next_poll.saturating_duration_since(now))
+}
+
 /// Opens the sources the worker asks for, and reopens the microphone when
 /// the default one changes (checked every `poll`). Ends when the worker is
 /// gone.
@@ -550,8 +560,11 @@ fn opener_loop(
     let mut microphone_id: Option<String> = None;
     let mut next_poll = Instant::now() + poll;
     loop {
-        let timeout = next_poll.saturating_duration_since(Instant::now());
-        match requests.recv_timeout(timeout) {
+        let received = match request_wait(microphone_slot.is_some(), next_poll, Instant::now()) {
+            Some(timeout) => requests.recv_timeout(timeout),
+            None => requests.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match received {
             Ok(OpenRequest { slot, source }) => {
                 if source == AudioSource::Microphone {
                     microphone_id = backend.default_microphone_id();
@@ -1030,6 +1043,22 @@ mod tests {
                 (StreamKind::Audio(2), "Micro".to_owned(), false)
             ]
         );
+    }
+
+    #[test]
+    fn without_a_microphone_the_opener_blocks_on_its_requests() {
+        let now = Instant::now();
+        let past = now - Duration::from_secs(5);
+        // Nothing to poll: block until a request comes, even long after the
+        // poll time (no busy loop).
+        assert_eq!(request_wait(false, past, now), None);
+        assert_eq!(request_wait(false, now + Duration::from_secs(2), now), None);
+        // A microphone to poll: wait until the next poll.
+        assert_eq!(
+            request_wait(true, now + Duration::from_millis(1500), now),
+            Some(Duration::from_millis(1500))
+        );
+        assert_eq!(request_wait(true, past, now), Some(Duration::ZERO));
     }
 
     /// A backend whose default microphone the test changes; records what is
