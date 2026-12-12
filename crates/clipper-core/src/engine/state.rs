@@ -52,8 +52,10 @@ pub(crate) enum Input {
     Toggle,
     /// The recorder asked by the last [`Action::StartRecorder`] runs.
     RecorderStarted,
-    /// It could not start.
-    RecorderStartFailed(String),
+    /// It could not start. `retry`: the game window cannot be captured
+    /// yet (minimized, no size), a later attempt may succeed; otherwise
+    /// trying again the same way would fail the same way.
+    RecorderStartFailed { message: String, retry: bool },
     /// The running recorder stopped on its own (`"target closed"` when its
     /// window or monitor went away).
     RecorderFailed(String),
@@ -69,8 +71,10 @@ pub(crate) enum Action {
     StartRecorder(RecordTarget),
     /// Drop the recorder, and its buffer.
     StopRecorder(StopReason),
-    /// The recorder becomes the last buffer: no longer the current one,
-    /// still saveable (for [`LAST_BUFFER_KEPT`]).
+    /// The recorder stops capturing and becomes the last buffer: no longer
+    /// the current one, still saveable (for [`LAST_BUFFER_KEPT`]). In place
+    /// of an older last buffer, unless it holds a few seconds only and that
+    /// one more (see [`keeps_older_buffer`]): the older one then stays.
     KeepLastBuffer,
     /// Drop the last buffer.
     DropLastBuffer,
@@ -88,6 +92,18 @@ pub(crate) enum ClipSource {
     /// Both: the one holding more video, see [`pick_clip_source`].
     Either,
     None,
+}
+
+/// Below this much video (10 s), a recorder kept does not take the place
+/// of a longer last buffer.
+pub(crate) const MIN_REPLACING_BUFFER_US: i64 = 10_000_000;
+
+/// Whether the last buffer kept, holding `older_us` of video, stays when a
+/// recorder holding `newer_us` is kept: a recorder of a few seconds (a crash
+/// dialog started after the game window closed) never replaces a longer
+/// buffer.
+pub(crate) fn keeps_older_buffer(older_us: i64, newer_us: i64) -> bool {
+    newer_us < MIN_REPLACING_BUFFER_US && older_us > newer_us
 }
 
 /// Between the running recorder and the last buffer kept, the one that
@@ -199,7 +215,9 @@ impl SessionState {
                     self.start_warned = false;
                 }
             }
-            Input::RecorderStartFailed(message) => self.start_failed(message, now, &mut actions),
+            Input::RecorderStartFailed { message, retry } => {
+                self.start_failed(message, retry, now, &mut actions);
+            }
             Input::RecorderFailed(message) => self.failed(message, now, &mut actions),
             Input::Tick => self.tick(now, &mut actions),
         }
@@ -330,13 +348,19 @@ impl SessionState {
         }
     }
 
-    fn start_failed(&mut self, message: String, now: Instant, actions: &mut Vec<Action>) {
+    fn start_failed(
+        &mut self,
+        message: String,
+        retry: bool,
+        now: Instant,
+        actions: &mut Vec<Action>,
+    ) {
         let Recording::Starting(target) = std::mem::replace(&mut self.recording, Recording::Idle)
         else {
             return;
         };
         match target {
-            RecordTarget::Game(_) if self.game.is_some() && self.wanted => {
+            RecordTarget::Game(_) if retry && self.game.is_some() && self.wanted => {
                 // Minimized, no size yet: tried again while the game lives.
                 self.retry_at = Some(now + START_RETRY);
                 if !self.start_warned {
@@ -347,7 +371,12 @@ impl SessionState {
                     ))));
                 }
             }
-            _ => actions.push(Action::Emit(EngineEvent::Error(format!(
+            // Not tried again until the game shows a new window
+            // (`WindowChanged`) or the next toggle.
+            RecordTarget::Game(_) => actions.push(Action::Emit(EngineEvent::Error(format!(
+                "cannot start the buffer: {message}; it stays off until the game shows a new window or the next toggle"
+            )))),
+            RecordTarget::Desktop => actions.push(Action::Emit(EngineEvent::Error(format!(
                 "cannot start the buffer: {message}"
             )))),
         }
@@ -430,7 +459,8 @@ impl SessionState {
     }
 
     /// Stops the recorder, keeping its buffer for [`LAST_BUFFER_KEPT`] (in
-    /// place of an older one).
+    /// place of an older one, unless [`keeps_older_buffer`] says otherwise;
+    /// the 60 s start again either way).
     fn keep_last(&mut self, reason: StopReason, now: Instant, actions: &mut Vec<Action>) {
         self.keep_quietly(now, actions);
         actions.push(Action::Emit(EngineEvent::BufferStopped { reason }));
@@ -807,6 +837,17 @@ mod tests {
     }
 
     #[test]
+    fn a_short_buffer_never_replaces_a_longer_kept_one() {
+        // A crash dialog recorded for 3 s after 120 s of game: the game's.
+        assert!(keeps_older_buffer(120_000_000, 3_000_000));
+        // 10 s or more is a recording of its own.
+        assert!(!keeps_older_buffer(120_000_000, 10_000_000));
+        // The older one holds less: the newer one.
+        assert!(!keeps_older_buffer(2_000_000, 3_000_000));
+        assert!(!keeps_older_buffer(5_000_000, 5_000_000));
+    }
+
+    #[test]
     fn alt_tab_changes_nothing() {
         let t0 = Instant::now();
         let mut s = recording_game(t0);
@@ -855,7 +896,13 @@ mod tests {
         assert!(!actions.contains(&Action::DropLastBuffer));
         assert_eq!(starts(&actions), vec![RecordTarget::Game(game(1, 300))]);
         // The dialog cannot be recorded: the crash buffer alone.
-        s.on(Input::RecorderStartFailed("no size".into()), t1);
+        s.on(
+            Input::RecorderStartFailed {
+                message: "no size".into(),
+                retry: true,
+            },
+            t1,
+        );
         assert_eq!(
             s.clip_source(t0 + Duration::from_secs(59)),
             ClipSource::Last
@@ -1016,13 +1063,22 @@ mod tests {
         let t0 = Instant::now();
         let mut s = SessionState::new();
         s.on(started(1, true), t0);
-        let actions = s.on(Input::RecorderStartFailed("window minimized".into()), t0);
+        let actions = s.on(
+            Input::RecorderStartFailed {
+                message: "window minimized".into(),
+                retry: true,
+            },
+            t0,
+        );
         assert_eq!(warnings(&actions), 1);
         assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(1))).is_empty());
         let actions = s.on(Input::Tick, t0 + Duration::from_secs(2));
         assert_eq!(starts(&actions), vec![RecordTarget::Game(game(1, 100))]);
         let actions = s.on(
-            Input::RecorderStartFailed("window minimized".into()),
+            Input::RecorderStartFailed {
+                message: "window minimized".into(),
+                retry: true,
+            },
             t0 + Duration::from_secs(2),
         );
         assert_eq!(warnings(&actions), 0, "only one warning");
@@ -1038,9 +1094,52 @@ mod tests {
         // The game ends while retrying: no more attempts.
         let mut s = SessionState::new();
         s.on(started(1, true), t0);
-        s.on(Input::RecorderStartFailed("window minimized".into()), t0);
+        s.on(
+            Input::RecorderStartFailed {
+                message: "window minimized".into(),
+                retry: true,
+            },
+            t0,
+        );
         s.on(ev(GameEvent::Stopped(game(1, 100))), t0);
         assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(3))).is_empty());
+    }
+
+    #[test]
+    fn a_start_that_cannot_succeed_is_reported_once_and_not_retried() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        s.on(started(1, true), t0);
+        let actions = s.on(
+            Input::RecorderStartFailed {
+                message: "encoder error".into(),
+                retry: false,
+            },
+            t0,
+        );
+        assert_eq!(errors(&actions), 1);
+        assert_eq!(warnings(&actions), 0);
+        for i in 1..=10 {
+            assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(i))).is_empty());
+        }
+        // A new window of the game tries again.
+        let t1 = t0 + Duration::from_secs(11);
+        assert_eq!(
+            starts(&s.on(ev(GameEvent::WindowChanged(game(1, 200))), t1)),
+            vec![RecordTarget::Game(game(1, 200))]
+        );
+        // So does a toggle.
+        s.on(
+            Input::RecorderStartFailed {
+                message: "encoder error".into(),
+                retry: false,
+            },
+            t1,
+        );
+        assert_eq!(
+            starts(&s.on(Input::Toggle, t1 + Duration::from_secs(1))),
+            vec![RecordTarget::Game(game(1, 200))]
+        );
     }
 
     #[test]
@@ -1048,7 +1147,13 @@ mod tests {
         let t0 = Instant::now();
         let mut s = SessionState::new();
         s.on(Input::Toggle, t0);
-        let actions = s.on(Input::RecorderStartFailed("no monitor".into()), t0);
+        let actions = s.on(
+            Input::RecorderStartFailed {
+                message: "no monitor".into(),
+                retry: false,
+            },
+            t0,
+        );
         assert_eq!(errors(&actions), 1);
         assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(3))).is_empty());
         // A new toggle tries again.
@@ -1063,7 +1168,13 @@ mod tests {
         let t0 = Instant::now();
         let mut s = SessionState::new();
         s.on(started(1, true), t0);
-        s.on(Input::RecorderStartFailed("window minimized".into()), t0);
+        s.on(
+            Input::RecorderStartFailed {
+                message: "window minimized".into(),
+                retry: true,
+            },
+            t0,
+        );
         let actions = s.on(Input::Toggle, t0 + Duration::from_secs(1));
         assert!(starts(&actions).is_empty());
         assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(5))).is_empty());

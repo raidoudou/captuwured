@@ -6,7 +6,8 @@ use std::collections::{HashMap, HashSet};
 use crate::config::profile::GameProfile;
 
 /// Executables never taken for a game, even full screen with 3D activity:
-/// the shell, browsers, chat and video players, tools.
+/// the shell, browsers, chat and video players, launchers, remote desktop,
+/// tools.
 const BUILTIN_EXCLUSIONS: &[&str] = &[
     "explorer.exe",
     "chrome.exe",
@@ -42,6 +43,9 @@ const BUILTIN_EXCLUSIONS: &[&str] = &[
     "RadeonSoftware.exe",
     "Code.exe",
     "devenv.exe",
+    "WindowsTerminal.exe",
+    "mstsc.exe",
+    "RSI Launcher.exe",
 ];
 
 /// Games recognised without a profile, even windowed: executable and name.
@@ -188,6 +192,14 @@ mod tests {
         ] {
             assert!(lists.is_excluded(exe), "{exe}");
         }
+    }
+
+    #[test]
+    fn launchers_remote_desktop_and_terminals_are_excluded() {
+        let lists = GameLists::new(&[], &[]);
+        assert!(lists.is_excluded("rsi launcher.exe"));
+        assert!(lists.is_excluded("MSTSC.EXE"));
+        assert!(lists.is_excluded("windowsterminal.exe"));
     }
 
     #[test]

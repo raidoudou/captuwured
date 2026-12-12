@@ -619,6 +619,15 @@ impl Recorder {
         }
     }
 
+    /// Stops capturing and encoding, within one tick, and releases the
+    /// capture and the encoder; the replay buffer stays and
+    /// [`save_clip`](Self::save_clip) still works. [`status`](Self::status)
+    /// then says `running: false` with no `last_error`. The threads are
+    /// joined when the recorder is dropped.
+    pub fn halt(&self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+    }
+
     /// Stops recording and releases the capture and the encoder. The replay
     /// buffer is discarded.
     pub fn stop(mut self) -> Result<(), CoreError> {

@@ -816,3 +816,35 @@ fn audio_failure_never_stops_video() {
         );
     }
 }
+
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
+fn a_halted_recorder_keeps_its_buffer() {
+    let primary = list_monitors().into_iter().find(|m| m.primary).unwrap();
+    let rec = Recorder::start(
+        CaptureTarget::Monitor(primary.index),
+        VideoSettings::default_for(primary.width, primary.height),
+        AudioSettings::disabled(),
+    )
+    .unwrap();
+    thread::sleep(Duration::from_secs(2));
+
+    rec.halt();
+    let t = Instant::now();
+    while rec.status().running && t.elapsed() < Duration::from_secs(1) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let status = rec.status();
+    println!("status after halt: {status:?}");
+    assert!(!status.running, "still running 1 s after halt: {status:?}");
+    assert_eq!(status.last_error, None);
+
+    // Nothing more is encoded.
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(rec.status().buffered_us, status.buffered_us);
+
+    let clip = rec.save_clip(&tmp("recorder-halted"), "Halted").unwrap();
+    let p = ffprobe_json(&clip.path);
+    println!("halted clip: {} s", p.duration_s);
+    assert!(p.duration_s >= 1.0, "{p:?}");
+}

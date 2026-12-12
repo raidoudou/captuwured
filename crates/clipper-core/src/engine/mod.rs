@@ -45,7 +45,9 @@ use crate::screenshot::{
     BgraImage, ScreenshotInfo, capture_once, copy_to_clipboard, encode_png, save_png,
 };
 use crate::settings::{AudioSettings, Codec, Track};
-use state::{Action, ClipSource, Input, RecordTarget, SessionState, pick_clip_source};
+use state::{
+    Action, ClipSource, Input, RecordTarget, SessionState, keeps_older_buffer, pick_clip_source,
+};
 
 /// What the engine can be asked to do, by a hotkey or by the app (menu of
 /// the notification area).
@@ -245,9 +247,35 @@ enum Captured {
     GameWindow(isize),
     /// The monitor of the game window hwnd (the window could not be
     /// captured): the cursor is in the video, and in
-    /// [`Recorder::screenshot`].
+    /// [`Recorder::screenshot`]. Its capture outlives the window, so it is
+    /// halted when kept ([`Recorder::halt`]).
     GameMonitor(isize),
     Desktop,
+}
+
+/// Why a recorder did not start.
+struct StartError {
+    message: String,
+    /// The game window cannot be captured yet (minimized, no size): a
+    /// later attempt may succeed.
+    retry: bool,
+}
+
+impl StartError {
+    fn retry(message: impl ToString) -> Self {
+        StartError {
+            message: message.to_string(),
+            retry: true,
+        }
+    }
+
+    /// Trying again the same way would fail the same way.
+    fn fatal(message: impl ToString) -> Self {
+        StartError {
+            message: message.to_string(),
+            retry: false,
+        }
+    }
 }
 
 /// A recorder of the engine, current or kept.
@@ -481,7 +509,7 @@ impl Core {
         match action {
             Action::StartRecorder(target) => Some(match self.start_recorder(target) {
                 Ok(()) => Input::RecorderStarted,
-                Err(message) => Input::RecorderStartFailed(message),
+                Err(StartError { message, retry }) => Input::RecorderStartFailed { message, retry },
             }),
             Action::StopRecorder(_) => {
                 self.current = None;
@@ -489,10 +517,24 @@ impl Core {
             }
             Action::KeepLastBuffer => {
                 // Only a recorder that lost its target is kept (see
-                // `recorder_live`): its buffer no longer grows. A game
-                // recorded through its monitor is the exception: that
-                // capture goes on until the kept recorder is dropped.
-                self.last = self.current.take();
+                // `recorder_live`). Halted all the same: a game recorded
+                // through its monitor would otherwise go on capturing and
+                // encoding, its buffer growing to win every clip.
+                let newer = self.current.take();
+                if let Some(newer) = &newer {
+                    newer.recorder.halt();
+                }
+                // A recorder of a few seconds (a crash dialog after the
+                // game window closed) leaves a longer last buffer in place.
+                match (&self.last, newer) {
+                    (Some(older), Some(newer))
+                        if keeps_older_buffer(
+                            older.recorder.status().buffered_us,
+                            newer.recorder.status().buffered_us,
+                        ) => {}
+                    (_, None) => {}
+                    (_, newer) => self.last = newer,
+                }
                 None
             }
             Action::DropLastBuffer => {
@@ -506,7 +548,7 @@ impl Core {
         }
     }
 
-    fn start_recorder(&mut self, target: RecordTarget) -> Result<(), String> {
+    fn start_recorder(&mut self, target: RecordTarget) -> Result<(), StartError> {
         match target {
             RecordTarget::Game(game) => {
                 let profile = self
@@ -515,10 +557,10 @@ impl Core {
                     .unwrap_or_else(|| resolve(&self.config.profile, None));
                 let hwnd = game.hwnd;
                 if window_gone_or_minimized(hwnd) {
-                    return Err("the game window is minimized or closed".into());
+                    return Err(StartError::retry("the game window is minimized or closed"));
                 }
-                let size =
-                    client_size(hwnd).ok_or_else(|| "the game window has no size".to_string())?;
+                let size = client_size(hwnd)
+                    .ok_or_else(|| StartError::retry("the game window has no size"))?;
                 let audio = profile.audio_settings(Some(game.pid));
                 match Recorder::start(
                     CaptureTarget::Window(hwnd),
@@ -536,7 +578,7 @@ impl Core {
                         );
                         Ok(())
                     }
-                    Err(e) if window_gone_or_minimized(hwnd) => Err(e.to_string()),
+                    Err(e) if window_gone_or_minimized(hwnd) => Err(StartError::retry(e)),
                     Err(e) => {
                         let monitor = monitor_or_primary(monitor_of_window(hwnd));
                         self.warn(format!(
@@ -549,7 +591,7 @@ impl Core {
                             profile.video_settings(size),
                             audio,
                         )
-                        .map_err(|e| e.to_string())?;
+                        .map_err(StartError::fatal)?;
                         self.started(
                             recorder,
                             &profile,
@@ -565,8 +607,8 @@ impl Core {
             RecordTarget::Desktop => {
                 let profile = resolve(&self.config.profile, None);
                 let monitor = monitor_or_primary(monitor_under_cursor());
-                let size =
-                    monitor_size(monitor).ok_or_else(|| format!("monitor {monitor} not found"))?;
+                let size = monitor_size(monitor)
+                    .ok_or_else(|| StartError::fatal(format!("monitor {monitor} not found")))?;
                 // No game: no game tracks.
                 let tracks: Vec<Track> = profile
                     .tracks
@@ -580,7 +622,7 @@ impl Core {
                     profile.video_settings(size),
                     audio,
                 )
-                .map_err(|e| e.to_string())?;
+                .map_err(StartError::fatal)?;
                 self.started(
                     recorder,
                     &profile,
