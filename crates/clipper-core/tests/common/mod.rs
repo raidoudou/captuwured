@@ -20,6 +20,8 @@ pub struct Probe {
 #[derive(Debug, Clone)]
 pub struct ProbeStream {
     pub codec_name: String,
+    /// Container codec tag (FourCC), e.g. `hvc1`.
+    pub codec_tag_string: String,
     pub width: u32,
     pub height: u32,
     pub avg_fps: f64,
@@ -59,6 +61,10 @@ pub fn ffprobe_json(path: &Path) -> Probe {
         .iter()
         .map(|s| ProbeStream {
             codec_name: s["codec_name"].as_str().unwrap_or_default().to_owned(),
+            codec_tag_string: s["codec_tag_string"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
             width: s["width"].as_u64().unwrap_or(0) as u32,
             height: s["height"].as_u64().unwrap_or(0) as u32,
             avg_fps: parse_ratio(s["avg_frame_rate"].as_str().unwrap_or("0/0")),
@@ -97,6 +103,28 @@ pub fn color_for(i: usize) -> [u8; 4] {
         [255, 255, 0, 255], // cyan
     ];
     PALETTE[i % PALETTE.len()]
+}
+
+/// Decodes frame `n` of the clip with the `ffmpeg` CLI and returns its
+/// average colour as BGRA.
+pub fn decoded_frame_color(path: &Path, n: usize) -> [u8; 4] {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-vf", &format!("select=eq(n\\,{n}),scale=1:1:flags=area")])
+        .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgra", "-"])
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    assert!(
+        out.status.success(),
+        "ffmpeg failed on {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+        .as_slice()
+        .try_into()
+        .unwrap_or_else(|_| panic!("expected one BGRA pixel, got {} bytes", out.stdout.len()))
 }
 
 /// BT.601 limited-range conversion of a BGRA colour to (Y, U, V).

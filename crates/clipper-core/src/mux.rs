@@ -18,6 +18,8 @@ use crate::replay::{EncodedPacket, StreamKind};
 const MICROS: Rational = Rational(1, 1_000_000);
 /// MP4 track time base for video (the usual 90 kHz clock).
 const VIDEO_TIME_BASE: Rational = Rational(1, 90_000);
+/// MP4 sample entry FourCC for HEVC with out-of-band parameter sets.
+const HVC1_TAG: u32 = u32::from_le_bytes(*b"hvc1");
 
 /// Codec parameters of one stream, copied from the opened encoder (extradata included).
 #[derive(Clone)]
@@ -137,8 +139,16 @@ fn mux(part: &Path, streams: &[StreamParams], packets: &[EncodedPacket]) -> Resu
         };
         stream.set_time_base(time_base);
         // SAFETY: as above. The encoder's codec tag may not suit MP4; let
-        // the muxer choose it.
-        unsafe { (*(*stream.as_mut_ptr()).codecpar).codec_tag = 0 };
+        // the muxer choose it, except for HEVC where it would pick `hev1`:
+        // `hvc1` is the tag Apple players and most browsers require.
+        unsafe {
+            let par = (*stream.as_mut_ptr()).codecpar;
+            (*par).codec_tag = if (*par).codec_id == ffmpeg_next::ffi::AVCodecID::AV_CODEC_ID_HEVC {
+                HVC1_TAG
+            } else {
+                0
+            };
+        }
     }
 
     // Deliberately no `movflags=+faststart`: it would re-copy the whole file

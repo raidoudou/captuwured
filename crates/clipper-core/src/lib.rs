@@ -4,6 +4,8 @@ use std::sync::OnceLock;
 
 pub use ffmpeg_next;
 
+pub mod d3d;
+pub mod encode;
 pub mod mux;
 pub mod replay;
 pub mod settings;
@@ -19,6 +21,8 @@ pub enum CoreError {
     Ffmpeg(#[from] ffmpeg_next::Error),
     #[error("nothing to save: replay buffer is empty")]
     NothingToSave,
+    #[error("encoder error: {0}")]
+    Encoder(String),
 }
 
 static FFMPEG_INIT: OnceLock<Result<(), ffmpeg_next::Error>> = OnceLock::new();
