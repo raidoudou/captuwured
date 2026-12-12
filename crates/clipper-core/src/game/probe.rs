@@ -1,0 +1,336 @@
+//! What Windows says of the foreground window and of GPU activity. Nothing
+//! here opens a handle on another process: window facts come from USER and
+//! DWM, executable names from the process snapshot, GPU activity from the
+//! system's "GPU Engine" performance counters.
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
+use windows::Win32::System::Performance::{
+    PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE,
+    PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery,
+    PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetClientRect, GetForegroundWindow, GetWindowRect, IsIconic, IsWindow,
+    IsWindowVisible,
+};
+use windows::core::{BOOL, PCWSTR, w};
+
+use super::classify::{WindowFacts, covers};
+use crate::CoreError;
+use crate::audio::process::{ProcessEntry, snapshot, window_process_id};
+
+fn handle(hwnd: isize) -> HWND {
+    HWND(hwnd as *mut c_void)
+}
+
+/// The facts of the foreground window. `None` when there is none (locked
+/// session, focus changing) or its process cannot be named.
+pub fn foreground_facts() -> Option<WindowFacts> {
+    foreground_facts_in(&snapshot())
+}
+
+/// [`foreground_facts`] with the process snapshot the caller already has.
+pub(crate) fn foreground_facts_in(processes: &[ProcessEntry]) -> Option<WindowFacts> {
+    // SAFETY: no precondition.
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return None;
+    }
+    window_facts_in(hwnd.0 as isize, processes)
+}
+
+/// The facts of the window `hwnd`, in the foreground or not. `None` if it
+/// is not a window or its process cannot be named.
+pub fn window_facts(hwnd: isize) -> Option<WindowFacts> {
+    window_facts_in(hwnd, &snapshot())
+}
+
+fn window_facts_in(hwnd: isize, processes: &[ProcessEntry]) -> Option<WindowFacts> {
+    let pid = window_process_id(hwnd)?;
+    let exe = processes.iter().find(|p| p.pid == pid)?.exe.clone();
+    let covers_monitor = match (client_rect_on_screen(hwnd), monitor_rect_of_window(hwnd)) {
+        (Some(client), Some(monitor)) => covers(client, monitor),
+        _ => false,
+    };
+    Some(WindowFacts {
+        hwnd,
+        pid,
+        exe,
+        covers_monitor,
+        cloaked: is_cloaked(hwnd),
+        // SAFETY: accepts any window handle.
+        minimized: unsafe { IsIconic(handle(hwnd)) }.as_bool(),
+        own_process: pid == std::process::id(),
+    })
+}
+
+/// The client area of `hwnd` in screen coordinates (physical pixels in a
+/// per-monitor DPI aware process). `None` if `hwnd` is not a window.
+pub fn client_rect_on_screen(hwnd: isize) -> Option<RECT> {
+    let hwnd = handle(hwnd);
+    let mut client = RECT::default();
+    // SAFETY: `client` is a valid out pointer; an invalid handle is an error.
+    unsafe { GetClientRect(hwnd, &mut client) }.ok()?;
+    let mut origin = POINT::default();
+    // SAFETY: `origin` is a valid in/out pointer.
+    if !unsafe { ClientToScreen(hwnd, &mut origin) }.as_bool() {
+        return None;
+    }
+    Some(RECT {
+        left: origin.x,
+        top: origin.y,
+        right: origin.x + (client.right - client.left),
+        bottom: origin.y + (client.bottom - client.top),
+    })
+}
+
+/// The whole rectangle (taskbar included) of the monitor most of `hwnd` is
+/// on, in screen coordinates. `None` if `hwnd` is not a window.
+pub fn monitor_rect_of_window(hwnd: isize) -> Option<RECT> {
+    let hwnd = handle(hwnd);
+    // SAFETY: IsWindow accepts any value.
+    if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+        return None;
+    }
+    // SAFETY: no precondition; a window destroyed meanwhile gives a null
+    // handle, which GetMonitorInfoW refuses.
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info` is a valid MONITORINFO with its size set.
+    unsafe { GetMonitorInfoW(monitor, &mut info) }
+        .as_bool()
+        .then_some(info.rcMonitor)
+}
+
+/// Whether the system hides the window (`DWMWA_CLOAKED`).
+fn is_cloaked(hwnd: isize) -> bool {
+    let mut cloaked = 0u32;
+    // SAFETY: the out pointer is a valid u32 and the size given is its size.
+    let read = unsafe {
+        DwmGetWindowAttribute(
+            handle(hwnd),
+            DWMWA_CLOAKED,
+            (&raw mut cloaked).cast(),
+            size_of::<u32>() as u32,
+        )
+    };
+    read.is_ok() && cloaked != 0
+}
+
+/// The main window of process `pid`: its largest visible top-level window
+/// that the system does not hide. `None` if it has none.
+pub fn main_window_of(pid: u32) -> Option<isize> {
+    struct Search {
+        pid: u32,
+        /// Window and area.
+        best: Option<(isize, i64)>,
+    }
+
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: `lparam` is the `Search` that `main_window_of` lends for
+        // the duration of EnumWindows, which calls us on its thread.
+        let search = unsafe { &mut *(lparam.0 as *mut Search) };
+        let window = hwnd.0 as isize;
+        if window_process_id(window) != Some(search.pid)
+            // SAFETY: accepts any window handle.
+            || !unsafe { IsWindowVisible(hwnd) }.as_bool()
+            || is_cloaked(window)
+        {
+            return true.into();
+        }
+        let mut rect = RECT::default();
+        // SAFETY: `rect` is a valid out pointer.
+        if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
+            let area = i64::from(rect.right - rect.left) * i64::from(rect.bottom - rect.top);
+            if search.best.is_none_or(|(_, best)| area > best) {
+                search.best = Some((window, area));
+            }
+        }
+        true.into()
+    }
+
+    let mut search = Search { pid, best: None };
+    // SAFETY: `visit` only uses `search` during the call, on this thread.
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&raw mut search as isize)) };
+    search.best.map(|(window, _)| window)
+}
+
+/// The window to follow for the game `pid`, whose window was `known`: the
+/// same one while it exists, still belongs to the process and is not
+/// hidden by the game; else the process's main window, if it has one.
+pub(crate) fn window_to_follow(pid: u32, known: isize) -> Option<isize> {
+    // SAFETY: both calls accept any value.
+    let usable = unsafe { IsWindow(Some(handle(known))) }.as_bool()
+        && window_process_id(known) == Some(pid)
+        && unsafe { IsWindowVisible(handle(known)) }.as_bool();
+    if usable {
+        Some(known)
+    } else {
+        main_window_of(pid)
+    }
+}
+
+/// The counter read by [`GpuUsage`]: one instance per process and 3D
+/// engine. Added by its English name, which works on any Windows language.
+const GPU_3D_COUNTER: PCWSTR = w!(r"\GPU Engine(*engtype_3D)\Utilization Percentage");
+
+/// Use of the GPUs' 3D engines by each process, from the performance
+/// counters Windows keeps itself (those of the Task Manager): no handle on
+/// the processes measured.
+pub struct GpuUsage {
+    query: PDH_HQUERY,
+    counter: PDH_HCOUNTER,
+}
+
+// SAFETY: a PDH query is not tied to the thread that opened it, and
+// `GpuUsage` is only used through `&mut self`.
+unsafe impl Send for GpuUsage {}
+
+impl GpuUsage {
+    pub fn new() -> Result<Self, CoreError> {
+        let error = |what: &str, status: u32| {
+            CoreError::Detection(format!("{what}: PDH error {status:#010X}"))
+        };
+        let mut query = PDH_HQUERY::default();
+        // SAFETY: the out pointer is valid; a null data source is the live
+        // system.
+        let status = unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) };
+        if status != ERROR_SUCCESS.0 {
+            return Err(error("PdhOpenQueryW", status));
+        }
+        // From here the query is closed on drop.
+        let mut usage = GpuUsage {
+            query,
+            counter: PDH_HCOUNTER::default(),
+        };
+        // SAFETY: the query is open, the path is a static string and the out
+        // pointer is valid.
+        let status =
+            unsafe { PdhAddEnglishCounterW(usage.query, GPU_3D_COUNTER, 0, &mut usage.counter) };
+        if status != ERROR_SUCCESS.0 {
+            return Err(error("PdhAddEnglishCounterW(GPU Engine)", status));
+        }
+        Ok(usage)
+    }
+
+    /// Percentage of 3D engine time used by each process since the previous
+    /// call, summed over its engines (a process missing from the map used
+    /// none). Call it about once per second. The first call only sets the
+    /// starting point and can return an empty map; likewise a process that
+    /// was not on the GPU at the previous call is only measured from the
+    /// next one.
+    pub fn sample(&mut self) -> HashMap<u32, f64> {
+        let mut usage = HashMap::new();
+        // SAFETY: the query is open.
+        let status = unsafe { PdhCollectQueryData(self.query) };
+        if status != ERROR_SUCCESS.0 {
+            // PDH_NO_DATA: no process uses a 3D engine yet.
+            return usage;
+        }
+        // The size of the array (items, then their names) changes with the
+        // processes running: ask, allocate, read.
+        let mut buffer: Vec<u64> = Vec::new();
+        let count = loop {
+            let mut size = (buffer.len() * size_of::<u64>()) as u32;
+            let mut count = 0u32;
+            let items = (!buffer.is_empty())
+                .then(|| buffer.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>());
+            // SAFETY: the counter belongs to the open query; `items` is
+            // either absent with a size of 0, or `size` writable bytes
+            // aligned for the items (u64 storage).
+            let status = unsafe {
+                PdhGetFormattedCounterArrayW(
+                    self.counter,
+                    PDH_FMT_DOUBLE,
+                    &mut size,
+                    &mut count,
+                    items,
+                )
+            };
+            if status == ERROR_SUCCESS.0 {
+                break count as usize;
+            }
+            if status != PDH_MORE_DATA {
+                // No value yet: a rate needs two collections.
+                return usage;
+            }
+            buffer = vec![0; (size as usize).div_ceil(size_of::<u64>())];
+        };
+        let items = buffer.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+        for i in 0..count {
+            // SAFETY: PDH wrote `count` items at the start of the buffer;
+            // each name points to a NUL-terminated string inside it.
+            let item = unsafe { &*items.add(i) };
+            let status = item.FmtValue.CStatus;
+            if status != PDH_CSTATUS_VALID_DATA && status != PDH_CSTATUS_NEW_DATA {
+                continue;
+            }
+            // SAFETY: as above for the name; the value was asked as a double.
+            let (name, value) = unsafe {
+                (
+                    String::from_utf16_lossy(item.szName.as_wide()),
+                    item.FmtValue.Anonymous.doubleValue,
+                )
+            };
+            if let Some(pid) = pid_of_instance(&name) {
+                *usage.entry(pid).or_insert(0.0) += value;
+            }
+        }
+        usage
+    }
+}
+
+impl Drop for GpuUsage {
+    fn drop(&mut self) {
+        // SAFETY: the query is open and not used afterwards; closing it
+        // also removes its counter.
+        let _ = unsafe { PdhCloseQuery(self.query) };
+    }
+}
+
+/// The process of a "GPU Engine" counter instance, named
+/// `pid_<pid>_luid_<adapter>_phys_<n>_eng_<n>_engtype_<type>`.
+pub fn pid_of_instance(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("pid_")?;
+    rest.split('_').next()?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pid_is_read_from_the_instance_name() {
+        assert_eq!(
+            pid_of_instance("pid_1234_luid_0x00000000_0x0000D1E2_phys_0_eng_0_engtype_3D"),
+            Some(1234)
+        );
+        assert_eq!(
+            pid_of_instance("pid_0_luid_0x0_0x1_phys_0_eng_0_engtype_3D"),
+            Some(0)
+        );
+        assert_eq!(pid_of_instance("luid_0x00000000_0x0000D1E2_phys_0"), None);
+        assert_eq!(pid_of_instance("pid_abc_luid_0x0"), None);
+        assert_eq!(pid_of_instance("pid_"), None);
+        assert_eq!(pid_of_instance(""), None);
+    }
+
+    #[test]
+    fn something_that_is_not_a_window_has_no_facts() {
+        assert_eq!(window_facts(0), None);
+        assert_eq!(client_rect_on_screen(0), None);
+        assert_eq!(monitor_rect_of_window(0), None);
+        // No process has this id (ids are multiples of 4).
+        assert_eq!(main_window_of(u32::MAX), None);
+    }
+}

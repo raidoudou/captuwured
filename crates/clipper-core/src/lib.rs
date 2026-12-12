@@ -12,6 +12,7 @@ pub mod config;
 pub mod d3d;
 pub mod display;
 pub mod encode;
+pub mod game;
 pub mod hotkey;
 pub mod library;
 pub mod mux;
@@ -47,6 +48,8 @@ pub enum CoreError {
     Hotkey(String),
     #[error("screenshot error: {0}")]
     Screenshot(String),
+    #[error("game detection error: {0}")]
+    Detection(String),
     /// An invalid settings file; the message names the file and the key.
     #[error("{0}")]
     Config(String),

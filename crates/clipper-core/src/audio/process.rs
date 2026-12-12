@@ -13,11 +13,11 @@ const PROCESS_LOOPBACK_MIN_BUILD: u32 = 19041;
 
 /// One running process, as the system snapshot lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ProcessEntry {
-    pid: u32,
-    parent_pid: u32,
+pub(crate) struct ProcessEntry {
+    pub(crate) pid: u32,
+    pub(crate) parent_pid: u32,
     /// Executable file name, without its path (`Discord.exe`).
-    exe: String,
+    pub(crate) exe: String,
 }
 
 /// The root process of an application made of several processes with the
@@ -76,7 +76,7 @@ fn root_process(processes: &[ProcessEntry], exe_names: &[&str]) -> Option<u32> {
 }
 
 /// Every running process. Empty if the snapshot cannot be taken.
-fn snapshot() -> Vec<ProcessEntry> {
+pub(crate) fn snapshot() -> Vec<ProcessEntry> {
     let mut processes = Vec::new();
     // SAFETY: plain call; the handle is closed below.
     let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
