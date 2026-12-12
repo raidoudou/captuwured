@@ -7,3 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 clipper-core = { path = "../clipper-core" }
+clap.workspace = true
+ctrlc.workspace = true
+tracing-subscriber.workspace = true
+windows.workspace = true

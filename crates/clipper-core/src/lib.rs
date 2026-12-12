@@ -7,6 +7,7 @@ pub use ffmpeg_next;
 pub mod capture;
 pub mod d3d;
 pub mod encode;
+pub mod hotkey;
 pub mod mux;
 pub mod recorder;
 pub mod replay;
@@ -29,6 +30,8 @@ pub enum CoreError {
     Capture(String),
     #[error("capture target closed")]
     TargetClosed,
+    #[error("{0}")]
+    Hotkey(String),
 }
 
 static FFMPEG_INIT: OnceLock<Result<(), ffmpeg_next::Error>> = OnceLock::new();
