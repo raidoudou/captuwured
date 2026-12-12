@@ -1,20 +1,35 @@
-//! Global hotkeys (RegisterHotKey).
+//! Global hotkeys.
 //!
-//! A [`HotkeyListener`] owns a thread with a message loop: the hotkeys are
-//! registered on that thread (no window), and each press sends its id on a
-//! channel.
+//! A [`HotkeyListener`] owns a thread with a message loop. Two paths detect a
+//! press, and each press sends its id on a channel once:
+//! - `RegisterHotKey` (no window): reserves the combination, but many games
+//!   (raw input with `RIDEV_NOHOTKEYS`, e.g. Star Citizen) turn it off while
+//!   they are in the foreground;
+//! - a low-level keyboard hook (`WH_KEYBOARD_LL`), which sees the keys
+//!   whatever the foreground window does. It runs in our process only,
+//!   nothing is injected into the game, and it lets every key through.
+//!
+//! When both paths see the same press, the `WM_HOTKEY` that follows the hook
+//! is dropped.
 
+use std::cell::RefCell;
 use std::fmt;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, LPARAM, WPARAM};
+use windows::Win32::Foundation::{
+    ERROR_HOTKEY_ALREADY_REGISTERED, HINSTANCE, LPARAM, LRESULT, WPARAM,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     self as kbd, HOT_KEY_MODIFIERS, RegisterHotKey, UnregisterHotKey,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_HOTKEY, WM_QUIT, WM_USER,
+    CallNextHookEx, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW,
+    PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_HOTKEY,
+    WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER,
 };
 
 use crate::CoreError;
@@ -140,15 +155,34 @@ impl HotkeyListener {
                         return;
                     }
                 };
+                HOOK.with_borrow_mut(|hook| {
+                    *hook = Some(HookContext {
+                        tracker: KeyTracker::new(hotkeys.clone()),
+                        presses: press_tx.clone(),
+                        last_hook_press: Vec::new(),
+                    })
+                });
+                let keyboard_hook = install_keyboard_hook();
                 let _ = ready_tx.send(Ok(thread_id));
 
-                // GetMessageW returns 0 on WM_QUIT and -1 on error.
+                // GetMessageW returns 0 on WM_QUIT and -1 on error. The
+                // keyboard hook is called from inside GetMessageW.
                 // SAFETY: `msg` is a valid MSG.
                 while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
                     if msg.message == WM_HOTKEY {
-                        let _ = press_tx.send(msg.wParam.0 as u32);
+                        let id = msg.wParam.0 as u32;
+                        if !HOOK.with_borrow(|hook| {
+                            hook.as_ref().is_some_and(|h| h.hook_pressed_recently(id))
+                        }) {
+                            let _ = press_tx.send(id);
+                        }
                     }
                 }
+                if let Some(keyboard_hook) = keyboard_hook {
+                    // SAFETY: installed by this thread, not yet removed.
+                    let _ = unsafe { UnhookWindowsHookEx(keyboard_hook) };
+                }
+                HOOK.with_borrow_mut(|hook| *hook = None);
                 unregister_all(&registered);
             })?;
         match ready_rx.recv() {
@@ -221,6 +255,135 @@ fn unregister_all(ids: &[i32]) {
     }
 }
 
+/// A `WM_HOTKEY` this soon after the hook saw the same hotkey is the same
+/// press, seen twice.
+const DUPLICATE_WINDOW: Duration = Duration::from_millis(500);
+
+/// State of the keyboard hook, owned by the listener thread (the hook is
+/// called on the thread that installed it).
+struct HookContext {
+    tracker: KeyTracker,
+    presses: Sender<u32>,
+    /// When the hook last sent each hotkey id.
+    last_hook_press: Vec<(u32, Instant)>,
+}
+
+impl HookContext {
+    fn hook_pressed_recently(&self, id: u32) -> bool {
+        self.last_hook_press
+            .iter()
+            .any(|&(i, at)| i == id && at.elapsed() < DUPLICATE_WINDOW)
+    }
+}
+
+thread_local! {
+    static HOOK: RefCell<Option<HookContext>> = const { RefCell::new(None) };
+}
+
+/// Installs the low-level keyboard hook for the current thread's
+/// [`HOOK`]. On failure, logs it and returns `None`: `RegisterHotKey` alone
+/// still works outside games that turn it off.
+fn install_keyboard_hook() -> Option<windows::Win32::UI::WindowsAndMessaging::HHOOK> {
+    // SAFETY: no precondition; `None` names the executable's own module.
+    let module = unsafe { GetModuleHandleW(None) }.ok()?;
+    // SAFETY: `keyboard_hook` has the HOOKPROC signature; thread id 0 with
+    // WH_KEYBOARD_LL means a global hook called on this thread, which runs a
+    // message loop until the hook is removed.
+    match unsafe {
+        SetWindowsHookExW(
+            WH_KEYBOARD_LL,
+            Some(keyboard_hook),
+            Some(HINSTANCE(module.0)),
+            0,
+        )
+    } {
+        Ok(hook) => Some(hook),
+        Err(e) => {
+            tracing::warn!(
+                "cannot install the keyboard hook ({e}); hotkeys may not work in some games"
+            );
+            None
+        }
+    }
+}
+
+/// Low-level keyboard hook: feeds every key event to the [`KeyTracker`],
+/// sends the hotkeys it completes, and always passes the event on. Must
+/// return quickly: Windows drops hooks that are too slow.
+unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        // SAFETY: for HC_ACTION, `lparam` points to a KBDLLHOOKSTRUCT.
+        let vk = unsafe { (*(lparam.0 as *const KBDLLHOOKSTRUCT)).vkCode };
+        let message = wparam.0 as u32;
+        let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+        if down || message == WM_KEYUP || message == WM_SYSKEYUP {
+            HOOK.with(|hook| {
+                // `try_borrow_mut`: never panic inside a Windows callback.
+                if let Ok(mut hook) = hook.try_borrow_mut()
+                    && let Some(ctx) = hook.as_mut()
+                {
+                    for id in ctx.tracker.on_key(vk, down) {
+                        let _ = ctx.presses.send(id);
+                        ctx.last_hook_press.retain(|&(i, _)| i != id);
+                        ctx.last_hook_press.push((id, Instant::now()));
+                    }
+                }
+            });
+        }
+    }
+    // SAFETY: forwards the hook's own arguments.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// Turns raw key events into hotkey presses: tracks held keys, ignores
+/// auto-repeat, and fires a hotkey when its key goes down while exactly its
+/// modifiers are held (left or right).
+struct KeyTracker {
+    hotkeys: Vec<(u32, Hotkey)>,
+    held: Vec<u32>,
+}
+
+impl KeyTracker {
+    fn new(hotkeys: Vec<(u32, Hotkey)>) -> KeyTracker {
+        KeyTracker {
+            hotkeys,
+            held: Vec::new(),
+        }
+    }
+
+    /// Returns the ids of the hotkeys this event completes.
+    fn on_key(&mut self, vk: u32, down: bool) -> Vec<u32> {
+        if !down {
+            self.held.retain(|&k| k != vk);
+            return Vec::new();
+        }
+        if self.held.contains(&vk) {
+            return Vec::new(); // auto-repeat
+        }
+        self.held.push(vk);
+        if modifier_of(vk) != 0 {
+            return Vec::new();
+        }
+        let modifiers = self.held.iter().fold(0, |m, &k| m | modifier_of(k));
+        self.hotkeys
+            .iter()
+            .filter(|(_, h)| h.vk == vk && h.modifiers == modifiers)
+            .map(|&(id, _)| id)
+            .collect()
+    }
+}
+
+/// The `MOD_*` flag of a modifier key (generic, left or right), else 0.
+fn modifier_of(vk: u32) -> u32 {
+    match vk {
+        0x12 | 0xA4 | 0xA5 => MOD_ALT,     // VK_MENU, VK_LMENU, VK_RMENU
+        0x11 | 0xA2 | 0xA3 => MOD_CONTROL, // VK_CONTROL, VK_LCONTROL, VK_RCONTROL
+        0x10 | 0xA0 | 0xA1 => MOD_SHIFT,   // VK_SHIFT, VK_LSHIFT, VK_RSHIFT
+        0x5B | 0x5C => MOD_WIN,            // VK_LWIN, VK_RWIN
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,6 +428,112 @@ mod tests {
         let key = Hotkey::parse("shift+ctrl+f5").unwrap();
         assert_eq!(key.to_string(), "Ctrl+Shift+F5");
         assert_eq!(Hotkey::parse(&key.to_string()).unwrap(), key);
+    }
+
+    const LALT: u32 = 0xA4;
+    const RALT: u32 = 0xA5;
+    const LCTRL: u32 = 0xA2;
+    const LSHIFT: u32 = 0xA0;
+    const RSHIFT: u32 = 0xA1;
+
+    fn alt_f10_tracker() -> KeyTracker {
+        KeyTracker::new(vec![(1, Hotkey::parse("Alt+F10").unwrap())])
+    }
+
+    #[test]
+    fn tracker_fires_once_per_press_ignoring_repeat() {
+        let mut t = alt_f10_tracker();
+        assert!(t.on_key(LALT, true).is_empty());
+        assert_eq!(t.on_key(VK_F10, true), vec![1]);
+        assert!(
+            t.on_key(VK_F10, true).is_empty(),
+            "auto-repeat must not fire"
+        );
+        assert!(t.on_key(VK_F10, false).is_empty());
+        assert_eq!(
+            t.on_key(VK_F10, true),
+            vec![1],
+            "second press, Alt still held"
+        );
+    }
+
+    #[test]
+    fn tracker_accepts_right_alt_and_needs_exact_modifiers() {
+        let mut t = alt_f10_tracker();
+        t.on_key(RALT, true);
+        assert_eq!(t.on_key(VK_F10, true), vec![1]);
+        t.on_key(VK_F10, false);
+        t.on_key(LCTRL, true);
+        assert!(
+            t.on_key(VK_F10, true).is_empty(),
+            "Ctrl+Alt+F10 is another hotkey"
+        );
+        t.on_key(VK_F10, false);
+        t.on_key(LCTRL, false);
+        t.on_key(RALT, false);
+        assert!(t.on_key(VK_F10, true).is_empty(), "F10 alone");
+    }
+
+    #[test]
+    fn tracker_keeps_a_modifier_while_its_other_side_is_held() {
+        let mut t = KeyTracker::new(vec![(7, Hotkey::parse("Shift+F5").unwrap())]);
+        t.on_key(LSHIFT, true);
+        t.on_key(RSHIFT, true);
+        t.on_key(LSHIFT, false);
+        assert_eq!(t.on_key(VK_F1 + 4, true), vec![7]);
+    }
+
+    /// Sends real key presses: run on an interactive desktop, with no game
+    /// in the foreground.
+    #[test]
+    #[ignore = "needs an interactive desktop; sends key presses"]
+    fn synthetic_press_is_received_exactly_once() {
+        use std::mem::size_of;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+            SendInput, VIRTUAL_KEY,
+        };
+        fn key(vk: u32, up: bool) -> INPUT {
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(vk as u16),
+                        wScan: 0,
+                        dwFlags: if up {
+                            KEYEVENTF_KEYUP
+                        } else {
+                            KEYBD_EVENT_FLAGS(0)
+                        },
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            }
+        }
+        // Unlikely to be used by anything else, and without Win (whose
+        // release could open the Start menu).
+        let hotkey = Hotkey::parse("Ctrl+Alt+Shift+F22").unwrap();
+        let (_listener, presses) = HotkeyListener::spawn(vec![(3, hotkey)]).unwrap();
+        let f22 = VK_F1 + 21;
+        let inputs = [
+            key(LCTRL, false),
+            key(LALT, false),
+            key(LSHIFT, false),
+            key(f22, false),
+            key(f22, true),
+            key(LSHIFT, true),
+            key(LALT, true),
+            key(LCTRL, true),
+        ];
+        // SAFETY: valid INPUT array and size.
+        let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+        assert_eq!(sent as usize, inputs.len());
+        assert_eq!(presses.recv_timeout(Duration::from_secs(2)), Ok(3));
+        assert!(
+            presses.recv_timeout(Duration::from_millis(800)).is_err(),
+            "the same press was delivered twice"
+        );
     }
 
     #[test]
