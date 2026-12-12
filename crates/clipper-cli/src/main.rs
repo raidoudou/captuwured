@@ -69,14 +69,17 @@ struct Args {
     /// [default: all five].
     #[arg(long, value_enum, value_delimiter = ',', value_name = "TRACKS")]
     tracks: Option<Vec<TrackArg>>,
-    /// Leave out the Mic track.
+    /// Do not record the microphone at all: no Mic track, and no microphone in
+    /// Mix or Game + voice + mic.
     #[arg(long)]
     no_mic: bool,
-    /// Leave out the Voice (Discord) track.
+    /// Leave out the Voice (Discord) track and keep Discord out of Game +
+    /// voice + mic (Discord stays in Mix, which is everything you hear).
     #[arg(long)]
     no_voice: bool,
     /// Executable of the game, whose audio goes to the Game tracks (needed with
-    /// --monitor; with --window-title the captured window's process is used).
+    /// --monitor). Overrides the captured window's process [default: the
+    /// captured window's process with --window-title].
     #[arg(long, value_name = "NAME.exe")]
     game_exe: Option<String>,
 }
@@ -335,7 +338,13 @@ fn audio_settings_for(
         }
         pid
     });
-    (AudioSettings { tracks, game_pid }, warning)
+    let settings = AudioSettings {
+        tracks,
+        game_pid,
+        mic: !args.no_mic,
+        voice: !args.no_voice,
+    };
+    (settings, warning)
 }
 
 fn default_out_dir() -> Result<PathBuf, String> {
@@ -567,6 +576,16 @@ mod tests {
                 .tracks,
             [Track::Mix]
         );
+    }
+
+    #[test]
+    fn no_mic_and_no_voice_keep_their_source_out_of_every_track() {
+        let (settings, _) = audio(&[]);
+        assert!(settings.mic && settings.voice);
+        let (settings, _) = audio(&["--no-mic"]);
+        assert!(!settings.mic && settings.voice);
+        let (settings, _) = audio(&["--no-voice"]);
+        assert!(settings.mic && !settings.voice);
     }
 
     #[test]

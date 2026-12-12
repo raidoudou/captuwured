@@ -93,8 +93,8 @@ Les pistes se choisissent ainsi (par défaut : les cinq) :
 | Option | Rôle |
 |---|---|
 | `--tracks mix,game,voice,mic,gvm` | pistes à enregistrer, séparées par des virgules ; l'ordre donné n'a pas d'effet |
-| `--no-mic` | retire la piste Micro (le micro reste dans Mix et Jeu + Voix + Micro) |
-| `--no-voice` | retire la piste Voix (Discord reste dans Jeu + Voix + Micro) |
+| `--no-mic` | n'enregistre pas le micro : ni piste Micro, ni micro dans Mix et Jeu + Voix + Micro |
+| `--no-voice` | retire la piste Voix et Discord de Jeu + Voix + Micro (Discord reste dans Mix, qui contient tout ce que vous entendez) |
 | `--game-exe NOM.exe` | exécutable du jeu, pour les pistes Jeu et Jeu + Voix + Micro |
 | `--no-audio` | aucune piste audio (incompatible avec les options ci-dessus) |
 

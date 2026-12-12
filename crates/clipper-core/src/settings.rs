@@ -108,6 +108,12 @@ pub struct AudioSettings {
     /// Process of the game, for [`Track::Game`] and [`Track::GameVoiceMic`].
     /// `None`: taken from the captured window, if a window is captured.
     pub game_pid: Option<u32>,
+    /// `false`: the microphone is not captured at all, in any track.
+    pub mic: bool,
+    /// `false`: Discord is not captured on its own: no [`Track::Voice`], no
+    /// Discord in [`Track::GameVoiceMic`]. It stays in [`Track::Mix`], which
+    /// is everything the user hears.
+    pub voice: bool,
 }
 
 impl Default for AudioSettings {
@@ -116,6 +122,8 @@ impl Default for AudioSettings {
         AudioSettings {
             tracks: Track::ALL.to_vec(),
             game_pid: None,
+            mic: true,
+            voice: true,
         }
     }
 }
@@ -126,6 +134,8 @@ impl AudioSettings {
         AudioSettings {
             tracks: Vec::new(),
             game_pid: None,
+            mic: true,
+            voice: true,
         }
     }
 }
@@ -170,6 +180,8 @@ mod tests {
         assert_eq!(all.game_pid, None);
         assert!(AudioSettings::disabled().tracks.is_empty());
         assert_eq!(AudioSettings::disabled().game_pid, None);
+        assert!(all.mic && all.voice);
+        assert!(AudioSettings::disabled().mic && AudioSettings::disabled().voice);
         let titles: Vec<_> = Track::ALL.iter().map(|t| t.title()).collect();
         assert_eq!(
             titles,

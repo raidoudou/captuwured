@@ -379,6 +379,8 @@ fn clip_has_synced_audio_tracks() {
     let audio = AudioSettings {
         tracks: vec![Track::Mix, Track::Game, Track::Mic],
         game_pid: Some(std::process::id()),
+        mic: true,
+        voice: true,
     };
     let started = Instant::now();
     let rec = Recorder::start(CaptureTarget::Monitor(primary.index), video, audio).unwrap();
@@ -484,6 +486,8 @@ fn audio_failure_never_stops_video() {
     let audio = AudioSettings {
         tracks: vec![Track::Mix, Track::Mic],
         game_pid: None,
+        mic: true,
+        voice: true,
     };
     let backend = Arc::new(BrokenBackend::default());
     let rec = Recorder::start_with_audio_backend(

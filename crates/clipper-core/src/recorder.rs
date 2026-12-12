@@ -31,9 +31,7 @@ use windows::core::PCWSTR;
 
 use crate::CoreError;
 use crate::audio::process::window_process_id;
-use crate::audio::recorder::{
-    self as audio_recorder, AudioBackend, AudioSink, Environment, WasapiBackend, plan_tracks,
-};
+use crate::audio::recorder::{self as audio_recorder, AudioBackend, AudioSink, WasapiBackend};
 use crate::capture::{CaptureSession, CaptureTarget, CapturedFrame};
 use crate::clock::Clock;
 use crate::d3d;
@@ -213,18 +211,11 @@ impl Recorder {
         if audio.tracks.is_empty() {
             return None;
         }
-        let game_pid = audio.game_pid.or(match target {
+        let game_pid = audio.game_pid.or_else(|| match target {
             CaptureTarget::Window(hwnd) => window_process_id(hwnd),
             CaptureTarget::Monitor(_) => None,
         });
-        let environment = Environment {
-            loopback_supported: backend.loopback_supported(),
-            own_pid: std::process::id(),
-            game_pid,
-            voice_pid: backend.voice_process(),
-            microphone: backend.default_microphone_id().is_some(),
-        };
-        let plan = plan_tracks(&audio.tracks, &environment);
+        let plan = audio_recorder::plan_for(audio, game_pid, backend.as_ref());
         for warning in &plan.warnings {
             tracing::warn!("{warning}");
         }

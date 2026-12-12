@@ -30,7 +30,7 @@ use crate::CoreError;
 use crate::clock::Clock;
 use crate::mux::StreamParams;
 use crate::replay::EncodedPacket;
-use crate::settings::Track;
+use crate::settings::{AudioSettings, Track};
 
 /// How often the audio thread reads, mixes and encodes.
 pub const POLL_PERIOD: Duration = Duration::from_millis(10);
@@ -206,6 +206,37 @@ pub(crate) fn plan_tracks(wanted: &[Track], env: &Environment) -> AudioPlan {
         });
     }
     plan
+}
+
+/// The plan for `audio` with what `backend` offers now. Without `mic`, no
+/// track captures the microphone; without `voice`, no track captures Discord
+/// on its own (it stays in the mix, which is everything heard).
+pub(crate) fn plan_for(
+    audio: &AudioSettings,
+    game_pid: Option<u32>,
+    backend: &dyn AudioBackend,
+) -> AudioPlan {
+    let wanted: Vec<Track> = audio
+        .tracks
+        .iter()
+        .copied()
+        .filter(|&t| (audio.mic || t != Track::Mic) && (audio.voice || t != Track::Voice))
+        .collect();
+    if wanted.is_empty() {
+        return AudioPlan::default();
+    }
+    let environment = Environment {
+        loopback_supported: backend.loopback_supported(),
+        own_pid: std::process::id(),
+        game_pid,
+        voice_pid: if audio.voice {
+            backend.voice_process()
+        } else {
+            None
+        },
+        microphone: audio.mic && backend.default_microphone_id().is_some(),
+    };
+    plan_tracks(&wanted, &environment)
 }
 
 /// Whether a chunk captured at `at_us` can be placed on a timeline at
@@ -796,6 +827,55 @@ mod tests {
         );
         use AudioSource::*;
         assert_eq!(sources_of(&plan, 0), [ProcessTree(GAME), Microphone]);
+    }
+
+    /// Every source available: Discord runs, there is a microphone.
+    struct EverySource;
+
+    impl AudioBackend for EverySource {
+        fn open(&self, _source: AudioSource) -> Result<Box<dyn AudioInput>, CoreError> {
+            Ok(Box::new(Scripted(VecDeque::new())))
+        }
+        fn default_microphone_id(&self) -> Option<String> {
+            Some("headset".into())
+        }
+        fn loopback_supported(&self) -> bool {
+            true
+        }
+        fn voice_process(&self) -> Option<u32> {
+            Some(DISCORD)
+        }
+    }
+
+    #[test]
+    fn without_the_microphone_no_track_captures_it() {
+        let audio = AudioSettings {
+            mic: false,
+            ..AudioSettings::default()
+        };
+        let plan = plan_for(&audio, Some(GAME), &EverySource);
+        assert_eq!(titles(&plan), ["Mix", "Jeu", "Voix", "Jeu + Voix + Micro"]);
+        assert!(!plan.sources.contains(&AudioSource::Microphone));
+        assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+    }
+
+    #[test]
+    fn without_voice_discord_stays_only_in_the_mix() {
+        let audio = AudioSettings {
+            voice: false,
+            ..AudioSettings::default()
+        };
+        let plan = plan_for(&audio, Some(GAME), &EverySource);
+        assert_eq!(titles(&plan), ["Mix", "Jeu", "Micro", "Jeu + Voix + Micro"]);
+        use AudioSource::*;
+        assert!(!plan.sources.contains(&ProcessTree(DISCORD)));
+        assert_eq!(sources_of(&plan, 3), [ProcessTree(GAME), Microphone]);
+        // The mix is everything heard: unchanged.
+        assert_eq!(
+            sources_of(&plan, 0),
+            [AllExceptProcessTree(std::process::id()), Microphone]
+        );
+        assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
     }
 
     #[test]
