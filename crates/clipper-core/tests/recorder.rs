@@ -16,7 +16,7 @@ use clipper_core::audio::wasapi::{AudioChunk, AudioSource};
 use clipper_core::audio::{CHANNELS, SAMPLE_RATE};
 use clipper_core::capture::{CaptureTarget, list_monitors};
 use clipper_core::clock::Clock;
-use clipper_core::recorder::Recorder;
+use clipper_core::recorder::{CaptureSize, Recorder};
 use clipper_core::scale::output_size;
 use clipper_core::screenshot::FrameGrabber;
 use clipper_core::settings::{AudioSettings, Track, VideoSettings, default_bitrate_bps};
@@ -439,6 +439,123 @@ fn a_frozen_recorder_ignores_a_resize() {
     assert_eq!((videos[0].width, videos[0].height), (640, 360), "{p:?}");
     // Everything since the start: the buffer was never emptied.
     assert!(p.duration_s >= 4.0, "{p:?}");
+}
+
+/// Whether the recorder's own capture shows a whole `width`x`height` frame.
+fn captures(rec: &Recorder, width: u32, height: u32) -> bool {
+    rec.capture_size()
+        == Some(CaptureSize {
+            width,
+            height,
+            complete: true,
+        })
+}
+
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
+fn a_recorder_unfreezes_when_the_last_guard_drops() {
+    let window = TestWindow::open(640, 360);
+    let rec = record_pumped_window(&window, VideoSettings::default_for(640, 360));
+    assert!(captures(&rec, 640, 360), "{:?}", rec.capture_size());
+    assert!(!rec.status().frozen);
+
+    let first = rec.freeze();
+    let second = rec.freeze();
+    assert!(rec.status().frozen);
+    drop(first);
+    // One guard left: still frozen, whatever the capture shows.
+    window.resize(1280, 720);
+    assert!(
+        pump_until(Duration::from_secs(3), || {
+            window.repaint();
+            captures(&rec, 1280, 720)
+        }),
+        "the capture did not follow: {:?}",
+        rec.capture_size()
+    );
+    thread::sleep(Duration::from_millis(300));
+    let status = rec.status();
+    assert!(status.frozen && status.running, "{status:?}");
+    assert_eq!((status.width, status.height), (640, 360), "{status:?}");
+
+    drop(second);
+    assert!(!rec.status().frozen);
+    // Live again: the encoder follows the size of the window.
+    assert!(
+        pump_until(Duration::from_secs(3), || {
+            window.repaint();
+            let status = rec.status();
+            (status.width, status.height) == (1280, 720)
+        }),
+        "still frozen: {:?}",
+        rec.status()
+    );
+    window.resize(800, 600);
+    assert!(
+        pump_until(Duration::from_secs(3), || {
+            window.repaint();
+            let status = rec.status();
+            (status.width, status.height) == (800, 600)
+        }),
+        "not following: {:?}",
+        rec.status()
+    );
+    assert!(rec.status().running);
+    rec.stop().unwrap();
+}
+
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
+fn a_freeze_left_too_long_ends_by_itself() {
+    let window = TestWindow::open(640, 360);
+    let rec = record_pumped_window(&window, VideoSettings::default_for(640, 360));
+    rec.set_freeze_limit(Duration::from_secs(1));
+
+    // A guard that is never dropped.
+    let leaked = rec.freeze();
+    let frozen_at = Instant::now();
+    assert!(rec.status().frozen);
+    window.resize(1280, 720);
+    assert!(
+        pump_until(Duration::from_secs(4), || {
+            window.repaint();
+            let status = rec.status();
+            (status.width, status.height) == (1280, 720)
+        }),
+        "frozen for good: {:?}",
+        rec.status()
+    );
+    let frozen_for = frozen_at.elapsed();
+    assert!(
+        frozen_for >= Duration::from_millis(900),
+        "unfrozen after {frozen_for:?} only"
+    );
+    let status = rec.status();
+    assert!(status.running && !status.frozen, "{status:?}");
+
+    // Nothing freezes while that guard lives…
+    let other = rec.freeze();
+    assert!(!rec.status().frozen);
+    drop(other);
+    drop(leaked);
+    // … and freezing works again afterwards.
+    thread::sleep(Duration::from_millis(100));
+    let again = rec.freeze();
+    assert!(rec.status().frozen);
+    window.resize(640, 360);
+    assert!(
+        pump_until(Duration::from_secs(3), || {
+            window.repaint();
+            captures(&rec, 640, 360)
+        }),
+        "the capture did not follow: {:?}",
+        rec.capture_size()
+    );
+    thread::sleep(Duration::from_millis(300));
+    let status = rec.status();
+    assert_eq!((status.width, status.height), (1280, 720), "{status:?}");
+    drop(again);
+    rec.stop().unwrap();
 }
 
 const TONE_HZ: f32 = 1_000.0;

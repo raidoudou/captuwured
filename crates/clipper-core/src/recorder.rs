@@ -76,12 +76,27 @@ pub struct RecorderStatus {
     pub bitrate_bps: u64,
     /// Timer ticks skipped because encoding could not keep up.
     pub dropped_frames: u64,
+    /// Whether a freeze is asked for: a [`FreezeGuard`] is alive, and the
+    /// freeze was not ended for having lasted too long (see
+    /// [`Recorder::freeze`]).
+    pub frozen: bool,
     /// Why the recorder stopped, if it did.
     pub last_error: Option<String>,
     /// Titles of the audio tracks being recorded, in clip order.
     pub audio_tracks: Vec<String>,
     /// Audio problems: missing tracks, failed sources. The video goes on.
     pub audio_warnings: Vec<String>,
+}
+
+/// Size of the latest frame the recorder captured (the capture, not the
+/// encoded video: no scaling, odd sizes included).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureSize {
+    pub width: u32,
+    pub height: u32,
+    /// Whether that frame holds the whole content (see
+    /// [`CapturedFrame::complete`]).
+    pub complete: bool,
 }
 
 /// The replay buffer with the parameters of the streams its packets belong
@@ -122,16 +137,79 @@ struct Progress {
     bitrate_bps: u64,
     dropped_frames: u64,
     last_error: Option<String>,
+    /// The frame captured at the last tick.
+    capture: Option<CaptureSize>,
 }
 
 /// The freeze asked of the encoding thread, and whether it is in effect.
-#[derive(Default)]
 struct FreezeState {
     /// Live [`FreezeGuard`]s.
     guards: usize,
-    /// Whether the encoding thread is encoding its frozen image.
-    frozen: bool,
+    /// Since when the encoding thread has been encoding its frozen image,
+    /// if it is.
+    since: Option<Instant>,
+    /// The freeze lasted `limit` and was ended although guards are still
+    /// alive. Nothing freezes again until they are all dropped.
+    expired: bool,
+    /// Longest freeze.
+    limit: Duration,
 }
+
+/// What the encoding thread does at a tick about the freeze.
+#[derive(Debug, PartialEq, Eq)]
+enum FreezeStep {
+    /// Not frozen: encode what is captured.
+    Live,
+    /// A freeze is asked for: start it ([`FreezeState::started`]) if an
+    /// image was already encoded, else go on live.
+    Start,
+    /// Frozen: encode the frozen image.
+    Frozen,
+    /// The freeze just reached its limit: back to live.
+    Expire,
+}
+
+impl FreezeState {
+    fn new() -> Self {
+        Self {
+            guards: 0,
+            since: None,
+            expired: false,
+            limit: FREEZE_LIMIT,
+        }
+    }
+
+    /// What to do at the tick of time `now`.
+    fn step(&mut self, now: Instant) -> FreezeStep {
+        if self.guards == 0 {
+            self.since = None;
+            self.expired = false;
+            return FreezeStep::Live;
+        }
+        if self.expired {
+            return FreezeStep::Live;
+        }
+        match self.since {
+            None => FreezeStep::Start,
+            Some(since) if now.saturating_duration_since(since) >= self.limit => {
+                self.since = None;
+                self.expired = true;
+                FreezeStep::Expire
+            }
+            Some(_) => FreezeStep::Frozen,
+        }
+    }
+
+    /// The freeze took effect at `now`.
+    fn started(&mut self, now: Instant) {
+        self.since = Some(now);
+    }
+}
+
+/// Longest freeze, unless [`Recorder::set_freeze_limit`] says otherwise: a
+/// guard that is never dropped (a bug) must not leave the video frozen for
+/// good.
+const FREEZE_LIMIT: Duration = Duration::from_secs(15);
 
 /// How long [`Recorder::freeze`] waits for the encoding thread (which
 /// answers at its next tick once a frame has been encoded).
@@ -167,7 +245,7 @@ struct Shared {
     /// tick.
     screenshots: Mutex<Vec<ScreenshotRequest>>,
     freeze: Mutex<FreezeState>,
-    /// Signalled when [`FreezeState::frozen`] becomes true.
+    /// Signalled when the freeze takes effect ([`FreezeState::since`]).
     freeze_changed: Condvar,
     stop: AtomicBool,
 }
@@ -314,10 +392,11 @@ impl Recorder {
                 bitrate_bps: 0,
                 dropped_frames: 0,
                 last_error: None,
+                capture: None,
             }),
             audio: Mutex::new(AudioStatus::default()),
             screenshots: Mutex::new(Vec::new()),
-            freeze: Mutex::new(FreezeState::default()),
+            freeze: Mutex::new(FreezeState::new()),
             freeze_changed: Condvar::new(),
             stop: AtomicBool::new(false),
         });
@@ -449,13 +528,24 @@ impl Recorder {
     ///
     /// Dropping the guard unfreezes at the next tick: if the capture then
     /// has another size than before, the encoder is recreated as usual, so
-    /// wait for the target to be back to its size before dropping it.
+    /// wait for the target to be back to its size
+    /// ([`capture_size`](Self::capture_size)) before dropping it.
     /// Guards may overlap: the video stays frozen until the last one drops.
+    ///
+    /// The frozen image is taken at the tick that starts the freeze. A
+    /// freeze asked again before the tick that follows the drop of the last
+    /// guard continues the previous one, with the same image: nothing
+    /// captured in between is encoded.
+    ///
+    /// A freeze lasts 15 s at most ([`set_freeze_limit`](Self::set_freeze_limit)):
+    /// after that the recorder follows the capture again, with a warning in
+    /// the log, and does not freeze again until every guard is dropped. A
+    /// guard that is never dropped thus cannot stop the video for good.
     pub fn freeze(&self) -> FreezeGuard<'_> {
         let mut state = self.shared.freeze();
         state.guards += 1;
         let deadline = Instant::now() + FREEZE_WAIT;
-        while !state.frozen {
+        while state.since.is_none() && !state.expired {
             let now = Instant::now();
             // The thread never takes the freeze lock while holding the
             // progress one.
@@ -475,6 +565,20 @@ impl Recorder {
         }
     }
 
+    /// Changes how long a freeze may last (15 s by default), from the next
+    /// tick on, for the freeze in effect too.
+    pub fn set_freeze_limit(&self, limit: Duration) {
+        self.shared.freeze().limit = limit;
+    }
+
+    /// Size of the frame captured at the last tick, whole or not; `None`
+    /// before the first frame. Costs nothing on the GPU: this is what to
+    /// poll, after the target was resized back, before dropping a
+    /// [`FreezeGuard`].
+    pub fn capture_size(&self) -> Option<CaptureSize> {
+        self.shared.progress().capture
+    }
+
     /// The clock the buffered packets are dated with (microseconds since
     /// the recorder started).
     pub fn clock(&self) -> &Clock {
@@ -490,6 +594,10 @@ impl Recorder {
             let audio = self.shared.audio();
             (audio.tracks.clone(), audio.warnings.clone())
         };
+        let frozen = {
+            let freeze = self.shared.freeze();
+            freeze.guards > 0 && !freeze.expired
+        };
         let progress = self.shared.progress();
         RecorderStatus {
             running: progress.running,
@@ -499,6 +607,7 @@ impl Recorder {
             height: progress.height,
             bitrate_bps: progress.bitrate_bps,
             dropped_frames: progress.dropped_frames,
+            frozen,
             last_error: progress.last_error.clone(),
             audio_tracks,
             audio_warnings,
@@ -731,6 +840,11 @@ impl Pipeline {
             // Nothing before the first frame arrives; afterwards the latest
             // frame, again if the screen did not change.
             let frame = self.capture.latest();
+            self.shared.progress().capture = frame.as_ref().map(|frame| CaptureSize {
+                width: frame.width,
+                height: frame.height,
+                complete: frame.complete,
+            });
             let pts = base_us + pts_us(tick, fps);
             self.sync_freeze()?;
             if let Some(frozen) = self.frozen.clone() {
@@ -790,16 +904,27 @@ impl Pipeline {
 
     /// Starts or ends the freeze as the live [`FreezeGuard`]s say. Starting
     /// it needs an image already encoded: until then the recorder goes on
-    /// (nothing is buffered that a new encoder would drop).
+    /// (nothing is buffered that a new encoder would drop). A freeze that
+    /// reaches its limit ends, whatever the guards.
     fn sync_freeze(&mut self) -> Result<(), CoreError> {
         let mut state = self.shared.freeze();
-        if state.guards == 0 {
-            state.frozen = false;
-            self.frozen = None;
-            return Ok(());
-        }
-        if state.frozen {
-            return Ok(());
+        let now = Instant::now();
+        match state.step(now) {
+            FreezeStep::Frozen => return Ok(()),
+            FreezeStep::Live => {
+                self.frozen = None;
+                return Ok(());
+            }
+            FreezeStep::Expire => {
+                tracing::warn!(
+                    "the video was frozen for {:?}: following the capture again \
+                     (a freeze guard was not dropped)",
+                    state.limit
+                );
+                self.frozen = None;
+                return Ok(());
+            }
+            FreezeStep::Start => {}
         }
         let Some(last_input) = &self.last_input else {
             return Ok(());
@@ -810,7 +935,7 @@ impl Pipeline {
         // size, and the context is multithread-protected.
         unsafe { self.context.CopyResource(&copy, last_input) };
         self.frozen = Some(copy);
-        state.frozen = true;
+        state.started(now);
         self.shared.freeze_changed.notify_all();
         Ok(())
     }
@@ -961,6 +1086,52 @@ fn new_encoder(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_freeze_starts_with_a_guard_and_ends_with_the_last_one() {
+        let t0 = Instant::now();
+        let mut state = FreezeState::new();
+        assert_eq!(state.step(t0), FreezeStep::Live);
+        state.guards = 2;
+        // Asked at every tick until an image can be frozen.
+        assert_eq!(state.step(t0), FreezeStep::Start);
+        assert_eq!(state.step(t0), FreezeStep::Start);
+        state.started(t0);
+        assert_eq!(state.step(t0 + Duration::from_secs(1)), FreezeStep::Frozen);
+        state.guards = 1;
+        assert_eq!(state.step(t0 + Duration::from_secs(2)), FreezeStep::Frozen);
+        state.guards = 0;
+        assert_eq!(state.step(t0 + Duration::from_secs(3)), FreezeStep::Live);
+        assert_eq!(state.since, None);
+        // A new freeze is a new one.
+        state.guards = 1;
+        assert_eq!(state.step(t0 + Duration::from_secs(4)), FreezeStep::Start);
+    }
+
+    #[test]
+    fn a_freeze_ends_at_its_limit_until_every_guard_is_dropped() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut state = FreezeState::new();
+        assert_eq!(state.limit, s(15));
+        state.guards = 1;
+        state.started(t0);
+        assert_eq!(
+            state.step(t0 + Duration::from_millis(14_999)),
+            FreezeStep::Frozen
+        );
+        assert_eq!(state.step(t0 + s(15)), FreezeStep::Expire);
+        // The guard is still there: no new freeze, even with one more.
+        assert_eq!(state.step(t0 + s(16)), FreezeStep::Live);
+        state.guards = 2;
+        assert_eq!(state.step(t0 + s(17)), FreezeStep::Live);
+        assert!(state.expired);
+        // All dropped: freezing works again.
+        state.guards = 0;
+        assert_eq!(state.step(t0 + s(18)), FreezeStep::Live);
+        state.guards = 1;
+        assert_eq!(state.step(t0 + s(19)), FreezeStep::Start);
+    }
 
     #[test]
     fn recorder_can_be_shared_between_threads() {
