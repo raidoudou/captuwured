@@ -41,6 +41,9 @@ const FOLLOW_TIMEOUT: Duration = Duration::from_secs(1);
 const ENLARGED_FRAMES: u32 = 2;
 /// How long the window has to be back to its size, capture included.
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Added to the recorder's freeze limit: the longest wait for it to be
+/// unfrozen without emptying its buffer.
+const RECORDER_WAIT_MARGIN: Duration = Duration::from_secs(2);
 /// How often the size of the window and the recorder's capture are looked
 /// at.
 const POLL: Duration = Duration::from_millis(5);
@@ -325,6 +328,10 @@ impl Restore<'_> {
     /// Once the window is gone, the recorder is about to stop on its
     /// closed target: it is given [`RESTORE_TIMEOUT`] to do so, frozen, so
     /// that it encodes nothing of the enlarged window before it notices.
+    ///
+    /// Never longer than the freeze limit plus [`RECORDER_WAIT_MARGIN`]: a
+    /// freeze that never took effect, or a recorder thread that hangs,
+    /// must not block the caller for good.
     fn wait_for_recorder(&self) {
         // Nothing captured before the enlargement: nothing buffered.
         let Some((recorder, Some(before))) = self.recorder else {
@@ -334,8 +341,15 @@ impl Restore<'_> {
             complete: true,
             ..before
         });
+        let backstop = Instant::now() + recorder.freeze_limit() + RECORDER_WAIT_MARGIN;
         let mut gone_deadline = None;
         loop {
+            if Instant::now() >= backstop {
+                tracing::warn!(
+                    "hotsampling: the recorder was not seen back at its size in time; unfreezing it"
+                );
+                return;
+            }
             let status = recorder.status();
             // Stopped, or the freeze reached its limit.
             if !status.running || !status.frozen {

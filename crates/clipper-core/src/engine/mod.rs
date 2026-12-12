@@ -45,7 +45,7 @@ use crate::screenshot::{
     BgraImage, ScreenshotInfo, capture_once, copy_to_clipboard, encode_png, save_png,
 };
 use crate::settings::{AudioSettings, Codec, Track};
-use state::{Action, ClipSource, Input, RecordTarget, SessionState};
+use state::{Action, ClipSource, Input, RecordTarget, SessionState, pick_clip_source};
 
 /// What the engine can be asked to do, by a hotkey or by the app (menu of
 /// the notification area).
@@ -211,9 +211,10 @@ impl Engine {
         let _ = self.requests.send(Request::Action(action));
     }
 
-    /// Stops the engine: the hotkeys are released and the recorders
-    /// stopped. A clip or screenshot being saved is finished on its own
-    /// thread.
+    /// Stops the engine: waits for the clips and screenshots being taken
+    /// (a hotsampling screenshot gives the game window its size back; a
+    /// clip is completely written), then stops the recorders and releases
+    /// the hotkeys. Without work in progress this takes well under 2 s.
     pub fn stop(mut self) {
         self.shutdown();
     }
@@ -276,6 +277,9 @@ struct Core {
     last: Option<Running>,
     /// A screenshot is being taken.
     shot_busy: Arc<AtomicBool>,
+    /// The `clipper-save` and `clipper-shot` threads not yet seen ended:
+    /// waited for before the engine stops.
+    workers: Vec<JoinHandle<()>>,
 }
 
 impl Core {
@@ -300,6 +304,7 @@ impl Core {
             current: None,
             last: None,
             shot_busy: Arc::new(AtomicBool::new(false)),
+            workers: Vec::new(),
         };
         core.reload_profiles();
         core
@@ -320,9 +325,33 @@ impl Core {
                 next_poll = now + POLL_INTERVAL;
             }
         }
-        // Stops the recorders (a save in progress keeps its own reference).
+        // Work in progress first: a clip being written, a window being
+        // given its size back after hotsampling (with the recorder still
+        // running, which it may have frozen).
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
         self.current = None;
         self.last = None;
+    }
+
+    /// Spawns a worker thread named `name`, waited for when the engine
+    /// stops. An error if it cannot be spawned (`work` is then dropped).
+    fn spawn_worker(
+        &mut self,
+        name: &str,
+        work: impl FnOnce() + Send + 'static,
+    ) -> std::io::Result<()> {
+        self.workers.retain(|worker| !worker.is_finished());
+        let worker = std::thread::Builder::new().name(name.into()).spawn(work)?;
+        self.workers.push(worker);
+        Ok(())
+    }
+
+    /// The failure sound, for a request that cannot be served.
+    fn refuse(&self, message: &str) {
+        beep(self.config.feedback_sound, false);
+        self.warn(message);
     }
 
     fn emit(&self, event: EngineEvent) {
@@ -341,11 +370,15 @@ impl Core {
         }
     }
 
-    /// The once-per-second work: profiles, recorder health, detection.
+    /// The once-per-second work: profiles, detection, recorder health.
     fn poll(&mut self, now: Instant) {
+        self.workers.retain(|worker| !worker.is_finished());
         if profiles_stamp(&self.paths) != self.profiles_stamp {
             self.reload_profiles();
         }
+        // The detector first: a game that ended is a normal exit, not a
+        // recorder that lost its window.
+        self.poll_detector(now);
         if let Some(running) = &self.current {
             let status = running.recorder.status();
             if !status.running {
@@ -355,6 +388,10 @@ impl Core {
                 self.feed(Input::RecorderFailed(error), now);
             }
         }
+        self.feed(Input::Tick, now);
+    }
+
+    fn poll_detector(&mut self, now: Instant) {
         for event in self.detector.poll(now) {
             match event {
                 GameEvent::Started(mut game) => {
@@ -378,7 +415,6 @@ impl Core {
                 }
             }
         }
-        self.feed(Input::Tick, now);
     }
 
     /// Reads the game profiles again and gives the detector its new lists.
@@ -559,13 +595,22 @@ impl Core {
     }
 
     fn save_clip(&mut self) {
-        let source = match self.session.clip_source(Instant::now()) {
-            ClipSource::Active => self.current.as_ref(),
+        let mut source = self.session.clip_source(Instant::now());
+        if source == ClipSource::Either
+            && let (Some(current), Some(last)) = (&self.current, &self.last)
+        {
+            source = pick_clip_source(
+                current.recorder.status().buffered_us,
+                last.recorder.status().buffered_us,
+            );
+        }
+        let running = match source {
+            ClipSource::Active | ClipSource::Either => self.current.as_ref(),
             ClipSource::Last => self.last.as_ref(),
             ClipSource::None => None,
         };
-        let Some(running) = source else {
-            self.warn("no buffer running");
+        let Some(running) = running else {
+            self.refuse("no buffer running");
             return;
         };
         let recorder = Arc::clone(&running.recorder);
@@ -573,23 +618,21 @@ impl Core {
         let dir = media_dir(&self.library, &name);
         let events = self.events.clone();
         let sound = self.config.feedback_sound;
-        let spawned = std::thread::Builder::new()
-            .name("clipper-save".into())
-            .spawn(move || {
-                let start = Instant::now();
-                let saved = std::fs::create_dir_all(&dir)
-                    .map_err(CoreError::from)
-                    .and_then(|()| recorder.save_clip(&dir, &name));
-                let event = match saved {
-                    Ok(info) => EngineEvent::ClipSaved {
-                        info,
-                        elapsed: start.elapsed(),
-                    },
-                    Err(e) => EngineEvent::Error(format!("clip not saved: {e}")),
-                };
-                beep(sound, matches!(event, EngineEvent::ClipSaved { .. }));
-                let _ = events.send(event);
-            });
+        let spawned = self.spawn_worker("clipper-save", move || {
+            let start = Instant::now();
+            let saved = std::fs::create_dir_all(&dir)
+                .map_err(CoreError::from)
+                .and_then(|()| recorder.save_clip(&dir, &name));
+            let event = match saved {
+                Ok(info) => EngineEvent::ClipSaved {
+                    info,
+                    elapsed: start.elapsed(),
+                },
+                Err(e) => EngineEvent::Error(format!("clip not saved: {e}")),
+            };
+            beep(sound, matches!(event, EngineEvent::ClipSaved { .. }));
+            let _ = events.send(event);
+        });
         if let Err(e) = spawned {
             self.emit(EngineEvent::Error(format!("clip not saved: {e}")));
         }
@@ -597,17 +640,15 @@ impl Core {
 
     fn screenshot(&mut self) {
         if self.shot_busy.swap(true, Ordering::SeqCst) {
-            self.warn("screenshot already in progress");
+            self.refuse("screenshot already in progress");
             return;
         }
         let busy = BusyFlag(Arc::clone(&self.shot_busy));
         let shot = self.plan_screenshot();
-        let spawned = std::thread::Builder::new()
-            .name("clipper-shot".into())
-            .spawn(move || {
-                let _busy = busy;
-                shot.take();
-            });
+        let spawned = self.spawn_worker("clipper-shot", move || {
+            let _busy = busy;
+            shot.take();
+        });
         // On failure the closure, and the flag with it, is dropped.
         if let Err(e) = spawned {
             self.emit(EngineEvent::Error(format!("screenshot not taken: {e}")));
@@ -643,7 +684,7 @@ impl Core {
         // monitor capture has the cursor in it.
         let normal = match game_recorder {
             Some(running) if running.captured == Captured::GameWindow(game.hwnd) => {
-                Normal::Recorder(Arc::clone(&running.recorder))
+                Normal::Recorder(Arc::clone(&running.recorder), game.hwnd)
             }
             _ => Normal::Once(CaptureTarget::Window(game.hwnd)),
         };
@@ -676,8 +717,9 @@ impl Drop for BusyFlag {
 
 /// A normal screenshot.
 enum Normal {
-    /// The latest frame of the recorder of the game window.
-    Recorder(Arc<Recorder>),
+    /// The latest frame of the recorder of the game window `hwnd`; if it
+    /// has none, a capture of that window.
+    Recorder(Arc<Recorder>, isize),
     /// A capture of its own.
     Once(CaptureTarget),
 }
@@ -685,7 +727,10 @@ enum Normal {
 impl Normal {
     fn take(&self) -> Result<BgraImage, CoreError> {
         match self {
-            Normal::Recorder(recorder) => recorder.screenshot(),
+            Normal::Recorder(recorder, hwnd) => recorder.screenshot().or_else(|e| {
+                tracing::warn!("recorder screenshot failed ({e}); capturing the window");
+                capture_once(CaptureTarget::Window(*hwnd))
+            }),
             Normal::Once(target) => capture_once(*target),
         }
     }

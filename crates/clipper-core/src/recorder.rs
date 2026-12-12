@@ -571,6 +571,11 @@ impl Recorder {
         self.shared.freeze().limit = limit;
     }
 
+    /// How long a freeze may last ([`set_freeze_limit`](Self::set_freeze_limit)).
+    pub fn freeze_limit(&self) -> Duration {
+        self.shared.freeze().limit
+    }
+
     /// Size of the frame captured at the last tick, whole or not; `None`
     /// before the first frame. Costs nothing on the GPU: this is what to
     /// poll, after the target was resized back, before dropping a
