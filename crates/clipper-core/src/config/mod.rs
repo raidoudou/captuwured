@@ -7,12 +7,13 @@
 //! error ([`load_config`]); an invalid game file only a warning
 //! ([`profile::load_game_profiles`]).
 
+pub mod edit;
 pub mod profile;
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::CoreError;
 use crate::hotkey::Hotkey;
@@ -61,7 +62,7 @@ impl ConfigPaths {
 /// The content of `config.toml`. A missing key takes its value from
 /// [`Config::default`] (the model), except in `[profile]`, where a missing
 /// key falls back to [`profile::Profile::builtin`] (same values).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Root of the clips and screenshots. `None`:
@@ -74,10 +75,29 @@ pub struct Config {
     pub detection: DetectionConfig,
     /// The default profile, inherited by every game.
     pub profile: ProfileOverrides,
+    pub ui: UiConfig,
+}
+
+/// `[ui]`: how the windows look.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UiConfig {
+    pub theme: Theme,
+}
+
+/// Light or dark windows. Written `system` (follows the Windows app
+/// setting), `light` or `dark`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 /// `[hotkeys]`: the three combinations, in the form [`Hotkey::parse`] reads.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HotkeyConfig {
     pub clip: String,
@@ -86,7 +106,7 @@ pub struct HotkeyConfig {
 }
 
 /// `[screenshots]`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ScreenshotConfig {
     /// Also copy every screenshot to the clipboard.
@@ -94,7 +114,7 @@ pub struct ScreenshotConfig {
 }
 
 /// `[detection]`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DetectionConfig {
     /// Executables never taken for a game, on top of the built-in list.
@@ -134,6 +154,7 @@ impl Default for Config {
                 hotsampling_factor: Some(2),
                 upload_auto: None,
             },
+            ui: UiConfig::default(),
         }
     }
 }
@@ -189,9 +210,14 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, CoreError> {
         }
         Err(e) => return Err(CoreError::Config(format!("{}: {e}", file.display()))),
     };
-    let text = strip_bom(&text);
-    let config: Config = toml::from_str(text)
-        .map_err(|e| CoreError::Config(describe_toml_error(&file, text, &e)))?;
+    parse_config(&file, strip_bom(&text))
+}
+
+/// The settings `text` of `file` holds, checked as [`load_config`] checks
+/// them.
+pub(crate) fn parse_config(file: &Path, text: &str) -> Result<Config, CoreError> {
+    let config: Config =
+        toml::from_str(text).map_err(|e| CoreError::Config(describe_toml_error(file, text, &e)))?;
     config
         .profile
         .validate()
@@ -253,6 +279,62 @@ mod tests {
         assert!(default.feedback_sound);
         assert!(!default.screenshots.clipboard);
         assert!(default.detection.exclude.is_empty());
+        assert_eq!(default.ui.theme, Theme::System);
+        assert!(
+            DEFAULT_CONFIG
+                .replace("\r\n", "\n")
+                .contains("\n[ui]\ntheme = \"system\"")
+        );
+    }
+
+    #[test]
+    fn a_config_without_ui_follows_the_system_theme() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "feedback_sound = false\n");
+        assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::System);
+        write_config(&paths, "[ui]\ntheme = \"dark\"\n");
+        assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::Dark);
+    }
+
+    #[test]
+    fn an_unknown_theme_is_an_error_with_its_line_and_the_allowed_values() {
+        let message = config_error("feedback_sound = true\n[ui]\ntheme = \"blue\"\n");
+        assert!(message.contains("line 3"), "{message}");
+        assert!(message.contains("blue"), "{message}");
+        for allowed in ["system", "light", "dark"] {
+            assert!(message.contains(allowed), "{message}");
+        }
+    }
+
+    #[test]
+    fn config_survives_a_json_round_trip() {
+        let mut config = Config {
+            library_dir: Some(PathBuf::from(r"D:\Clips")),
+            ..Config::default()
+        };
+        config.ui.theme = Theme::Light;
+        config.profile.resolution = Some(Resolution::Height(1440));
+        config.profile.bitrate_mbps = Some(Bitrate::Mbps(80));
+        config.profile.upload_auto = Some(false);
+        for config in [Config::default(), config] {
+            let json = serde_json::to_value(&config).unwrap();
+            let back: Config = serde_json::from_value(json).unwrap();
+            assert_eq!(back, config);
+        }
+        let json = serde_json::to_value(Config::default()).unwrap();
+        assert_eq!(json["profile"]["resolution"], "native");
+        assert_eq!(json["profile"]["bitrate_mbps"], "auto");
+        assert_eq!(json["profile"]["codec"], "hevc");
+        assert_eq!(json["profile"]["tracks"][4], "gvm");
+        assert_eq!(json["ui"]["theme"], "system");
+        // Unset profile keys are left out, not null.
+        assert!(json["profile"].get("upload_auto").is_none(), "{json}");
+        let mut config = Config::default();
+        config.profile.resolution = Some(Resolution::Height(720));
+        config.profile.bitrate_mbps = Some(Bitrate::Mbps(40));
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(json["profile"]["resolution"], "720p");
+        assert_eq!(json["profile"]["bitrate_mbps"], 40);
     }
 
     #[test]

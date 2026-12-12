@@ -13,6 +13,7 @@ bytes.workspace = true
 png.workspace = true
 serde.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 windows.workspace = true
 windows-core.workspace = true
 

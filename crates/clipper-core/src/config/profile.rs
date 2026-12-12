@@ -8,6 +8,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde::de::{self, Deserializer, Unexpected, Visitor};
+use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 
 use super::{ConfigPaths, describe_toml_error};
@@ -51,6 +52,26 @@ impl<'de> Deserialize<'de> for Resolution {
             "1440p" => Ok(Resolution::Height(1440)),
             "2160p" => Ok(Resolution::Height(2160)),
             other => Err(de::Error::unknown_variant(other, RESOLUTIONS)),
+        }
+    }
+}
+
+impl Serialize for Resolution {
+    /// `"native"` or `"<height>p"`, as read.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Resolution::Native => serializer.serialize_str("native"),
+            Resolution::Height(height) => serializer.collect_str(&format_args!("{height}p")),
+        }
+    }
+}
+
+impl Serialize for Bitrate {
+    /// `"auto"` or the number of Mbit/s, as read.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Bitrate::Auto => serializer.serialize_str("auto"),
+            Bitrate::Mbps(mbps) => serializer.serialize_u64(*mbps),
         }
     }
 }
@@ -99,23 +120,35 @@ impl<'de> Deserialize<'de> for Bitrate {
 
 /// What a profile sets: `[profile]` of `config.toml`, or a game file. `None`:
 /// inherited.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileOverrides {
     /// Start the buffer when the game is detected.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_buffer: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub buffer_seconds: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<Resolution>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fps: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bitrate_mbps: Option<Bitrate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub codec: Option<Codec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tracks: Option<Vec<Track>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub mic: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub voice: Option<bool>,
     /// Enlarged screenshots (windowed or borderless games only).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hotsampling: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hotsampling_factor: Option<u32>,
     /// Reserved for the automatic upload (Plan 6): read, then ignored.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub upload_auto: Option<bool>,
 }
 
@@ -390,8 +423,9 @@ struct NewGameFile<'a> {
     name: Option<&'a str>,
 }
 
-/// A game file of `profiles\`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A game file of `profiles\`. Its JSON form (IPC) carries `file`, but a`r
+/// `file` sent in is ignored: the app finds the file from `exe`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct GameProfile {
     /// Executable name, e.g. `StarCitizen.exe`.
     pub exe: String,
@@ -400,6 +434,7 @@ pub struct GameProfile {
     pub name: Option<String>,
     pub overrides: ProfileOverrides,
     /// The file it was read from.
+    #[serde(skip_deserializing)]
     pub file: PathBuf,
 }
 
@@ -452,7 +487,15 @@ pub fn load_game_profiles(paths: &ConfigPaths) -> (Vec<GameProfile>, Vec<String>
 /// file name is used); or the warning that says why it cannot be used.
 fn read_game_file(file: &Path) -> Result<(GameProfile, Option<String>), String> {
     let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let text = super::strip_bom(&text);
+    parse_game_file(file, super::strip_bom(&text))
+}
+
+/// The game profile `text` of `file` holds, checked as
+/// [`load_game_profiles`] checks it.
+pub(super) fn parse_game_file(
+    file: &Path,
+    text: &str,
+) -> Result<(GameProfile, Option<String>), String> {
     let game: GameFile = toml::from_str(text).map_err(|e| describe_toml_error(file, text, &e))?;
     let (exe, name, overrides) = game.into_parts();
     let written = exe.trim();
@@ -841,6 +884,29 @@ mod tests {
             ..base.clone()
         };
         assert!(base.same_recording(&other));
+    }
+
+    #[test]
+    fn a_game_profile_json_carries_its_file_but_ignores_one_sent_in() {
+        let profile = GameProfile {
+            exe: "StarCitizen.exe".into(),
+            name: Some("Star Citizen".into()),
+            overrides: overrides("fps = 144\nresolution = \"1440p\"\nbitrate_mbps = 80").unwrap(),
+            file: PathBuf::from(r"C:\cfg\profiles\StarCitizen.toml"),
+        };
+        let json = serde_json::to_value(&profile).unwrap();
+        assert_eq!(json["file"], r"C:\cfg\profiles\StarCitizen.toml");
+        assert_eq!(json["overrides"]["resolution"], "1440p");
+        assert_eq!(json["overrides"]["bitrate_mbps"], 80);
+        assert!(json["overrides"].get("codec").is_none(), "{json}");
+        let back: GameProfile = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            back,
+            GameProfile {
+                file: PathBuf::new(),
+                ..profile
+            }
+        );
     }
 
     #[test]

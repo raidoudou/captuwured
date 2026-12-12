@@ -8,7 +8,7 @@ const MAX_BITRATE_BPS: u64 = 150_000_000;
 
 /// Video codec, encoded with the AMD AMF hardware encoder. Written `hevc`,
 /// `h264` or `av1` in the profiles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Codec {
     Hevc,
@@ -72,7 +72,9 @@ impl VideoSettings {
 
 /// An audio track of the clips, in their fixed MP4 order (after the video).
 /// Written `mix`, `game`, `voice`, `mic` or `gvm` in the profiles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize, serde::Serialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Track {
     /// Everything the user hears (all the system but us) plus the microphone.

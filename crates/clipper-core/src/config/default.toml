@@ -38,3 +38,6 @@ voice = true
 hotsampling = false      # screenshots agrandis, fenêtré ou sans bordure seulement
 hotsampling_factor = 2   # 2 à 4
 # upload_auto = false    # réservé : upload Fireshare (plan 6)
+
+[ui]
+theme = "system"         # system (suit Windows), light, dark
