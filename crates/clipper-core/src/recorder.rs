@@ -55,7 +55,7 @@ use crate::settings::{AudioSettings, VideoSettings, encoder_settings};
 
 /// What [`RecorderStatus::last_error`] says once the captured window or
 /// monitor is gone.
-const TARGET_CLOSED: &str = "target closed";
+pub(crate) const TARGET_CLOSED: &str = "target closed";
 
 /// A snapshot of the recorder's state.
 #[derive(Debug, Clone, PartialEq, Eq)]

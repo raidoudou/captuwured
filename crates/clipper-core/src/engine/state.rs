@@ -1,0 +1,775 @@
+//! The session's decisions, apart from their effects: when the buffer
+//! starts, stops, restarts, and which buffer a clip is saved from. Pure
+//! logic: the engine ([`super`]) brings what happened and carries out the
+//! [`Action`]s.
+
+use std::time::{Duration, Instant};
+
+use crate::game::{DetectedGame, GameEvent};
+use crate::recorder::TARGET_CLOSED;
+
+use super::{EngineEvent, StopReason};
+
+/// How long the buffer of a stopped recorder stays saveable (crash clip).
+pub(crate) const LAST_BUFFER_KEPT: Duration = Duration::from_secs(60);
+/// Delay between two attempts at starting the recorder of a game whose
+/// window cannot be captured yet (minimized, no size).
+pub(crate) const START_RETRY: Duration = Duration::from_secs(2);
+/// Restarts after failures allowed within [`FAILURE_WINDOW`].
+const MAX_RESTARTS: usize = 3;
+const FAILURE_WINDOW: Duration = Duration::from_secs(60);
+
+/// What the engine records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RecordTarget {
+    Game(DetectedGame),
+    /// The monitor under the cursor, with the default profile.
+    Desktop,
+}
+
+/// What happened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Input {
+    /// A game started; `auto_buffer` comes from its profile.
+    GameStarted {
+        game: DetectedGame,
+        auto_buffer: bool,
+    },
+    /// A detector event. `Started` is taken as a game with `auto_buffer`
+    /// (the default): the engine sends [`Input::GameStarted`] instead.
+    Game(GameEvent),
+    /// The buffer hotkey, or [`super::EngineAction::ToggleBuffer`].
+    Toggle,
+    /// The recorder asked by the last [`Action::StartRecorder`] runs.
+    RecorderStarted,
+    /// It could not start.
+    RecorderStartFailed(String),
+    /// The running recorder stopped on its own (`"target closed"` when its
+    /// window or monitor went away).
+    RecorderFailed(String),
+    /// Once per second.
+    Tick,
+}
+
+/// What to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Action {
+    /// Start a recorder; answer with [`Input::RecorderStarted`] or
+    /// [`Input::RecorderStartFailed`].
+    StartRecorder(RecordTarget),
+    /// Drop the recorder, and its buffer.
+    StopRecorder(StopReason),
+    /// The recorder becomes the last buffer: no longer the current one,
+    /// still saveable (for [`LAST_BUFFER_KEPT`]).
+    KeepLastBuffer,
+    /// Drop the last buffer.
+    DropLastBuffer,
+    Emit(EngineEvent),
+}
+
+/// Where a clip asked for now comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClipSource {
+    /// The running recorder.
+    Active,
+    /// The last buffer kept (the game ended or the recorder failed less
+    /// than 60 s ago).
+    Last,
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Recording {
+    Idle,
+    /// Asked, not yet answered.
+    Starting(RecordTarget),
+    Running(RecordTarget),
+}
+
+/// The state of a session: the game running, the recorder, the last
+/// buffer, the restarts.
+#[derive(Debug)]
+pub(crate) struct SessionState {
+    game: Option<DetectedGame>,
+    /// Whether the buffer should run for the current game: its
+    /// `auto_buffer`, then whatever the last [`Input::Toggle`] said.
+    wanted: bool,
+    recording: Recording,
+    /// Until when the last buffer is kept, if there is one.
+    last_until: Option<Instant>,
+    /// Recent recorder failures that led to a restart.
+    failures: Vec<Instant>,
+    /// Too many failures: no restart until the next toggle or game.
+    gave_up: bool,
+    /// When to try starting the game's recorder again.
+    retry_at: Option<Instant>,
+    /// A failed start was already reported since the last success.
+    start_warned: bool,
+}
+
+impl SessionState {
+    pub(crate) fn new() -> Self {
+        SessionState {
+            game: None,
+            wanted: false,
+            recording: Recording::Idle,
+            last_until: None,
+            failures: Vec::new(),
+            gave_up: false,
+            retry_at: None,
+            start_warned: false,
+        }
+    }
+
+    /// The game running, if any.
+    pub(crate) fn game(&self) -> Option<&DetectedGame> {
+        self.game.as_ref()
+    }
+
+    /// Where a clip asked at `now` is saved from.
+    pub(crate) fn clip_source(&self, now: Instant) -> ClipSource {
+        if matches!(self.recording, Recording::Running(_)) {
+            ClipSource::Active
+        } else if self.last_until.is_some_and(|until| now < until) {
+            ClipSource::Last
+        } else {
+            ClipSource::None
+        }
+    }
+
+    /// What to do about `input`, received at `now`.
+    pub(crate) fn on(&mut self, input: Input, now: Instant) -> Vec<Action> {
+        let mut actions = Vec::new();
+        match input {
+            Input::GameStarted { game, auto_buffer } => {
+                self.game_started(game, auto_buffer, &mut actions);
+            }
+            Input::Game(GameEvent::Started(game)) => self.game_started(game, true, &mut actions),
+            Input::Game(GameEvent::Stopped(game)) => self.game_stopped(&game, now, &mut actions),
+            Input::Game(GameEvent::WindowChanged(game)) => self.window_changed(game, &mut actions),
+            Input::Toggle => self.toggle(&mut actions),
+            Input::RecorderStarted => {
+                if let Recording::Starting(target) = &self.recording {
+                    self.recording = Recording::Running(target.clone());
+                    self.start_warned = false;
+                }
+            }
+            Input::RecorderStartFailed(message) => self.start_failed(message, now, &mut actions),
+            Input::RecorderFailed(message) => self.failed(message, now, &mut actions),
+            Input::Tick => self.tick(now, &mut actions),
+        }
+        actions
+    }
+
+    fn game_started(&mut self, game: DetectedGame, auto_buffer: bool, actions: &mut Vec<Action>) {
+        actions.push(Action::Emit(EngineEvent::GameStarted {
+            name: game.name.clone(),
+            exe: game.exe.clone(),
+            pid: game.pid,
+        }));
+        // The buffer never runs on the desktop while a game is there.
+        if self.recording != Recording::Idle {
+            self.stop(StopReason::Replaced, actions);
+        }
+        self.game = Some(game.clone());
+        self.wanted = auto_buffer;
+        self.reset_attempts();
+        if auto_buffer {
+            self.start(RecordTarget::Game(game), actions);
+        }
+    }
+
+    fn game_stopped(&mut self, game: &DetectedGame, now: Instant, actions: &mut Vec<Action>) {
+        if self
+            .game
+            .as_ref()
+            .is_none_or(|current| current.pid != game.pid)
+        {
+            return;
+        }
+        let game = self.game.take().expect("checked above");
+        actions.push(Action::Emit(EngineEvent::GameStopped { name: game.name }));
+        self.wanted = false;
+        self.reset_attempts();
+        if matches!(&self.recording, Recording::Running(RecordTarget::Game(_))) {
+            self.keep_last(StopReason::GameExited, now, actions);
+        }
+    }
+
+    fn window_changed(&mut self, changed: DetectedGame, actions: &mut Vec<Action>) {
+        // Only the window changes: the name stays the one the game started
+        // with (the engine may have renamed it from a fresh profile).
+        let Some(game) = self.game.as_mut().filter(|game| game.pid == changed.pid) else {
+            return;
+        };
+        game.hwnd = changed.hwnd;
+        let game = game.clone();
+        if !self.wanted || self.gave_up {
+            return;
+        }
+        if self.recording != Recording::Idle {
+            self.stop(StopReason::Replaced, actions);
+        }
+        self.start(RecordTarget::Game(game), actions);
+    }
+
+    fn toggle(&mut self, actions: &mut Vec<Action>) {
+        let retrying = self.retry_at.is_some();
+        if self.recording != Recording::Idle || retrying {
+            if self.recording != Recording::Idle {
+                self.stop(StopReason::Toggled, actions);
+            } else {
+                actions.push(Action::Emit(EngineEvent::BufferStopped {
+                    reason: StopReason::Toggled,
+                }));
+            }
+            self.wanted = false;
+            self.retry_at = None;
+            return;
+        }
+        self.reset_attempts();
+        match self.game.clone() {
+            Some(game) => {
+                self.wanted = true;
+                self.start(RecordTarget::Game(game), actions);
+            }
+            None => self.start(RecordTarget::Desktop, actions),
+        }
+    }
+
+    fn start_failed(&mut self, message: String, now: Instant, actions: &mut Vec<Action>) {
+        let Recording::Starting(target) = std::mem::replace(&mut self.recording, Recording::Idle)
+        else {
+            return;
+        };
+        match target {
+            RecordTarget::Game(_) if self.game.is_some() && self.wanted => {
+                // Minimized, no size yet: tried again while the game lives.
+                self.retry_at = Some(now + START_RETRY);
+                if !self.start_warned {
+                    self.start_warned = true;
+                    actions.push(Action::Emit(EngineEvent::Warning(format!(
+                        "cannot record the game yet ({message}); trying again every {} s",
+                        START_RETRY.as_secs()
+                    ))));
+                }
+            }
+            _ => actions.push(Action::Emit(EngineEvent::Error(format!(
+                "cannot start the buffer: {message}"
+            )))),
+        }
+    }
+
+    fn failed(&mut self, message: String, now: Instant, actions: &mut Vec<Action>) {
+        let Recording::Running(target) = self.recording.clone() else {
+            return;
+        };
+        let reason = StopReason::Failed(message.clone());
+        if message == TARGET_CLOSED {
+            // A crash closes the window before the process ends: keep the
+            // buffer (crash clip). A game that recreates its window gets a
+            // new recorder on `WindowChanged`.
+            self.keep_last(reason, now, actions);
+            return;
+        }
+        self.failures
+            .retain(|t| now.saturating_duration_since(*t) < FAILURE_WINDOW);
+        self.failures.push(now);
+        if self.failures.len() > MAX_RESTARTS {
+            self.gave_up = true;
+            self.keep_last(reason, now, actions);
+            actions.push(Action::Emit(EngineEvent::Error(format!(
+                "the buffer failed {} times in {} s ({message}); it stays off until the next toggle or game",
+                self.failures.len(),
+                FAILURE_WINDOW.as_secs()
+            ))));
+            return;
+        }
+        // Restarted at once: the new recorder is the one clips come from,
+        // so the failed one is not kept.
+        self.stop(reason, actions);
+        self.start(target, actions);
+    }
+
+    fn tick(&mut self, now: Instant, actions: &mut Vec<Action>) {
+        if self.last_until.is_some_and(|until| now >= until) {
+            self.last_until = None;
+            actions.push(Action::DropLastBuffer);
+        }
+        if self.retry_at.is_some_and(|at| now >= at) {
+            self.retry_at = None;
+            if let Some(game) = self.game.clone()
+                && self.wanted
+                && self.recording == Recording::Idle
+            {
+                self.start(RecordTarget::Game(game), actions);
+            }
+        }
+    }
+
+    /// Starts recording `target`, after dropping the last buffer.
+    fn start(&mut self, target: RecordTarget, actions: &mut Vec<Action>) {
+        if self.last_until.take().is_some() {
+            actions.push(Action::DropLastBuffer);
+        }
+        self.retry_at = None;
+        self.recording = Recording::Starting(target.clone());
+        actions.push(Action::StartRecorder(target));
+    }
+
+    /// Stops the recorder, dropping its buffer.
+    fn stop(&mut self, reason: StopReason, actions: &mut Vec<Action>) {
+        self.recording = Recording::Idle;
+        actions.push(Action::StopRecorder(reason.clone()));
+        actions.push(Action::Emit(EngineEvent::BufferStopped { reason }));
+    }
+
+    /// Stops the recorder, keeping its buffer for [`LAST_BUFFER_KEPT`].
+    fn keep_last(&mut self, reason: StopReason, now: Instant, actions: &mut Vec<Action>) {
+        self.recording = Recording::Idle;
+        self.last_until = Some(now + LAST_BUFFER_KEPT);
+        actions.push(Action::KeepLastBuffer);
+        actions.push(Action::Emit(EngineEvent::BufferStopped { reason }));
+    }
+
+    /// A new game or a toggle: failures and retries start afresh.
+    fn reset_attempts(&mut self) {
+        self.failures.clear();
+        self.gave_up = false;
+        self.retry_at = None;
+        self.start_warned = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(pid: u32, hwnd: isize) -> DetectedGame {
+        DetectedGame {
+            pid,
+            exe: "Game.exe".into(),
+            name: "Game".into(),
+            hwnd,
+        }
+    }
+
+    fn started(pid: u32, auto_buffer: bool) -> Input {
+        Input::GameStarted {
+            game: game(pid, 100),
+            auto_buffer,
+        }
+    }
+
+    fn starts(actions: &[Action]) -> Vec<RecordTarget> {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::StartRecorder(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn errors(actions: &[Action]) -> usize {
+        actions
+            .iter()
+            .filter(|a| matches!(a, Action::Emit(EngineEvent::Error(_))))
+            .count()
+    }
+
+    fn warnings(actions: &[Action]) -> usize {
+        actions
+            .iter()
+            .filter(|a| matches!(a, Action::Emit(EngineEvent::Warning(_))))
+            .count()
+    }
+
+    fn emitted(actions: &[Action], event: &EngineEvent) -> bool {
+        actions.contains(&Action::Emit(event.clone()))
+    }
+
+    /// A state recording game 1 (window 100) since `t0`.
+    fn recording_game(t0: Instant) -> SessionState {
+        let mut s = SessionState::new();
+        s.on(started(1, true), t0);
+        assert_eq!(s.on(Input::RecorderStarted, t0), vec![]);
+        s
+    }
+
+    #[test]
+    fn a_game_with_auto_buffer_starts_the_recorder() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        let actions = s.on(started(1, true), t0);
+        assert!(emitted(
+            &actions,
+            &EngineEvent::GameStarted {
+                name: "Game".into(),
+                exe: "Game.exe".into(),
+                pid: 1
+            }
+        ));
+        assert_eq!(starts(&actions), vec![RecordTarget::Game(game(1, 100))]);
+        s.on(Input::RecorderStarted, t0);
+        assert_eq!(s.clip_source(t0), ClipSource::Active);
+    }
+
+    #[test]
+    fn a_game_without_auto_buffer_waits_for_the_toggle() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        let actions = s.on(started(1, false), t0);
+        assert!(starts(&actions).is_empty());
+        assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(5))).is_empty());
+        assert_eq!(s.clip_source(t0), ClipSource::None);
+        let actions = s.on(Input::Toggle, t0 + Duration::from_secs(6));
+        assert_eq!(starts(&actions), vec![RecordTarget::Game(game(1, 100))]);
+    }
+
+    #[test]
+    fn toggle_without_a_game_records_the_desktop() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        assert_eq!(
+            s.on(Input::Toggle, t0),
+            vec![Action::StartRecorder(RecordTarget::Desktop)]
+        );
+        s.on(Input::RecorderStarted, t0);
+        let actions = s.on(Input::Toggle, t0 + Duration::from_secs(1));
+        assert!(actions.contains(&Action::StopRecorder(StopReason::Toggled)));
+        assert!(emitted(
+            &actions,
+            &EngineEvent::BufferStopped {
+                reason: StopReason::Toggled
+            }
+        ));
+        assert_eq!(s.clip_source(t0 + Duration::from_secs(1)), ClipSource::None);
+    }
+
+    #[test]
+    fn toggle_off_during_a_game_does_not_restart_until_it_ends() {
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        let actions = s.on(Input::Toggle, t0);
+        assert!(actions.contains(&Action::StopRecorder(StopReason::Toggled)));
+        // New window, ticks: still off.
+        assert!(starts(&s.on(Input::Game(GameEvent::WindowChanged(game(1, 200))), t0)).is_empty());
+        for i in 1..10 {
+            assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(i))).is_empty());
+        }
+        // The game ends and comes back: auto_buffer applies again.
+        s.on(Input::Game(GameEvent::Stopped(game(1, 200))), t0);
+        assert_eq!(
+            starts(&s.on(started(2, true), t0)),
+            vec![RecordTarget::Game(game(2, 100))]
+        );
+    }
+
+    #[test]
+    fn toggle_on_during_a_game_records_the_game() {
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        s.on(Input::Toggle, t0);
+        assert_eq!(
+            starts(&s.on(Input::Toggle, t0)),
+            vec![RecordTarget::Game(game(1, 100))]
+        );
+    }
+
+    #[test]
+    fn a_game_replaces_the_desktop_recording() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        s.on(Input::Toggle, t0);
+        s.on(Input::RecorderStarted, t0);
+        let actions = s.on(started(1, true), t0);
+        let stop = actions
+            .iter()
+            .position(|a| *a == Action::StopRecorder(StopReason::Replaced))
+            .expect("the desktop recording stops");
+        let start = actions
+            .iter()
+            .position(|a| *a == Action::StartRecorder(RecordTarget::Game(game(1, 100))))
+            .expect("the game recording starts");
+        assert!(stop < start);
+        assert!(emitted(
+            &actions,
+            &EngineEvent::BufferStopped {
+                reason: StopReason::Replaced
+            }
+        ));
+    }
+
+    #[test]
+    fn a_game_without_auto_buffer_stops_the_desktop_recording_and_nothing_restarts() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        s.on(Input::Toggle, t0);
+        s.on(Input::RecorderStarted, t0);
+        let actions = s.on(started(1, false), t0);
+        assert!(actions.contains(&Action::StopRecorder(StopReason::Replaced)));
+        assert!(starts(&actions).is_empty());
+        assert_eq!(s.clip_source(t0), ClipSource::None);
+    }
+
+    #[test]
+    fn a_game_that_exits_leaves_its_buffer_saveable_for_60_s() {
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        let t1 = t0 + Duration::from_secs(30);
+        let actions = s.on(Input::Game(GameEvent::Stopped(game(1, 100))), t1);
+        assert!(actions.contains(&Action::KeepLastBuffer));
+        assert!(emitted(
+            &actions,
+            &EngineEvent::GameStopped {
+                name: "Game".into()
+            }
+        ));
+        assert!(emitted(
+            &actions,
+            &EngineEvent::BufferStopped {
+                reason: StopReason::GameExited
+            }
+        ));
+        // A clip within the 60 s uses the last buffer.
+        assert_eq!(
+            s.clip_source(t1 + Duration::from_secs(59)),
+            ClipSource::Last
+        );
+        assert!(
+            !s.on(Input::Tick, t1 + Duration::from_secs(59))
+                .contains(&Action::DropLastBuffer)
+        );
+        // After 61 s it is gone.
+        assert!(
+            s.on(Input::Tick, t1 + Duration::from_secs(61))
+                .contains(&Action::DropLastBuffer)
+        );
+        assert_eq!(
+            s.clip_source(t1 + Duration::from_secs(61)),
+            ClipSource::None
+        );
+        assert!(s.on(Input::Tick, t1 + Duration::from_secs(62)).is_empty());
+    }
+
+    #[test]
+    fn the_last_buffer_is_dropped_at_the_next_start() {
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        s.on(Input::Game(GameEvent::Stopped(game(1, 100))), t0);
+        let actions = s.on(started(2, true), t0 + Duration::from_secs(5));
+        let drop = actions
+            .iter()
+            .position(|a| *a == Action::DropLastBuffer)
+            .expect("dropped");
+        let start = actions
+            .iter()
+            .position(|a| matches!(a, Action::StartRecorder(_)))
+            .expect("started");
+        assert!(drop < start);
+        // Nothing more to drop later.
+        s.on(Input::RecorderStarted, t0 + Duration::from_secs(5));
+        assert!(
+            !s.on(Input::Tick, t0 + Duration::from_secs(70))
+                .contains(&Action::DropLastBuffer)
+        );
+    }
+
+    #[test]
+    fn alt_tab_changes_nothing() {
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        // No game event while the game is in the background: only ticks.
+        for i in 1..5 {
+            assert_eq!(s.on(Input::Tick, t0 + Duration::from_secs(i)), vec![]);
+        }
+        assert_eq!(
+            s.clip_source(t0 + Duration::from_secs(5)),
+            ClipSource::Active
+        );
+    }
+
+    #[test]
+    fn a_new_window_restarts_the_recorder_on_it() {
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        let actions = s.on(Input::Game(GameEvent::WindowChanged(game(1, 200))), t0);
+        assert!(actions.contains(&Action::StopRecorder(StopReason::Replaced)));
+        assert_eq!(starts(&actions), vec![RecordTarget::Game(game(1, 200))]);
+    }
+
+    #[test]
+    fn a_closed_window_keeps_the_buffer_until_the_game_has_a_new_one() {
+        // A crash closes the window before the process ends: the buffer
+        // must survive for the crash clip.
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        let actions = s.on(Input::RecorderFailed("target closed".into()), t0);
+        assert!(actions.contains(&Action::KeepLastBuffer));
+        assert!(starts(&actions).is_empty());
+        assert!(emitted(
+            &actions,
+            &EngineEvent::BufferStopped {
+                reason: StopReason::Failed("target closed".into())
+            }
+        ));
+        assert_eq!(
+            s.clip_source(t0 + Duration::from_secs(10)),
+            ClipSource::Last
+        );
+        // Ticks while the game is still alive: no restart.
+        assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(1))).is_empty());
+        // The game shows a new window: restart there.
+        let actions = s.on(
+            Input::Game(GameEvent::WindowChanged(game(1, 300))),
+            t0 + Duration::from_secs(2),
+        );
+        assert_eq!(starts(&actions), vec![RecordTarget::Game(game(1, 300))]);
+        // The process then ends: the kept buffer is the crash clip's.
+        let mut s = recording_game(t0);
+        s.on(Input::RecorderFailed("target closed".into()), t0);
+        let actions = s.on(
+            Input::Game(GameEvent::Stopped(game(1, 100))),
+            t0 + Duration::from_secs(3),
+        );
+        assert!(starts(&actions).is_empty());
+        assert!(!actions.contains(&Action::DropLastBuffer));
+        assert_eq!(
+            s.clip_source(t0 + Duration::from_secs(59)),
+            ClipSource::Last
+        );
+        assert!(
+            s.on(Input::Tick, t0 + Duration::from_secs(61))
+                .contains(&Action::DropLastBuffer)
+        );
+    }
+
+    #[test]
+    fn other_failures_restart_at_most_three_times_a_minute() {
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        for i in 0..3 {
+            let t = t0 + Duration::from_secs(i * 10);
+            let actions = s.on(Input::RecorderFailed("encoder error".into()), t);
+            assert_eq!(
+                starts(&actions),
+                vec![RecordTarget::Game(game(1, 100))],
+                "failure {}",
+                i + 1
+            );
+            assert_eq!(errors(&actions), 0);
+            s.on(Input::RecorderStarted, t);
+        }
+        // The 4th within 60 s: an error, and no more attempts.
+        let t4 = t0 + Duration::from_secs(40);
+        let actions = s.on(Input::RecorderFailed("encoder error".into()), t4);
+        assert!(starts(&actions).is_empty());
+        assert_eq!(errors(&actions), 1);
+        assert!(actions.contains(&Action::KeepLastBuffer));
+        for i in 1..100 {
+            let t = t4 + Duration::from_secs(i);
+            assert!(starts(&s.on(Input::Tick, t)).is_empty());
+        }
+        assert!(starts(&s.on(Input::Game(GameEvent::WindowChanged(game(1, 9))), t4)).is_empty());
+        // Until the next toggle.
+        assert_eq!(
+            starts(&s.on(Input::Toggle, t4 + Duration::from_secs(200))),
+            vec![RecordTarget::Game(game(1, 9))]
+        );
+    }
+
+    #[test]
+    fn failures_spread_over_more_than_a_minute_keep_restarting() {
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        for i in 0..6 {
+            let t = t0 + Duration::from_secs(i * 25);
+            let actions = s.on(Input::RecorderFailed("encoder error".into()), t);
+            assert_eq!(starts(&actions).len(), 1, "failure {}", i + 1);
+            s.on(Input::RecorderStarted, t);
+        }
+    }
+
+    #[test]
+    fn giving_up_ends_with_the_next_game() {
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        for _ in 0..4 {
+            s.on(Input::RecorderFailed("encoder error".into()), t0);
+            s.on(Input::RecorderStarted, t0);
+        }
+        s.on(Input::Game(GameEvent::Stopped(game(1, 100))), t0);
+        assert_eq!(starts(&s.on(started(2, true), t0)).len(), 1);
+    }
+
+    #[test]
+    fn a_start_that_fails_is_tried_again_every_2_s_with_one_warning() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        s.on(started(1, true), t0);
+        let actions = s.on(Input::RecorderStartFailed("window minimized".into()), t0);
+        assert_eq!(warnings(&actions), 1);
+        assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(1))).is_empty());
+        let actions = s.on(Input::Tick, t0 + Duration::from_secs(2));
+        assert_eq!(starts(&actions), vec![RecordTarget::Game(game(1, 100))]);
+        let actions = s.on(
+            Input::RecorderStartFailed("window minimized".into()),
+            t0 + Duration::from_secs(2),
+        );
+        assert_eq!(warnings(&actions), 0, "only one warning");
+        assert_eq!(
+            starts(&s.on(Input::Tick, t0 + Duration::from_secs(4))).len(),
+            1
+        );
+        s.on(Input::RecorderStarted, t0 + Duration::from_secs(4));
+        assert_eq!(
+            s.clip_source(t0 + Duration::from_secs(4)),
+            ClipSource::Active
+        );
+        // The game ends while retrying: no more attempts.
+        let mut s = SessionState::new();
+        s.on(started(1, true), t0);
+        s.on(Input::RecorderStartFailed("window minimized".into()), t0);
+        s.on(Input::Game(GameEvent::Stopped(game(1, 100))), t0);
+        assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(3))).is_empty());
+    }
+
+    #[test]
+    fn a_desktop_start_that_fails_is_an_error() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        s.on(Input::Toggle, t0);
+        let actions = s.on(Input::RecorderStartFailed("no monitor".into()), t0);
+        assert_eq!(errors(&actions), 1);
+        assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(3))).is_empty());
+        // A new toggle tries again.
+        assert_eq!(
+            s.on(Input::Toggle, t0 + Duration::from_secs(4)),
+            vec![Action::StartRecorder(RecordTarget::Desktop)]
+        );
+    }
+
+    #[test]
+    fn toggle_while_retrying_stops_trying() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        s.on(started(1, true), t0);
+        s.on(Input::RecorderStartFailed("window minimized".into()), t0);
+        let actions = s.on(Input::Toggle, t0 + Duration::from_secs(1));
+        assert!(starts(&actions).is_empty());
+        assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(5))).is_empty());
+    }
+
+    #[test]
+    fn the_desktop_recording_restarts_after_a_failure() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        s.on(Input::Toggle, t0);
+        s.on(Input::RecorderStarted, t0);
+        assert_eq!(
+            starts(&s.on(Input::RecorderFailed("encoder error".into()), t0)),
+            vec![RecordTarget::Desktop]
+        );
+    }
+}

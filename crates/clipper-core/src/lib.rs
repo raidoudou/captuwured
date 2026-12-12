@@ -12,6 +12,7 @@ pub mod config;
 pub mod d3d;
 pub mod display;
 pub mod encode;
+pub mod engine;
 pub mod game;
 pub mod hotkey;
 pub mod hotsample;
