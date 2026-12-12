@@ -78,6 +78,11 @@ pub struct CapturedFrame {
     pub height: u32,
     /// Capture time of the frame on the QPC clock, in microseconds.
     pub qpc_us: i64,
+    /// Whether the texture holds the whole content. `false` for the frame
+    /// that follows an enlargement of the target: Windows still delivered
+    /// it in a texture of the previous size, so only that part was copied
+    /// and the rest of the texture is undefined.
+    pub complete: bool,
 }
 
 fn capture_err(what: &str, e: windows::core::Error) -> CoreError {
@@ -99,7 +104,7 @@ unsafe extern "system" fn collect_monitor(
 
 /// Lists the monitors with their handle, ordered by device name
 /// (`\\.\DISPLAY1`, `\\.\DISPLAY2`, …) so that indices are stable.
-fn enum_monitors() -> Vec<(HMONITOR, MonitorInfo)> {
+pub(crate) fn enum_monitors() -> Vec<(HMONITOR, MonitorInfo)> {
     let mut handles: Vec<HMONITOR> = Vec::new();
     // SAFETY: the callback only runs during this call and `handles` outlives it.
     let _ = unsafe {
@@ -201,8 +206,11 @@ impl ErrorSlot {
 struct State {
     /// The two "latest" textures, written in turn; both `size`.
     buffers: Option<[ID3D11Texture2D; 2]>,
-    /// Index in `buffers` of the last complete frame.
+    /// Index in `buffers` of the latest frame.
     front: Option<usize>,
+    /// Whether the latest frame was copied whole (see
+    /// [`CapturedFrame::complete`]).
+    complete: bool,
     /// Content size of the target (size of `buffers` once they exist).
     size: (u32, u32),
     /// Size of the textures of the WGC frame pool.
@@ -314,6 +322,9 @@ impl Shared {
             }
         }
         state.front = Some(back);
+        // A larger pool texture (target shrunk) still holds the whole
+        // content in its top-left corner; a smaller one does not.
+        state.complete = source_desc.Width >= size.0 && source_desc.Height >= size.1;
         // SystemRelativeTime is the QPC time of the frame, in 100 ns ticks.
         state.qpc_us = frame.SystemRelativeTime()?.ticks() / 10;
 
@@ -427,6 +438,18 @@ impl CaptureSession {
         device: &ID3D11Device,
         fps: u32,
     ) -> Result<Self, CoreError> {
+        let cursor = matches!(target, CaptureTarget::Monitor(_));
+        Self::start_with_cursor(target, device, fps, cursor)
+    }
+
+    /// [`start`](Self::start), with the cursor drawn in the frames or not
+    /// as `cursor` says, whatever the target.
+    pub fn start_with_cursor(
+        target: CaptureTarget,
+        device: &ID3D11Device,
+        fps: u32,
+        cursor: bool,
+    ) -> Result<Self, CoreError> {
         if fps == 0 {
             return Err(CoreError::Capture("fps must be greater than 0".into()));
         }
@@ -436,7 +459,7 @@ impl CaptureSession {
             windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
                 .map_err(|e| capture_err("GraphicsCaptureItem factory", e))?;
         pin_capture_dll();
-        let (item, target, with_cursor): (GraphicsCaptureItem, _, bool) = match target {
+        let (item, target): (GraphicsCaptureItem, _) = match target {
             CaptureTarget::Monitor(index) => {
                 let (handle, _) = enum_monitors()
                     .into_iter()
@@ -445,7 +468,7 @@ impl CaptureSession {
                 // SAFETY: plain COM call; an invalid handle is an error.
                 let item = unsafe { interop.CreateForMonitor(handle) }
                     .map_err(|e| capture_err("CreateForMonitor", e))?;
-                (item, TargetHandle::Monitor(handle.0 as isize), true)
+                (item, TargetHandle::Monitor(handle.0 as isize))
             }
             CaptureTarget::Window(handle) => {
                 let hwnd = HWND(handle as *mut c_void);
@@ -456,7 +479,7 @@ impl CaptureSession {
                 // SAFETY: plain COM call; an invalid handle is an error.
                 let item = unsafe { interop.CreateForWindow(hwnd) }
                     .map_err(|e| capture_err("CreateForWindow", e))?;
-                (item, TargetHandle::Window(handle), false)
+                (item, TargetHandle::Window(handle))
             }
         };
 
@@ -495,7 +518,7 @@ impl CaptureSession {
             .CreateCaptureSession(&item)
             .map_err(|e| capture_err("CreateCaptureSession", e))?;
         session
-            .SetIsCursorCaptureEnabled(with_cursor)
+            .SetIsCursorCaptureEnabled(cursor)
             .map_err(|e| capture_err("IsCursorCaptureEnabled", e))?;
         let border_disabled = disable_border(&session);
         if session_has("MinUpdateInterval") {
@@ -516,6 +539,7 @@ impl CaptureSession {
             state: Mutex::new(State {
                 buffers: None,
                 front: None,
+                complete: false,
                 size,
                 pool_size: size,
                 qpc_us: 0,
@@ -573,6 +597,7 @@ impl CaptureSession {
             width: state.size.0,
             height: state.size.1,
             qpc_us: state.qpc_us,
+            complete: state.complete,
         })
     }
 

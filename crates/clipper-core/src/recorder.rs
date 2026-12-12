@@ -11,6 +11,10 @@
 //! The audio tracks are recorded by their own thread
 //! ([`crate::audio::recorder`]), which only takes the buffer lock to push
 //! its packets: the video never waits for the audio.
+//!
+//! A screenshot is asked to the encoding thread, which only queues a GPU
+//! copy of the latest frame after encoding it; the caller's thread reads
+//! the pixels back ([`crate::readback`]).
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,7 +42,9 @@ use crate::encode::VideoEncoder;
 use crate::encode::amf::AmfEncoder;
 use crate::library::{local_now, media_file_name};
 use crate::mux::{ClipInfo, StreamParams, write_clip};
+use crate::readback::StagedFrame;
 use crate::replay::{EncodedPacket, ReplayBuffer, StreamKind};
+use crate::screenshot::{BgraImage, NO_COMPLETE_FRAME, NO_FRAME};
 use crate::settings::{AudioSettings, VideoSettings};
 
 /// What [`RecorderStatus::last_error`] says once the captured window or
@@ -114,14 +120,36 @@ struct AudioStatus {
     warnings: Vec<String>,
 }
 
+/// How long [`Recorder::screenshot`] waits for a whole frame.
+const SCREENSHOT_WAIT: Duration = Duration::from_secs(1);
+/// Added to [`SCREENSHOT_WAIT`] on the caller's side: the recorder's thread
+/// answers at the tick that follows the deadline.
+const SCREENSHOT_ANSWER_MARGIN: Duration = Duration::from_millis(250);
+
+/// A [`Recorder::screenshot`] call waiting for the recorder's thread.
+struct ScreenshotRequest {
+    reply: mpsc::Sender<Result<StagedFrame, CoreError>>,
+    /// When to give up waiting for a whole frame.
+    deadline: Instant,
+}
+
 struct Shared {
     buffered: Mutex<Buffered>,
     progress: Mutex<Progress>,
     audio: Mutex<AudioStatus>,
+    /// Screenshots asked for, served by the recorder's thread at its next
+    /// tick.
+    screenshots: Mutex<Vec<ScreenshotRequest>>,
     stop: AtomicBool,
 }
 
 impl Shared {
+    fn screenshots(&self) -> MutexGuard<'_, Vec<ScreenshotRequest>> {
+        self.screenshots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn buffered(&self) -> MutexGuard<'_, Buffered> {
         self.buffered.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -254,6 +282,7 @@ impl Recorder {
                 last_error: None,
             }),
             audio: Mutex::new(AudioStatus::default()),
+            screenshots: Mutex::new(Vec::new()),
             stop: AtomicBool::new(false),
         });
 
@@ -275,15 +304,21 @@ impl Recorder {
                     };
                     let _ = ready_tx.send(Ok(()));
                     let result = pipeline.run();
-                    let mut progress = pipeline.shared.progress();
-                    progress.running = false;
-                    if let Err(e) = result {
-                        tracing::error!("recording stopped: {e}");
-                        progress.last_error = Some(match e {
-                            CoreError::TargetClosed => TARGET_CLOSED.to_owned(),
-                            e => e.to_string(),
-                        });
+                    {
+                        let mut progress = pipeline.shared.progress();
+                        progress.running = false;
+                        if let Err(e) = result {
+                            tracing::error!("recording stopped: {e}");
+                            progress.last_error = Some(match e {
+                                CoreError::TargetClosed => TARGET_CLOSED.to_owned(),
+                                e => e.to_string(),
+                            });
+                        }
                     }
+                    // After `running` is cleared: a request left here was
+                    // seen by no tick, and dropping it tells its caller that
+                    // the recorder stopped.
+                    pipeline.shared.screenshots().clear();
                 })?
         };
         match ready_rx.recv() {
@@ -323,6 +358,44 @@ impl Recorder {
         end_with_the_audio(&mut packets);
         let path = dir.join(media_file_name(name_prefix, &local_now(), "mp4"));
         write_clip(&path, &streams, &packets)
+    }
+
+    /// Reads the latest captured frame, as displayed (not the encoded
+    /// video): the whole content, odd sizes included.
+    ///
+    /// The recorder's thread only queues a GPU copy of the frame, at its
+    /// next tick and after encoding it; the pixels are brought to the CPU on
+    /// the calling thread, so recording goes on undisturbed. Right after a
+    /// start or an enlargement of the target, waits up to 1 s for a whole
+    /// frame.
+    ///
+    /// The image is what is recorded, so a monitor recording has the cursor
+    /// in it (a window recording does not): for a screenshot without it,
+    /// use [`crate::screenshot::capture_once`].
+    ///
+    /// Fails with [`CoreError::Screenshot`]: `recorder stopped`, `no frame
+    /// captured yet`, or `no complete frame` (only partial frames since an
+    /// enlargement).
+    pub fn screenshot(&self) -> Result<BgraImage, CoreError> {
+        let (reply, staged) = mpsc::channel();
+        self.shared.screenshots().push(ScreenshotRequest {
+            reply,
+            deadline: Instant::now() + SCREENSHOT_WAIT,
+        });
+        // Checked after the request is in: the thread drops the pending
+        // requests once it has cleared `running`, so either it does that
+        // for this one or this sees it stopped.
+        if !self.shared.progress().running {
+            self.shared.screenshots().clear();
+            return Err(recorder_stopped());
+        }
+        match staged.recv_timeout(SCREENSHOT_WAIT + SCREENSHOT_ANSWER_MARGIN) {
+            Ok(staged) => staged?.read(),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(recorder_stopped()),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(CoreError::Screenshot(
+                "the recorder did not answer in time".into(),
+            )),
+        }
     }
 
     /// The clock the buffered packets are dated with (microseconds since
@@ -376,6 +449,10 @@ impl Drop for Recorder {
 
 fn thread_panicked() -> CoreError {
     CoreError::Encoder("the recorder thread panicked".into())
+}
+
+fn recorder_stopped() -> CoreError {
+    CoreError::Screenshot("recorder stopped".into())
 }
 
 /// Most video dropped from the end of a clip to end it with its audio.
@@ -554,14 +631,55 @@ impl Pipeline {
             }
             // Nothing before the first frame arrives; afterwards the latest
             // frame, again if the screen did not change.
-            if let Some(frame) = self.capture.latest() {
-                self.encode_frame(&frame, base_us + pts_us(tick, fps))?;
+            let frame = self.capture.latest();
+            if let Some(frame) = &frame {
+                self.encode_frame(frame, base_us + pts_us(tick, fps))?;
             }
+            self.serve_screenshots(frame.as_ref());
             let (next, skipped) = next_tick(tick, start.elapsed(), fps);
             if skipped > 0 {
                 self.shared.progress().dropped_frames += skipped;
             }
             tick = next;
+        }
+    }
+
+    /// Answers the pending [`Recorder::screenshot`] requests with a staged
+    /// copy of `frame`, the latest captured one (a GPU copy is queued: no
+    /// wait). Without a whole frame the requests stay for the next ticks,
+    /// until their deadline.
+    fn serve_screenshots(&self, frame: Option<&CapturedFrame>) {
+        let mut requests = self.shared.screenshots();
+        if requests.is_empty() {
+            return;
+        }
+        match frame.filter(|frame| frame.complete) {
+            Some(frame) => {
+                for request in requests.drain(..) {
+                    // A caller that gave up is not an error.
+                    let _ =
+                        request
+                            .reply
+                            .send(StagedFrame::stage(&self.device, &self.context, frame));
+                }
+            }
+            None => {
+                let reason = if frame.is_some() {
+                    NO_COMPLETE_FRAME
+                } else {
+                    NO_FRAME
+                };
+                let now = Instant::now();
+                requests.retain(|request| {
+                    if now < request.deadline {
+                        return true;
+                    }
+                    let _ = request
+                        .reply
+                        .send(Err(CoreError::Screenshot(reason.into())));
+                    false
+                });
+            }
         }
     }
 

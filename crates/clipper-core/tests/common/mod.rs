@@ -3,17 +3,24 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use clipper_core::ffmpeg_next::{self as ff, Rational, codec, format, frame};
 use clipper_core::mux::StreamParams;
 use clipper_core::replay::{EncodedPacket, StreamKind};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetStockObject, HBRUSH, WHITE_BRUSH};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    GetStockObject, HBRUSH, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, WHITE_BRUSH,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
-    RegisterClassW, TranslateMessage, WINDOW_EX_STYLE, WNDCLASSW, WS_POPUP, WS_VISIBLE,
+    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DispatchMessageW, GWLP_USERDATA,
+    GetClientRect, GetMessageW, GetWindowLongPtrW, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
+    PostQuitMessage, RegisterClassW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowLongPtrW, SetWindowPos, TranslateMessage, WINDOW_EX_STYLE, WINDOWPOS, WM_CLOSE,
+    WM_DESTROY, WM_WINDOWPOSCHANGING, WNDCLASSW, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::w;
 
@@ -318,6 +325,181 @@ pub fn create_test_window(width: i32, height: i32) -> HWND {
             None,
         )
         .unwrap()
+    }
+}
+
+unsafe extern "system" fn test_window_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_WINDOWPOSCHANGING => {
+            // SAFETY: plain call on the window this procedure serves.
+            let cap = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
+            if cap != 0 {
+                // SAFETY: for this message the system passes a WINDOWPOS it
+                // lets the procedure modify.
+                let pos = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
+                if !pos.flags.contains(SWP_NOSIZE) {
+                    pos.cx = pos.cx.min((cap >> 32) as i32);
+                    pos.cy = pos.cy.min(cap as u32 as i32);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            // Ends the message loop of the window's thread.
+            // SAFETY: no precondition.
+            unsafe { PostQuitMessage(0) };
+            LRESULT(0)
+        }
+        // SAFETY: forwards the arguments the system gave us.
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// A visible borderless white window that lives on its own thread, which
+/// runs its message loop: the window keeps answering (repaints, resizes,
+/// closing) while the test thread is blocked in the code under test.
+///
+/// Created at (100, 100). Closed on drop.
+pub struct TestWindow {
+    hwnd: isize,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl TestWindow {
+    /// Opens a `width`x`height` window.
+    pub fn open(width: i32, height: i32) -> Self {
+        Self::open_with_cap(width, height, None)
+    }
+
+    /// Opens a `width`x`height` window that refuses to grow beyond `cap`
+    /// (width, height): a larger [`Self::resize`] is clamped, like a game
+    /// that does not follow the size it is asked for.
+    pub fn open_capped(width: i32, height: i32, cap: (i32, i32)) -> Self {
+        Self::open_with_cap(width, height, Some(cap))
+    }
+
+    fn open_with_cap(width: i32, height: i32, cap: Option<(i32, i32)>) -> Self {
+        let (hwnd_tx, hwnd_rx) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("test-window".into())
+            .spawn(move || {
+                // SAFETY: plain Win32 calls with valid arguments; the class
+                // name and the window procedure live for the whole process.
+                unsafe {
+                    let instance = GetModuleHandleW(None).unwrap();
+                    let class = WNDCLASSW {
+                        style: CS_HREDRAW | CS_VREDRAW,
+                        lpfnWndProc: Some(test_window_proc),
+                        hInstance: instance.into(),
+                        lpszClassName: w!("ClipperPumpedTestWindow"),
+                        hbrBackground: HBRUSH(GetStockObject(WHITE_BRUSH).0),
+                        ..Default::default()
+                    };
+                    // Fails harmlessly when the class is already registered.
+                    let _ = RegisterClassW(&class);
+                    let hwnd = CreateWindowExW(
+                        WINDOW_EX_STYLE::default(),
+                        w!("ClipperPumpedTestWindow"),
+                        w!("clipper test window"),
+                        WS_POPUP | WS_VISIBLE,
+                        100,
+                        100,
+                        width,
+                        height,
+                        None,
+                        None,
+                        Some(instance.into()),
+                        None,
+                    )
+                    .unwrap();
+                    if let Some((max_w, max_h)) = cap {
+                        let packed = ((max_w as isize) << 32) | (max_h as u32 as isize);
+                        SetWindowLongPtrW(hwnd, GWLP_USERDATA, packed);
+                    }
+                    hwnd_tx.send(hwnd.0 as isize).unwrap();
+                    let mut msg = MSG::default();
+                    // 0 on WM_QUIT (window destroyed), -1 on error.
+                    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+            })
+            .unwrap();
+        let hwnd = hwnd_rx.recv().expect("test window thread");
+        Self {
+            hwnd,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn hwnd(&self) -> HWND {
+        HWND(self.hwnd as *mut std::ffi::c_void)
+    }
+
+    /// The handle as [`clipper_core::capture::CaptureTarget::Window`] takes it.
+    pub fn handle(&self) -> isize {
+        self.hwnd
+    }
+
+    /// Moves the top-left corner to (`x`, `y`), in screen coordinates.
+    pub fn move_to(&self, x: i32, y: i32) {
+        let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        // SAFETY: plain call; the window's thread answers it.
+        unsafe { SetWindowPos(self.hwnd(), None, x, y, 0, 0, flags).unwrap() };
+    }
+
+    /// Asks for a new size (clamped by the cap, if any). Returns once the
+    /// window has it.
+    pub fn resize(&self, width: i32, height: i32) {
+        let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+        // SAFETY: as above.
+        unsafe { SetWindowPos(self.hwnd(), None, 0, 0, width, height, flags).unwrap() };
+    }
+
+    /// Repaints the whole window (the same white), as a game presenting a
+    /// new image: Windows then delivers a new frame to whoever captures it.
+    /// A window that does not repaint delivers nothing more, in particular
+    /// no whole frame after an enlargement if it was painted before the
+    /// capture noticed the new size.
+    pub fn repaint(&self) {
+        let flags = RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW;
+        // SAFETY: plain call; the window's thread does the painting.
+        let _ = unsafe { RedrawWindow(Some(self.hwnd()), None, None, flags) };
+    }
+
+    /// Current size of the client area (the whole window: no border).
+    pub fn size(&self) -> (i32, i32) {
+        let mut rect = RECT::default();
+        // SAFETY: `rect` is a valid out pointer.
+        unsafe { GetClientRect(self.hwnd(), &mut rect).unwrap() };
+        (rect.right - rect.left, rect.bottom - rect.top)
+    }
+
+    /// Closes the window, as a user would (`WM_CLOSE`), and waits until it
+    /// is destroyed. Callable from any thread, unlike `DestroyWindow`.
+    pub fn close(mut self) {
+        self.shutdown();
+    }
+
+    fn shutdown(&mut self) {
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        // SAFETY: plain call; fails harmlessly if the window is gone.
+        let _ = unsafe { PostMessageW(Some(self.hwnd()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        let _ = thread.join();
+    }
+}
+
+impl Drop for TestWindow {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 

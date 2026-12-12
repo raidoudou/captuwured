@@ -1,9 +1,11 @@
-//! Screenshots: PNG encoding, atomic saving into the library, clipboard copy.
+//! Screenshots: one-shot capture of a monitor or a window, PNG encoding,
+//! atomic saving into the library, clipboard copy.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, SYSTEMTIME};
+use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
@@ -15,7 +17,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use crate::CoreError;
+use crate::capture::{CaptureSession, CaptureTarget, CapturedFrame};
+use crate::d3d;
 use crate::library::{local_now, media_file_name, reserve_path};
+use crate::readback::StagedFrame;
 
 /// A CPU image, BGRA 8 bits per channel, rows packed (no padding):
 /// `data.len() == width × height × 4`.
@@ -97,6 +102,86 @@ pub(crate) fn save_png_at(
         let _ = std::fs::remove_file(&part_path);
     }
     Ok(result?)
+}
+
+/// Most frames per second a [`FrameGrabber`] asks Windows for.
+const GRAB_FPS: u32 = 60;
+/// How often [`FrameGrabber::grab`] looks for a new frame.
+const GRAB_POLL: Duration = Duration::from_millis(5);
+/// How long [`capture_once`] waits for a frame.
+const CAPTURE_ONCE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// A capture of a monitor or a window kept only to take images of it, on
+/// its own D3D11 device, apart from any recorder. The cursor is never
+/// drawn, on a monitor either.
+pub struct FrameGrabber {
+    // Field order is drop order: the capture goes before the device it uses.
+    capture: CaptureSession,
+    context: ID3D11DeviceContext,
+    device: ID3D11Device,
+}
+
+impl FrameGrabber {
+    /// Starts capturing `target`.
+    pub fn start(target: CaptureTarget) -> Result<Self, CoreError> {
+        let (device, context) = d3d::create_device()?;
+        let capture = CaptureSession::start_with_cursor(target, &device, GRAB_FPS, false)?;
+        Ok(Self {
+            capture,
+            context,
+            device,
+        })
+    }
+
+    /// Reads the first frame that is whole ([`CapturedFrame::complete`])
+    /// and that `accept` validates, looking at the latest frame every 5 ms
+    /// for at most `timeout`. `accept` may be asked about the same frame
+    /// more than once.
+    ///
+    /// Fails with [`CoreError::TargetClosed`] if the target goes away, and
+    /// with [`CoreError::Screenshot`] when the time is up: `no frame
+    /// captured yet`, or `no complete frame` if frames came but none was
+    /// whole and accepted.
+    pub fn grab(
+        &self,
+        timeout: Duration,
+        mut accept: impl FnMut(&CapturedFrame) -> bool,
+    ) -> Result<BgraImage, CoreError> {
+        let deadline = Instant::now() + timeout;
+        let mut seen = false;
+        loop {
+            if self.capture.is_closed() {
+                return Err(CoreError::TargetClosed);
+            }
+            if let Some(e) = self.capture.error() {
+                return Err(e);
+            }
+            if let Some(frame) = self.capture.latest() {
+                seen = true;
+                if frame.complete && accept(&frame) {
+                    return StagedFrame::stage(&self.device, &self.context, &frame)?.read();
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(CoreError::Screenshot(
+                    if seen { NO_COMPLETE_FRAME } else { NO_FRAME }.into(),
+                ));
+            }
+            std::thread::sleep(GRAB_POLL);
+        }
+    }
+}
+
+/// What a screenshot fails with when no frame was captured in time.
+pub(crate) const NO_FRAME: &str = "no frame captured yet";
+/// What a screenshot fails with when the only frames captured in time were
+/// partial (the target was just enlarged) or refused.
+pub(crate) const NO_COMPLETE_FRAME: &str = "no complete frame";
+
+/// Takes one image of `target` as it is now, without the cursor: starts a
+/// capture, reads its first whole frame (waiting at most 2 s) and stops.
+pub fn capture_once(target: CaptureTarget) -> Result<BgraImage, CoreError> {
+    FrameGrabber::start(target)?.grab(CAPTURE_ONCE_TIMEOUT, |_| true)
 }
 
 /// Attempts at opening the clipboard while another program holds it.
