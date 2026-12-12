@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 pub use ffmpeg_next;
 
+pub mod audio;
 pub mod capture;
 pub mod clock;
 pub mod d3d;
@@ -27,6 +28,8 @@ pub enum CoreError {
     NothingToSave,
     #[error("encoder error: {0}")]
     Encoder(String),
+    #[error("audio error: {0}")]
+    Audio(String),
     #[error("capture error: {0}")]
     Capture(String),
     #[error("capture target closed")]

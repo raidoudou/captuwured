@@ -407,6 +407,8 @@ impl VideoEncoder for AmfEncoder {
         StreamParams {
             kind: StreamKind::Video,
             parameters: self.params.clone(),
+            title: None,
+            default: true,
         }
     }
 

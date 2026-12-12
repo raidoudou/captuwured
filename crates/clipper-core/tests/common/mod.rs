@@ -209,6 +209,8 @@ pub fn encode_mpeg4_test_pattern(
     let params = StreamParams {
         kind: StreamKind::Video,
         parameters: codec::Parameters::from(&enc),
+        title: None,
+        default: true,
     };
     (params, packets)
 }

@@ -538,6 +538,8 @@ mod tests {
         StreamParams {
             kind,
             parameters: ffmpeg_next::codec::Parameters::new(),
+            title: None,
+            default: true,
         }
     }
 

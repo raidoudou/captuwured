@@ -26,6 +26,10 @@ const HVC1_TAG: u32 = u32::from_le_bytes(*b"hvc1");
 pub struct StreamParams {
     pub kind: StreamKind,
     pub parameters: codec::Parameters,
+    /// Track title (MP4 `title` metadata), e.g. `Mix`. `None`: no title.
+    pub title: Option<String>,
+    /// Whether the track carries the "default" disposition.
+    pub default: bool,
 }
 
 /// A clip written to disk.
