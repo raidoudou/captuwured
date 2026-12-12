@@ -932,6 +932,43 @@ fn select_window<'a>(
         .or_else(|| eligible().find(|w| w.title.to_lowercase().contains(&needle)))
 }
 
+/// The build helper shared with the app's build.rs, compiled here only to test it.
+#[cfg(test)]
+#[allow(dead_code)]
+mod build_helper {
+    include!("../../../scripts/build/copy_ffmpeg_dlls.rs");
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn artifact_dir_is_the_profile_dir_above_build() {
+            assert_eq!(
+                artifact_dir(Path::new(r"X:\build\target\debug\build\pkg-123\out")),
+                Some(PathBuf::from(r"X:\build\target\debug"))
+            );
+        }
+
+        #[test]
+        fn artifact_dir_follows_the_build_dir_layout() {
+            assert_eq!(
+                artifact_dir(Path::new(r"X:\build\target\debug\build\pkg\0123abcd\out")),
+                Some(PathBuf::from(r"X:\build\target\debug"))
+            );
+        }
+
+        #[test]
+        fn artifact_dir_needs_build_at_the_right_place() {
+            assert_eq!(
+                artifact_dir(Path::new(r"X:\build\target\debug\pkg-123\out")),
+                None
+            );
+            assert_eq!(artifact_dir(Path::new(r"X:\out")), None);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use clipper_core::game::{DetectedGame, WindowFacts};

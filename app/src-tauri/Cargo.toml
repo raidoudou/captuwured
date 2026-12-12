@@ -1,0 +1,16 @@
+[package]
+name = "raidtech-clipper"
+description = "Raidtech Clipper: replay buffer for Windows games (tray app, library, settings)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "clipper_app"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

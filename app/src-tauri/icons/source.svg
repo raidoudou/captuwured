@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Provisional icon: initials RC on the accent color. Replace this file with the final logo. -->
+  <rect x="32" y="32" width="960" height="960" rx="200" fill="#005FB8"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="88" stroke-linecap="round" stroke-linejoin="round">
+    <!-- R -->
+    <path d="M200 760 V264 H380 A124 124 0 0 1 380 512 H200 M370 512 L500 760"/>
+    <!-- C -->
+    <path d="M824 340 A190 248 0 1 0 824 684"/>
+  </g>
+</svg>

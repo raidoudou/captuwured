@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/clipper-core", "crates/clipper-cli"]
+members = ["crates/clipper-core", "crates/clipper-cli", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -72,4 +72,10 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.adler2]
+opt-level = 3
+
+# Build script of ffmpeg-sys-next: with the features the Tauri crates unify into its build
+# dependencies (syn, proc-macro2, regex), unoptimized bindgen overflows the 1 MB
+# main-thread stack (STATUS_STACK_OVERFLOW).
+[profile.dev.package.bindgen]
 opt-level = 3

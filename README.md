@@ -37,7 +37,20 @@ Versions utilisées : FFmpeg **9.1** (build BtbN `win64-lgpl-shared`) avec la cr
 
 `.cargo/config.toml` pointe `FFMPEG_DIR` vers `third_party/ffmpeg`, il n'y a rien d'autre à configurer.
 
-Le `build.rs` de `clipper-cli` copie les DLL FFmpeg à côté de l'exécutable (`target\<profil>\`) : `target\debug\clipper-cli.exe` se lance donc directement, sans `dev-env.ps1`. Les tests (`cargo test`) ont, eux, besoin du `PATH` défini par `dev-env.ps1`.
+Les `build.rs` de `clipper-cli` et de l'app copient les DLL FFmpeg à côté de l'exécutable (`target\<profil>\`) : `target\debug\clipper-cli.exe` se lance donc directement, sans `dev-env.ps1`. Les tests (`cargo test`) ont, eux, besoin du `PATH` défini par `dev-env.ps1`.
+
+## Compiler l'app
+
+L'app (Tauri 2 + Svelte) est dans `app/` : le front Vite dans `app/src/`, la crate Rust `raidtech-clipper` dans `app/src-tauri/`. Prérequis en plus de ceux ci-dessus : Node.js ≥ 22 avec npm (vérifiés par `dev-env.ps1`) et WebView2 (présent sous Windows 11). Le CLI Tauri n'est pas à installer : il vient des dépendances npm (`@tauri-apps/cli`).
+
+```powershell
+. .\scripts\dev-env.ps1
+cd app
+npm ci
+npm run tauri dev
+```
+
+Autres commandes, depuis `app/` : `npm run dev` (front seul dans un navigateur, sur `http://localhost:1420`), `npm run check` (types, `svelte-check`), `npm test` (Vitest), `npm run build` (front dans `app/dist/`). `cargo build -p raidtech-clipper` compile l'exécutable de l'app depuis la racine.
 
 ## Utilisation (clipper-cli)
 
