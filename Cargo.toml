@@ -79,3 +79,7 @@ opt-level = 3
 # main-thread stack (STATUS_STACK_OVERFLOW).
 [profile.dev.package.bindgen]
 opt-level = 3
+
+# Same for release: build dependencies are built at opt-level 0 there too (build-override).
+[profile.release.package.bindgen]
+opt-level = 3

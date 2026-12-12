@@ -938,7 +938,6 @@ fn select_window<'a>(
 mod build_helper {
     include!("../../../scripts/build/copy_ffmpeg_dlls.rs");
 
-    #[cfg(test)]
     mod tests {
         use super::*;
 
@@ -962,6 +961,10 @@ mod build_helper {
         fn artifact_dir_needs_build_at_the_right_place() {
             assert_eq!(
                 artifact_dir(Path::new(r"X:\build\target\debug\pkg-123\out")),
+                None
+            );
+            assert_eq!(
+                artifact_dir(Path::new(r"X:\build\target\debug\pkg\0123abcd\out")),
                 None
             );
             assert_eq!(artifact_dir(Path::new(r"X:\out")), None);

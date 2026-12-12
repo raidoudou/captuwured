@@ -9,7 +9,9 @@ use std::{env, fs};
 /// `OUT_DIR`: `<target>/<profile>/build/<pkg>/<hash>/out` (build-dir layout of current
 /// cargo) or `<target>/<profile>/build/<pkg-hash>/out` (older layout). `None` when
 /// `OUT_DIR` has neither shape: a `build` directory higher up in the target path is not
-/// taken for it.
+/// taken for it. This assumes the build dir is the target dir (cargo's default): with a
+/// separate `build.build-dir`, the result is a directory of the build dir, not the one
+/// holding the executables, and the DLLs land in the wrong place.
 fn artifact_dir(out_dir: &Path) -> Option<PathBuf> {
     let is_build = |p: &Path| p.file_name().is_some_and(|n| n == "build");
     let mut ancestors = out_dir.ancestors().skip(2);
@@ -33,6 +35,12 @@ fn copy_ffmpeg_dlls() {
     };
     let dll_dir = Path::new(&ffmpeg_dir).join("bin");
     println!("cargo:rerun-if-changed={}", dll_dir.display());
+    println!("cargo:rerun-if-env-changed=CARGO_BUILD_BUILD_DIR");
+    if env::var_os("CARGO_BUILD_BUILD_DIR").is_some() {
+        println!(
+            "cargo:warning=CARGO_BUILD_BUILD_DIR is set; FFmpeg DLLs are copied under the build dir, not next to the executable"
+        );
+    }
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
     let Some(artifact_dir) = artifact_dir(&out_dir) else {
