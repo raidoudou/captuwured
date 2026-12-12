@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 
 use clap::{Parser, ValueEnum};
 use clipper_core::CoreError;
+use clipper_core::audio::process::process_id_by_exe;
 use clipper_core::capture::{CaptureTarget, list_monitors};
 use clipper_core::hotkey::{Hotkey, HotkeyListener};
 use clipper_core::recorder::Recorder;
-use clipper_core::settings::{AudioSettings, Codec, VideoSettings};
+use clipper_core::settings::{AudioSettings, Codec, Track, VideoSettings};
 use tracing_subscriber::EnvFilter;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::System::Console::GetConsoleWindow;
@@ -60,6 +61,50 @@ struct Args {
     /// List the monitors and exit.
     #[arg(long)]
     list_monitors: bool,
+    /// Record no audio at all.
+    #[arg(long, conflicts_with_all = ["tracks", "no_mic", "no_voice", "game_exe"])]
+    no_audio: bool,
+    /// Audio tracks to record, comma-separated; they are always written in the
+    /// order mix, game, voice, mic, gvm (gvm = game + voice + mic)
+    /// [default: all five].
+    #[arg(long, value_enum, value_delimiter = ',', value_name = "TRACKS")]
+    tracks: Option<Vec<TrackArg>>,
+    /// Leave out the Mic track.
+    #[arg(long)]
+    no_mic: bool,
+    /// Leave out the Voice (Discord) track.
+    #[arg(long)]
+    no_voice: bool,
+    /// Executable of the game, whose audio goes to the Game tracks (needed with
+    /// --monitor; with --window-title the captured window's process is used).
+    #[arg(long, value_name = "NAME.exe")]
+    game_exe: Option<String>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum TrackArg {
+    /// Everything you hear, plus the microphone.
+    Mix,
+    /// The game.
+    Game,
+    /// Discord.
+    Voice,
+    /// The default microphone.
+    Mic,
+    /// Game + voice + mic.
+    Gvm,
+}
+
+impl From<TrackArg> for Track {
+    fn from(track: TrackArg) -> Track {
+        match track {
+            TrackArg::Mix => Track::Mix,
+            TrackArg::Game => Track::Game,
+            TrackArg::Voice => Track::Voice,
+            TrackArg::Mic => Track::Mic,
+            TrackArg::Gvm => Track::GameVoiceMic,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -118,6 +163,11 @@ fn run(args: Args) -> Result<ExitCode, String> {
     let clip_key = Hotkey::parse(&args.clip_key).map_err(|e| e.to_string())?;
     let target = resolve_target(&args)?;
     let settings = settings_for(&args, &target);
+    let (audio, game_exe_warning) = audio_settings_for(&args, process_id_by_exe);
+    if let Some(warning) = game_exe_warning {
+        eprintln!("Audio warning: {warning}");
+    }
+    let audio_wanted = !audio.tracks.is_empty();
     let out_dir = match &args.out {
         Some(dir) => dir.clone(),
         None => default_out_dir()?,
@@ -134,7 +184,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
             .map_err(|e| format!("cannot install the Ctrl+C handler: {e}"))?;
     }
 
-    let recorder = Recorder::start(target.capture, settings.clone(), AudioSettings::disabled())
+    let recorder = Recorder::start(target.capture, settings.clone(), audio)
         .map_err(|e| format!("cannot start recording: {e}"))?;
     println!(
         "Recording {} ({}x{} @ {} fps, {:?}, {} Mbps, last {} s) into {}",
@@ -147,6 +197,14 @@ fn run(args: Args) -> Result<ExitCode, String> {
         settings.buffer_seconds,
         out_dir.display()
     );
+    let status = recorder.status();
+    match (audio_wanted, status.audio_tracks.is_empty()) {
+        (false, _) => println!("Audio: off"),
+        (true, true) => println!("Audio: no track recorded"),
+        (true, false) => println!("Audio tracks: {}", status.audio_tracks.join(", ")),
+    }
+    let mut warnings_shown = 0;
+    print_new_warnings(&status.audio_warnings, &mut warnings_shown);
     println!("Press {clip_key} to save a clip, Ctrl+C to quit.");
 
     loop {
@@ -164,6 +222,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
             return Ok(ExitCode::SUCCESS);
         }
         let status = recorder.status();
+        print_new_warnings(&status.audio_warnings, &mut warnings_shown);
         if !status.running {
             let reason = status.last_error.unwrap_or_else(|| "unknown error".into());
             eprintln!("Recording stopped: {reason}");
@@ -171,6 +230,15 @@ fn run(args: Args) -> Result<ExitCode, String> {
             return Ok(ExitCode::FAILURE);
         }
     }
+}
+
+/// Prints the audio warnings after the first `shown` ones (the recorder only
+/// appends to the list) and counts them as shown.
+fn print_new_warnings(warnings: &[String], shown: &mut usize) {
+    for warning in warnings.iter().skip(*shown) {
+        eprintln!("Audio warning: {warning}");
+    }
+    *shown = (*shown).max(warnings.len());
 }
 
 fn save_clip(recorder: &Recorder, dir: &std::path::Path, name: &str) {
@@ -240,6 +308,34 @@ fn settings_for(args: &Args, target: &Target) -> VideoSettings {
         settings.bitrate_bps = mbps * 1_000_000;
     }
     settings
+}
+
+/// The audio tracks asked for on the command line, with the game process
+/// found by `find_exe` for `--game-exe`. The second value is a warning when
+/// that executable is not running (the recording goes on without it).
+fn audio_settings_for(
+    args: &Args,
+    find_exe: impl Fn(&str) -> Option<u32>,
+) -> (AudioSettings, Option<String>) {
+    if args.no_audio {
+        return (AudioSettings::disabled(), None);
+    }
+    let mut tracks: Vec<Track> = match &args.tracks {
+        Some(tracks) => tracks.iter().map(|&t| t.into()).collect(),
+        None => Track::ALL.to_vec(),
+    };
+    tracks.sort();
+    tracks.dedup();
+    tracks.retain(|&t| !(args.no_mic && t == Track::Mic || args.no_voice && t == Track::Voice));
+    let mut warning = None;
+    let game_pid = args.game_exe.as_deref().and_then(|exe| {
+        let pid = find_exe(exe);
+        if pid.is_none() {
+            warning = Some(format!("--game-exe: {exe} is not running, ignored"));
+        }
+        pid
+    });
+    (AudioSettings { tracks, game_pid }, warning)
 }
 
 fn default_out_dir() -> Result<PathBuf, String> {
@@ -434,5 +530,68 @@ mod tests {
 
         let args = Args::parse_from(["clipper-cli", "--bitrate-mbps", "40"]);
         assert_eq!(settings_for(&args, &target).bitrate_bps, 40_000_000);
+    }
+
+    fn audio(argv: &[&str]) -> (AudioSettings, Option<String>) {
+        let args = Args::try_parse_from(std::iter::once("clipper-cli").chain(argv.iter().copied()))
+            .expect("valid arguments");
+        audio_settings_for(&args, |exe| (exe == "game.exe").then_some(42))
+    }
+
+    #[test]
+    fn all_tracks_are_recorded_by_default() {
+        assert_eq!(audio(&[]), (AudioSettings::default(), None));
+    }
+
+    #[test]
+    fn tracks_are_a_subset_in_mp4_order() {
+        assert_eq!(
+            audio(&["--tracks", "mix,mic"]).0.tracks,
+            [Track::Mix, Track::Mic]
+        );
+        assert_eq!(
+            audio(&["--tracks", "gvm,mic,mix,mic"]).0.tracks,
+            [Track::Mix, Track::Mic, Track::GameVoiceMic]
+        );
+    }
+
+    #[test]
+    fn no_mic_and_no_voice_remove_their_track() {
+        assert_eq!(
+            audio(&["--no-mic"]).0.tracks,
+            [Track::Mix, Track::Game, Track::Voice, Track::GameVoiceMic]
+        );
+        assert_eq!(
+            audio(&["--tracks", "mix,voice,mic", "--no-voice", "--no-mic"])
+                .0
+                .tracks,
+            [Track::Mix]
+        );
+    }
+
+    #[test]
+    fn unknown_tracks_are_rejected_clearly() {
+        let error = Args::try_parse_from(["clipper-cli", "--tracks", "mix,music"])
+            .err()
+            .expect("an error")
+            .to_string();
+        assert!(error.contains("music"), "{error}");
+        assert!(error.contains("gvm"), "{error}");
+    }
+
+    #[test]
+    fn no_audio_disables_everything() {
+        assert_eq!(audio(&["--no-audio"]), (AudioSettings::disabled(), None));
+        assert!(Args::try_parse_from(["clipper-cli", "--no-audio", "--no-mic"]).is_err());
+    }
+
+    #[test]
+    fn game_exe_gives_the_game_process() {
+        assert_eq!(audio(&["--game-exe", "game.exe"]).0.game_pid, Some(42));
+        let (settings, warning) = audio(&["--game-exe", "missing.exe"]);
+        assert_eq!(settings.game_pid, None);
+        assert_eq!(settings.tracks, Track::ALL);
+        let warning = warning.expect("a warning");
+        assert!(warning.contains("missing.exe"), "{warning}");
     }
 }

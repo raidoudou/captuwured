@@ -74,3 +74,48 @@ Options (toutes facultatives) :
 `--monitor` et `--window-title` s'excluent. Pendant l'enregistrement, `Alt+F10` (ou la touche de `--clip-key`) écrit les
 dernières secondes dans le dossier de sortie ; le nom du clip commence par `Desktop` (écran) ou par le titre de la
 fenêtre. `Ctrl+C` arrête proprement. Journal détaillé : variable `RUST_LOG` (ex. `$env:RUST_LOG = "info"`).
+
+### Audio
+
+Chaque clip contient, après la vidéo, jusqu'à cinq pistes audio AAC 48 kHz stéréo, toujours dans cet ordre (une piste
+absente fait remonter les suivantes) :
+
+| # | Piste | `--tracks` | Contenu |
+|---|---|---|---|
+| 1 | Mix | `mix` | tout ce que vous entendez (le système sauf Raidtech Clipper) + le micro ; seule piste lue par défaut |
+| 2 | Jeu | `game` | le processus du jeu et ses enfants |
+| 3 | Voix | `voice` | Discord (`Discord.exe`, `DiscordPTB.exe` ou `DiscordCanary.exe`, lancé avant l'enregistrement) |
+| 4 | Micro | `mic` | le micro par défaut de Windows (rouvert sur le nouveau micro par défaut s'il change) |
+| 5 | Jeu + Voix + Micro | `gvm` | jeu, voix et micro mélangés, sans les autres sons du PC (musique, notifications) |
+
+Les pistes se choisissent ainsi (par défaut : les cinq) :
+
+| Option | Rôle |
+|---|---|
+| `--tracks mix,game,voice,mic,gvm` | pistes à enregistrer, séparées par des virgules ; l'ordre donné n'a pas d'effet |
+| `--no-mic` | retire la piste Micro (le micro reste dans Mix et Jeu + Voix + Micro) |
+| `--no-voice` | retire la piste Voix (Discord reste dans Jeu + Voix + Micro) |
+| `--game-exe NOM.exe` | exécutable du jeu, pour les pistes Jeu et Jeu + Voix + Micro |
+| `--no-audio` | aucune piste audio (incompatible avec les options ci-dessus) |
+
+Le processus du jeu vient de la fenêtre capturée avec `--window-title`, ou de `--game-exe` (prioritaire). Avec
+`--monitor` sans `--game-exe`, il n'y a pas de jeu connu : les pistes Jeu et Jeu + Voix + Micro sont absentes, avec un
+avertissement. Si l'exécutable de `--game-exe` n'est pas lancé, l'enregistrement démarre quand même, sans lui
+(avertissement). De même, sans Discord lancé au démarrage la piste Voix est absente, et sans micro la piste Micro.
+
+Au démarrage, `clipper-cli` affiche les pistes réellement enregistrées (`Audio tracks: …`), puis les avertissements
+(`Audio warning: …`) ; un problème audio en cours d'enregistrement (micro débranché, source perdue) est signalé de la
+même façon, et la vidéo continue toujours. L'audio exige Windows 10 2004 (build 19041) ou plus récent ; en dessous, la
+vidéo est enregistrée sans audio.
+
+Pour écouter une piste séparée dans VLC : menu Audio → Piste audio.
+
+Exemples :
+
+```powershell
+# Écran 1, son du jeu suivi par son exécutable
+.\target\release\clipper-cli.exe --monitor 1 --game-exe StarCitizen.exe
+
+# Fenêtre du jeu, seulement le mix et le micro
+.\target\release\clipper-cli.exe --window-title "Helldivers" --tracks mix,mic
+```
