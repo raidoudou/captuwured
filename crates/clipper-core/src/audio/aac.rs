@@ -297,26 +297,86 @@ mod tests {
     /// One AAC frame (1024 samples) in µs.
     const FRAME_US: f64 = 1024.0 * 1_000_000.0 / SAMPLE_RATE as f64;
 
-    /// `seconds` of a 440 Hz sine, stereo interleaved.
+    /// `seconds` of a 440 Hz sine on the left channel, silence on the right,
+    /// stereo interleaved (distinct channels catch L/R swaps and stride bugs).
     fn sine(seconds: f64) -> Vec<f32> {
         let n = (seconds * f64::from(SAMPLE_RATE)) as usize;
         (0..n)
             .flat_map(|i| {
                 let t = i as f64 / f64::from(SAMPLE_RATE);
                 let v = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * t).sin()) as f32;
-                [v; CHANNELS]
+                [v, 0.0]
             })
             .collect()
     }
 
-    #[test]
-    fn one_second_of_sine_gives_timestamped_packets() {
+    /// Encodes 1 s of [`sine`] on track 3 from `START_US`, pushed in chunks
+    /// of `chunk_samples` stereo samples.
+    fn encode_one_second(chunk_samples: usize) -> (Vec<EncodedPacket>, StreamParams) {
         let mut enc = AacEncoder::new(3, 160_000, START_US).unwrap();
         let mut packets = Vec::new();
-        for chunk in sine(1.0).chunks(480 * CHANNELS) {
+        for chunk in sine(1.0).chunks(chunk_samples * CHANNELS) {
             packets.extend(enc.push(chunk).unwrap());
         }
         packets.extend(enc.flush().unwrap());
+        (packets, enc.stream_params("Mix", true))
+    }
+
+    /// RMS of the left and right channels after decoding `packets`.
+    fn decoded_rms(packets: &[EncodedPacket], params: &StreamParams) -> (f64, f64) {
+        let ctx = codec::Context::from_parameters(params.parameters.clone()).unwrap();
+        let mut dec = ctx.decoder().audio().unwrap();
+        let mut sums = [0.0f64; CHANNELS];
+        let mut count = 0usize;
+        let mut frame = frame::Audio::empty();
+        let mut receive = |dec: &mut ffmpeg_next::decoder::Audio| {
+            while dec.receive_frame(&mut frame).is_ok() {
+                assert!(frame.is_planar() && frame.channels() == CHANNELS as u16);
+                for (ch, sum) in sums.iter_mut().enumerate() {
+                    *sum += frame
+                        .plane::<f32>(ch)
+                        .iter()
+                        .map(|&s| f64::from(s).powi(2))
+                        .sum::<f64>();
+                }
+                count += frame.samples();
+            }
+        };
+        for p in packets {
+            dec.send_packet(&Packet::copy(&p.data)).unwrap();
+            receive(&mut dec);
+        }
+        dec.send_eof().unwrap();
+        receive(&mut dec);
+        assert!(count > 0, "nothing decoded");
+        let rms = |s: f64| (s / count as f64).sqrt();
+        (rms(sums[0]), rms(sums[1]))
+    }
+
+    #[test]
+    fn chunking_does_not_change_the_packets() {
+        let (reference, _) = encode_one_second(480);
+        let pts = |packets: &[EncodedPacket]| packets.iter().map(|p| p.pts).collect::<Vec<_>>();
+        for chunk_samples in [SAMPLE_RATE as usize, 3000] {
+            let (packets, _) = encode_one_second(chunk_samples);
+            assert_eq!(packets.len(), reference.len(), "chunks of {chunk_samples}");
+            assert_eq!(pts(&packets), pts(&reference), "chunks of {chunk_samples}");
+        }
+    }
+
+    #[test]
+    fn channels_are_not_swapped_or_mixed() {
+        let (packets, params) = encode_one_second(480);
+        let (left, right) = decoded_rms(&packets, &params);
+        // A 0.5-amplitude sine has an RMS of ~0.35 (a bit less here, the
+        // priming frame and the decoder delay add some silence).
+        assert!(left > 0.2, "left RMS {left}");
+        assert!(right < 0.01, "right RMS {right}");
+    }
+
+    #[test]
+    fn one_second_of_sine_gives_timestamped_packets() {
+        let (packets, _) = encode_one_second(480);
 
         // 48 000 samples = 46.9 frames, plus the encoder's priming frame.
         assert!(
@@ -343,6 +403,8 @@ mod tests {
             // consecutive packets are always one full frame.
             assert!((gap - FRAME_US).abs() <= 1.0, "gap {gap} µs");
         }
+        let last = packets.last().unwrap();
+        assert_eq!(last.pts + last.duration, START_US + 1_000_000);
     }
 
     #[test]
