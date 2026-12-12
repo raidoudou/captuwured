@@ -1,6 +1,6 @@
 //! Raidtech Clipper media library: SQLite index of the clips and screenshots
 //! of `<root>\<game>\`, kept in line with the disk by a rescan, plus renaming
-//! and moving the library to another folder.
+//! and moving the library to another folder, and the thumbnails ([`Thumbnailer`]).
 //!
 //! Rescan rules ([`Library::rescan`]):
 //! - missing root (unplugged disk…): `root_missing`, **no** row removed;
@@ -22,12 +22,16 @@ mod model;
 mod probe;
 mod relocate;
 mod scan;
+mod thumbs;
 
 use std::path::PathBuf;
 
 pub use db::{Library, ProbeCache, RescanPlan};
 pub use model::{GameCount, LibraryQuery, MediaItem, MediaKind, RescanReport, UploadStatus};
 pub use relocate::{Move, MoveProgress, MoveReport, move_files};
+#[doc(hidden)]
+pub use thumbs::ThumbStats;
+pub use thumbs::{THUMB_WIDTH, Thumbnailer, frame_time_us};
 
 /// Errors of the library.
 #[derive(Debug, thiserror::Error)]

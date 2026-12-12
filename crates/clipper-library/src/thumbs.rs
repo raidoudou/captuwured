@@ -1,0 +1,456 @@
+//! Thumbnails of the library: one JPEG per media file, made on demand by
+//! FFmpeg and kept in a cache folder.
+//!
+//! - cache file: `<dir>\<id>-<mtime_ms>.jpg`. The key follows the row and the
+//!   modification time of the file, not its path: a rename or a move that
+//!   keeps the modification time keeps the thumbnail;
+//! - clip: the first keyframe at or after [`frame_time_us`] (the first
+//!   seconds are often a black or a loading screen), so that one frame is
+//!   decoded; without such a keyframe, the frame at that time; screenshot:
+//!   the picture itself;
+//! - at most [`MAX_GENERATIONS`] generations at a time, each on its own
+//!   low-priority thread and limited in time: a broken file gives an error,
+//!   never a hang;
+//! - a failure is remembered for `(id, mtime_ms)` until
+//!   [`Thumbnailer::clear_failures`]: the file is not opened again.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use clipper_core::ffmpeg_next::{
+    self as ff, Rational, Rescale, codec, color, ffi, format::Pixel, frame, media,
+    software::scaling, threading,
+};
+
+use crate::LibraryError;
+use crate::model::{MediaItem, MediaKind};
+
+/// Width of a thumbnail, in pixels; the height keeps the aspect ratio.
+pub const THUMB_WIDTH: u32 = 480;
+
+/// Generations running at the same time, at most; the others wait.
+const MAX_GENERATIONS: usize = 2;
+/// Threads of the software decoder of one generation.
+const DECODER_THREADS: usize = 2;
+/// JPEG quantiser scale (`qscale`): 2 is the best, 31 the worst.
+const JPEG_QSCALE: i32 = 4;
+/// Tallest thumbnail (a picture much taller than wide).
+const MAX_HEIGHT: u64 = 4320;
+/// Time one generation may take. Past it, the last frame decoded so far is
+/// used, and the generation fails if there is none.
+const TIME_LIMIT: Duration = Duration::from_secs(10);
+
+/// Position of the thumbnail frame in a clip, in microseconds: a quarter of
+/// the duration, 5 s at most; 0 without a duration.
+pub fn frame_time_us(duration_us: Option<i64>) -> i64 {
+    duration_us.map_or(0, |d| (d / 4).clamp(0, 5_000_000))
+}
+
+/// Counters for the tests.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThumbStats {
+    /// Media files opened to make a thumbnail.
+    pub opens: u64,
+    /// Most generations that ran at the same time.
+    pub peak_generations: usize,
+}
+
+/// Makes the thumbnails and keeps them in a folder.
+pub struct Thumbnailer {
+    dir: PathBuf,
+    time_limit: Duration,
+    state: Mutex<State>,
+    /// Signalled when a generation ends.
+    generation_ended: Condvar,
+    opens: AtomicU64,
+}
+
+#[derive(Default)]
+struct State {
+    running: usize,
+    peak: usize,
+    /// Ids being generated: two requests for one item make one thumbnail.
+    in_flight: HashSet<i64>,
+    /// `(id, mtime_ms)` → message of the failed generation.
+    failures: HashMap<(i64, i64), String>,
+}
+
+impl Thumbnailer {
+    /// Thumbnails kept in `dir` (created when the first one is made).
+    pub fn new(dir: PathBuf) -> Self {
+        Self::with_time_limit(dir, TIME_LIMIT)
+    }
+
+    /// [`Thumbnailer::new`] with another time limit per generation.
+    #[doc(hidden)]
+    pub fn with_time_limit(dir: PathBuf, time_limit: Duration) -> Self {
+        Thumbnailer {
+            dir,
+            time_limit,
+            state: Mutex::default(),
+            generation_ended: Condvar::new(),
+            opens: AtomicU64::new(0),
+        }
+    }
+
+    /// Path of the thumbnail of `item`: the cached file if there is one,
+    /// otherwise generated now (waiting for a free slot). Older thumbnails of
+    /// the same item are deleted. A failure is [`LibraryError::Thumbnail`],
+    /// and is returned again without opening the file until
+    /// [`Thumbnailer::clear_failures`].
+    pub fn get(&self, item: &MediaItem) -> Result<PathBuf, LibraryError> {
+        let key = (item.id, item.mtime_ms);
+        let target = self.dir.join(file_name(key));
+        let mut state = self.lock();
+        loop {
+            if let Some(message) = state.failures.get(&key) {
+                return Err(LibraryError::Thumbnail(message.clone()));
+            }
+            if target.is_file() {
+                return Ok(target);
+            }
+            if state.running < MAX_GENERATIONS && !state.in_flight.contains(&item.id) {
+                break;
+            }
+            state = self
+                .generation_ended
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        state.running += 1;
+        state.peak = state.peak.max(state.running);
+        state.in_flight.insert(item.id);
+        drop(state);
+
+        let result = self.generate(item, &target);
+
+        let mut state = self.lock();
+        state.running -= 1;
+        state.in_flight.remove(&item.id);
+        if let Err(message) = &result {
+            tracing::debug!("no thumbnail for {}: {message}", item.path.display());
+            state.failures.insert(key, message.clone());
+        }
+        drop(state);
+        self.generation_ended.notify_all();
+        result.map(|()| target).map_err(LibraryError::Thumbnail)
+    }
+
+    /// Deletes the thumbnails of the item `id` (its file is gone).
+    pub fn forget(&self, id: i64) {
+        self.lock().failures.retain(|key, _| key.0 != id);
+        remove_versions(&self.dir, id, None);
+    }
+
+    /// Forgets the failures: the next [`Thumbnailer::get`] tries again.
+    /// Called after a rescan.
+    pub fn clear_failures(&self) {
+        self.lock().failures.clear();
+    }
+
+    #[doc(hidden)]
+    pub fn stats(&self) -> ThumbStats {
+        ThumbStats {
+            opens: self.opens.load(Ordering::SeqCst),
+            peak_generations: self.lock().peak,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // The state stays coherent whatever a panicking holder was doing.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes the thumbnail of `item` at `target`, on a low-priority thread
+    /// of its own: a panic in there is an error here.
+    fn generate(&self, item: &MediaItem, target: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|e| format!("cannot create {}: {e}", self.dir.display()))?;
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        let (path, kind) = (item.path.clone(), item.kind);
+        let (time_limit, deadline) = (self.time_limit, Instant::now() + self.time_limit);
+        let worker = std::thread::Builder::new()
+            .name("clipper-thumb".into())
+            .spawn(move || {
+                lower_thread_priority();
+                render(&path, kind, deadline).map_err(|e| {
+                    if Instant::now() >= deadline {
+                        format!("timed out after {time_limit:?} ({e})")
+                    } else {
+                        e
+                    }
+                })
+            })
+            .map_err(|e| format!("cannot start the thumbnail thread: {e}"))?;
+        let jpeg = worker
+            .join()
+            .map_err(|_| "the thumbnail thread panicked".to_string())??;
+
+        let part = target.with_extension("jpg.part");
+        let written = std::fs::write(&part, &jpeg).and_then(|()| std::fs::rename(&part, target));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("cannot write {}: {e}", target.display()));
+        }
+        remove_versions(&self.dir, item.id, target.file_name());
+        Ok(())
+    }
+}
+
+fn file_name((id, mtime_ms): (i64, i64)) -> String {
+    format!("{id}-{mtime_ms}.jpg")
+}
+
+/// Deletes `<id>-*.jpg` (and a leftover `.part`) in `dir`, except `keep`.
+/// Best effort: a file that stays is only a few wasted kilobytes.
+fn remove_versions(dir: &Path, id: i64, keep: Option<&std::ffi::OsStr>) {
+    let prefix = format!("{id}-");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let ours = name.to_str().is_some_and(|n| {
+            n.starts_with(&prefix) && (n.ends_with(".jpg") || n.ends_with(".jpg.part"))
+        });
+        if ours
+            && Some(name.as_os_str()) != keep
+            && let Err(e) = std::fs::remove_file(entry.path())
+        {
+            tracing::debug!("cannot delete {}: {e}", entry.path().display());
+        }
+    }
+}
+
+/// Thumbnails must not take CPU time from a game.
+fn lower_thread_priority() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST,
+    };
+    // SAFETY: the pseudo-handle of the current thread is always valid.
+    if let Err(e) = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) } {
+        tracing::debug!("cannot lower the priority of the thumbnail thread: {e}");
+    }
+}
+
+/// The JPEG thumbnail of the media at `path`. Stops reading at `deadline`.
+fn render(path: &Path, kind: MediaKind, deadline: Instant) -> Result<Vec<u8>, String> {
+    clipper_core::init().map_err(|e| e.to_string())?;
+    let picture = decode_frame(path, kind, deadline)?;
+    encode_jpeg(scale(&picture)?)
+}
+
+/// Decodes the thumbnail frame: for a clip, the first frame decoded at or
+/// after [`frame_time_us`], starting from the first keyframe after that time
+/// or else from the one before (the last frame decoded if the clip ends,
+/// breaks or the time runs out before); for a screenshot, the picture.
+fn decode_frame(path: &Path, kind: MediaKind, deadline: Instant) -> Result<frame::Video, String> {
+    let out_of_time = move || Instant::now() >= deadline;
+    // The callback also interrupts a read that blocks (network folder…).
+    let mut input = ff::format::input_with_interrupt(path, out_of_time)
+        .map_err(|e| format!("cannot open the file: {e}"))?;
+    let stream = input
+        .streams()
+        .best(media::Type::Video)
+        .ok_or("no video stream")?;
+    let index = stream.index();
+    let time_base = stream.time_base();
+    let start = match stream.start_time() {
+        ffi::AV_NOPTS_VALUE => 0,
+        start => start,
+    };
+    let mut context = codec::Context::from_parameters(stream.parameters())
+        .map_err(|e| format!("cannot read the video format: {e}"))?;
+    context.set_threading(threading::Config {
+        kind: threading::Type::Frame,
+        count: DECODER_THREADS,
+    });
+    let mut decoder = context
+        .decoder()
+        .video()
+        .map_err(|e| format!("cannot open the decoder: {e}"))?;
+
+    // First timestamp accepted, in the time base of the stream.
+    let mut wanted = i64::MIN;
+    if kind == MediaKind::Clip {
+        let microseconds = Rational(1, 1_000_000);
+        let duration = input.duration();
+        let offset = frame_time_us((duration > 0).then_some(duration));
+        if offset > 0 && time_base.numerator() > 0 && time_base.denominator() > 0 {
+            wanted = start.saturating_add(offset.rescale(microseconds, time_base));
+            let position = start
+                .rescale(time_base, microseconds)
+                .saturating_add(offset);
+            // Forwards first, to the first keyframe at or after the position:
+            // one frame to decode instead of up to a whole group of pictures
+            // (45 frames, 270 ms and more for a 3440x1440 HEVC clip). No
+            // keyframe after it (end of the clip): backwards, and the frames
+            // are decoded up to the position. Both seeks refused: the reading
+            // stays at the start, and the frames are decoded from there.
+            if input.seek(position, position..).is_err()
+                && let Err(e) = input.seek(position, ..position)
+            {
+                tracing::debug!("cannot seek in {}: {e}", path.display());
+            }
+        }
+    }
+    let mut decoded = frame::Video::empty();
+    let mut last: Option<frame::Video> = None;
+    let mut packet = ff::Packet::empty();
+    let mut reached = false;
+    let mut end = String::from("no frame");
+    // Bounded: every turn reads further into the file, until its end or the deadline.
+    'read: while !out_of_time() {
+        if let Err(e) = packet.read(&mut input) {
+            // End of the file, or a file that breaks here.
+            end = e.to_string();
+            break;
+        }
+        // A packet the decoder refuses (damaged) is skipped.
+        if packet.stream() != index || decoder.send_packet(&packet).is_err() {
+            continue;
+        }
+        while decoder.receive_frame(&mut decoded).is_ok() {
+            reached = decoded.timestamp().is_none_or(|t| t >= wanted);
+            last = Some(std::mem::replace(&mut decoded, frame::Video::empty()));
+            if reached {
+                break 'read;
+            }
+        }
+    }
+    // The frames still in the decoder (it holds some back when threaded).
+    if !reached && !out_of_time() && decoder.send_eof().is_ok() {
+        while decoder.receive_frame(&mut decoded).is_ok() {
+            reached = decoded.timestamp().is_none_or(|t| t >= wanted);
+            last = Some(std::mem::replace(&mut decoded, frame::Video::empty()));
+            if reached {
+                break;
+            }
+        }
+    }
+    last.ok_or_else(|| format!("no picture could be decoded ({end})"))
+}
+
+/// Height of the thumbnail of a `width`×`height` picture: aspect ratio kept,
+/// rounded to the nearest even number.
+fn thumb_height(width: u32, height: u32) -> u32 {
+    let (w, h) = (u64::from(width.max(1)), u64::from(height));
+    let half = (u64::from(THUMB_WIDTH) * h + w) / (2 * w);
+    (half * 2).clamp(2, MAX_HEIGHT) as u32
+}
+
+/// Scales a decoded picture to the thumbnail size, full-range 4:2:0 (JPEG).
+fn scale(picture: &frame::Video) -> Result<frame::Video, String> {
+    let (width, height) = (picture.width(), picture.height());
+    if width == 0 || height == 0 || picture.format() == Pixel::None {
+        return Err("the decoded picture is empty".into());
+    }
+    let mut scaler = scaling::Context::get(
+        picture.format(),
+        width,
+        height,
+        // Not YUVJ420P: swscale warns about that deprecated name. The full
+        // range is asked for below instead.
+        Pixel::YUV420P,
+        THUMB_WIDTH,
+        thumb_height(width, height),
+        scaling::Flags::BILINEAR,
+    )
+    .map_err(|e| format!("cannot scale a {width}x{height} picture: {e}"))?;
+
+    // swscale assumes BT.601 on both sides: tell it what the source is.
+    let source = match picture.color_space() {
+        color::Space::BT709 => ffi::SWS_CS_ITU709,
+        color::Space::BT470BG | color::Space::SMPTE170M => ffi::SWS_CS_ITU601,
+        color::Space::BT2020NCL | color::Space::BT2020CL => ffi::SWS_CS_BT2020,
+        // Untagged: HD is BT.709 by convention.
+        _ if height >= 720 => ffi::SWS_CS_ITU709,
+        _ => ffi::SWS_CS_ITU601,
+    };
+    let source_full = picture.color_range() == color::Range::JPEG;
+    // SAFETY: the context is valid, and the tables are static data of swscale.
+    let set = unsafe {
+        ffi::sws_setColorspaceDetails(
+            scaler.as_mut_ptr(),
+            ffi::sws_getCoefficients(source),
+            i32::from(source_full),
+            ffi::sws_getCoefficients(ffi::SWS_CS_ITU601),
+            1,
+            0,
+            1 << 16,
+            1 << 16,
+        )
+    };
+    if set < 0 {
+        return Err(format!(
+            "cannot convert the colours of a {:?} picture",
+            picture.format()
+        ));
+    }
+    let mut scaled = frame::Video::empty();
+    scaler
+        .run(picture, &mut scaled)
+        .map_err(|e| format!("cannot scale a {width}x{height} picture: {e}"))?;
+    // Same layout, full range: the name the MJPEG encoder expects.
+    scaled.set_format(Pixel::YUVJ420P);
+    Ok(scaled)
+}
+
+/// Encodes a scaled picture as a JPEG file.
+fn encode_jpeg(mut picture: frame::Video) -> Result<Vec<u8>, String> {
+    let failed = |e: ff::Error| format!("cannot encode the JPEG: {e}");
+    let mjpeg = ff::encoder::find(codec::Id::MJPEG).ok_or("no MJPEG encoder in FFmpeg")?;
+    let mut encoder = codec::Context::new_with_codec(mjpeg)
+        .encoder()
+        .video()
+        .map_err(failed)?;
+    encoder.set_width(picture.width());
+    encoder.set_height(picture.height());
+    encoder.set_format(picture.format());
+    encoder.set_color_range(color::Range::JPEG);
+    encoder.set_time_base(Rational(1, 25));
+    encoder.set_flags(codec::Flags::QSCALE);
+    let quality = JPEG_QSCALE * ffi::FF_QP2LAMBDA;
+    encoder.set_global_quality(quality);
+    let mut encoder = encoder.open().map_err(failed)?;
+
+    picture.set_pts(Some(0));
+    picture.set_quality(quality as usize);
+    encoder.send_frame(&picture).map_err(failed)?;
+    encoder.send_eof().map_err(failed)?;
+    let mut packet = ff::Packet::empty();
+    encoder.receive_packet(&mut packet).map_err(failed)?;
+    match packet.data() {
+        Some(jpeg) if !jpeg.is_empty() => Ok(jpeg.to_vec()),
+        _ => Err("the JPEG encoder gave nothing".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_thumbnail_frame_is_at_a_quarter_of_the_clip_5_s_at_most() {
+        assert_eq!(frame_time_us(None), 0);
+        assert_eq!(frame_time_us(Some(8_000_000)), 2_000_000);
+        assert_eq!(frame_time_us(Some(60_000_000)), 5_000_000);
+        assert_eq!(frame_time_us(Some(0)), 0);
+        assert_eq!(frame_time_us(Some(-1)), 0);
+    }
+
+    #[test]
+    fn the_height_keeps_the_ratio_and_is_even() {
+        assert_eq!(thumb_height(320, 180), 270);
+        assert_eq!(thumb_height(1000, 500), 240);
+        assert_eq!(thumb_height(3440, 1440), 200);
+        assert_eq!(thumb_height(1000, 333), 160);
+        assert_eq!(thumb_height(4000, 1), 2);
+        assert_eq!(thumb_height(1, 4000), 4320);
+        assert_eq!(thumb_height(0, 0), 2);
+    }
+}
