@@ -32,13 +32,20 @@ describe('actions of the selection', () => {
 })
 
 describe('E', () => {
-  const key = (k: string, mods: Partial<Record<'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey', boolean>> = {}) => ({
+  const key = (k: string, mods: Partial<Record<'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey' | 'repeat', boolean>> = {}) => ({
     key: k,
     ctrlKey: false,
     altKey: false,
     metaKey: false,
     shiftKey: false,
+    repeat: false,
     ...mods,
+  })
+
+  it('held down, opens the editor once: its repeats do nothing', () => {
+    expect(editShortcut(key('e'), [clip(4)])).toBe(4)
+    expect(editShortcut(key('e', { repeat: true }), [clip(4)])).toBeNull()
+    expect(editShortcut(key('E', { shiftKey: true, repeat: true }), [clip(4)])).toBeNull()
   })
 
   it('on a focused clip, edits it (editor_open with its id)', () => {

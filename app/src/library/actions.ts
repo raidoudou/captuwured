@@ -21,11 +21,13 @@ export function actionsFor(selection: readonly Media[]): Action[] {
   return ['open', ...edit, 'rename', 'reveal', 'delete']
 }
 
-/// `E` (Shift or not, no other modifier): the clip to edit, if any.
+/// `E` (Shift or not, no other modifier): the clip to edit, if any. A key
+/// held (its repeats) opens it once.
 export function editShortcut(
-  event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey'>,
+  event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey' | 'repeat'>,
   selection: readonly Media[],
 ): number | null {
+  if (event.repeat) return null
   if (event.key.toLowerCase() !== 'e' || event.ctrlKey || event.altKey || event.metaKey) return null
   return editTarget(selection)
 }
