@@ -23,8 +23,10 @@
     dirty,
     current,
     saving,
+    busy,
     saved,
     error,
+    deleteError,
     onsave,
     ondiscard,
     ondelete,
@@ -39,18 +41,24 @@
     dirty: boolean
     /// The game the engine follows now.
     current: boolean
+    /// This profile is being saved.
     saving: boolean
+    /// A profile (this one or another) is being saved or deleted: saving
+    /// and deleting wait.
+    busy: boolean
     /// Saved just now (and not edited since).
     saved: boolean
     /// Why the last save failed (French title, engine detail).
     error: string | null
+    /// Why the profile could not be deleted (French title, then the reason).
+    deleteError: string | null
     onsave: () => void
     ondiscard: () => void
     ondelete: () => void
   } = $props()
 
   let errors = $derived(validateOverrides(draft.overrides))
-  let canSave = $derived(dirty && !saving && Object.keys(errors).length === 0)
+  let canSave = $derived(dirty && !busy && Object.keys(errors).length === 0)
   let own = $derived(FIELDS.filter(({ field }) => draft.overrides[field] !== undefined).length)
 
   /// The bitrate shown when « Auto » is turned off.
@@ -277,8 +285,15 @@
     </div>
   {/if}
 
+  {#if deleteError}
+    <div class="failed" role="alert">
+      <Icon name="warn" size={14} />
+      <span>{deleteError}<span class="detail">Le profil et son fichier sont toujours là.</span></span>
+    </div>
+  {/if}
+
   <div class="actions">
-    <button class="btn ghost danger-text" id="{uid}-del" onclick={ondelete} disabled={saving}><Icon name="trash" size={14} />Supprimer le profil</button>
+    <button class="btn ghost danger-text" id="{uid}-del" onclick={ondelete} disabled={busy}><Icon name="trash" size={14} />Supprimer le profil</button>
     <button class="btn ghost" onclick={resetAll} disabled={saving || own === 0}>Tout rétablir</button>
     <span class="grow"></span>
     {#if Object.keys(errors).length}

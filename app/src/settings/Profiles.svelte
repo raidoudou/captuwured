@@ -44,9 +44,17 @@
 
   let confirming = $state<GameProfile | null>(null)
   let deleting = $state(false)
+  /// Why the last delete failed, and of which profile (French title, then
+  /// the reason).
+  let deleteError = $state<{ key: string; message: string } | null>(null)
+  /// A save or a delete is running: no other one starts meanwhile (their
+  /// buttons wait), so that none is dropped without a word nor run twice.
+  let busy = $derived(saving !== null || deleting)
 
   const key = (p: GameProfile) => p.exe.toLowerCase()
-  const uid = (p: GameProfile) => `p-${key(p).replace(/[^a-z0-9]+/g, '-')}`
+  /// Prefix of the ids of a profile: its place in the list. Not its name,
+  /// which gives the same id to two games once reduced to ASCII.
+  const uid = (p: GameProfile) => `p-${view?.profiles.findIndex((q) => key(q) === key(p)) ?? -1}`
   const fileName = (p: GameProfile) => p.file.split(/[\\/]/).pop() ?? p.file
   const fresh = (p: GameProfile): ProfileDraft => ({ name: p.name ?? '', overrides: structuredClone(p.overrides) })
 
@@ -74,6 +82,7 @@
 
   function toggle(p: GameProfile) {
     done = null
+    deleteError = null
     if (open === key(p)) {
       open = null
       return
@@ -89,10 +98,11 @@
 
   async function save(p: GameProfile) {
     const draft = drafts[key(p)]
-    if (!draft || saving) return
+    if (!draft || busy) return
     saving = key(p)
     justSaved = null
     done = null
+    deleteError = null
     delete saveErrors[key(p)]
     try {
       const saved = await profileSave({
@@ -148,10 +158,11 @@
   }
 
   async function remove(p: GameProfile) {
-    if (!view) return
+    if (!view || busy) return
     const index = view.profiles.findIndex((q) => key(q) === key(p))
     deleting = true
     done = null
+    deleteError = null
     try {
       await profileDelete(p.exe)
       delete drafts[key(p)]
@@ -165,9 +176,15 @@
       const next = list[Math.min(index, list.length - 1)]
       ;(next ? document.getElementById(`${uid(next)}-row`) : pickButton)?.focus()
     } catch (e) {
-      saveErrors[key(p)] = String(e)
+      deleteError = { key: key(p), message: String(e) }
     } finally {
       deleting = false
+    }
+    if (deleteError) {
+      // The dialog took the focus and is gone: back to where the delete
+      // was asked (its button waits no more), next to the reason.
+      await tick()
+      ;(document.getElementById(`${uid(p)}-del`) ?? document.getElementById(`${uid(p)}-row`))?.focus()
     }
   }
 
@@ -201,8 +218,8 @@
   <div class="msg danger" role="alert">
     <Icon name="warn" size={14} />
     <span class="grow">
-      <b>{warnings.length > 1 ? 'Des fichiers de profil sont ignorés.' : 'Un fichier de profil est ignoré.'}</b>
-      Corrigez-les dans le dossier <span class="mono">profiles</span> ; ils sont relus tout seuls.
+      <b>Problèmes dans les fichiers de profil.</b>
+      Corrigez-les dans le dossier <span class="mono">profiles</span> ; les fichiers sont relus tout seuls.
       <ul>
         {#each warnings as warning, i (i)}
           <li>
@@ -273,8 +290,10 @@
         dirty={isDirty(profile)}
         {current}
         saving={saving === key(profile)}
+        {busy}
         saved={justSaved === key(profile) && !isDirty(profile)}
         error={saveErrors[key(profile)] ?? null}
+        deleteError={deleteError?.key === key(profile) ? deleteError.message : null}
         onsave={() => save(profile)}
         ondiscard={() => discard(profile)}
         ondelete={() => (confirming = profile)}
@@ -336,7 +355,7 @@
       par défaut.
     </p>
     <div class="actions">
-      <button class="btn danger" disabled={deleting} onclick={() => closeConfirm(target)}>Mettre à la corbeille</button>
+      <button class="btn danger" disabled={busy} onclick={() => closeConfirm(target)}>Mettre à la corbeille</button>
       <button class="btn" data-cancel onclick={() => closeConfirm(null)}>Annuler</button>
     </div>
   </dialog>
