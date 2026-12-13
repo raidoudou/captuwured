@@ -21,6 +21,8 @@ describe('syncAction', () => {
   it('jumps when the gap is too large', () => {
     expect(syncAction(10.3, 10, true)).toEqual({ kind: 'seek', to: 10.3 })
     expect(syncAction(10, 10.3, true)).toEqual({ kind: 'seek', to: 10 })
+    // Beyond 0,12 s a change of speed would take too long.
+    expect(syncAction(10.15, 10, true)).toEqual({ kind: 'seek', to: 10.15 })
   })
 
   it('jumps at once when stopped', () => {

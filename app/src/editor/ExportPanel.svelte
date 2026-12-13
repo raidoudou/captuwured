@@ -1,0 +1,363 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+
+  import Icon from '../lib/Icon.svelte'
+  import type { EditorView, EditState, ExportPlan, Quality } from '../lib/types'
+  import { formatTag } from './edit'
+  import { codecName, describeTracks, fastGap, fastRefusal, refusal } from './exporting'
+  import { formatClock } from './timeline'
+
+  // « Exporter… » (spec, Export): the format (from the bar), the preset of
+  // that format, Rapide | Précis, the name of the copy (the one of the plan
+  // until it is typed over), what the copy will be, and in fast mode how
+  // much more it keeps than the cuts asked. Everything shown comes from the
+  // plan of the core for the edit as it is (`plan`, `null` while it is
+  // computed again). Not modal: the timeline behind shows the cuts of the
+  // fast mode.
+  let {
+    view,
+    edit,
+    plan,
+    planError,
+    busy,
+    onquality,
+    onpreset,
+    onexport,
+    onclose,
+  }: {
+    view: EditorView
+    edit: EditState
+    plan: ExportPlan | null
+    planError: string | null
+    /// An export runs (one at a time, for the whole app).
+    busy: boolean
+    onquality: (quality: Quality) => void
+    onpreset: (name: string) => void
+    /// Starts the export; rejects with the reason.
+    onexport: (name: string) => Promise<void>
+    onclose: () => void
+  } = $props()
+
+  const QUALITIES: { value: Quality; label: string }[] = [
+    { value: 'fast', label: 'Rapide' },
+    { value: 'precise', label: 'Précis' },
+  ]
+
+  let panel: HTMLElement
+  let name = $state('')
+  /// The name was typed: the plan no longer gives it.
+  let typed = $state(false)
+  let starting = $state(false)
+  let failure = $state<string | null>(null)
+
+  let presets = $derived(view.presets.filter((p) => p.format === edit.format.kind))
+  let preset = $derived(presets.find((p) => p.name === edit.preset) ?? presets[0])
+  let quality = $derived<Quality>(plan ? plan.quality : edit.quality)
+  let gap = $derived(plan ? fastGap(plan, edit) : [])
+  let refused = $derived(plan && !plan.fast_allowed ? fastRefusal(edit, preset, view.codec) : null)
+  let blank = $derived(name.trim() === '')
+
+  $effect(() => {
+    const stem = plan?.file_stem
+    if (stem && !typed) name = stem
+  })
+
+  async function start(): Promise<void> {
+    if (!plan || busy || blank || starting) return
+    starting = true
+    failure = null
+    try {
+      await onexport(name.trim())
+    } catch (e) {
+      failure = refusal('L’export n’a pas démarré', e)
+    } finally {
+      starting = false
+    }
+  }
+
+  function onKey(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      onclose()
+    }
+  }
+
+  onMount(() => {
+    panel.querySelector<HTMLElement>('input:not(:disabled), select, button:not(.x)')?.focus()
+  })
+</script>
+
+<!-- Not modal (`open`, not `showModal`): the timeline stays visible and usable. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<dialog class="panel" open bind:this={panel} aria-labelledby="export-t" onkeydown={onKey}>
+  <header>
+    <h2 id="export-t" class="display">Exporter une copie</h2>
+    <button class="btn ghost x" aria-label="Fermer le panneau d’export" onclick={onclose}><Icon name="x" size={14} /></button>
+  </header>
+
+  <dl>
+    <dt>Format</dt>
+    <dd>{formatTag(edit.format, view.width, view.height)}</dd>
+
+    <dt><label for="export-preset">Préréglage</label></dt>
+    <dd>
+      {#if presets.length > 1}
+        <select id="export-preset" class="fld" value={preset?.name} onchange={(e) => onpreset(e.currentTarget.value)}>
+          {#each presets as p (p.name)}<option value={p.name}>{p.name}</option>{/each}
+        </select>
+      {:else}
+        <span id="export-preset">{preset?.name ?? '—'}</span>
+      {/if}
+    </dd>
+
+    <dt id="quality-t">Qualité</dt>
+    <dd>
+      <div class="seg" role="radiogroup" aria-labelledby="quality-t">
+        {#each QUALITIES as option (option.value)}
+          {@const off = option.value === 'fast' && !!refused}
+          <label class:on={quality === option.value} class:off title={off ? (refused ?? '') : undefined}>
+            <input
+              class="visually-hidden"
+              type="radio"
+              name="quality"
+              value={option.value}
+              checked={quality === option.value}
+              disabled={off}
+              onchange={() => onquality(option.value)}
+            />{option.label}
+          </label>
+        {/each}
+      </div>
+      <p class="note">
+        {#if refused}
+          {refused}
+        {:else if quality === 'fast'}
+          La vidéo est copiée sans réencodage ; les coupes partent de l’image clé d’avant.
+        {:else}
+          La vidéo est réencodée : coupes à l’image près, plus long.
+        {/if}
+      </p>
+    </dd>
+
+    <dt><label for="export-name">Nom</label></dt>
+    <dd>
+      <div class="name">
+        <input
+          id="export-name"
+          class="fld"
+          type="text"
+          spellcheck="false"
+          bind:value={name}
+          oninput={() => (typed = true)}
+          onkeydown={(e) => e.key === 'Enter' && void start()}
+          aria-invalid={blank && !!plan}
+          aria-describedby="export-where"
+        />
+        <span class="ext">.mp4</span>
+      </div>
+      <p class="note" id="export-where">
+        {#if blank && plan}Donnez un nom à la copie.{:else}À côté de l’original, dans le dossier {view.item.game}.{/if}
+      </p>
+    </dd>
+
+    <dt>Copie</dt>
+    <dd>
+      {#if plan}
+        {plan.width}×{plan.height} · {codecName(plan.codec)} · {formatClock(plan.duration_ms)} · {describeTracks(plan)}
+      {:else if !planError}
+        <span class="muted">Calcul…</span>
+      {:else}
+        —
+      {/if}
+    </dd>
+
+    {#if gap.length > 0}
+      <dt>Écart</dt>
+      <dd>
+        {#each gap as line (line)}<span class="gap">{line}</span>{/each}
+      </dd>
+    {/if}
+  </dl>
+
+  {#if plan && plan.warnings.length > 0}
+    <ul class="warn">
+      {#each plan.warnings as warning (warning)}<li><Icon name="warn" size={14} />{warning}</li>{/each}
+    </ul>
+  {/if}
+  {#if planError}
+    <p class="error" role="alert">{refusal('Réglage refusé', planError)}</p>
+  {/if}
+  {#if failure}
+    <p class="error" role="alert">{failure}</p>
+  {/if}
+  {#if busy}
+    <p class="note">Un export est déjà en cours : attendez qu’il finisse.</p>
+  {/if}
+
+  <button class="btn pri go" disabled={!plan || busy || blank || starting} onclick={start}>
+    {starting ? 'Démarrage…' : 'Exporter une copie'}
+  </button>
+</dialog>
+
+<style>
+  .panel {
+    position: static;
+    margin: 0;
+    width: 440px;
+    padding: 14px 16px 16px;
+    background: var(--menu);
+    color: var(--tx);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: var(--shadow-menu);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 13px;
+  }
+
+  .panel:focus {
+    outline: none;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+
+  .x {
+    height: 26px;
+    padding: 0 6px;
+    color: var(--mut);
+  }
+
+  dl {
+    margin: 0;
+    display: grid;
+    grid-template-columns: 82px 1fr;
+    gap: 10px 10px;
+    align-items: baseline;
+  }
+
+  dt {
+    color: var(--mut);
+    font-size: 12.5px;
+  }
+
+  dd {
+    margin: 0;
+    min-width: 0;
+  }
+
+  .note {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  .seg {
+    display: inline-flex;
+    background: var(--sub);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 2px;
+  }
+
+  .seg label {
+    padding: 3px 14px;
+    border-radius: 4px;
+    font-size: 12.5px;
+    color: var(--mut);
+    cursor: pointer;
+  }
+
+  .seg label:hover,
+  .seg label:has(input:focus-visible) {
+    color: var(--tx);
+  }
+
+  .seg label.on {
+    background: var(--card);
+    color: var(--tx);
+    box-shadow: var(--shadow);
+    font-weight: 600;
+  }
+
+  .seg label.off {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .seg label.off:hover {
+    color: var(--mut);
+  }
+
+  .seg label:has(input:focus-visible) {
+    outline: 2px solid var(--acc);
+    outline-offset: 1px;
+  }
+
+  select.fld {
+    width: 100%;
+  }
+
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .name .fld {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .ext {
+    color: var(--mut);
+  }
+
+  .gap {
+    display: block;
+  }
+
+  .muted {
+    color: var(--mut);
+  }
+
+  .warn {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12.5px;
+    color: var(--mut);
+  }
+
+  .warn li {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+  }
+
+  .warn :global(.ic) {
+    margin-top: 2px;
+  }
+
+  .error {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--danger);
+    word-break: break-word;
+  }
+
+  .go {
+    justify-content: center;
+    margin-top: 2px;
+  }
+</style>

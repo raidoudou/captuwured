@@ -128,7 +128,9 @@ const clone = <T>(value: T): T => structuredClone(value)
 // video and tracks are those of the app: nothing plays in a browser, the
 // preview falls back to the fake preview copy, which fails too),
 // `?edit=mockup` the edit of the mockup, `?tracks=mix|separate|none` a clip
-// with the Mix only, without Mix, without sound.
+// with the Mix only, without Mix, without sound, `?export=wait|fail` an
+// export that waits for the buffer, or fails, `?video=/x.mp4` a video
+// served by Vite in place of the clip's (to see the frames over a picture).
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
 const theme = params.get('theme')
 const mediaCount = Number(params.get('media') ?? MOCK_MEDIA_COUNT)
@@ -140,6 +142,8 @@ const refuseDelete = params.get('delete') === 'refused'
 const editorId = Number(params.get('id'))
 const editorEdit = params.get('edit')
 const editorTracks = params.get('tracks')
+const exportCase = params.get('export')
+const editorVideo = params.get('video')
 
 const media = generateMedia(Number.isInteger(mediaCount) && mediaCount >= 0 ? mediaCount : MOCK_MEDIA_COUNT)
 let settings = clone(settingsViewFixture as SettingsView)
@@ -211,14 +215,14 @@ function editedClip(id: unknown): MediaItem {
 /// The raw clip `item`: the state of the fixture, on its length. With
 /// `?edit=mockup`, the edit of the mockup instead (start at 12 s, 48 s to
 /// 65 s removed, Voix at 55 %, Micro muted).
-function rawEdit(item: MediaItem): EditState {
+function rawEdit(item: MediaItem, mockup = editorEdit === 'mockup'): EditState {
   const duration_ms = item.duration_ms ?? 0
   const raw: EditState = {
     ...clone(editorViewFixture.state as EditState),
     source: { bytes: item.bytes, mtime_ms: item.mtime_ms, duration_ms },
     end_ms: duration_ms,
   }
-  if (editorEdit !== 'mockup' || duration_ms < 70_000) return raw
+  if (!mockup || duration_ms < 70_000) return raw
   return {
     ...raw,
     start_ms: 12_000,
@@ -262,29 +266,54 @@ function fakeTracks(): TrackView[] {
   return all
 }
 
-/// The plan of a fake export: in fast mode, each kept part starts on the
-/// whole second before it (one keyframe per second, as the clips have).
-function fakePlan(state: EditState, presetName: string): ExportPlan {
+/// The plan of a fake export of `item`: in fast mode, each kept part starts
+/// on the whole second before it (one keyframe per second, as the clips
+/// have); a vertical copy is H.264 1080×1920 with the Mix alone; a crop gives
+/// its size. Same names and warnings as `plan_export`.
+function fakePlan(item: MediaItem, state: EditState, presetName: string): ExportPlan {
   const preset = editorViewFixture.presets.find((p) => p.name === presetName)
   if (!preset) throw `Préréglage inconnu : ${presetName}`
-  const fast = state.quality === 'fast' && state.format.kind === 'original' && state.format.crop === null
-  const kept = keptRanges(state).map(([from, to]): [number, number] => [fast ? Math.floor(from / 1000) * 1000 : from, to])
+  if (preset.format !== state.format.kind) {
+    throw `invalid edit: preset "${preset.name}" is for ${preset.format}, not ${state.format.kind}`
+  }
+  if (keptMs(state) < 100) throw 'invalid edit: less than 100 ms kept'
+  const fastAllowed = state.format.kind === 'original' && state.format.crop === null
+  const fast = fastAllowed && state.quality === 'fast'
+  const exact = keptRanges(state)
+  const kept = exact.map(([from, to]): [number, number] => [fast ? Math.floor(from / 1000) * 1000 : from, to])
   const merged: [number, number][] = []
   for (const [from, to] of kept) {
     const last = merged[merged.length - 1]
     if (last && from <= last[1]) last[1] = Math.max(last[1], to)
     else merged.push([from, to])
   }
+  const dropped = kept.length - merged.length
+  const warnings =
+    dropped === 1
+      ? ["1 passage retiré est trop court pour l'export rapide : il sera gardé. Choisissez Précis pour le retirer."]
+      : dropped > 1
+        ? [`${dropped} passages retirés sont trop courts pour l'export rapide : ils seront gardés. Choisissez Précis pour les retirer.`]
+        : []
   const start_extra_ms = merged.length > 0 ? state.start_ms - merged[0][0] : 0
+  const base = clone(exportPlanFixture as unknown as ExportPlan)
+  const vertical = state.format.kind !== 'original'
+  const crop = state.format.kind === 'original' ? state.format.crop : null
+  const stem = item.name.replace(/\.[^.]*$/, '')
   return {
-    ...clone(exportPlanFixture as unknown as ExportPlan),
+    ...base,
     quality: fast ? 'fast' : 'precise',
-    fast_allowed: fast,
+    fast_allowed: fastAllowed,
     segments_us: merged.map(([from, to]) => [from * 1000, to * 1000]),
     start_extra_ms: Math.max(0, start_extra_ms),
-    removals_dropped: 0,
-    duration_ms: merged.reduce((sum, [from, to]) => sum + to - from, 0),
-    warnings: [],
+    removals_dropped: dropped,
+    duration_ms: fast ? merged.reduce((sum, [from, to]) => sum + to - from, 0) : keptMs(state),
+    width: vertical ? 1080 : (crop?.w ?? item.width ?? base.width),
+    height: vertical ? 1920 : (crop?.h ?? item.height ?? base.height),
+    codec: vertical ? 'h264' : base.codec,
+    audio: vertical ? base.audio.slice(0, 1) : base.audio,
+    faststart: vertical,
+    file_stem: `${stem} (${vertical ? 'vertical' : 'édité'})`,
+    warnings,
   }
 }
 
@@ -428,6 +457,7 @@ const commands: Record<string, (args: Args) => unknown> = {
       duration_ms: item.duration_ms ?? 0,
       width: item.width ?? 0,
       height: item.height ?? 0,
+      source_url: editorVideo?.startsWith('/') ? editorVideo : editorViewFixture.source_url,
       filmstrip_url: fakeFilmstrip(),
       tracks: fakeTracks(),
       state: edits.get(item.id) ?? rawEdit(item),
@@ -441,9 +471,9 @@ const commands: Record<string, (args: Args) => unknown> = {
   editor_reset: (args): EditState => {
     const item = editedClip(args.id)
     edits.delete(item.id)
-    return rawEdit(item)
+    return rawEdit(item, false)
   },
-  editor_plan: (args): ExportPlan => fakePlan(args.state as EditState, String(args.preset)),
+  editor_plan: (args): ExportPlan => fakePlan(editedClip(args.id), args.state as EditState, String(args.preset)),
   editor_proxy: async (args): Promise<string> => {
     editedClip(args.id)
     for (let step = 0; step <= 10; step++) {
@@ -457,7 +487,9 @@ const commands: Record<string, (args: Args) => unknown> = {
     const name = String(args.name).replace(/[<>:"/\\|?*]/g, '').trim()
     if (!name || /^[. ]*$/.test(name)) throw "Ce nom n'est pas valide"
     if (exporting) throw 'Un export est déjà en cours'
-    fakeExport(item, name)
+    const state = args.state as EditState
+    fakePlan(item, state, String(args.preset))
+    fakeExport(item, name, state.format.kind !== 'original' || state.quality === 'precise')
   },
   editor_export_cancel: () => {
     if (exporting) exporting.cancelled = true
@@ -479,8 +511,10 @@ const commands: Record<string, (args: Args) => unknown> = {
 let exporting: { cancelled: boolean } | null = null
 
 /// An export of `item` as `<name>.mp4` in 2 s, told as the app tells it;
-/// the copy joins the library at the end.
-function fakeExport(item: MediaItem, name: string): void {
+/// the copy joins the library at the end. `?export=wait`: a precise export
+/// waits for the buffer (as when two AMF sessions cannot run together)
+/// until « Mettre le buffer en pause »; `?export=fail`: it fails half-way.
+function fakeExport(item: MediaItem, name: string, precise: boolean): void {
   const job = { cancelled: false }
   exporting = job
   const tell = (event: Partial<ExportEvent>) =>
@@ -494,10 +528,23 @@ function fakeExport(item: MediaItem, name: string): void {
       ...event,
     } satisfies ExportEvent)
   void (async () => {
+    if (precise && exportCase === 'wait' && status.buffer) {
+      tell({ phase: 'waiting' })
+      while (status.buffer && !job.cancelled) await new Promise((resolve) => setTimeout(resolve, 200))
+    }
     for (let step = 0; step < 20; step++) {
       if (job.cancelled) {
         exporting = null
         tell({ phase: 'cancelled' })
+        return
+      }
+      if (exportCase === 'fail' && step === 10) {
+        exporting = null
+        tell({
+          phase: 'failed',
+          progress: 0.5,
+          error: `L'export de ${name}.mp4 a échoué : the source file is gone (os error 2)`,
+        })
         return
       }
       tell({ progress: step / 20 })

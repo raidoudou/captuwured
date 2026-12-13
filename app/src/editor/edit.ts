@@ -153,8 +153,16 @@ export function setAudioMode(s: EditState, mode: AudioMode): EditState {
   return s.audio.mode === mode ? s : { ...s, audio: { ...s.audio, mode } }
 }
 
+/// The format. A preset belongs to a format: another kind of format goes
+/// back to its built-in preset (`preset: null`).
 export function setFormat(s: EditState, format: EditFormat): EditState {
-  return { ...s, format }
+  if (JSON.stringify(s.format) === JSON.stringify(format)) return s
+  return format.kind === s.format.kind ? { ...s, format } : { ...s, format, preset: null }
+}
+
+/// The preset of the export (`null`: the built-in one of the format).
+export function setPreset(s: EditState, preset: string | null): EditState {
+  return s.preset === preset ? s : { ...s, preset }
 }
 
 export function setQuality(s: EditState, quality: Quality): EditState {
@@ -248,6 +256,13 @@ export class History<T> {
     this.#states.push(state)
     if (this.#states.length > History.LIMIT) this.#states.splice(0, this.#states.length - History.LIMIT)
     this.#at = this.#states.length - 1
+  }
+
+  /// The present state changed again (one more step of the same arrow key):
+  /// one entry for the whole series. What could be redone is forgotten.
+  replace(state: T): void {
+    this.#states = this.#states.slice(0, this.#at + 1)
+    this.#states[this.#at] = state
   }
 
   undo(): T {

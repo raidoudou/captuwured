@@ -9,9 +9,12 @@
   // The image of the clip: the original itself in a muted `<video>` (its
   // sound is the player's tracks). When the window cannot play it (HEVC
   // without the Windows extension: an error, or no picture 3 s after the
-  // start), the preview copy is asked for (`editor_proxy`), with its
-  // progress, and played from the same position. Remounted for each clip
-  // (`{#key}` of the page).
+  // video started loading), the preview copy is asked for (`editor_proxy`),
+  // with its progress, and played from the same position. Remounted for each
+  // clip (`{#key}` of the page).
+  //
+  // « Vertical · fond flou »: the video is drawn at the width of a 9:16 box,
+  // centred, and the overlay goes under it (the blurred background).
   let {
     view,
     player,
@@ -21,8 +24,9 @@
     view: EditorView
     player: Player
     format: EditFormat
-    /// Drawn over the image, in its box (the frame of the vertical format).
-    overlay?: Snippet<[{ width: number; height: number }]>
+    /// Drawn in the box of the image (the frames), or of the 9:16
+    /// composition under the image (the blurred background).
+    overlay?: Snippet<[{ width: number; height: number; video: HTMLVideoElement }]>
   } = $props()
 
   /// How long the clip may take to show a picture before the copy is asked.
@@ -43,10 +47,12 @@
   let gone = false
 
   let tag = $derived(formatTag(format, view.width, view.height))
-  /// The box of the image in the stage (`object-fit: contain`).
+  let blur = $derived(format.kind === 'vertical_blur')
+  /// The box of the image in the stage (`object-fit: contain`); with the
+  /// blurred background, the 9:16 box of the composition.
   let box = $derived.by(() => {
-    const w = videoWidth || view.width
-    const h = videoHeight || view.height
+    const w = blur ? 9 : videoWidth || view.width
+    const h = blur ? 16 : videoHeight || view.height
     if (!w || !h || !stageWidth || !stageHeight) return { width: 0, height: 0 }
     const scale = Math.min(stageWidth / w, stageHeight / h)
     return { width: Math.round(w * scale), height: Math.round(h * scale) }
@@ -78,6 +84,18 @@
     else if (proxy === 'ready') failure = 'La copie d’aperçu ne peut pas être lue dans cette fenêtre.'
   }
 
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  /// No picture `NO_PICTURE_MS` after the video started loading (or after
+  /// its size is known): the window cannot play it, the copy is asked.
+  function watchPicture(): void {
+    clearTimeout(timer)
+    if (proxy !== 'none' || gone) return
+    timer = setTimeout(() => {
+      if (!hasPicture() && proxy === 'none') void useProxy()
+    }, NO_PICTURE_MS)
+  }
+
   function onMetadata(): void {
     videoWidth = video.videoWidth
     videoHeight = video.videoHeight
@@ -85,13 +103,15 @@
       player.seek(resumeAt)
       resumeAt = null
     }
+    watchPicture()
   }
+
+  /// The `<video>`, for the overlay, once mounted.
+  let mounted = $state.raw<HTMLVideoElement | null>(null)
 
   onMount(() => {
     player.attach(video)
-    const timer = setTimeout(() => {
-      if (!hasPicture() && proxy === 'none') void useProxy()
-    }, NO_PICTURE_MS)
+    mounted = video
     return () => {
       gone = true
       clearTimeout(timer)
@@ -102,18 +122,22 @@
 <div class="stage" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
   <video
     bind:this={video}
+    class:portrait={blur}
+    style:width={blur ? `${box.width}px` : null}
+    style:height={blur ? `${box.height}px` : null}
     {src}
     muted
     playsinline
     preload="auto"
     disablepictureinpicture
     onerror={onError}
+    onloadstart={watchPicture}
     onloadedmetadata={onMetadata}
     onclick={() => player.toggle()}
   ></video>
-  {#if overlay && box.width > 0}
-    <div class="layer" style:width="{box.width}px" style:height="{box.height}px">
-      {@render overlay(box)}
+  {#if overlay && mounted && box.width > 0}
+    <div class="layer" class:under={blur} style:width="{box.width}px" style:height="{box.height}px">
+      {@render overlay({ ...box, video: mounted })}
     </div>
   {/if}
   <span class="tag">{tag}</span>
@@ -149,8 +173,24 @@
     object-fit: contain;
   }
 
+  /* The 9:16 composition: the image at the width of the box, centred. */
+  video.portrait {
+    inset: auto;
+    position: relative;
+    z-index: 1;
+    grid-area: 1 / 1;
+  }
+
   .layer {
     position: relative;
+    grid-area: 1 / 1;
+    z-index: 2;
+    /* A click outside the frames reaches the video (play / pause). */
+    pointer-events: none;
+  }
+
+  .layer.under {
+    z-index: 0;
   }
 
   .tag {
@@ -163,10 +203,13 @@
     color: var(--on-scrim);
     font-size: 12px;
     pointer-events: none;
+    z-index: 3;
   }
 
   .message {
     position: relative;
+    grid-area: 1 / 1;
+    z-index: 3;
     max-width: 46ch;
     padding: 14px 18px;
     border-radius: 7px;

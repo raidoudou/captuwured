@@ -1,40 +1,68 @@
 <script lang="ts">
+  import { getCurrentWindow } from '@tauri-apps/api/window'
   import { onMount } from 'svelte'
 
-  import { editorLoad, editorPending, editorPlan, editorSave, onEditorLoad, type Unlisten } from '../lib/api'
+  import {
+    editorExport,
+    editorExportCancel,
+    editorLoad,
+    editorPauseBuffer,
+    editorPending,
+    editorPlan,
+    editorReset,
+    editorSave,
+    isTauri,
+    libraryShow,
+    onEditorExport,
+    onEditorLoad,
+    type Unlisten,
+  } from '../lib/api'
   import Icon from '../lib/Icon.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
-  import type { EditorView, EditState, ExportPlan } from '../lib/types'
+  import type { EditFormat, EditorView, EditState, ExportEvent, ExportPlan, FormatKind, Rect } from '../lib/types'
   import {
     History,
     effectiveGains,
     keptRanges,
+    pieceAt,
     pieces,
     setEnd,
+    setFormat,
     setGain,
+    setPreset,
+    setQuality,
     setStart,
     splitAt,
     toggleRemoved,
     type GainTrack,
   } from './edit'
+  import ExportPanel from './ExportPanel.svelte'
+  import ExportStatus from './ExportStatus.svelte'
+  import { refusal, sameCuts } from './exporting'
+  import { aspectCrop, cropOrNull } from './frame'
+  import FrameOverlay from './FrameOverlay.svelte'
+  import { editorKey } from './keys'
   import Lanes from './Lanes.svelte'
   import { Player } from './player'
   import Preview from './Preview.svelte'
   import Timeline from './Timeline.svelte'
   import { formatClock, outputMsIn, planRanges, totalMs } from './timeline'
+  import Toolbar from './Toolbar.svelte'
 
   // The editor window (mockup B): the tools, the preview, the play bar, the
   // timeline, the tracks. The edit lives here: every change made (end of a
   // drag, a click) goes through `commit`, which keeps it for Annuler /
-  // Rétablir and saves it (`editor_save`, in order).
-  //
-  // Task 11 puts its Toolbar (format, Rogner…, Exporter…), FrameOverlay
-  // (`overlay` of the Preview), export panel and keyboard shortcuts on the
-  // functions of this page: `commit`, `undo`, `redo`, `player`, `plan`.
+  // Rétablir and saves it (`editor_save`, in order). The steps of one arrow
+  // key (a handle, a volume, the vertical frame) make one change, saved a
+  // little after the last one; anything leaving the clip saves it first.
 
   /// Answer of `editor_load` overtaken by another clip: not an error.
   const OVERTAKEN = 'Un autre clip a été ouvert dans l’éditeur'
   const OVERTAKEN_ASCII = "Un autre clip a été ouvert dans l'éditeur"
+  /// Steps of the same key closer than this make one change.
+  const MERGE_MS = 1000
+  /// A series of steps is saved this long after the last one.
+  const SAVE_SOON_MS = 400
 
   let view = $state.raw<EditorView | null>(null)
   let edit = $state.raw<EditState | null>(null)
@@ -42,6 +70,8 @@
   let loading = $state(false)
   /// The last clip asked: an older load that ends later is ignored.
   let wanted: number | null = null
+  /// The page is gone: a load ending later builds nothing.
+  let gone = false
 
   const history = new History<EditState | null>(null)
   let canUndo = $state(false)
@@ -53,19 +83,43 @@
   /// The piece selected on the timeline, by its start (an index would move
   /// with a new cut before it).
   let selectedFrom = $state<number | null>(null)
-  /// The plan of the core for the edit as it is (fast mode: the cuts moved
-  /// to keyframes).
+  /// The plan of the core (fast mode: the cuts moved to keyframes), and the
+  /// edit it was made for: after a change it is stale until the next one.
   let plan = $state.raw<ExportPlan | null>(null)
+  let planFor = $state.raw<EditState | null>(null)
+  let planError = $state<string | null>(null)
   let saveError = $state<string | null>(null)
+  let actionError = $state<string | null>(null)
   let refused = $state<string | null>(null)
   let saving: Promise<void> = Promise.resolve()
+  /// The series of steps going on, and its save to come.
+  let lastStep: { key: string; at: number } | null = null
+  let pending: { id: number; state: EditState; timer: ReturnType<typeof setTimeout> } | null = null
+
+  /// « Rogner… » open: the crop being drawn, and its proportions.
+  let draft = $state.raw<Rect | null>(null)
+  let ratio = $state<number | null>(null)
+  /// The last crop and vertical frame of this clip, found again when the
+  /// format comes back.
+  let memory: { crop: Rect | null; center: number } = { crop: null, center: 0.5 }
+
+  let exportOpen = $state(false)
+  let exportButton: HTMLButtonElement | null = null
+  let exportEvent = $state.raw<ExportEvent | null>(null)
+  /// The name of the copy this window started.
+  let exportName = $state<string | null>(null)
 
   /// The tracks the player plays (never « Jeu + Voix + Micro »).
   let tracks = $derived(view?.tracks.filter((t) => t.track !== 'gvm') ?? [])
   let present = $derived(tracks.map((t) => t.track))
-  /// Fast mode shows what the core will write.
-  let fastPlan = $derived(edit?.quality === 'fast' && plan?.quality === 'fast' ? plan : null)
+  /// The plan of the edit as it is (the export panel), and one that cuts the
+  /// clip the same way (the timeline: a change of sound does not redraw it).
+  let currentPlan = $derived(plan && planFor === edit ? plan : null)
+  let cutPlan = $derived(plan && sameCuts(planFor, edit) ? plan : null)
+  /// Fast mode shows what the core will write; meanwhile, the cuts asked.
+  let fastPlan = $derived(edit?.quality === 'fast' && cutPlan?.quality === 'fast' ? cutPlan : null)
   let ranges = $derived(fastPlan ? planRanges(fastPlan.segments_us) : edit ? keptRanges(edit) : [])
+  let busy = $derived(exportEvent?.phase === 'waiting' || exportEvent?.phase === 'running')
   let total = $derived(totalMs(ranges))
   let cut = $derived(!!view && total !== view.duration_ms)
   let selected = $derived.by(() => {
@@ -75,6 +129,15 @@
   let piece = $derived(edit && selected !== null ? pieces(edit)[selected] : null)
   let notices = $derived.by(() => {
     const list: Notice[] = []
+    if (error && view) {
+      list.push({
+        key: 'load',
+        tone: 'danger',
+        title: 'Le clip demandé n’a pas pu être ouvert.',
+        detail: error,
+        dismiss: () => (error = null),
+      })
+    }
     if (view?.warning) list.push({ key: 'warning', tone: 'info', text: view.warning })
     if (saveError) {
       list.push({
@@ -84,6 +147,9 @@
         detail: saveError,
         dismiss: () => (saveError = null),
       })
+    }
+    if (actionError) {
+      list.push({ key: 'action', tone: 'danger', text: actionError, dismiss: () => (actionError = null) })
     }
     if (refused) list.push({ key: 'refused', tone: 'info', text: refused, dismiss: () => (refused = null) })
     return list
@@ -97,19 +163,31 @@
     if (player && edit) player.setGains(effectiveGains(edit.audio, present))
   })
 
+  /// The preset an export of `state` uses: its own, or the built-in one of
+  /// its format.
+  function presetOf(state: EditState): string {
+    return state.preset ?? view?.presets.find((p) => p.format === state.format.kind)?.name ?? 'Original'
+  }
+
   // The plan follows the edit (a little after the last change).
   $effect(() => {
     const id = view?.item.id
     const state = edit
     if (id === undefined || !state || !view) return
-    const preset = state.preset ?? view.presets.find((p) => p.format === state.format.kind)?.name ?? 'Original'
+    const preset = presetOf(state)
     const timer = setTimeout(() => {
       editorPlan(id, state, preset)
         .then((p) => {
-          if (edit === state) plan = p
+          if (edit !== state) return
+          plan = p
+          planFor = state
+          planError = null
         })
-        .catch(() => {
-          if (edit === state) plan = null
+        .catch((e) => {
+          if (edit !== state) return
+          plan = null
+          planFor = state
+          planError = String(e)
         })
     }, 150)
     return () => clearTimeout(timer)
@@ -120,9 +198,7 @@
     canRedo = history.canRedo
   }
 
-  function save(state: EditState): void {
-    const id = view?.item.id
-    if (id === undefined) return
+  function queueSave(id: number, state: EditState): void {
     saving = saving.then(() =>
       editorSave(id, state).then(
         () => {
@@ -135,46 +211,91 @@
     )
   }
 
+  /// Saves `state` now (a later state replaces a save to come).
+  function save(state: EditState): void {
+    const id = view?.item.id
+    if (id === undefined) return
+    if (pending) clearTimeout(pending.timer)
+    pending = null
+    queueSave(id, state)
+  }
+
+  /// Saves `state` once the steps stop.
+  function saveSoon(state: EditState): void {
+    const id = view?.item.id
+    if (id === undefined) return
+    if (pending) clearTimeout(pending.timer)
+    pending = { id, state, timer: setTimeout(flushSave, SAVE_SOON_MS) }
+  }
+
+  /// The save to come sent now; resolves once every save is answered
+  /// (`editor_save` refuses a clip that is no longer loaded).
+  function flushSave(): Promise<void> {
+    if (pending) {
+      const { id, state, timer } = pending
+      clearTimeout(timer)
+      pending = null
+      queueSave(id, state)
+    }
+    return saving
+  }
+
   /// A change made: kept for Annuler / Rétablir, saved. `next === edit`
-  /// (a change the model refused) does nothing.
-  export function commit(next: EditState): void {
+  /// (a change the model refused) does nothing. `merge`: the steps of one
+  /// key (`start`, `gain-voice`…) close together make one change.
+  export function commit(next: EditState, merge?: string): void {
     if (!edit || next === edit) return
-    history.push(next)
+    const now = Date.now()
+    if (merge && lastStep?.key === merge && now - lastStep.at < MERGE_MS && history.canUndo) history.replace(next)
+    else history.push(next)
+    lastStep = merge ? { key: merge, at: now } : null
     edit = next
     refused = null
     syncHistory()
-    save(next)
+    if (merge) saveSoon(next)
+    else save(next)
   }
 
   export function undo(): void {
     if (!history.canUndo) return
     edit = history.undo()
-    syncHistory()
-    if (edit) save(edit)
+    afterTravel()
   }
 
   export function redo(): void {
     if (!history.canRedo) return
     edit = history.redo()
+    afterTravel()
+  }
+
+  function afterTravel(): void {
+    lastStep = null
+    draft = null
     syncHistory()
-    if (edit) save(edit)
+    if (edit) {
+      remember(edit.format)
+      save(edit)
+    }
   }
 
   const TOO_SHORT = 'Il faut garder au moins 100 ms du clip.'
 
   /// A change of the cuts: made, or said refused when the model kept the
   /// state although something was asked (less than 100 ms would stay).
-  function cutChange(next: EditState, asked: boolean): void {
-    if (next !== edit) commit(next)
+  function cutChange(next: EditState, asked: boolean, merge?: string): void {
+    if (next !== edit) commit(next, merge)
     else if (asked) refused = TOO_SHORT
   }
 
-  function moveStart(ms: number): void {
-    if (edit) cutChange(setStart(edit, ms), Math.round(ms) !== edit.start_ms)
+  /// « Début ici », a handle: gives the start kept.
+  function moveStart(ms: number, merge?: string): number {
+    if (edit) cutChange(setStart(edit, ms), Math.round(ms) !== edit.start_ms, merge)
+    return edit?.start_ms ?? ms
   }
 
-  function moveEnd(ms: number): void {
-    if (edit) cutChange(setEnd(edit, ms), Math.round(ms) !== edit.end_ms)
+  function moveEnd(ms: number, merge?: string): number {
+    if (edit) cutChange(setEnd(edit, ms), Math.round(ms) !== edit.end_ms, merge)
+    return edit?.end_ms ?? ms
   }
 
   function toggle(piece: number): void {
@@ -185,13 +306,175 @@
     if (player && edit) player.setGains(effectiveGains(setGain(edit, track, gain).audio, present))
   }
 
+  // Format and crop.
+
+  function remember(format: EditFormat): void {
+    if (format.kind === 'original') memory.crop = format.crop
+    if (format.kind === 'vertical_crop') memory.center = format.center_x
+  }
+
+  function chooseFormat(kind: FormatKind): void {
+    if (!edit) return
+    remember(edit.format)
+    const format: EditFormat =
+      kind === 'original'
+        ? { kind, crop: memory.crop }
+        : kind === 'vertical_crop'
+          ? { kind, center_x: memory.center }
+          : { kind }
+    commit(setFormat(edit, format))
+  }
+
+  function moveFrame(center: number, merge?: string): void {
+    if (!edit) return
+    memory.center = center
+    commit(setFormat(edit, { kind: 'vertical_crop', center_x: center }), merge)
+  }
+
+  const whole = (): Rect => ({ x: 0, y: 0, w: view?.width ?? 0, h: view?.height ?? 0 })
+
+  function openCrop(): void {
+    if (!edit || edit.format.kind !== 'original') return
+    ratio = null
+    draft = edit.format.crop ?? whole()
+  }
+
+  function chooseRatio(r: number | null): void {
+    ratio = r
+    if (r && draft) draft = aspectCrop(draft, r)
+  }
+
+  function applyCrop(): void {
+    if (!edit || !view || !draft) return
+    // The whole image is no crop: the fast export stays possible.
+    const crop = cropOrNull(draft, view.width, view.height)
+    draft = null
+    memory.crop = crop
+    commit(setFormat(edit, { kind: 'original', crop }))
+  }
+
+  // Tout réinitialiser, Fermer.
+
+  async function resetAll(): Promise<void> {
+    if (!view || !edit) return
+    const id = view.item.id
+    actionError = null
+    try {
+      await flushSave()
+      const raw = await editorReset(id)
+      if (view?.item.id !== id || !edit) return
+      // Kept in the history: « Annuler » brings the settings back (and
+      // saves them again).
+      history.push(raw)
+      edit = raw
+      lastStep = null
+      draft = null
+      memory = { crop: null, center: 0.5 }
+      remember(raw.format)
+      selectedFrom = null
+      refused = null
+      saveError = null
+      syncHistory()
+    } catch (e) {
+      actionError = refusal('Les réglages n’ont pas été réinitialisés', e)
+    }
+  }
+
+  async function closeWindow(): Promise<void> {
+    await flushSave()
+    if (isTauri()) {
+      try {
+        await getCurrentWindow().close()
+        return
+      } catch {
+        // Not allowed to this window: the page asks the webview instead.
+      }
+    }
+    window.close()
+  }
+
+  // Export.
+
+  function toggleExport(button: HTMLButtonElement): void {
+    exportButton = button
+    exportOpen = !exportOpen
+  }
+
+  function closeExport(): void {
+    exportOpen = false
+    exportButton?.focus()
+  }
+
+  async function startExport(name: string): Promise<void> {
+    if (!view || !edit) return
+    const id = view.item.id
+    await editorExport(id, edit, presetOf(edit), name)
+    exportName = name
+    exportOpen = false
+    // Shown at once, until the first event of the app.
+    if (!busy) exportEvent = { media_id: id, phase: 'running', progress: 0, path: null, copy_id: null, error: null }
+    exportButton?.focus()
+  }
+
+  function cancelExport(): void {
+    editorExportCancel().catch((e) => (actionError = refusal('L’export n’a pas été annulé', e)))
+  }
+
+  // Keyboard.
+
+  function onKey(event: KeyboardEvent): void {
+    if (event.defaultPrevented || !view || !edit || !player) return
+    // The confirmation of « Tout réinitialiser » is open.
+    if (document.querySelector('dialog:modal')) return
+    if (draft && event.key === 'Escape') {
+      event.preventDefault()
+      draft = null
+      return
+    }
+    const command = editorKey(event)
+    if (!command) return
+    event.preventDefault()
+    // A key held down repeats Annuler / Rétablir, nothing else.
+    if (event.repeat && command !== 'undo' && command !== 'redo') return
+    const at = player.position
+    switch (command) {
+      case 'play':
+        player.toggle()
+        break
+      case 'start':
+        moveStart(at)
+        break
+      case 'end':
+        moveEnd(at)
+        break
+      case 'split':
+        commit(splitAt(edit, at))
+        break
+      case 'toggle_piece': {
+        const index = selected ?? pieceAt(edit, at)
+        if (index !== null) toggle(index)
+        break
+      }
+      case 'undo':
+        undo()
+        break
+      case 'redo':
+        redo()
+        break
+    }
+  }
+
   async function load(id: number): Promise<void> {
     wanted = id
     loading = true
     error = null
+    // The clip shown keeps its last change: once another one is loaded,
+    // its settings can no longer be saved.
+    await flushSave()
+    if (gone || wanted !== id) return
     try {
       const loaded = await editorLoad(id)
-      if (wanted !== id) return
+      if (gone || wanted !== id) return
       player?.destroy()
       player = new Player(
         loaded.tracks.flatMap((t) => (t.track === 'gvm' ? [] : [{ track: t.track, url: t.url }])),
@@ -202,14 +485,22 @@
       edit = loaded.state
       history.reset(loaded.state)
       syncHistory()
+      lastStep = null
       plan = null
+      planFor = null
+      planError = null
       selectedFrom = null
       saveError = null
+      actionError = null
       refused = null
+      draft = null
+      exportOpen = false
+      memory = { crop: null, center: 0.5 }
+      remember(loaded.state.format)
       position = loaded.state.start_ms
       if (loaded.state.start_ms > 0) player.seek(loaded.state.start_ms)
     } catch (e) {
-      if (wanted !== id) return
+      if (gone || wanted !== id) return
       const message = String(e)
       // Another clip was asked meanwhile: its load is the one that counts.
       if (message.includes(OVERTAKEN) || message.includes(OVERTAKEN_ASCII)) return
@@ -220,26 +511,35 @@
   }
 
   onMount(() => {
-    let unlisten: Unlisten | undefined
-    let gone = false
-    // « Éditer » on another clip while the window is open.
-    void onEditorLoad(({ id }) => void load(id)).then((stop) => {
+    const stops: Unlisten[] = []
+    const keep = (stop: Unlisten) => {
       if (gone) stop()
-      else unlisten = stop
-    })
+      else stops.push(stop)
+    }
+    // « Éditer » on another clip while the window is open.
+    void onEditorLoad(({ id }) => void load(id)).then(keep)
+    // The export of the app (maybe started before this window opened).
+    void onEditorExport((event) => (exportEvent = event)).then(keep)
     // The clip the window was opened for.
     void editorPending()
       .then((id) => {
         if (id !== null && wanted === null) void load(id)
       })
       .catch((e) => (error = String(e)))
+    // The window closes with steps not saved yet: sent at once.
+    const leave = () => void flushSave()
+    window.addEventListener('pagehide', leave)
     return () => {
       gone = true
-      unlisten?.()
+      window.removeEventListener('pagehide', leave)
+      void flushSave()
+      stops.forEach((stop) => stop())
       player?.destroy()
     }
   })
 </script>
+
+<svelte:window onkeydown={onKey} />
 
 <div class="win">
   <header class="tb">
@@ -251,25 +551,91 @@
   </header>
 
   {#if view && edit && player}
+    {@const shown = view}
+    {@const state = edit}
     <div class="body">
-      <!-- Task 11: the Toolbar (format, Rogner…, Fermer, Exporter…) comes here. -->
-      <div class="tools">
-        <span class="grow"></span>
-        <button class="btn sm" disabled={!canUndo} onclick={undo}><Icon name="undo" size={14} />Annuler</button>
-        <button class="btn sm" disabled={!canRedo} onclick={redo}><Icon name="redo" size={14} />Rétablir</button>
-      </div>
+      <Toolbar
+        kind={state.format.kind}
+        width={shown.width}
+        height={shown.height}
+        cropping={draft !== null}
+        {ratio}
+        {canUndo}
+        {canRedo}
+        {exportOpen}
+        onformat={chooseFormat}
+        oncrop={openCrop}
+        onratio={chooseRatio}
+        onwhole={() => {
+          ratio = null
+          draft = whole()
+        }}
+        oncropcancel={() => (draft = null)}
+        oncropapply={applyCrop}
+        onundo={undo}
+        onredo={redo}
+        onreset={() => void resetAll()}
+        onclose={() => void closeWindow()}
+        onexport={toggleExport}
+      />
+
+      {#if exportOpen}
+        <div class="export">
+          <ExportPanel
+            view={shown}
+            edit={state}
+            plan={currentPlan}
+            planError={planFor === edit ? planError : null}
+            {busy}
+            onquality={(q) => edit && commit(setQuality(edit, q))}
+            onpreset={(name) => edit && commit(setPreset(edit, name))}
+            onexport={startExport}
+            onclose={closeExport}
+          />
+        </div>
+      {/if}
+
+      {#if exportEvent}
+        <div class="status">
+          <ExportStatus
+            event={exportEvent}
+            name={exportName}
+            onpause={editorPauseBuffer}
+            oncancel={cancelExport}
+            onshow={libraryShow}
+            ondismiss={() => {
+              exportEvent = null
+              exportName = null
+            }}
+          />
+        </div>
+      {/if}
 
       {#if notices.length > 0}<div class="notices"><Notices {notices} /></div>{/if}
 
       {#key view}
-        <Preview {view} {player} format={edit.format} />
+        <Preview view={shown} {player} format={state.format}>
+          {#snippet overlay({ width, height, video })}
+            <FrameOverlay
+              {width}
+              {height}
+              {video}
+              format={state.format}
+              source={{ width: shown.width, height: shown.height }}
+              {draft}
+              {ratio}
+              oncenter={moveFrame}
+              ondraft={(crop) => (draft = crop)}
+            />
+          {/snippet}
+        </Preview>
       {/key}
 
       <div class="ctrl">
         <button
           class="play"
           aria-label={playing ? 'Pause' : 'Lecture'}
-          title={playing ? 'Pause' : 'Lecture'}
+          title={playing ? 'Pause (Espace)' : 'Lecture (Espace)'}
           onclick={() => player?.toggle()}
         >
           <Icon name={playing ? 'pause' : 'play'} size={14} />
@@ -283,18 +649,19 @@
           <button
             class="btn sm"
             class:pri={!piece.removed}
+            title="Suppr"
             onclick={() => toggle(index)}
           >
             {piece.removed ? 'Rétablir ce passage' : 'Retirer ce passage'}
           </button>
         {/if}
-        <button class="btn sm" onclick={() => edit && commit(splitAt(edit, position))}>
+        <button class="btn sm" title="S" onclick={() => edit && commit(splitAt(edit, position))}>
           <Icon name="scissors" size={14} />Couper ici
         </button>
-        <button class="btn sm" onclick={() => moveStart(position)}>
+        <button class="btn sm" title="I" onclick={() => moveStart(position)}>
           <Icon name="mark-in" size={14} />Début ici
         </button>
-        <button class="btn sm" onclick={() => moveEnd(position)}>
+        <button class="btn sm" title="O" onclick={() => moveEnd(position)}>
           Fin ici<Icon name="mark-out" size={14} />
         </button>
       </div>
@@ -302,10 +669,10 @@
       <div class="track-grid">
         <span></span>
         <Timeline
-          duration={view.duration_ms}
-          {edit}
+          duration={shown.duration_ms}
+          edit={state}
           {ranges}
-          filmstrip={view.filmstrip_url}
+          filmstrip={shown.filmstrip_url}
           {position}
           {selected}
           onseek={(ms) => player?.seek(ms)}
@@ -316,7 +683,7 @@
       </div>
 
       {#if tracks.length > 0}
-        <Lanes {tracks} {edit} {ranges} duration={view.duration_ms} oncommit={commit} onlive={live} />
+        <Lanes {tracks} edit={state} {ranges} duration={shown.duration_ms} oncommit={commit} onlive={live} />
       {/if}
     </div>
   {:else}
@@ -381,11 +748,20 @@
     padding: 0 14px 14px;
   }
 
-  .tools {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 2px 0 10px;
+  /* « Exporter… »: under the button, over the image. */
+  .body {
+    position: relative;
+  }
+
+  .export {
+    position: absolute;
+    top: 40px;
+    right: 14px;
+    z-index: 10;
+  }
+
+  .status {
+    margin-bottom: 10px;
   }
 
   .grow {

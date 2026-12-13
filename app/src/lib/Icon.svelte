@@ -32,6 +32,7 @@
     redo: '<path d="M10.5 3.5l3 3-3 3"/><path d="M13.5 6.5h-7a4 4 0 0 0 0 8H9"/>',
     'mark-in': '<path d="M6 2.5H3.5v11H6"/><path d="M8 8h5.5M11 5.5L13.5 8 11 10.5"/>',
     'mark-out': '<path d="M10 2.5h2.5v11H10"/><path d="M2.5 8H8M5.5 5.5L8 8l-2.5 2.5"/>',
+    crop: '<path d="M4.5 1.5v10h10"/><path d="M1.5 4.5h10v10"/>',
   } as const
 
   export type IconName = keyof typeof PATHS

@@ -17,6 +17,7 @@ import {
   setFormat,
   setGain,
   setMuted,
+  setPreset,
   setQuality,
   setStart,
   splitAt,
@@ -185,6 +186,21 @@ describe('format and quality', () => {
     expect(s.format).toEqual({ kind: 'vertical_crop', center_x: 0.5 })
     expect(setQuality(s, 'precise').quality).toBe('precise')
   })
+
+  it('forgets the preset of another format, keeps it for a new frame', () => {
+    const chosen = { ...raw(), preset: 'Original' }
+    expect(setFormat(chosen, { kind: 'vertical_blur' }).preset).toBeNull()
+    const crop = { x: 0, y: 0, w: 100, h: 100 }
+    expect(setFormat(chosen, { kind: 'original', crop }).preset).toBe('Original')
+    expect(setPreset(chosen, null).preset).toBeNull()
+    expect(setPreset(chosen, 'Original')).toBe(chosen)
+  })
+
+  it('gives the same state for the same format', () => {
+    const s = setFormat(raw(), { kind: 'vertical_crop', center_x: 0.5 })
+    expect(setFormat(s, { kind: 'vertical_crop', center_x: 0.5 })).toBe(s)
+    expect(setFormat(raw(), { kind: 'original', crop: null }).format).toEqual({ kind: 'original', crop: null })
+  })
 })
 
 describe('format names', () => {
@@ -260,5 +276,26 @@ describe('History', () => {
     h.reset(9)
     expect(h.present).toBe(9)
     expect(h.canUndo).toBe(false)
+  })
+
+  it('replace puts a state in place of the present one (steps merged)', () => {
+    const h = new History(0)
+    h.push(1)
+    h.replace(2)
+    h.replace(3)
+    expect(h.present).toBe(3)
+    expect(h.undo()).toBe(0)
+    expect(h.redo()).toBe(3)
+    expect(h.canRedo).toBe(false)
+  })
+
+  it('replace forgets what could be redone', () => {
+    const h = new History(0)
+    h.push(1)
+    h.push(2)
+    h.undo()
+    h.replace(5)
+    expect(h.canRedo).toBe(false)
+    expect(h.undo()).toBe(0)
   })
 })

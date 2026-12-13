@@ -30,8 +30,11 @@
     selected: number | null
     onseek: (ms: number) => void
     onselect: (piece: number | null) => void
-    onstart: (ms: number) => void
-    onend: (ms: number) => void
+    /// Moves the start (or the end); gives where it is now (the model may
+    /// keep another value, or refuse). `merge`: steps of the same key make
+    /// one change.
+    onstart: (ms: number, merge?: string) => number
+    onend: (ms: number, merge?: string) => number
   } = $props()
 
   /// Arrow keys on a handle: 0,1 s, 1 s with Shift.
@@ -121,9 +124,8 @@
     if (!(event.key in to)) return
     event.preventDefault()
     const ms = Math.min(duration, Math.max(0, to[event.key]))
-    if (what === 'start') onstart(ms)
-    else onend(ms)
-    onseek(ms)
+    // The image goes where the handle is, not where it was asked to go.
+    onseek(what === 'start' ? onstart(ms, 'start') : onend(ms, 'end'))
   }
 </script>
 

@@ -24,9 +24,13 @@
     edit: EditState
     ranges: Ranges
     duration: number
-    oncommit: (next: EditState) => void
+    /// `merge`: the steps of an arrow key on one slider make one change.
+    oncommit: (next: EditState, merge?: string) => void
     onlive: (track: GainTrack, gain: number) => void
   } = $props()
+
+  /// The last slider moved by the keyboard (its `change` comes at each step).
+  let keyed: GainTrack | null = null
 
   const NAMES: Record<GainTrack, string> = { mix: 'Mix', game: 'Jeu', voice: 'Voix (Discord)', mic: 'Micro' }
   const MODES: { value: AudioMode; label: string }[] = [
@@ -61,7 +65,7 @@
 
   function letGo(track: GainTrack, percent: number): void {
     sliding = null
-    oncommit(setGain(edit, track, percent / 100))
+    oncommit(setGain(edit, track, percent / 100), keyed === track ? `gain-${track}` : undefined)
   }
 
   /// Draws `levels` (0..255 over the whole clip) as bars, in the color of the
@@ -171,6 +175,8 @@
             style:--fill="{percent / 2}%"
             aria-label="Volume : {NAMES[track]}"
             aria-valuetext="{percent} %"
+            onkeydown={() => (keyed = track)}
+            onpointerdown={() => (keyed = null)}
             oninput={(e) => slide(track, Number(e.currentTarget.value))}
             onchange={(e) => letGo(track, Number(e.currentTarget.value))}
           />

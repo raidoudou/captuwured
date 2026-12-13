@@ -14,8 +14,9 @@ export type SyncAction = { kind: 'none' } | { kind: 'rate'; rate: number } | { k
 /// A gap this small is not heard: nothing to do.
 const TOLERANCE_S = 0.015
 /// Up to this gap, playing, the sound catches up by a change of speed (not
-/// heard, unlike a jump); beyond, it jumps.
-const NUDGE_LIMIT_S = 0.2
+/// heard, unlike a jump); beyond, it jumps. At 3 %, 0,12 s takes 4 s to
+/// catch up: a bigger gap is heard too long.
+const NUDGE_LIMIT_S = 0.12
 /// The change of speed: 3 %, the pitch kept by the browser.
 const NUDGE = 0.03
 /// How often the sound is checked while playing.
