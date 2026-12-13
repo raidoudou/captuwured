@@ -1,51 +1,55 @@
 # FFmpeg dans Raidtech Clipper
 
-Raidtech Clipper utilise les bibliothèques de [FFmpeg](https://ffmpeg.org/), liées **dynamiquement** : les DLL
-installées à côté de `raidtech-clipper.exe` (`avcodec-63.dll`, `avdevice-63.dll`, `avfilter-12.dll`,
-`avformat-63.dll`, `avutil-61.dll`, `swresample-7.dll`, `swscale-10.dll`) viennent telles quelles d'un build
-public, sans aucune modification.
+Raidtech Clipper utilise les bibliothèques de [FFmpeg](https://ffmpeg.org/), liées **dynamiquement** : ce sont les DLL
+installées à côté de `raidtech-clipper.exe` (`avcodec-63.dll`, `avfilter-12.dll`, `avformat-63.dll`, `avutil-61.dll`,
+`swresample-7.dll`, `swscale-10.dll`).
 
-## Licence
+Le projet les compile lui-même, sans modifier les sources de FFmpeg, en version **réduite** : elles ne contiennent que
+ce que l'app utilise. Elles comprennent les encodeurs AMD AMF, l'encodeur AAC, et le décodage H.264, HEVC et AV1 pour
+les miniatures et l'éditeur. La recette complète est dans le dossier `scripts/ffmpeg/` des sources de Raidtech Clipper :
+`Dockerfile`, `build.sh`, et `sources.txt` qui donne les archives et leurs empreintes. La compilation est
+reproductible : la même recette redonne des fichiers identiques au bit près.
 
-Ce build est configuré avec `--enable-version3` : les bibliothèques FFmpeg sont sous **GNU LGPL version 3 ou
-ultérieure** (`libavutil license: LGPL version 3 or later`). Le texte de la licence est dans
-`FFmpeg-LGPL-3.0.txt` ; la LGPL v3 complète la GNU GPL v3, dont le texte est dans `LICENSE`.
+## Licences
+
+- **FFmpeg** : GNU LGPL **version 2.1 ou ultérieure** (`FFmpeg-LGPL-2.1.txt`). Le build n'active aucune option GPL ni
+  `--enable-version3`.
+- **dav1d** (décodeur AV1, compilé dans `avcodec-63.dll`) : licence BSD à 2 clauses (`dav1d-LICENSE.txt`).
+- **zlib** (décodage PNG des miniatures, compilé dans `avcodec-63.dll`) : licence zlib (`zlib-LICENSE.txt`).
+- **En-têtes AMD AMF** (interfaces des encodeurs `*_amf`, compilées dans `avcodec-63.dll`) : licence MIT
+  (`AMF-LICENSE.txt`). Le pilote AMD fournit le moteur AMF ; l'app n'en distribue aucun.
+
+La LGPL complète la GNU GPL ; le texte de la GPL v3, licence de Raidtech Clipper, est dans `LICENSE`.
 
 ## Version exacte
 
 | | |
 |---|---|
-| Version FFmpeg | `n9.1-34-g0cad0744d7` (branche `release/9.1`) |
-| Commit des sources | [`0cad0744d7b8346c4100412f72cf338f814862d9`](https://github.com/FFmpeg/FFmpeg/commit/0cad0744d7b8346c4100412f72cf338f814862d9) |
-| Build | BtbN FFmpeg-Builds, variante `win64-lgpl-shared-9.1`, release `autobuild-2026-12-11-12-45` |
-| Archive | <https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-11-12-45/ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-9.1.zip> |
-| SHA-256 de l'archive | `95f690395357076a306699f5b13fd20fb0323a74bc0ba7a2d453be481a215a98` |
-| Scripts de build | [`FFmpeg-Builds/FFmpeg-Builds` au commit `572b5a81cf03f3b5cee8763e21d8bac1201edf0b`](https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/572b5a81cf03f3b5cee8763e21d8bac1201edf0b) (anciennement `BtbN/FFmpeg-Builds`) |
+| FFmpeg | `n9.1-34-g0cad0744d7`, commit [`0cad0744d7b8346c4100412f72cf338f814862d9`](https://github.com/FFmpeg/FFmpeg/commit/0cad0744d7b8346c4100412f72cf338f814862d9) (branche `release/9.1`) |
+| dav1d | 1.5.5 |
+| zlib | 1.3.2 |
+| En-têtes AMF | v1.5.3 |
+| Archive du build | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim.zip` |
+| SHA-256 de l'archive | `582ec63d0f021342b299238931ab676acc0a23d9c3faf37a4b4565f1036f08a4` |
+
+La ligne `configure` exacte et l'empreinte de chaque source sont dans le fichier `BUILDINFO.txt` de l'archive.
 
 ## Sources
 
-- Sources de FFmpeg à ce commit :
-  <https://github.com/FFmpeg/FFmpeg/archive/0cad0744d7b8346c4100412f72cf338f814862d9.tar.gz>
-  (dépôt officiel : <https://git.ffmpeg.org/ffmpeg.git>).
-- Les scripts ci-dessus décrivent la configuration exacte (`configure`) et les bibliothèques tierces compilées dans
-  les DLL (dav1d, libvpx, libaom, SVT-AV1, opus, etc., chacune sous sa propre licence, compatible LGPL). Les en-têtes
-  AMD AMF (licence MIT) y servent à compiler les encodeurs `*_amf` ; Raidtech Clipper n'en distribue aucun lui-même.
-- Le code source de Raidtech Clipper (GPL-3.0-or-later) est publié avec le projet.
+Chaque release publique de Raidtech Clipper joint
+`raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-sources.tar`. Ce fichier contient les archives sources
+exactes (FFmpeg, dav1d, zlib, en-têtes AMF) et la recette de compilation. Sources officielles :
 
-## Avant une publication
+- FFmpeg : <https://git.ffmpeg.org/ffmpeg.git> (miroir <https://github.com/FFmpeg/FFmpeg>) ;
+- dav1d : <https://code.videolan.org/videolan/dav1d> ;
+- zlib : <https://github.com/madler/zlib> ;
+- en-têtes AMF : <https://github.com/GPUOpen-LibrariesAndSDKs/AMF>.
 
-**Bloquant pour la première publication publique :** les DLL contiennent, compilées par BtbN, de nombreuses
-bibliothèques tierces (voir les scripts de build) dont les notices de licence ne sont pas encore jointes à
-l'installeur. Avant de publier, il faut soit rassembler ces notices, soit construire un FFmpeg plus réduit (seulement
-ce que Raidtech Clipper utilise) dont les notices sont connues.
-
-Une publication publique joint aussi à la même release l'archive des sources de FFmpeg au commit ci-dessus et une
-copie des scripts de build BtbN à leur commit : les liens de ce fichier peuvent disparaître (les releases datées de
-BtbN sont supprimées au bout de quelques semaines).
+Le code source de Raidtech Clipper (GPL-3.0-or-later) est publié avec le projet.
 
 ## Remplacer les DLL
 
-Vous pouvez remplacer les DLL FFmpeg du dossier d'installation par votre propre build de FFmpeg (par exemple
-recompilé depuis les sources ci-dessus, modifié ou non), tant qu'il garde la même interface binaire : mêmes noms de
-DLL et même version majeure des bibliothèques (FFmpeg 9.1 : `avcodec-63`, `avformat-63`, `avutil-61`, etc.).
-L'application les charge au démarrage depuis son dossier ; rien d'autre n'est à modifier.
+Vous pouvez remplacer les DLL FFmpeg du dossier d'installation par votre propre build de FFmpeg, recompilé depuis les
+sources ci-dessus, modifié ou non, avec la recette du projet ou une autre. Il doit seulement garder la même interface
+binaire : mêmes noms de DLL et même version majeure des bibliothèques (FFmpeg 9.1 : `avcodec-63`, `avformat-63`,
+`avutil-61`, etc.). L'application les charge au démarrage depuis son dossier ; rien d'autre n'est à modifier.

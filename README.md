@@ -35,7 +35,10 @@ la bibliothèque un dossier situé dans `%APPDATA%\Raidtech Clipper` ou `%LOCALA
 
 Prérequis : Windows 10/11 x64, Rust stable (≥ 1.100), [scoop](https://scoop.sh), un GPU AMD pour les encodeurs AMF.
 
-Versions utilisées : FFmpeg **9.1** (build BtbN `win64-lgpl-shared`) avec la crate `ffmpeg-next` **9.1.0** (`ffmpeg-sys-next` 9.1.1), qui prend en charge FFmpeg 9.1.
+Versions utilisées : FFmpeg **9.1** (build réduit du projet, `win64-lgpl-shared`, voir « FFmpeg épinglé ») avec la crate `ffmpeg-next` **9.1.0** (`ffmpeg-sys-next` 9.1.1), qui prend en charge FFmpeg 9.1.
+
+Les tests ont aussi besoin des outils `ffmpeg` et `ffprobe` complets dans le `PATH` (les DLL du projet n'en
+contiennent pas) : `scoop install ffmpeg`.
 
 1. Installer LLVM (libclang, nécessaire à bindgen pour `ffmpeg-sys-next`) :
 
@@ -43,14 +46,17 @@ Versions utilisées : FFmpeg **9.1** (build BtbN `win64-lgpl-shared`) avec la cr
    scoop install llvm
    ```
 
-2. Télécharger FFmpeg dans `third_party/ffmpeg/` (une seule fois ; `-Force` pour réinstaller) :
+2. Installer FFmpeg dans `third_party/ffmpeg/` (une seule fois ; `-Force` pour réinstaller). Tant que l'archive
+   n'est pas publiée, la compiler d'abord (Docker Desktop requis, quelques minutes) :
 
    ```powershell
-   .\scripts\setup-ffmpeg.ps1
+   .\scripts\build-ffmpeg.ps1
+   .\scripts\setup-ffmpeg.ps1 -Archive third_party\ffmpeg-build\dist\raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim.zip
    ```
 
-   Le script télécharge une archive épinglée (voir « FFmpeg épinglé ») et vérifie son SHA-256 avant d'extraire quoi
-   que ce soit : en cas d'écart, il s'arrête et `third_party/ffmpeg/` reste tel quel.
+   Une fois l'archive publiée, `.\scripts\setup-ffmpeg.ps1` seul la télécharge. Dans les deux cas, le script vérifie
+   le SHA-256 épinglé (voir « FFmpeg épinglé ») avant d'extraire quoi que ce soit : en cas d'écart, il s'arrête et
+   `third_party/ffmpeg/` reste tel quel.
 
 3. Dans chaque nouvelle session PowerShell, préparer l'environnement (définit `LIBCLANG_PATH` et ajoute `third_party\ffmpeg\bin` au `PATH` pour que les tests et binaires trouvent les DLL FFmpeg) :
 
@@ -115,47 +121,50 @@ fichier puis lancer, depuis `app\` : `npm run tauri icon src-tauri/icons/source.
 
 ## FFmpeg épinglé
 
-`scripts\setup-ffmpeg.ps1` télécharge une version **datée** du build BtbN (`autobuild-2026-12-11-12-45`, FFmpeg
-`n9.1-34-g0cad0744d7`, variante `win64-lgpl-shared-9.1`), jamais `latest`, et vérifie son SHA-256 inscrit dans
-`scripts\ffmpeg-pins.txt`. L'installation remplace `third_party\ffmpeg\` d'un bloc (un échec laisse l'ancienne en
-place) et y écrit `PIN` (le SHA-256 de l'archive) ; sans `-Force`, un `third_party\ffmpeg\` dont le `PIN` correspond
-est gardé, sinon le script s'arrête. Le détail (URL, empreinte, commit des sources) est dans
-`app\src-tauri\licenses\FFMPEG.md`.
+Le projet compile son propre FFmpeg, **réduit** à ce que l'app utilise : encodeurs AMF et AAC, décodage H.264, HEVC
+et AV1 (dav1d), PNG (zlib), mux MP4 et quelques filtres pour l'éditeur. Les DLL font environ 13 Mo, contre 160 Mo
+pour un build complet. La recette est dans `scripts\ffmpeg\` :
 
-**Risque connu :** BtbN supprime ses versions datées au bout de quelques semaines. L'URL épinglée finira donc par
-répondre 404 et le script échouera au téléchargement sur une machine qui n'a pas encore `third_party\ffmpeg\`. Dans ce
-cas :
+- `Dockerfile` : la chaîne de compilation (Ubuntu, MinGW-w64), dans un conteneur Linux ;
+- `build.sh` : la configuration exacte, avec la raison de chaque composant ;
+- `sources.txt` : les archives sources épinglées et leur SHA-256.
 
-1. Ouvrir <https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases> (anciennement `BtbN/FFmpeg-Builds`) et choisir la
-   release `autobuild-…` la plus récente qui propose `ffmpeg-n9.1-…-win64-lgpl-shared-9.1.zip` (même version majeure,
-   sinon `ffmpeg-next` ne compile plus).
-2. Relever son SHA-256 dans le fichier `checksums.sha256` de cette release (ou le champ « sha256 » de l'asset).
-3. Remplacer la ligne de la version dans `scripts\ffmpeg-pins.txt` (release, nom de l'archive sans `.zip`, SHA-256),
-   puis mettre à jour `app\src-tauri\licenses\FFMPEG.md` : version, URL, empreinte, commit des sources et commit des
-   « Scripts de build ». Les hachages complets :
-   - commit des sources : le nom en donne le début (`n9.1-34-g0cad0744d7` → `0cad0744d7`) ; le hachage complet est
-     celui de <https://github.com/FFmpeg/FFmpeg/commit/0cad0744d7> (ou
-     `https://api.github.com/repos/FFmpeg/FFmpeg/commits/0cad0744d7`, champ `sha`) ;
-   - commit des scripts de build : celui du tag de la release,
-     `https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/git/ref/tags/<release>` (champ `object.sha`).
+`scripts\build-ffmpeg.ps1` télécharge les sources dans `third_party\ffmpeg-build\sources\`, vérifie leurs empreintes,
+puis compile dans Docker. Il dépose deux fichiers dans `third_party\ffmpeg-build\dist\` :
 
-   Si le texte de la licence change, recopier `third_party\ffmpeg\LICENSE.txt` dans
-   `app\src-tauri\licenses\FFmpeg-LGPL-3.0.txt`.
-4. `.\scripts\setup-ffmpeg.ps1 -Force`, puis `cargo test` et un nouvel installeur.
+- l'archive à installer (`…-slim.zip`) ;
+- `…-slim-sources.tar`, qui contient les sources et la recette.
 
-Une machine qui a déjà le build épinglé dans `third_party\ffmpeg\` n'est pas touchée (rien n'est téléchargé sans
-`-Force`).
+La compilation est reproductible : la même recette redonne la même archive, au bit près.
+
+`scripts\ffmpeg-pins.txt` épingle le SHA-256 de l'archive, et l'URL où elle est publiée (`-` tant qu'elle ne l'est
+pas). `scripts\setup-ffmpeg.ps1` installe l'archive, téléchargée depuis cette URL ou fournie avec `-Archive`, après
+avoir vérifié son empreinte. L'installation remplace `third_party\ffmpeg\` d'un bloc (un échec laisse l'ancienne en
+place) et y écrit `PIN`, le SHA-256 de l'archive. Sans `-Force`, un `third_party\ffmpeg\` dont le `PIN` correspond est
+gardé ; sinon le script s'arrête.
+
+Pour changer la recette (un composant de plus, une autre version) :
+
+1. Modifier `scripts\ffmpeg\` : pour une nouvelle source, son nom, son SHA-256 et son URL dans `sources.txt`.
+2. `.\scripts\build-ffmpeg.ps1`, puis reporter le SHA-256 affiché dans `scripts\ffmpeg-pins.txt` et dans
+   `app\src-tauri\licenses\FFMPEG.md`.
+3. Faire de même pour les notices de licence : `licenses\` de l'archive vers `app\src-tauri\licenses\`, et
+   `LICENSE.txt` vers `FFmpeg-LGPL-2.1.txt`.
+4. `.\scripts\setup-ffmpeg.ps1 -Archive <archive> -Force`, puis `cargo test`, les tests ignorés (GPU) et un nouvel
+   installeur.
+
+La version majeure de FFmpeg doit rester celle que prend en charge la crate `ffmpeg-next`.
+
+**À la publication**, la release GitHub joint l'archive (son URL va alors dans `ffmpeg-pins.txt`) et
+`…-slim-sources.tar` : c'est ainsi que les sources sont fournies, comme le demande la LGPL.
 
 ## Licences
 
 - Raidtech Clipper : GPL-3.0-or-later (`LICENSE`).
-- FFmpeg : bibliothèques sous LGPL-3.0-or-later (build configuré avec `--enable-version3`), liées dynamiquement et
-  livrées en DLL non modifiées, remplaçables par l'utilisateur. Version exacte, sources et conditions dans
-  `app\src-tauri\licenses\FFMPEG.md`. Les encodeurs AMD AMF sont ceux de FFmpeg (en-têtes AMF, licence MIT, compilés
-  dans les DLL par BtbN) ; le projet ne distribue aucun en-tête ni SDK AMD.
-  **Bloquant pour la première publication publique :** les notices des bibliothèques tierces compilées dans les DLL
-  BtbN ne sont pas encore jointes (les rassembler, ou construire un FFmpeg plus réduit), et la release doit joindre
-  les sources de FFmpeg et les scripts de build BtbN ; voir `FFMPEG.md`, « Avant une publication ».
+- FFmpeg : bibliothèques sous LGPL-2.1-or-later, compilées par le projet sans modification des sources, liées
+  dynamiquement et remplaçables par l'utilisateur. Elles contiennent dav1d (BSD-2-Clause), zlib (licence zlib) et les
+  en-têtes AMD AMF (MIT), dont les notices sont jointes. Version exacte, sources et conditions :
+  `app\src-tauri\licenses\FFMPEG.md`.
 - Crates Rust et paquets npm inclus dans l'app : `app\src-tauri\licenses\THIRD-PARTY.txt`, généré par
   `scripts\third-party-licenses.ps1`.
 

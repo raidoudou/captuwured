@@ -1,7 +1,9 @@
 # Fills a folder with a test library for the app's measurements: small valid
 # MP4 clips and PNG screenshots, in one folder per game, named the app's way
 # (`<Jeu> AAAA-MM-JJ HH-MM-SS.mp4|png`). One clip and one screenshot are made
-# per game with the FFmpeg of third_party, then copied under other names.
+# per game with the full `ffmpeg` tool of the PATH (scoop install ffmpeg: the
+# slim FFmpeg of third_party has no tool, no lavfi and no text), then copied
+# under other names.
 # Usage: .\scripts\new-test-library.ps1 -Root <dossier> [-Count 1000]
 param(
     [Parameter(Mandatory)][string]$Root,
@@ -11,8 +13,8 @@ param(
     [double]$ScreenshotShare = 0.2
 )
 $ErrorActionPreference = "Stop"
-$ffmpeg = Join-Path (Split-Path -Parent $PSScriptRoot) "third_party\ffmpeg\bin\ffmpeg.exe"
-if (-not (Test-Path $ffmpeg)) { throw "FFmpeg not found: $ffmpeg. Run .\scripts\setup-ffmpeg.ps1 first." }
+$ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
+if (-not $ffmpeg) { throw "The ffmpeg tool is not on the PATH. Install it with: scoop install ffmpeg" }
 
 $colors = @("red", "green", "blue", "orange", "purple", "teal", "gray")
 $start = Get-Date "2026-01-01 12:00:00"

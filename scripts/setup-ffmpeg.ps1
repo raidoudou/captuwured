@@ -1,15 +1,14 @@
-# Downloads the pinned BtbN FFmpeg win64 LGPL shared build into third_party/ffmpeg.
-# The pins (dated BtbN release, never `latest`, and the archive's SHA-256) are in
-# scripts/ffmpeg-pins.txt. The archive is checked with Get-FileHash before anything is extracted;
-# the install then swaps folders on the same volume, so a failure at any step leaves the previous
-# third_party/ffmpeg in place. A successful install writes third_party/ffmpeg/PIN (the SHA-256),
-# which the build checks (scripts/build/copy_ffmpeg_dlls.rs).
-#
-# BtbN purges dated releases after a few weeks: when the download returns 404, pick a newer dated
-# release of the same FFmpeg version (see README, "FFmpeg épinglé"), then update
-# scripts/ffmpeg-pins.txt and app/src-tauri/licenses/FFMPEG.md.
+# Installs the pinned slim FFmpeg build (scripts/ffmpeg/, win64 LGPL shared) into third_party/ffmpeg.
+# The pins (archive name, SHA-256, and where it is published) are in scripts/ffmpeg-pins.txt.
+# The archive comes from its URL, or with -Archive from a local file (the output of
+# scripts/build-ffmpeg.ps1, while the archive is not published). It is checked with
+# Get-FileHash before anything is extracted; the install then swaps folders on the same volume,
+# so a failure at any step leaves the previous third_party/ffmpeg in place. A successful install
+# writes third_party/ffmpeg/PIN (the SHA-256), which the build checks
+# (scripts/build/copy_ffmpeg_dlls.rs).
 param(
     [string]$Version = "9.1",
+    [string]$Archive,
     [switch]$Force
 )
 
@@ -21,7 +20,7 @@ $pin = Get-Content -LiteralPath $pinsFile |
     Where-Object { $_.Trim() -and -not $_.TrimStart().StartsWith("#") } |
     ForEach-Object {
         $f = -split $_
-        [pscustomobject]@{ Version = $f[0]; Release = $f[1]; Name = $f[2]; Sha256 = $f[3].ToLowerInvariant() }
+        [pscustomobject]@{ Version = $f[0]; Url = $f[1]; Name = $f[2]; Sha256 = $f[3].ToLowerInvariant() }
     } |
     Where-Object Version -eq $Version
 if (-not $pin) {
@@ -32,8 +31,12 @@ $thirdParty = Join-Path $root "third_party"
 $dest = Join-Path $thirdParty "ffmpeg"
 $pinPath = Join-Path $dest "PIN"
 $name = $pin.Name
-# BtbN/FFmpeg-Builds now lives at FFmpeg-Builds/FFmpeg-Builds (GitHub redirects the old name).
-$url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$($pin.Release)/$name.zip"
+if ($Archive) {
+    $Archive = (Resolve-Path -LiteralPath $Archive).Path
+}
+elseif ($pin.Url -eq "-") {
+    throw "FFmpeg $Version ($name) is not published yet. Build it with .\scripts\build-ffmpeg.ps1, then run .\scripts\setup-ffmpeg.ps1 -Archive third_party\ffmpeg-build\dist\$name.zip"
+}
 
 # Leftovers of an interrupted run: an unfinished extraction goes; a previous install put aside
 # with nothing in its place comes back.
@@ -63,8 +66,13 @@ $old = Join-Path $thirdParty "ffmpeg.old-$id"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
     $zip = Join-Path $tmp "$name.zip"
-    Write-Host "Downloading $url"
-    Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+    if ($Archive) {
+        Copy-Item -LiteralPath $Archive $zip
+    }
+    else {
+        Write-Host "Downloading $($pin.Url)"
+        Invoke-WebRequest -Uri $pin.Url -OutFile $zip -UseBasicParsing
+    }
 
     $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
     if ($actual -ne $pin.Sha256) {

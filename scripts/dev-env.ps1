@@ -23,7 +23,13 @@ if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
 }
 
 if (-not (Test-Path (Join-Path $ffmpegBin "avcodec-*.dll"))) {
-    Write-Warning "FFmpeg not found in $ffmpegBin. Run .\scripts\setup-ffmpeg.ps1 first."
+    Write-Warning "FFmpeg not found in $ffmpegBin. Run .\scripts\setup-ffmpeg.ps1 first (see README)."
+}
+# The tests run the full ffmpeg and ffprobe tools: the slim DLLs of third_party come without them.
+foreach ($tool in "ffmpeg", "ffprobe") {
+    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
+        Write-Warning "$tool not found on the PATH: the tests need it. Install it with: scoop install ffmpeg"
+    }
 }
 
 # libclang for bindgen (ffmpeg-sys-next), installed with `scoop install llvm`.
