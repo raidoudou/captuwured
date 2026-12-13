@@ -516,7 +516,13 @@ const commands: Record<string, (args: Args) => unknown> = {
     if (exporting) throw 'Un export est déjà en cours'
     const state = args.state as EditState
     fakePlan(item, state, String(args.preset))
-    fakeExport(item, name, state.format.kind !== 'original' || state.quality === 'precise')
+    // As the app: ` (2)`… when the name is taken in the folder of the clip.
+    const folder = item.path.slice(0, item.path.lastIndexOf('\\') + 1).toLowerCase()
+    const taken = (stem: string) => media.some((m) => m.path.toLowerCase() === `${folder}${stem.toLowerCase()}.mp4`)
+    let free = name
+    for (let n = 2; taken(free); n++) free = `${name} (${n})`
+    fakeExport(item, free, state.format.kind !== 'original' || state.quality === 'precise')
+    return free
   },
   editor_export_cancel: () => {
     if (exporting) exporting.cancelled = true

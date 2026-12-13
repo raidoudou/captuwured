@@ -74,6 +74,10 @@ pub struct EditorSession {
     /// The clip itself: read, never written.
     pub source: PathBuf,
     pub info: SourceInfo,
+    /// The clip as it was loaded: what every edit of this session is made
+    /// on (the `source` an edit sent by the window carries is replaced by
+    /// it, never trusted).
+    pub stamp: SourceStamp,
     /// Raised when the session closes: the proxy being made stops.
     pub proxy_cancel: Arc<AtomicBool>,
 }

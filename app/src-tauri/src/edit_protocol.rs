@@ -107,12 +107,45 @@ fn empty(status: StatusCode) -> Response<Vec<u8>> {
 }
 
 /// The origin of the pages of the app (WebView2), and of the dev server
-/// in a debug build.
+/// in a debug build. A release build serves its bundled pages from
+/// `http://tauri.localhost`: on Windows, tauri 2.13 serves its `tauri`
+/// protocol at `http(s)://tauri.localhost` (`protocol::origin`), `https`
+/// only for a webview built with `use_https_scheme` (default `false`,
+/// tauri-runtime `webview.rs`; neither the windows of the app nor
+/// `tauri.conf.json` set it).
 const APP_ORIGINS: &[&str] = if cfg!(debug_assertions) {
     &["http://tauri.localhost", "http://localhost:1420"]
 } else {
     &["http://tauri.localhost"]
 };
+
+/// Whether `origin` may read the files; a refused one is logged, once per
+/// origin.
+fn allowed_origin(origin: &str) -> bool {
+    if APP_ORIGINS.contains(&origin) {
+        return true;
+    }
+    note_refused_origin(origin);
+    false
+}
+
+/// Says once per process that `origin` was refused: should a page of the
+/// app come from another origin than [`APP_ORIGINS`], its tracks would play
+/// silent under Web Audio, and the log would say why.
+fn note_refused_origin(origin: &str) -> bool {
+    use std::collections::HashSet;
+    use std::sync::PoisonError;
+    static NOTED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    let first = NOTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(HashSet::new)
+        .insert(origin.to_owned());
+    if first {
+        tracing::warn!("edit protocol: origin {origin:?} not allowed to read the files");
+    }
+    first
+}
 
 /// `response` for a request that came from `origin` (its `Origin` header):
 /// only the pages of the app may read it from script (Web Audio).
@@ -122,7 +155,7 @@ pub(crate) fn for_origin(
 ) -> Response<Vec<u8>> {
     let headers = response.headers_mut();
     headers.insert(header::VARY, "Origin".parse().unwrap());
-    if let Some(origin) = origin.filter(|origin| APP_ORIGINS.contains(origin))
+    if let Some(origin) = origin.filter(|origin| allowed_origin(origin))
         && let Ok(value) = origin.parse()
     {
         headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
@@ -427,6 +460,11 @@ mod tests {
                 keyframes_us: vec![0],
                 tracks: Vec::new(),
             },
+            stamp: clipper_edit::SourceStamp {
+                bytes: 0,
+                mtime_ms: 0,
+                duration_ms: 1_000,
+            },
             proxy_cancel: Arc::new(AtomicBool::new(false)),
         });
         state
@@ -510,6 +548,17 @@ mod tests {
         ] {
             assert_eq!(allowed(other), None, "{other:?}");
         }
+    }
+
+    #[test]
+    fn a_refused_origin_is_logged_once() {
+        let origin = "https://refused-once.example";
+        assert!(note_refused_origin(origin));
+        assert!(!note_refused_origin(origin));
+        assert!(!allowed_origin(origin));
+        assert!(note_refused_origin("https://another.example"));
+        // The app's own origin is never noted.
+        assert!(allowed_origin("http://tauri.localhost"));
     }
 
     #[test]

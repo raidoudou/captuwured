@@ -267,9 +267,14 @@ pub fn run() {
         // Whatever the way out, the engine finishes its files.
         RunEvent::Exit => {
             if let Some(state) = app.try_state::<AppState>() {
-                // An export cancelled deletes its `.part`.
-                state.exports.stop(EXPORT_STOP_TIMEOUT);
+                // Asked first, so that it stops while the engine stops; an
+                // export cancelled deletes its `.part`.
+                state.exports.cancel();
                 state.host.shutdown();
+                state.exports.stop(EXPORT_STOP_TIMEOUT);
+                // The session of the editor (its proxy cancelled, its
+                // temporary folder deleted): not left to the next launch.
+                editor::window_closed(&state);
             }
         }
         _ => {}

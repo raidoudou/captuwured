@@ -431,8 +431,9 @@
     if (!view || !edit) return
     const id = view.item.id
     const mark = exportEvents.mark()
-    await editorExport(id, edit, presetOf(edit), name)
-    exportName = name
+    // The name the copy is to have, not the one typed: cleaned, and
+    // ` (2)`… when taken.
+    exportName = await editorExport(id, edit, presetOf(edit), name)
     exportOpen = false
     // Shown at once, until the first event of the app; never over an event
     // that came before the answer (a quick `done` or `failed`).

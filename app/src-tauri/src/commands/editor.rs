@@ -10,8 +10,8 @@ use clipper_core::engine::EngineAction;
 use clipper_core::library::clean_name;
 use clipper_core::settings::{Codec, Track};
 use clipper_edit::{
-    EditError, EditState, ExportPlan, Preset, SourceInfo, analyze, export, extract_track,
-    filmstrip, import_preset, load_presets, make_proxy, plan_export, waveform,
+    EditError, EditState, ExportPlan, Preset, SourceInfo, SourceStamp, analyze, export,
+    extract_track, filmstrip, import_preset, load_presets, make_proxy, plan_export, waveform,
 };
 use clipper_library::{LibraryError, MediaItem, MediaKind};
 use serde::Serialize;
@@ -117,6 +117,24 @@ fn session_of(state: &AppState, id: i64) -> Result<(std::path::PathBuf, SourceIn
         .ok_or_else(|| NOT_OPEN.into())
 }
 
+/// `edit`, sent by the window for the clip `id`, made on the clip as the
+/// session loaded it: its `source` is the session's, whatever the window
+/// sent.
+fn of_session(state: &AppState, id: i64, mut edit: EditState) -> Result<EditState, String> {
+    edit.source = session_stamp(state, id)?;
+    Ok(edit)
+}
+
+/// The clip as the session of the media `id` loaded it.
+fn session_stamp(state: &AppState, id: i64) -> Result<SourceStamp, String> {
+    lock(&state.editor)
+        .session
+        .as_ref()
+        .filter(|session| session.media_id == id)
+        .map(|session| session.stamp)
+        .ok_or_else(|| NOT_OPEN.into())
+}
+
 /// Whether the editor was asked to show another clip than `id` since.
 fn overtaken(state: &AppState, id: i64) -> bool {
     lock(&state.editor)
@@ -134,13 +152,31 @@ fn presets_dir(state: &AppState) -> std::path::PathBuf {
 }
 
 /// The presets an export may use ([`load_presets`]); the files left out are
-/// logged.
+/// logged, once per file and reason ([`note_rejected_preset`]): the presets
+/// are read again at every `editor_plan`.
 fn presets(state: &AppState) -> Vec<Preset> {
     let (presets, errors) = load_presets(&presets_dir(state));
     for (path, why) in errors {
-        tracing::warn!("preset {} left out: {why}", path.display());
+        note_rejected_preset(&path, &why);
     }
     presets
+}
+
+/// Says once per process that the preset file `path` is left out for
+/// `why` (a new reason is said again). `true`: it was said now.
+fn note_rejected_preset(path: &Path, why: &str) -> bool {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, PoisonError};
+    static NOTED: Mutex<Option<HashSet<(std::path::PathBuf, String)>>> = Mutex::new(None);
+    let first = NOTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(HashSet::new)
+        .insert((path.to_path_buf(), why.to_owned()));
+    if first {
+        tracing::warn!("preset {} left out: {why}", path.display());
+    }
+    first
 }
 
 /// « Éditer » on the media `id`: it becomes the clip the editor window is
@@ -184,7 +220,9 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
                 "clipper-app-editor-load",
                 THREAD_PRIORITY_BELOW_NORMAL,
                 || build(item, saved.as_deref(), presets, token, &dir),
-            )?
+            )
+            // The thread itself failed (not started, panicked): in English.
+            .map_err(open_failed)?
         });
     let (session, view) = match built {
         Ok(built) => built,
@@ -243,6 +281,7 @@ fn build(
         dir: dir.to_path_buf(),
         source,
         info,
+        stamp,
         proxy_cancel: Default::default(),
     };
     let (source, info) = (&session.source, &session.info);
@@ -312,7 +351,7 @@ fn build(
 /// consistent ([`EditState::validate`]); settings that cannot be are
 /// refused with the reason.
 pub(crate) fn editor_save_impl(state: &AppState, id: i64, edit: EditState) -> Result<(), String> {
-    session_of(state, id)?;
+    let edit = of_session(state, id, edit)?;
     clip(state, id)?;
     let edit = edit.validate().map_err(|e| e.to_string())?;
     let json = serde_json::to_string(&edit)
@@ -325,8 +364,8 @@ pub(crate) fn editor_save_impl(state: &AppState, id: i64, edit: EditState) -> Re
 /// « Tout réinitialiser »: the saved settings of the clip `id`, loaded in
 /// the editor, are cleared; answers the raw clip.
 pub(crate) fn editor_reset_impl(state: &AppState, id: i64) -> Result<EditState, String> {
-    let (source, info) = session_of(state, id)?;
-    let stamp = editor::stamp(&source, &info).map_err(open_failed)?;
+    let (_, info) = session_of(state, id)?;
+    let stamp = session_stamp(state, id)?;
     state
         .with_library(|library| library.set_edit(id, None))?
         .map_err(library_error)?;
@@ -342,6 +381,7 @@ pub(crate) fn editor_plan_impl(
     preset: &str,
 ) -> Result<ExportPlan, String> {
     let (_, info) = session_of(state, id)?;
+    let edit = &of_session(state, id, edit.clone())?;
     // Its name now: the clip may have been renamed since it was loaded.
     let item = clip(state, id)?;
     // Read again: a preset file may have been added or changed since.
@@ -358,12 +398,33 @@ pub(crate) fn editor_plan_impl(
     plan_export(edit, &info, &preset, &stem).map_err(|e| e.to_string())
 }
 
+/// The first of `stem`, `stem (2)`, `stem (3)`… that names no `.mp4` (nor
+/// its `.part`) in `dir`: the name the copy will have, unless another file
+/// takes it meanwhile (the writer then numbers it again).
+fn free_stem(dir: &Path, stem: &str) -> String {
+    let free = |candidate: &str| {
+        !dir.join(format!("{candidate}.mp4")).exists()
+            && !dir.join(format!("{candidate}.mp4.part")).exists()
+    };
+    (1u32..=1000)
+        .map(|n| {
+            if n == 1 {
+                stem.to_owned()
+            } else {
+                format!("{stem} ({n})")
+            }
+        })
+        .find(|candidate| free(candidate))
+        .unwrap_or_else(|| stem.to_owned())
+}
+
 /// Starts the export of `edit` of the clip `id`, loaded in the editor,
 /// with the preset named `preset`, as `<name>.mp4` (` (2)`… when taken) in
 /// the folder of the clip. The plan is that of [`editor_plan_impl`], with
-/// `name` (cleaned) in place of its `file_stem`. Returns once the export
-/// has started: it tells where it is with [`crate::exports::EDITOR_EXPORT`],
-/// and goes on when the editor closes. Refused while another one runs.
+/// `name` (cleaned, numbered when taken) in place of its `file_stem`.
+/// Returns that name once the export has started: it tells where it is
+/// with [`crate::exports::EDITOR_EXPORT`], and goes on when the editor
+/// closes. Refused while another one runs.
 pub(crate) fn editor_export_impl(
     env: Arc<dyn ExportEnv>,
     exporter: Arc<dyn Exporter>,
@@ -371,10 +432,10 @@ pub(crate) fn editor_export_impl(
     edit: &EditState,
     preset: &str,
     name: &str,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let state = env.app_state();
     let mut plan = editor_plan_impl(state, id, edit, preset)?;
-    plan.file_stem = clean_name(name).ok_or(INVALID_NAME)?;
+    let asked = clean_name(name).ok_or(INVALID_NAME)?;
     let (_, info) = session_of(state, id)?;
     // Where it is now: it may have been renamed since it was loaded.
     let item = clip(state, id)?;
@@ -383,6 +444,10 @@ pub(crate) fn editor_export_impl(
         .parent()
         .ok_or_else(|| titled("L'export a échoué", "the clip has no folder"))?
         .to_path_buf();
+    // Numbered now rather than by the writer: the window and the log tell
+    // the name of the file written.
+    plan.file_stem = free_stem(&out_dir, &asked);
+    let stem = plan.file_stem.clone();
     let created = std::fs::metadata(&item.path)
         .and_then(|meta| meta.created())
         .ok();
@@ -397,7 +462,8 @@ pub(crate) fn editor_export_impl(
             out_dir,
             created,
         },
-    )
+    )?;
+    Ok(stem)
 }
 
 /// « Importer un préréglage »: the preset file `picked` (`None`: the picker
@@ -603,8 +669,9 @@ pub async fn editor_proxy(app: AppHandle, id: i64) -> Result<String, String> {
     .await
 }
 
-/// Answers once the export has started (its plan made); the rest comes as
-/// `editor-export` events.
+/// Answers once the export has started (its plan made), with the name the
+/// copy is to have (without `.mp4`); the rest comes as `editor-export`
+/// events.
 #[tauri::command]
 pub async fn editor_export(
     app: AppHandle,
@@ -612,7 +679,7 @@ pub async fn editor_export(
     state: EditState,
     preset: String,
     name: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     blocking(app, move |app| {
         let env: Arc<dyn ExportEnv> = Arc::new(app.clone());
         editor_export_impl(env, Arc::new(export), id, &state, &preset, &name)
@@ -993,6 +1060,37 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_source_sent_by_the_window_is_not_trusted() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let id = clips[0].id;
+        let view = load(&state, id).unwrap();
+        // The window says the clip lasts a minute, and cuts past its end.
+        let mut forged = view.state.clone();
+        forged.source.duration_ms = 60_000;
+        forged.source.bytes += 1;
+        forged.end_ms = 30_000;
+        let error = editor_save_impl(&state, id, forged.clone()).unwrap_err();
+        assert!(error.contains("do not fit a clip"), "{error}");
+        assert!(editor_plan_impl(&state, id, &forged, "Original").is_err());
+
+        // Within the clip: saved with the source of the session.
+        forged.end_ms = 1_500;
+        editor_save_impl(&state, id, forged.clone()).unwrap();
+        let saved: EditState = serde_json::from_str(
+            &state
+                .with_library(|library| library.edit(id))
+                .unwrap()
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved.source, view.state.source);
+        assert_eq!(saved.end_ms, 1_500);
+        editor_plan_impl(&state, id, &forged, "Original").unwrap();
+    }
+
+    #[test]
     fn settings_that_no_longer_fit_the_clip_are_brought_back_or_reset() {
         let temp = tempfile::tempdir().unwrap();
         let (state, clips, _) = library(temp.path(), &["a.mp4"]);
@@ -1147,6 +1245,20 @@ pub(crate) mod tests {
             plan.warnings,
             ["Plus long que 1 s : la plateforme refusera peut-être la copie."]
         );
+    }
+
+    #[test]
+    fn a_rejected_preset_is_logged_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("bad.toml");
+        assert!(note_rejected_preset(&path, "format = \"carré\""));
+        assert!(!note_rejected_preset(&path, "format = \"carré\""));
+        // Another reason, or another file: said.
+        assert!(note_rejected_preset(&path, "fichier trop gros"));
+        assert!(note_rejected_preset(
+            &temp.path().join("other.toml"),
+            "format = \"carré\""
+        ));
     }
 
     /// A `make_proxy` that sends some progress and writes `out`.

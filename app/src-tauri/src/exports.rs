@@ -3,7 +3,9 @@
 //! One export at a time; it belongs to the app, not to the editing session:
 //! closing the editor or loading another clip does not stop it. It runs on
 //! the thread `clipper-app-export` at `THREAD_PRIORITY_LOWEST` (the decoder
-//! of `clipper-edit` has its own lowest-priority thread), and tells where it
+//! of `clipper-edit` has its own lowest-priority thread), back to normal
+//! once the copy is written (it then takes the lock of the library to index
+//! it, as the engine does for every clip), and tells where it
 //! is with [`EDITOR_EXPORT`] events. A copy made is indexed at once
 //! (`library-changed`) and told in a toast; a failure is told in a toast and
 //! leaves no file (`clipper-edit` writes a `.part` and deletes it); a
@@ -27,7 +29,7 @@ use std::time::{Duration, SystemTime};
 use clipper_edit::{EditError, ExportPlan, Quality, SourceInfo};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
-use windows::Win32::System::Threading::THREAD_PRIORITY_LOWEST;
+use windows::Win32::System::Threading::{THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_NORMAL};
 
 use crate::commands::{Events, send};
 use crate::host::{EngineHost, notify};
@@ -35,7 +37,7 @@ use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
 use crate::status::Toast;
 
 /// Whether an AMF session of the editor runs beside the one of the replay
-/// buffer. Measured by the Task 1 of Plan 5 on the RX 7900 XTX of the
+/// buffer. Measured by the Task 1 of Plan 5 on the RX 7900 XT of the
 /// project: an export at 280 fps beside a 3440×1440 HEVC buffer, no frame
 /// of the buffer dropped. `false` would make the precise exports and the
 /// preview proxy wait for the buffer to stop.
@@ -448,6 +450,10 @@ fn run(
             }
         }
     };
+    // Nothing is encoded any more: the indexing takes the lock of the
+    // library, which the engine's dispatch thread takes for every clip it
+    // saves; held at the lowest priority, a game would starve it.
+    crate::editor::set_priority(THREAD_PRIORITY_NORMAL);
 
     let mut last = ExportEvent {
         media_id: job.media_id,
@@ -553,7 +559,16 @@ mod tests {
         state: AppState,
         events: Recorder<'static>,
         toasts: Mutex<Vec<Toast>>,
+        /// The priority of the thread that showed the last toast.
+        toast_priority: Mutex<Option<i32>>,
         buffer: FakeBuffer,
+    }
+
+    /// The priority of the calling thread.
+    fn priority_now() -> i32 {
+        use windows::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
+        // SAFETY: the pseudo-handle of the calling thread is always valid.
+        unsafe { GetThreadPriority(GetCurrentThread()) }
     }
 
     impl ExportEnv for TestEnv {
@@ -566,6 +581,7 @@ mod tests {
         }
 
         fn toast(&self, toast: Toast) {
+            *lock(&self.toast_priority) = Some(priority_now());
             lock(&self.toasts).push(toast);
         }
 
@@ -638,6 +654,7 @@ mod tests {
             state,
             events: Recorder::default(),
             toasts: Mutex::default(),
+            toast_priority: Mutex::default(),
             buffer: FakeBuffer(AtomicBool::new(false)),
         });
         (env, clip, view.state)
@@ -649,7 +666,7 @@ mod tests {
         id: i64,
         edit: &EditState,
         name: &str,
-    ) -> Result<(), String> {
+    ) -> Result<String, String> {
         let preset = if edit.format.kind().is_vertical() {
             "Vertical · fond flou"
         } else {
@@ -704,9 +721,7 @@ mod tests {
               cancel: &AtomicBool,
               progress: &mut dyn FnMut(f32)|
               -> Result<PathBuf, EditError> {
-            use windows::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
-            // SAFETY: the pseudo-handle of the calling thread is always valid.
-            let priority = unsafe { GetThreadPriority(GetCurrentThread()) };
+            let priority = priority_now();
             let name = std::thread::current().name().unwrap_or_default().to_owned();
             *lock(&gate.thread) = Some((name, priority));
             gate.started.store(true, Ordering::SeqCst);
@@ -751,6 +766,9 @@ mod tests {
         env.state.exports.join();
         assert!(!env.state.exports.busy());
         assert_eq!(env.phases().last().unwrap(), "done");
+        // Back to normal once the copy is written: it is indexed (the lock
+        // of the library) and told at that priority.
+        assert_eq!(*lock(&env.toast_priority), Some(THREAD_PRIORITY_NORMAL.0));
         // Free again.
         export_with(&env, quick, clip.id, &edit, "autre").unwrap();
         env.state.exports.join();
@@ -837,6 +855,31 @@ mod tests {
             std::fs::read(&clip.path).unwrap(),
             std::fs::read(master()).unwrap()
         );
+    }
+
+    #[test]
+    fn a_name_taken_is_numbered_before_the_export_starts() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        let dir = clip.path.parent().unwrap().to_path_buf();
+        // `a.mp4` is the clip itself; a copy is being written as `a (2)`.
+        std::fs::write(dir.join("a (2).mp4.part"), b"").unwrap();
+        let gate = Arc::new(Gate::default());
+        let stem = export_with(&env, gated(Arc::clone(&gate)), clip.id, &edit, " a ").unwrap();
+        assert_eq!(stem, "a (3)", "the name the window tells while it runs");
+        gate.wait_started();
+        gate.open.store(true, Ordering::SeqCst);
+        env.state.exports.join();
+        let copy = dir.join("a (3).mp4");
+        assert!(copy.is_file());
+        assert_eq!(
+            env.exports().last().unwrap()["path"],
+            serde_json::json!(copy)
+        );
+        assert_eq!(env.toasts(), [Toast::info("Copie exportée : a (3).mp4")]);
+        // Free: as asked (cleaned).
+        assert_eq!(export_with(&env, quick, clip.id, &edit, "b ").unwrap(), "b");
+        env.state.exports.join();
     }
 
     #[test]

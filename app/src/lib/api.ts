@@ -204,11 +204,12 @@ export const editorImportPreset = () => call<Preset[]>('editor_import_preset')
 /// another clip meanwhile.
 export const editorProxy = (id: number) => call<string>('editor_proxy', { id })
 /// Starts the export of `state` with the preset named `preset`, as
-/// `<name>.mp4` beside the clip (` (2)`… when taken). Answers once started;
-/// the rest comes as `onEditorExport`. Rejects with « Un export est déjà en
-/// cours » or « Ce nom n'est pas valide ».
+/// `<name>.mp4` beside the clip (` (2)`… when taken). Answers once started,
+/// with the name the copy is to have (cleaned, ` (2)`… when taken; without
+/// `.mp4`); the rest comes as `onEditorExport`. Rejects with « Un export est
+/// déjà en cours » or « Ce nom n'est pas valide ».
 export const editorExport = (id: number, state: EditState, preset: string, name: string) =>
-  call<void>('editor_export', { id, state, preset, name })
+  call<string>('editor_export', { id, state, preset, name })
 /// Stops the export that runs: it ends `cancelled`, without a toast.
 export const editorExportCancel = () => call<void>('editor_export_cancel')
 /// Stops the buffer if it records (an export `waiting` for it), never starts it.
