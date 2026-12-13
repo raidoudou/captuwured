@@ -1,0 +1,62 @@
+{
+  "audio": [
+    {
+      "default": true,
+      "sources": [
+        [
+          1,
+          1.0
+        ]
+      ],
+      "title": "Mix",
+      "track": "mix"
+    },
+    {
+      "default": false,
+      "sources": [
+        [
+          2,
+          1.0
+        ]
+      ],
+      "title": "Jeu",
+      "track": "game"
+    },
+    {
+      "default": false,
+      "sources": [
+        [
+          3,
+          1.0
+        ]
+      ],
+      "title": "Micro",
+      "track": "mic"
+    }
+  ],
+  "codec": "hevc",
+  "duration_ms": 71000,
+  "fast_allowed": true,
+  "faststart": false,
+  "file_stem": "Star Citizen 2026-12-12 21-04-33 (édité)",
+  "height": 1440,
+  "quality": "fast",
+  "removals_dropped": 1,
+  "segments_us": [
+    [
+      12000000,
+      48000000
+    ],
+    [
+      65000000,
+      100000000
+    ]
+  ],
+  "start_extra_ms": 500,
+  "video_bitrate_bps": 50000000,
+  "video_filter": "",
+  "warnings": [
+    "1 passage retiré est trop court pour l'export rapide : il sera gardé. Choisissez Précis pour le retirer."
+  ],
+  "width": 3440
+}

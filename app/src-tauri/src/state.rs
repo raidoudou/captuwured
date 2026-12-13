@@ -22,6 +22,9 @@
 //!   [`EngineHost::hotkeys`].
 //! - `library` is never held while files are probed
 //!   ([`AppState::rescan`]) nor while they go to the recycle bin.
+//! - `editor` is held alone, for a few statements: never with another lock
+//!   of this list, never while a file is read or written (see
+//!   [`crate::editor`]).
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +36,7 @@ use clipper_core::library::default_library_dir;
 use clipper_library::{Library, LibraryError, MediaItem, RescanReport, Thumbnailer};
 use serde::Serialize;
 
+use crate::editor::EditorSlot;
 use crate::host::EngineHost;
 
 /// Name of the event that carries a [`LibraryChange`].
@@ -57,6 +61,11 @@ pub struct AppState {
     /// module docs). Never the `config` lock for that: it must not be held
     /// across a call to the engine.
     pub saving: Mutex<()>,
+    /// What the editor window works on: see [`crate::editor`].
+    pub editor: Mutex<EditorSlot>,
+    /// Where the editing sessions keep their temporary files, one folder
+    /// each (`%LOCALAPPDATA%\Raidtech Clipper\editor`).
+    pub editor_dir: PathBuf,
 }
 
 /// Held while the library moves to another folder; dropped, the move is
@@ -221,6 +230,8 @@ impl AppState {
             thumbs: Thumbnailer::new(dir.join("thumbs")),
             moving: Arc::default(),
             saving: Mutex::default(),
+            editor: Mutex::default(),
+            editor_dir: dir.join("editor"),
         }
     }
 }
@@ -237,9 +248,11 @@ mod tests {
             config: Mutex::new(Ok(Config::default())),
             host: EngineHost::default(),
             library: Mutex::new(library),
+            editor_dir: thumbs.with_file_name("editor"),
             thumbs: Thumbnailer::new(thumbs),
             moving: Arc::default(),
             saving: Mutex::default(),
+            editor: Mutex::default(),
         }
     }
 

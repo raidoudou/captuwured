@@ -9,28 +9,41 @@ import { describe, expect, it } from 'vitest'
 import * as api from './api'
 import config from './fixtures/config.json'
 import deleteResult from './fixtures/delete_result.json'
+import editState from './fixtures/edit-state.json'
+import editorView from './fixtures/editor_view.json'
+import exportPlan from './fixtures/export_plan.json'
 import engineStatus from './fixtures/engine_status.json'
 import gameCount from './fixtures/game_count.json'
 import libraryChange from './fixtures/library_change.json'
 import mediaItem from './fixtures/media_item.json'
 import moveProgress from './fixtures/move_progress.json'
 import moveReport from './fixtures/move_report.json'
+import presets from './fixtures/presets.json'
 import profilesView from './fixtures/profiles_view.json'
 import libraryRescan from './fixtures/library_rescan.json'
 import settingsView from './fixtures/settings_view.json'
 import { MOCK_MEDIA_COUNT } from './mock'
 import type {
+  AudioMode,
   Codec,
   Config,
   DeleteResult,
+  EditorView,
+  EditState,
   EngineStatus,
+  ExportPlan,
+  FormatKind,
   GameCount,
   LibraryChange,
   MediaItem,
   MediaKind,
   MoveProgress,
   MoveReport,
+  Preset,
+  PresetAudio,
+  PresetCodec,
   ProfilesView,
+  Quality,
   Resolution,
   LibraryRescan,
   SettingsView,
@@ -55,12 +68,17 @@ type Loose<T> = T extends string
 const fixtures = {
   config: config satisfies Loose<Config>,
   deleteResult: deleteResult satisfies Loose<DeleteResult>,
+  // Written by the tests of `clipper-edit`, not by `commands::contract`.
+  editState: editState satisfies Loose<EditState>,
+  editorView: editorView satisfies Loose<EditorView>,
+  exportPlan: exportPlan satisfies Loose<ExportPlan>,
   engineStatus: engineStatus satisfies Loose<EngineStatus>,
   gameCount: gameCount satisfies Loose<GameCount[]>,
   libraryChange: libraryChange satisfies Loose<LibraryChange>,
   mediaItem: mediaItem satisfies Loose<MediaItem>,
   moveProgress: moveProgress satisfies Loose<MoveProgress>,
   moveReport: moveReport satisfies Loose<MoveReport>,
+  presets: presets satisfies Loose<Preset[]>,
   profilesView: profilesView satisfies Loose<ProfilesView>,
   libraryRescan: libraryRescan satisfies Loose<LibraryRescan>,
   settingsView: settingsView satisfies Loose<SettingsView>,
@@ -79,6 +97,49 @@ const CODECS: Codec[] = ['hevc', 'h264', 'av1']
 const TRACKS: Track[] = ['mix', 'game', 'voice', 'mic', 'gvm']
 const RESOLUTIONS: Resolution[] = ['native', '720p', '1080p', '1440p', '2160p']
 const THEMES: Theme[] = ['system', 'light', 'dark']
+const FORMAT_KINDS: FormatKind[] = ['original', 'vertical_crop', 'vertical_blur']
+const AUDIO_MODES: AudioMode[] = ['original', 'separate']
+const QUALITIES: Quality[] = ['fast', 'precise']
+const PRESET_CODECS: PresetCodec[] = ['same', 'h264', 'hevc']
+const PRESET_AUDIOS: PresetAudio[] = ['all_tracks', 'mix_only']
+
+function expectEditState(state: Loose<EditState>): void {
+  expectKeys<EditState>(state, {
+    version: true,
+    source: true,
+    start_ms: true,
+    end_ms: true,
+    splits_ms: true,
+    removed_ms: true,
+    format: true,
+    audio: true,
+    quality: true,
+    preset: true,
+  })
+  expect(state.version).toBe(1)
+  expectKeys<EditState['source']>(state.source, { bytes: true, mtime_ms: true, duration_ms: true })
+  expect(FORMAT_KINDS).toContain(state.format.kind)
+  expectKeys<EditState['audio']>(state.audio, { mode: true, mix: true, game: true, voice: true, mic: true })
+  expect(AUDIO_MODES).toContain(state.audio.mode)
+  expect(state.audio.mix).toEqual({ gain: 1, muted: false })
+  expect(QUALITIES).toContain(state.quality)
+}
+
+function expectPreset(preset: Loose<Preset>): void {
+  expectKeys<Preset>(preset, {
+    name: true,
+    format: true,
+    width: true,
+    height: true,
+    codec: true,
+    video_bitrate_bps: true,
+    max_duration_s: true,
+    audio: true,
+  })
+  expect(FORMAT_KINDS).toContain(preset.format)
+  expect(PRESET_CODECS).toContain(preset.codec)
+  expect(PRESET_AUDIOS).toContain(preset.audio)
+}
 
 function expectMedia(item: Loose<MediaItem>): void {
   expectKeys<MediaItem>(item, {
@@ -206,6 +267,89 @@ describe('fixtures of the core', () => {
   })
 })
 
+describe('fixtures of the editor', () => {
+  it('the edit settings of a clip', () => {
+    expectEditState(fixtures.editState)
+    expect(fixtures.editState.format).toEqual({ kind: 'vertical_crop', center_x: 0.625 })
+    expect(fixtures.editState.preset).toBe('Vertical · rognage')
+    expectEditState(fixtures.editorView.state)
+    expect(fixtures.editorView.state.format).toEqual({ kind: 'original', crop: null })
+    expect(fixtures.editorView.state.preset).toBeNull()
+  })
+
+  it('a clip loaded in the editor', () => {
+    const view = fixtures.editorView
+    expectKeys<EditorView>(view, {
+      item: true,
+      duration_ms: true,
+      width: true,
+      height: true,
+      fps: true,
+      codec: true,
+      source_url: true,
+      filmstrip_url: true,
+      tracks: true,
+      state: true,
+      warning: true,
+      presets: true,
+    })
+    expectMedia(view.item)
+    expect(view.item.kind).toBe('clip')
+    expect(view.fps).toEqual([60, 1])
+    expect(CODECS).toContain(view.codec)
+    expect(view.source_url).toMatch(/^http:\/\/edit\.localhost\/[0-9a-f]{16}\/source$/)
+    expect(view.filmstrip_url).toMatch(/^http:\/\/edit\.localhost\/[0-9a-f]{16}\/filmstrip\.jpg$/)
+    expect(view.tracks.map((t) => t.track)).toEqual(['mix', 'game', 'mic'])
+    for (const track of view.tracks) {
+      expectKeys<EditorView['tracks'][number]>(track, { track: true, url: true, waveform: true })
+      expect(TRACKS).toContain(track.track)
+      expect(track.url).toMatch(/^http:\/\/edit\.localhost\/[0-9a-f]{16}\/track-\d+\.m4a$/)
+      expect(track.waveform.every((level) => Number.isInteger(level) && level >= 0 && level <= 255)).toBe(true)
+    }
+    expect(view.state.end_ms).toBe(view.duration_ms)
+    expect(view.warning).toBeNull()
+    expect(view.presets).toEqual(fixtures.presets)
+  })
+
+  it('the built-in presets, one per format', () => {
+    for (const preset of fixtures.presets) expectPreset(preset)
+    expect(fixtures.presets.map((p) => p.format)).toEqual(FORMAT_KINDS)
+    expect(fixtures.presets.map((p) => p.name)).toEqual(['Original', 'Vertical · rognage', 'Vertical · fond flou'])
+  })
+
+  it('the plan of an export', () => {
+    const plan = fixtures.exportPlan
+    expectKeys<ExportPlan>(plan, {
+      quality: true,
+      fast_allowed: true,
+      segments_us: true,
+      start_extra_ms: true,
+      removals_dropped: true,
+      duration_ms: true,
+      width: true,
+      height: true,
+      codec: true,
+      video_bitrate_bps: true,
+      video_filter: true,
+      audio: true,
+      faststart: true,
+      file_stem: true,
+      warnings: true,
+    })
+    expect(QUALITIES).toContain(plan.quality)
+    expect(CODECS).toContain(plan.codec)
+    for (const segment of plan.segments_us) expect(segment).toHaveLength(2)
+    expect(plan.removals_dropped).toBe(1)
+    expect(plan.warnings).toHaveLength(1)
+    for (const track of plan.audio) {
+      expectKeys<ExportPlan['audio'][number]>(track, { title: true, track: true, sources: true, default: true })
+      expect(TRACKS).toContain(track.track)
+      for (const source of track.sources) expect(source).toHaveLength(2)
+    }
+    expect(plan.audio.map((t) => t.default)).toEqual([true, false, false])
+  })
+})
+
 describe('outside Tauri, the fake backend answers', () => {
   it('is not Tauri here', () => {
     expect(api.isTauri()).toBe(false)
@@ -232,6 +376,34 @@ describe('outside Tauri, the fake backend answers', () => {
     unlisten()
     await api.settingsSave(view.config!, false, false)
     expect(seen).toEqual([changed])
+  })
+
+  it('with a clip for the editor, its settings and its events', async () => {
+    const items = await api.libraryList()
+    const clip = items.find((i) => i.kind === 'clip')!
+    const shot = items.find((i) => i.kind === 'screenshot')!
+    await expect(api.editorLoad(shot.id)).rejects.toBe("Seuls les clips s'éditent")
+    await expect(api.editorLoad(-1)).rejects.toBe("Ce média n'est plus dans la bibliothèque")
+
+    const view = await api.editorLoad(clip.id)
+    expect(view.item).toEqual(clip)
+    expect(view.state.end_ms).toBe(clip.duration_ms)
+    const cut: EditState = { ...view.state, start_ms: 2000, quality: 'precise' }
+    await api.editorSave(clip.id, cut)
+    expect((await api.editorLoad(clip.id)).state).toEqual(cut)
+    const plan = await api.editorPlan(clip.id, cut, 'Original')
+    expect(plan.duration_ms).toBe(clip.duration_ms! - 2000)
+    expect(plan.quality).toBe('precise')
+    await expect(api.editorPlan(clip.id, cut, 'Inconnu')).rejects.toBe('Préréglage inconnu : Inconnu')
+    expect(await api.editorReset(clip.id)).toEqual(view.state)
+    expect((await api.editorLoad(clip.id)).state).toEqual(view.state)
+
+    const seen: number[] = []
+    const unlisten = await api.onEditorProxyProgress((p) => seen.push(p.progress))
+    expect(await api.editorProxy(clip.id)).toMatch(/\/proxy\.mp4$/)
+    unlisten()
+    expect(seen[0]).toBe(0)
+    expect(seen.at(-1)).toBe(1)
   })
 
   it('with the errors of the core', async () => {

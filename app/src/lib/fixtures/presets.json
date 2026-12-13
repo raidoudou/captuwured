@@ -1,0 +1,32 @@
+[
+  {
+    "audio": "all_tracks",
+    "codec": "same",
+    "format": "original",
+    "height": null,
+    "max_duration_s": null,
+    "name": "Original",
+    "video_bitrate_bps": null,
+    "width": null
+  },
+  {
+    "audio": "mix_only",
+    "codec": "h264",
+    "format": "vertical_crop",
+    "height": 1920,
+    "max_duration_s": null,
+    "name": "Vertical · rognage",
+    "video_bitrate_bps": null,
+    "width": 1080
+  },
+  {
+    "audio": "mix_only",
+    "codec": "h264",
+    "format": "vertical_blur",
+    "height": 1920,
+    "max_duration_s": null,
+    "name": "Vertical · fond flou",
+    "video_bitrate_bps": null,
+    "width": 1080
+  }
+]

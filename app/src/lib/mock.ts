@@ -7,14 +7,19 @@
 // only colors of the front outside `theme.css`.
 
 import type { Backend, Unlisten } from './api'
+import editorViewFixture from './fixtures/editor_view.json'
 import engineStatusFixture from './fixtures/engine_status.json'
+import exportPlanFixture from './fixtures/export_plan.json'
 import mediaItemFixture from './fixtures/media_item.json'
 import profilesViewFixture from './fixtures/profiles_view.json'
 import settingsViewFixture from './fixtures/settings_view.json'
 import type {
   Config,
   DeleteResult,
+  EditorView,
+  EditState,
   EngineStatus,
+  ExportPlan,
   GameCount,
   GameProfile,
   HotkeyConfig,
@@ -116,6 +121,8 @@ const clone = <T>(value: T): T => structuredClone(value)
 // changed outside the app (saving is refused until « Recharger »),
 // `?save=refused` a save the engine refuses (hotkey taken by another
 // program), `?delete=refused` a profile the recycle bin does not take.
+// The editor page: `?id=N` the clip it was opened for (the URLs of its
+// files are those of the app: nothing plays in a browser).
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
 const theme = params.get('theme')
 const mediaCount = Number(params.get('media') ?? MOCK_MEDIA_COUNT)
@@ -124,6 +131,7 @@ const brokenConfig = params.get('config') === 'broken'
 const staleConfig = params.get('config') === 'stale'
 const refuseSave = params.get('save') === 'refused'
 const refuseDelete = params.get('delete') === 'refused'
+const editorId = Number(params.get('id'))
 
 const media = generateMedia(Number.isInteger(mediaCount) && mediaCount >= 0 ? mediaCount : MOCK_MEDIA_COUNT)
 let settings = clone(settingsViewFixture as SettingsView)
@@ -178,6 +186,28 @@ function fakeMove(from: string, to: string): void {
       }
     }, 500 * (i + 1))
   })
+}
+
+/// The clip the editor page is to show, and the edit settings saved.
+let editorPending: number | null = Number.isInteger(editorId) && editorId > 0 ? editorId : null
+const edits = new Map<number, EditState>()
+
+/// The clip `id`, as `editor_open` and `editor_load` find it.
+function editedClip(id: unknown): MediaItem {
+  const item = media.find((m) => m.id === id)
+  if (!item) throw "Ce média n'est plus dans la bibliothèque"
+  if (item.kind !== 'clip') throw "Seuls les clips s'éditent"
+  return item
+}
+
+/// The raw clip `item`: the state of the fixture, on its length.
+function rawEdit(item: MediaItem): EditState {
+  const duration_ms = item.duration_ms ?? 0
+  return {
+    ...clone(editorViewFixture.state as EditState),
+    source: { bytes: item.bytes, mtime_ms: item.mtime_ms, duration_ms },
+    end_ms: duration_ms,
+  }
 }
 
 type Args = Record<string, unknown>
@@ -303,6 +333,58 @@ const commands: Record<string, (args: Args) => unknown> = {
   engine_status: () => status,
   open_window: (args) => {
     window.open(`${String(args.kind)}.html`, '_blank')
+  },
+  editor_open: (args) => {
+    const item = editedClip(args.id)
+    editorPending = item.id
+    emit('editor-load', { id: item.id })
+    window.open(`editor.html?id=${item.id}`, '_blank')
+  },
+  editor_pending: () => editorPending,
+  editor_load: async (args): Promise<EditorView> => {
+    const item = editedClip(args.id)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    return {
+      ...clone(editorViewFixture as unknown as EditorView),
+      item,
+      duration_ms: item.duration_ms ?? 0,
+      width: item.width ?? 0,
+      height: item.height ?? 0,
+      state: edits.get(item.id) ?? rawEdit(item),
+    }
+  },
+  editor_save: (args) => {
+    const state = args.state as EditState
+    if (state.end_ms - state.start_ms < 100) throw 'Il faut garder au moins 100 ms du clip'
+    edits.set(editedClip(args.id).id, clone(state))
+  },
+  editor_reset: (args): EditState => {
+    const item = editedClip(args.id)
+    edits.delete(item.id)
+    return rawEdit(item)
+  },
+  editor_plan: (args): ExportPlan => {
+    const state = args.state as EditState
+    const preset = editorViewFixture.presets.find((p) => p.name === args.preset)
+    if (!preset) throw `Préréglage inconnu : ${String(args.preset)}`
+    // Not the plan of the core: the cuts as asked, nothing moved to keyframes.
+    return {
+      ...clone(exportPlanFixture as unknown as ExportPlan),
+      quality: state.quality,
+      segments_us: [[state.start_ms * 1000, state.end_ms * 1000]],
+      start_extra_ms: 0,
+      removals_dropped: 0,
+      duration_ms: state.end_ms - state.start_ms,
+      warnings: [],
+    }
+  },
+  editor_proxy: async (args): Promise<string> => {
+    editedClip(args.id)
+    for (let step = 0; step <= 10; step++) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      emit('editor-proxy-progress', { progress: step / 10 })
+    }
+    return editorViewFixture.source_url.replace(/source$/, 'proxy.mp4')
   },
 }
 

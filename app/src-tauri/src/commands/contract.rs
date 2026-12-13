@@ -17,6 +17,13 @@ use clipper_library::{
 };
 use serde::Serialize;
 
+use clipper_core::settings::Track;
+use clipper_edit::{
+    EditState, FormatKind, SourceInfo, SourceStamp, SourceTrack, builtin_preset, builtin_presets,
+    plan_export,
+};
+
+use super::editor::{EditorView, TrackView};
 use super::library::{DeleteResult, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
 use crate::state::LibraryChange;
@@ -89,6 +96,86 @@ fn moved(id: i64, name: &str) -> Move {
         from: library(&format!(r"Star Citizen\{name}")),
         to: Path::new(r"D:\Clips\Star Citizen").join(name),
     }
+}
+
+/// The analysis of [`clip`]: HEVC 3440×1440 at 60 fps, one keyframe per
+/// second, the tracks Mix, Jeu and Micro (no Discord).
+fn clip_info() -> SourceInfo {
+    SourceInfo {
+        duration_us: 120_000_000,
+        width: 3440,
+        height: 1440,
+        fps: (60, 1),
+        codec: Some(Codec::Hevc),
+        video_bitrate_bps: 50_000_000,
+        has_b_frames: false,
+        keyframes_us: (0..120).map(|second| second * 1_000_000).collect(),
+        tracks: [(1, Track::Mix), (2, Track::Game), (3, Track::Mic)]
+            .into_iter()
+            .map(|(stream_index, track)| SourceTrack {
+                stream_index,
+                track,
+            })
+            .collect(),
+    }
+}
+
+/// The raw [`clip`], as the editor first opens it.
+fn clip_edit() -> EditState {
+    let clip = clip();
+    let stamp = SourceStamp {
+        bytes: clip.bytes,
+        mtime_ms: clip.mtime_ms,
+        duration_ms: 120_000,
+    };
+    EditState::new(stamp, true)
+}
+
+/// What `editor_load` answers for [`clip`]; the waveforms are cut to 8
+/// slices (1 000 in the app).
+fn editor_view() -> EditorView {
+    let info = clip_info();
+    let url = |file: &str| format!("http://edit.localhost/0123456789abcdef/{file}");
+    EditorView {
+        item: clip(),
+        duration_ms: 120_000,
+        width: info.width,
+        height: info.height,
+        fps: info.fps,
+        codec: info.codec,
+        source_url: url("source"),
+        filmstrip_url: url("filmstrip.jpg"),
+        tracks: info
+            .tracks
+            .iter()
+            .map(|track| TrackView {
+                track: track.track,
+                url: url(&format!("track-{}.m4a", track.stream_index)),
+                waveform: vec![0, 12, 180, 255, 96, 40, 8, 0],
+            })
+            .collect(),
+        state: clip_edit(),
+        warning: None,
+        presets: builtin_presets(),
+    }
+}
+
+/// What `editor_plan` answers for a fast export of [`clip`] cut from 12,5 s
+/// to 100 s, with a passage of half a second removed (too short for the
+/// fast mode) and another of 17 s.
+fn export_plan() -> clipper_edit::ExportPlan {
+    let mut edit = clip_edit();
+    edit.start_ms = 12_500;
+    edit.end_ms = 100_000;
+    edit.splits_ms = vec![30_200, 30_700, 48_000, 65_000];
+    edit.removed_ms = vec![30_200, 48_000];
+    plan_export(
+        &edit,
+        &clip_info(),
+        &builtin_preset(FormatKind::Original),
+        "Star Citizen 2026-12-12 21-04-33",
+    )
+    .unwrap()
 }
 
 /// `(file name, JSON)` of every fixture.
@@ -212,6 +299,11 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
                 source_kept: Vec::new(),
             }),
         ),
+        // The editor. `EditState` alone is `edit-state.json`, written by the
+        // tests of `clipper-edit` (with `kept-ranges.json`).
+        ("editor_view", json(editor_view())),
+        ("export_plan", json(export_plan())),
+        ("presets", json(builtin_presets())),
     ]
 }
 
@@ -260,4 +352,47 @@ fn the_values_the_front_relies_on() {
     assert_eq!(all["media_item"]["kind"], "clip");
     // A tuple of Rust: an array of two in JSON.
     assert!(all["move_report"]["failed"][0][1].is_string());
+
+    let view = &all["editor_view"];
+    assert_eq!(view["fps"], serde_json::json!([60, 1]));
+    assert_eq!(view["codec"], "hevc");
+    assert_eq!(
+        view["source_url"],
+        "http://edit.localhost/0123456789abcdef/source"
+    );
+    assert_eq!(
+        view["tracks"][1],
+        serde_json::json!({
+            "track": "game",
+            "url": "http://edit.localhost/0123456789abcdef/track-2.m4a",
+            "waveform": [0, 12, 180, 255, 96, 40, 8, 0]
+        })
+    );
+    assert_eq!(view["state"]["format"]["kind"], "original");
+    assert!(view["state"]["format"]["crop"].is_null());
+    assert_eq!(view["state"]["audio"]["mode"], "original");
+    assert!(view["warning"].is_null());
+    assert_eq!(view["presets"], all["presets"]);
+    assert_eq!(all["presets"][1]["format"], "vertical_crop");
+    assert_eq!(all["presets"][0]["codec"], "same");
+    assert_eq!(all["presets"][0]["audio"], "all_tracks");
+
+    let plan = &all["export_plan"];
+    assert_eq!(plan["quality"], "fast");
+    assert_eq!(plan["fast_allowed"], true);
+    assert_eq!(plan["codec"], "hevc");
+    // Starts moved back to keyframes; the short removal is kept.
+    assert_eq!(
+        plan["segments_us"],
+        serde_json::json!([[12_000_000, 48_000_000], [65_000_000, 100_000_000i64]])
+    );
+    assert_eq!(plan["start_extra_ms"], 500);
+    assert_eq!(plan["removals_dropped"], 1);
+    assert_eq!(plan["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        plan["file_stem"],
+        "Star Citizen 2026-12-12 21-04-33 (édité)"
+    );
+    assert_eq!(plan["audio"][0]["sources"], serde_json::json!([[1, 1.0]]));
+    assert_eq!(plan["audio"][0]["default"], true);
 }

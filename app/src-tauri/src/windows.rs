@@ -1,6 +1,5 @@
 //! The windows of the app, created on demand and destroyed when closed:
 //! WebView2 is released, the app then only lives in the notification area.
-//! The editor (Plan 5) will be one more [`WindowKind`].
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +16,9 @@ use crate::status::Toast;
 pub enum WindowKind {
     Library,
     Settings,
+    /// One at most: « Éditer » on another clip shows it again
+    /// (`editor_open`).
+    Editor,
 }
 
 /// What a window is created with.
@@ -47,6 +49,13 @@ impl WindowKind {
                 title: "Raidtech Clipper — Réglages",
                 size: (960.0, 720.0),
                 min_size: (720.0, 520.0),
+            },
+            WindowKind::Editor => WindowSpec {
+                label: "editor",
+                page: "editor.html",
+                title: "Raidtech Clipper — Éditeur",
+                size: (1280.0, 820.0),
+                min_size: (960.0, 600.0),
             },
         }
     }
@@ -164,7 +173,8 @@ pub fn open_later(app: &AppHandle, kind: WindowKind) {
 /// Window events of the app. The library window destroyed: its thumbnails
 /// still queued are not made. The settings window destroyed: the hotkeys
 /// its picker may have released are registered again (safety net, whatever
-/// the page did).
+/// the page did). The editor window destroyed: its session closes (its proxy
+/// being made stops, its temporary files are deleted); an export goes on.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if !matches!(event, WindowEvent::Destroyed) {
         return;
@@ -173,6 +183,17 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         if let Some(pool) = window.try_state::<ThumbPool>() {
             pool.cancel_pending();
         }
+        return;
+    }
+    if window.label() == WindowKind::Editor.spec().label {
+        let app = window.app_handle().clone();
+        // It waits for the proxy to stop and deletes files: not on the UI
+        // thread.
+        crate::spawn("clipper-app-editor-close", move || {
+            if let Some(state) = app.try_state::<AppState>() {
+                crate::editor::window_closed(&state);
+            }
+        });
         return;
     }
     if window.label() != WindowKind::Settings.spec().label {
@@ -222,6 +243,39 @@ mod tests {
                 min_size: (720.0, 520.0),
             }
         );
+    }
+
+    #[test]
+    fn the_editor_window() {
+        assert_eq!(
+            WindowKind::Editor.spec(),
+            WindowSpec {
+                label: "editor",
+                page: "editor.html",
+                title: "Raidtech Clipper — Éditeur",
+                size: (1280.0, 820.0),
+                min_size: (960.0, 600.0),
+            }
+        );
+    }
+
+    #[test]
+    fn the_csp_lets_the_editor_play_media() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().unwrap();
+        let directive = |name: &str| -> Vec<&str> {
+            csp.split(';')
+                .map(str::trim)
+                .find_map(|directive| directive.strip_prefix(name))
+                .unwrap_or_else(|| panic!("no {name} in the CSP"))
+                .split_whitespace()
+                .collect()
+        };
+        assert_eq!(directive("media-src "), ["'self'", "http://edit.localhost"]);
+        let images = directive("img-src ");
+        assert!(images.contains(&"http://edit.localhost"), "{images:?}");
+        assert!(images.contains(&"http://thumb.localhost"), "{images:?}");
     }
 
     type Log = std::sync::Arc<Mutex<Vec<bool>>>;
@@ -294,7 +348,8 @@ mod tests {
             capabilities["windows"],
             serde_json::json!([
                 WindowKind::Library.spec().label,
-                WindowKind::Settings.spec().label
+                WindowKind::Settings.spec().label,
+                WindowKind::Editor.spec().label
             ])
         );
     }

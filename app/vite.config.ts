@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config'
 
 const root = import.meta.dirname
 
-// Two pages, one per Tauri window. Port 1420 is the `build.devUrl` of tauri.conf.json.
+// Three pages, one per Tauri window. Port 1420 is the `build.devUrl` of tauri.conf.json.
 export default defineConfig({
   plugins: [svelte()],
   clearScreen: false,
@@ -18,6 +18,7 @@ export default defineConfig({
       input: {
         library: resolve(root, 'library.html'),
         settings: resolve(root, 'settings.html'),
+        editor: resolve(root, 'editor.html'),
       },
     },
   },

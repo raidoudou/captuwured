@@ -2940,6 +2940,7 @@ name = "raidtech-clipper"
 version = "0.1.0"
 dependencies = [
  "clipper-core",
+ "clipper-edit",
  "clipper-library",
  "serde",
  "serde_json",

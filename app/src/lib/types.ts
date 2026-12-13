@@ -237,3 +237,167 @@ export type EngineRequest = 'clip' | 'screenshot' | 'toggle_buffer'
 
 /// A window of the app.
 export type WindowKind = 'library' | 'settings'
+
+// The editor (crate `clipper-edit`, commands `editor_*`).
+
+/// `SourceStamp`: the version of the file an edit was made on.
+export interface SourceStamp {
+  bytes: number
+  mtime_ms: number
+  duration_ms: number
+}
+
+/// `Rect`, in pixels of the clip.
+export interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/// `Format`: the clip's own framing (cropped or not), a fixed 9:16 frame
+/// cut out of it (`center_x` from 0 to 1 across the width), or the whole
+/// image over a blurred copy of itself.
+export type EditFormat =
+  | { kind: 'original'; crop: Rect | null }
+  | { kind: 'vertical_crop'; center_x: number }
+  | { kind: 'vertical_blur' }
+
+/// `FormatKind`.
+export type FormatKind = EditFormat['kind']
+
+/// `TrackGain`: `gain` from 0 to 2 (0 to 200 %).
+export interface TrackGain {
+  gain: number
+  muted: boolean
+}
+
+/// `AudioMode`: « Son d'origine » (the Mix alone) or « Pistes séparées ».
+export type AudioMode = 'original' | 'separate'
+
+/// `AudioEdit`.
+export interface AudioEdit {
+  mode: AudioMode
+  mix: TrackGain
+  game: TrackGain
+  voice: TrackGain
+  mic: TrackGain
+}
+
+/// `Quality` of an export: packet copy, or re-encoding.
+export type Quality = 'fast' | 'precise'
+
+/// `EditState`: everything the user set on one clip (`version` is 1). The
+/// clip from `start_ms` to `end_ms` is split at every point of `splits_ms`;
+/// `removed_ms` lists the starts (`start_ms` or a point) of the pieces
+/// taken out.
+export interface EditState {
+  version: number
+  source: SourceStamp
+  start_ms: number
+  end_ms: number
+  splits_ms: number[]
+  removed_ms: number[]
+  format: EditFormat
+  audio: AudioEdit
+  quality: Quality
+  /// `null`: the built-in preset of the format.
+  preset: string | null
+}
+
+/// `PresetCodec`: `same` is the codec of the clip.
+export type PresetCodec = 'same' | 'h264' | 'hevc'
+
+/// `PresetAudio`.
+export type PresetAudio = 'all_tracks' | 'mix_only'
+
+/// `Preset`: what an export produces, besides the edit. A `null` is
+/// computed from the clip and the format.
+export interface Preset {
+  name: string
+  format: FormatKind
+  width: number | null
+  height: number | null
+  codec: PresetCodec
+  video_bitrate_bps: number | null
+  max_duration_s: number | null
+  audio: PresetAudio
+}
+
+/// `OutTrack`: one audio track of an exported copy.
+export interface OutTrack {
+  title: string
+  track: Track
+  /// `[stream index, gain]` of the tracks of the clip summed.
+  sources: [number, number][]
+  default: boolean
+}
+
+/// `ExportPlan` of `editor_plan`: everything an export would write. Shown
+/// as is: the front never moves cuts to keyframes itself.
+export interface ExportPlan {
+  /// The quality used: `precise` whenever fast is not allowed.
+  quality: Quality
+  fast_allowed: boolean
+  /// `[from, to]` of the parts of the clip written, in µs; in fast mode,
+  /// their starts moved back to keyframes.
+  segments_us: [number, number][]
+  /// How much earlier than asked the copy starts (fast mode).
+  start_extra_ms: number
+  /// Removed passages the fast mode keeps anyway (too short).
+  removals_dropped: number
+  duration_ms: number
+  width: number
+  height: number
+  codec: Codec
+  video_bitrate_bps: number
+  video_filter: string
+  audio: OutTrack[]
+  faststart: boolean
+  /// Name of the copy, without ` (2)` and without extension.
+  file_stem: string
+  /// French, ready to be shown.
+  warnings: string[]
+}
+
+/// `TrackView`: one audio track of the clip loaded in the editor.
+export interface TrackView {
+  track: Track
+  /// The track alone, for an `<audio crossorigin="anonymous">`.
+  url: string
+  /// 1 000 levels from 0 to 255 over the length of the clip.
+  waveform: number[]
+}
+
+/// `EditorView` of `editor_load`. The URLs (`edit` protocol) are those of
+/// this load only: another `editor_load` makes them answer 404.
+export interface EditorView {
+  item: MediaItem
+  duration_ms: number
+  width: number
+  height: number
+  /// `[numerator, denominator]`.
+  fps: [number, number]
+  /// `null`: a codec the app does not encode.
+  codec: Codec | null
+  /// The clip itself, for the muted `<video>`.
+  source_url: string
+  /// 12 pictures side by side in one JPEG, 72 px high (404 if not made).
+  filmstrip_url: string
+  /// In the order Mix, Jeu, Voix, Micro; only those the clip has.
+  tracks: TrackView[]
+  state: EditState
+  /// What to tell the user when the saved settings had to change.
+  warning: string | null
+  presets: Preset[]
+}
+
+/// Payload of `editor-load`: the clip the editor window is to load.
+export interface EditorLoad {
+  id: number
+}
+
+/// Payload of `editor-proxy-progress`: from 0 to 1.
+export interface ProxyProgress {
+  progress: number
+}

@@ -1,9 +1,11 @@
 //! Raidtech Clipper app: one Tauri process that lives in the notification
 //! area, owns the capture engine ([`host`]), tells clips and screenshots
-//! with toasts, and opens the library and settings windows on demand
+//! with toasts, and opens the library, settings and editor windows on demand
 //! ([`windows`]). With no window open, only the engine works.
 
 pub mod commands;
+pub mod edit_protocol;
+pub mod editor;
 pub mod host;
 pub mod logging;
 pub mod protocol;
@@ -115,6 +117,10 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         Library::open(&paths.dir.join("library.db"), root).map_err(|e| library_unavailable(&e));
     let library_error = library.as_ref().err().cloned();
     let thumbs_dir = default_thumbs_dir().map_err(|e| format!("Dossier des miniatures : {e}"))?;
+    let editor_dir =
+        editor::default_editor_dir().map_err(|e| format!("Dossier de l'éditeur : {e}"))?;
+    // What an editor that was not closed (crash, power cut) left behind.
+    editor::clean_leftovers(&editor_dir);
     app.manage(AppState {
         paths: paths.clone(),
         config: Mutex::new(config.clone()),
@@ -123,8 +129,11 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         thumbs: Thumbnailer::new(thumbs_dir),
         moving: Default::default(),
         saving: Default::default(),
+        editor: Default::default(),
+        editor_dir,
     });
     app.manage(protocol::ThumbPool::default());
+    app.manage(edit_protocol::EditPool::default());
     let state = app.state::<AppState>();
 
     tray::create(app, &state.host.status(), &state.host.hotkeys())
@@ -193,6 +202,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
+        .register_asynchronous_uri_scheme_protocol(edit_protocol::SCHEME, edit_protocol::handle)
         .invoke_handler(tauri::generate_handler![
             commands::library::library_list,
             commands::library::library_games,
@@ -216,6 +226,13 @@ pub fn run() {
             commands::engine::engine_request,
             commands::engine::engine_status,
             commands::engine::open_window,
+            commands::editor::editor_open,
+            commands::editor::editor_pending,
+            commands::editor::editor_load,
+            commands::editor::editor_save,
+            commands::editor::editor_reset,
+            commands::editor::editor_plan,
+            commands::editor::editor_proxy,
         ])
         .on_window_event(windows::on_window_event)
         .setup(|app| {

@@ -1,0 +1,1044 @@
+//! Commands of the editor window: open it on a clip, load the clip (its
+//! session: [`crate::editor`]), save or reset its edit settings, compute the
+//! plan of an export, make the preview proxy.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+
+use clipper_core::settings::{Codec, Track};
+use clipper_edit::{
+    EditError, EditState, ExportPlan, Preset, SourceInfo, analyze, builtin_presets, extract_track,
+    filmstrip, make_proxy, plan_export, waveform,
+};
+use clipper_library::{LibraryError, MediaItem, MediaKind};
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+use windows::Win32::System::Threading::{THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_LOWEST};
+
+use super::{Events, blocking, send, titled};
+use crate::editor::{
+    self, EDITOR_LOAD, EDITOR_PROXY_PROGRESS, EditFile, EditorLoad, EditorSession, ProxyProgress,
+};
+use crate::state::{AppState, lock};
+use crate::windows::{self as app_windows, WindowKind};
+
+/// Slices of the waveform of a track.
+const WAVEFORM_BUCKETS: usize = 1000;
+
+/// Pictures of the filmstrip, and their height in pixels.
+const FILMSTRIP_PICTURES: usize = 12;
+const FILMSTRIP_HEIGHT: u32 = 72;
+
+/// Least progress of the proxy between two events.
+const PROXY_PROGRESS_STEP: f32 = 0.01;
+
+const NOT_IN_LIBRARY: &str = "Ce média n'est plus dans la bibliothèque";
+const ONLY_CLIPS: &str = "Seuls les clips s'éditent";
+const NOT_OPEN: &str = "Ce clip n'est pas ouvert dans l'éditeur";
+const ANOTHER_CLIP: &str = "Un autre clip a été ouvert dans l'éditeur";
+const EDITOR_CLOSED: &str = "L'éditeur a été fermé";
+const PROXY_CANCELLED: &str = "La copie d'aperçu a été annulée";
+const SETTINGS_RESET: &str =
+    "Les réglages enregistrés ne conviennent plus à ce clip : ils ont été réinitialisés.";
+
+/// What `editor_load` answers: the clip, what the window plays and shows of
+/// it, and its edit settings.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EditorView {
+    pub item: MediaItem,
+    /// Length of the clip: the end of its own clock.
+    pub duration_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Frame rate, `(numerator, denominator)`.
+    pub fps: (i32, i32),
+    /// `None`: a codec the app does not encode.
+    pub codec: Option<Codec>,
+    /// The clip itself, for the (muted) `<video>`.
+    pub source_url: String,
+    /// One JPEG of [`FILMSTRIP_PICTURES`] pictures side by side; `404` when
+    /// it could not be made.
+    pub filmstrip_url: String,
+    /// The audio tracks of the clip the editor knows, in the order Mix, Jeu,
+    /// Voix, Micro.
+    pub tracks: Vec<TrackView>,
+    /// The settings saved for the clip, else the raw clip.
+    pub state: EditState,
+    /// What the user is told when the saved settings had to change.
+    pub warning: Option<String>,
+    pub presets: Vec<Preset>,
+}
+
+/// One audio track of the clip loaded.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TrackView {
+    pub track: Track,
+    /// The track alone (`.m4a`), for an `<audio>`.
+    pub url: String,
+    /// [`WAVEFORM_BUCKETS`] levels from 0 to 255 over the length of the clip.
+    pub waveform: Vec<u8>,
+}
+
+fn open_failed(e: impl std::fmt::Display) -> String {
+    titled("Le clip n'a pas pu être ouvert", e)
+}
+
+fn library_error(e: LibraryError) -> String {
+    match e {
+        LibraryError::NotFound(_) => NOT_IN_LIBRARY.into(),
+        other => titled("La bibliothèque n'a pas pu être lue", other),
+    }
+}
+
+/// The clip `id` of the index; a screenshot is refused.
+fn clip(state: &AppState, id: i64) -> Result<MediaItem, String> {
+    let item = state
+        .with_library(|library| library.get(id))?
+        .map_err(library_error)?;
+    if item.kind != MediaKind::Clip {
+        return Err(ONLY_CLIPS.into());
+    }
+    Ok(item)
+}
+
+/// `(clip, analysis)` of the session, which must be that of the media `id`.
+fn session_of(state: &AppState, id: i64) -> Result<(std::path::PathBuf, SourceInfo), String> {
+    lock(&state.editor)
+        .session
+        .as_ref()
+        .filter(|session| session.media_id == id)
+        .map(|session| (session.source.clone(), session.info.clone()))
+        .ok_or_else(|| NOT_OPEN.into())
+}
+
+fn has_mix(info: &SourceInfo) -> bool {
+    info.tracks.iter().any(|track| track.track == Track::Mix)
+}
+
+/// « Éditer » on the media `id`: it becomes the clip the editor window is
+/// to show. The caller then opens the window and tells it.
+pub(crate) fn editor_open_impl(state: &AppState, id: i64) -> Result<(), String> {
+    clip(state, id)?;
+    lock(&state.editor).pending = Some(id);
+    Ok(())
+}
+
+/// The clip the editor window is to show: asked by its page when it loads.
+pub(crate) fn editor_pending_impl(state: &AppState) -> Option<i64> {
+    lock(&state.editor).pending
+}
+
+/// Loads the clip `id` in the editor: the session of the clip shown before
+/// is closed (its folder deleted), then the clip is analysed, its tracks
+/// are extracted and drawn, its filmstrip is made, on a thread below normal
+/// priority. Blocks (a few hundred milliseconds): not for the UI thread.
+pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, String> {
+    // Whatever comes next, the editor no longer shows the previous clip.
+    editor::close_session(state);
+    let item = clip(state, id)?;
+    let saved = state
+        .with_library(|library| library.edit(id))?
+        .map_err(library_error)?;
+    let token = editor::new_token();
+    let dir = state.editor_dir.join(&token);
+    let built = std::fs::create_dir_all(&dir)
+        .map_err(open_failed)
+        .and_then(|()| {
+            editor::in_background(
+                "clipper-app-editor-load",
+                THREAD_PRIORITY_BELOW_NORMAL,
+                || build(item, saved.as_deref(), token, &dir),
+            )?
+        });
+    let (session, view) = match built {
+        Ok(built) => built,
+        Err(message) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(message);
+        }
+    };
+    let replaced = {
+        let mut slot = lock(&state.editor);
+        // « Éditer » on another clip while this one loaded: the window
+        // shows that one.
+        if slot.pending.is_some_and(|pending| pending != id) {
+            Err(session)
+        } else {
+            Ok(slot.session.replace(session))
+        }
+    };
+    match replaced {
+        Ok(previous) => {
+            // Two loads at once: the first to end gives way.
+            if let Some(previous) = previous {
+                previous.close();
+            }
+            Ok(view)
+        }
+        Err(session) => {
+            session.close();
+            Err(ANOTHER_CLIP.into())
+        }
+    }
+}
+
+/// The session of the clip `item` in the (empty) folder `dir`, and what the
+/// window is told of it.
+fn build(
+    item: MediaItem,
+    saved: Option<&str>,
+    token: String,
+    dir: &Path,
+) -> Result<(EditorSession, EditorView), String> {
+    let source = item.path.clone();
+    let info = analyze(&source).map_err(open_failed)?;
+    let stamp = editor::stamp(&source, &info).map_err(open_failed)?;
+    if stamp.duration_ms == 0 {
+        return Err(open_failed("the clip has no duration"));
+    }
+    let session = EditorSession {
+        media_id: item.id,
+        token,
+        dir: dir.to_path_buf(),
+        source,
+        info,
+        proxy_cancel: Default::default(),
+    };
+    let (source, info) = (&session.source, &session.info);
+
+    let mut found = info.tracks.clone();
+    found.sort_by_key(|track| Track::ALL.iter().position(|known| *known == track.track));
+    let mut tracks = Vec::with_capacity(found.len());
+    for track in found {
+        let file = EditFile::Track(track.stream_index);
+        // Under its name only once whole: the protocol never serves half a
+        // track.
+        let part = dir.join(format!("{}.part", file.name()));
+        extract_track(source, track.stream_index, &part).map_err(open_failed)?;
+        std::fs::rename(&part, session.path(file)).map_err(open_failed)?;
+        tracks.push(TrackView {
+            track: track.track,
+            url: session.url(file),
+            waveform: waveform(source, track.stream_index, WAVEFORM_BUCKETS)
+                .map_err(open_failed)?,
+        });
+    }
+
+    // Decoration: a clip whose pictures cannot be decoded here still opens.
+    match filmstrip(source, FILMSTRIP_PICTURES, FILMSTRIP_HEIGHT) {
+        Ok(jpeg) => std::fs::write(session.path(EditFile::Filmstrip), jpeg).map_err(open_failed)?,
+        Err(e) => tracing::warn!("no filmstrip for {}: {e}", source.display()),
+    }
+
+    let fresh = || EditState::new(stamp, has_mix(info));
+    let (state, warning) = match saved.map(serde_json::from_str::<EditState>) {
+        None => (fresh(), None),
+        Some(Ok(saved)) => {
+            let (fitted, warning) = saved.fit(stamp);
+            // `fit` may leave less than the least an edit keeps.
+            match fitted.validate() {
+                Ok(state) => (state, warning),
+                Err(e) => {
+                    tracing::warn!("edit settings of media {} reset: {e}", item.id);
+                    (fresh(), Some(SETTINGS_RESET.to_string()))
+                }
+            }
+        }
+        Some(Err(e)) => {
+            tracing::warn!("edit settings of media {} unreadable: {e}", item.id);
+            (fresh(), Some(SETTINGS_RESET.to_string()))
+        }
+    };
+
+    let view = EditorView {
+        item,
+        duration_ms: stamp.duration_ms,
+        width: info.width,
+        height: info.height,
+        fps: info.fps,
+        codec: info.codec,
+        source_url: session.url(EditFile::Source),
+        filmstrip_url: session.url(EditFile::Filmstrip),
+        tracks,
+        state,
+        warning,
+        presets: builtin_presets(),
+    };
+    Ok((session, view))
+}
+
+/// Saves the edit settings of the media `id`, made consistent
+/// ([`EditState::validate`]); settings that cannot be are refused with the
+/// reason.
+pub(crate) fn editor_save_impl(state: &AppState, id: i64, edit: EditState) -> Result<(), String> {
+    let edit = edit.validate().map_err(|e| e.to_string())?;
+    let json = serde_json::to_string(&edit)
+        .map_err(|e| titled("Les réglages n'ont pas été enregistrés", e))?;
+    state
+        .with_library(|library| library.set_edit(id, Some(&json)))?
+        .map_err(library_error)
+}
+
+/// « Tout réinitialiser »: the saved settings of the clip `id`, loaded in
+/// the editor, are cleared; answers the raw clip.
+pub(crate) fn editor_reset_impl(state: &AppState, id: i64) -> Result<EditState, String> {
+    let (source, info) = session_of(state, id)?;
+    let stamp = editor::stamp(&source, &info).map_err(open_failed)?;
+    state
+        .with_library(|library| library.set_edit(id, None))?
+        .map_err(library_error)?;
+    Ok(EditState::new(stamp, has_mix(&info)))
+}
+
+/// What an export of `edit` with the preset named `preset` would write,
+/// for the clip `id` loaded in the editor.
+pub(crate) fn editor_plan_impl(
+    state: &AppState,
+    id: i64,
+    edit: &EditState,
+    preset: &str,
+) -> Result<ExportPlan, String> {
+    let (_, info) = session_of(state, id)?;
+    // Its name now: the clip may have been renamed since it was loaded.
+    let item = clip(state, id)?;
+    let preset = builtin_presets()
+        .into_iter()
+        .find(|known| known.name == preset)
+        .ok_or_else(|| format!("Préréglage inconnu : {preset}"))?;
+    let stem = item
+        .path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    plan_export(edit, &info, &preset, &stem).map_err(|e| e.to_string())
+}
+
+/// Makes a preview proxy ([`make_proxy`], or a fake in the tests).
+pub(crate) type MakeProxy<'a> = &'a (
+        dyn Fn(&Path, &SourceInfo, &Path, &AtomicBool, &mut dyn FnMut(f32)) -> Result<(), EditError>
+            + Sync
+    );
+
+/// The URL of the preview proxy of the clip `id` loaded in the editor,
+/// made now if this session has none yet: on a thread at the lowest
+/// priority, its progress sent as [`EDITOR_PROXY_PROGRESS`]. The session
+/// closing (window closed, another clip loaded) cancels it. Blocks for the
+/// whole encoding: for Tauri's blocking pool.
+pub(crate) fn editor_proxy_impl(
+    state: &AppState,
+    events: &dyn Events,
+    id: i64,
+    make: MakeProxy<'_>,
+) -> Result<String, String> {
+    let (source, info, out, url, cancel) = lock(&state.editor)
+        .session
+        .as_ref()
+        .filter(|session| session.media_id == id)
+        .map(|session| {
+            (
+                session.source.clone(),
+                session.info.clone(),
+                session.path(EditFile::Proxy),
+                session.url(EditFile::Proxy),
+                session.proxy_cancel.clone(),
+            )
+        })
+        .ok_or(NOT_OPEN)?;
+    // One proxy at a time; the session does not delete its folder
+    // meanwhile.
+    let _working = editor::proxy_work();
+    if cancel.load(Ordering::SeqCst) {
+        return Err(PROXY_CANCELLED.into());
+    }
+    // Asked twice (the first request was still encoding): made once.
+    if out.is_file() {
+        return Ok(url);
+    }
+    let made = std::thread::scope(|scope| {
+        let (sender, progress) = mpsc::channel::<f32>();
+        let (source, info, out, cancel) = (&source, &info, &out, &cancel);
+        let worker = std::thread::Builder::new()
+            .name("clipper-app-editor-proxy".into())
+            .spawn_scoped(scope, move || {
+                editor::set_priority(THREAD_PRIORITY_LOWEST);
+                make(source, info, out, cancel, &mut |done| {
+                    let _ = sender.send(done);
+                })
+            })
+            .map_err(|e| EditError::Invalid(format!("thread not started: {e}")))?;
+        // The events leave from this thread: until the worker is done and
+        // its sender dropped.
+        let mut sent = f32::NEG_INFINITY;
+        for done in progress {
+            if done >= sent + PROXY_PROGRESS_STEP || (done >= 1.0 && sent < 1.0) {
+                sent = done;
+                send(
+                    events,
+                    EDITOR_PROXY_PROGRESS,
+                    &ProxyProgress { progress: done },
+                );
+            }
+        }
+        worker
+            .join()
+            .unwrap_or_else(|_| Err(EditError::Invalid("the proxy thread panicked".into())))
+    });
+    match made {
+        Ok(()) => Ok(url),
+        Err(EditError::Cancelled) => Err(PROXY_CANCELLED.into()),
+        Err(e) => Err(titled("La copie d'aperçu a échoué", e)),
+    }
+}
+
+/// « Éditer » of the library: the editor window is opened (or shown again)
+/// on the clip `id`. A window already open is told with [`EDITOR_LOAD`]; a
+/// new one asks `editor_pending` when its page loads.
+#[tauri::command]
+pub async fn editor_open(app: AppHandle, id: i64) -> Result<(), String> {
+    blocking(app, move |app| {
+        editor_open_impl(&app.state::<AppState>(), id)?;
+        app_windows::open(app, WindowKind::Editor)
+            .map_err(|e| titled("La fenêtre n'a pas pu être ouverte", e))?;
+        send(app, EDITOR_LOAD, &EditorLoad { id });
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn editor_pending(app: AppHandle) -> Result<Option<i64>, String> {
+    Ok(editor_pending_impl(&app.state::<AppState>()))
+}
+
+#[tauri::command]
+pub async fn editor_load(app: AppHandle, id: i64) -> Result<EditorView, String> {
+    blocking(app, move |app| {
+        let state = app.state::<AppState>();
+        let view = editor_load_impl(&state, id)?;
+        // Closed while the clip loaded: nobody would close this session.
+        if app
+            .get_webview_window(WindowKind::Editor.spec().label)
+            .is_none()
+        {
+            editor::window_closed(&state);
+            return Err(EDITOR_CLOSED.into());
+        }
+        Ok(view)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn editor_save(app: AppHandle, id: i64, state: EditState) -> Result<(), String> {
+    blocking(app, move |app| {
+        editor_save_impl(&app.state::<AppState>(), id, state)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn editor_reset(app: AppHandle, id: i64) -> Result<EditState, String> {
+    blocking(app, move |app| {
+        editor_reset_impl(&app.state::<AppState>(), id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn editor_plan(
+    app: AppHandle,
+    id: i64,
+    state: EditState,
+    preset: String,
+) -> Result<ExportPlan, String> {
+    blocking(app, move |app| {
+        editor_plan_impl(&app.state::<AppState>(), id, &state, &preset)
+    })
+    .await
+}
+
+/// Answers once the proxy is made (it may take longer than the clip
+/// lasts), on Tauri's blocking pool; the progress comes as events.
+#[tauri::command]
+pub async fn editor_proxy(app: AppHandle, id: i64) -> Result<String, String> {
+    blocking(app, move |app| {
+        editor_proxy_impl(&app.state::<AppState>(), app, id, &make_proxy)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    use clipper_edit::{AudioMode, Format, Quality};
+    use tauri::http::StatusCode;
+
+    use super::*;
+    use crate::commands::testing::{Recorder, indexed, state_with_library, write_png};
+    use crate::edit_protocol::edit_response;
+
+    /// A test clip made once by the `ffmpeg` of the `PATH` (libx264: for the
+    /// test sources only): 320×180, 30 fps, 2 s, one keyframe per second,
+    /// the tracks Mix (a tone), Jeu (another), Micro (silence) and « Jeu +
+    /// Voix + Micro ».
+    fn master() -> &'static Path {
+        static MASTER: OnceLock<PathBuf> = OnceLock::new();
+        MASTER.get_or_init(|| {
+            let path = tempfile::Builder::new()
+                .prefix("clipper-app-editor-")
+                .tempdir()
+                .unwrap()
+                .keep()
+                .join("master.mp4");
+            let tone = |hz: u32| format!("aevalsrc=exprs=0.5*sin(2*PI*{hz}*t):sample_rate=48000");
+            let silence = "anullsrc=sample_rate=48000:channel_layout=mono".to_string();
+            let mut command = Command::new("ffmpeg");
+            command.args(["-v", "error", "-y", "-f", "lavfi", "-t", "2", "-i"]);
+            command.arg("testsrc2=size=320x180:rate=30");
+            let sounds = [
+                ("Mix", tone(440)),
+                ("Jeu", tone(220)),
+                ("Micro", silence),
+                ("Jeu + Voix + Micro", tone(330)),
+            ];
+            for (_, sound) in &sounds {
+                command.args(["-f", "lavfi", "-t", "2", "-i", sound]);
+            }
+            command.args(["-map", "0:v"]);
+            for input in 1..=sounds.len() {
+                command.args(["-map", &format!("{input}:a")]);
+            }
+            command.args([
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+            ]);
+            command.args([
+                "-bf",
+                "0",
+                "-g",
+                "30",
+                "-keyint_min",
+                "30",
+                "-sc_threshold",
+                "0",
+            ]);
+            command.args(["-c:a", "aac", "-b:a", "96k"]);
+            for (index, (title, _)) in sounds.iter().enumerate() {
+                command.arg(format!("-metadata:s:a:{index}"));
+                command.arg(format!("title={title}"));
+            }
+            let out = command
+                .arg(&path)
+                .output()
+                .expect("failed to run ffmpeg (is it on PATH?)");
+            assert!(
+                out.status.success(),
+                "ffmpeg could not write the test clip: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            path
+        })
+    }
+
+    /// A library with the clips `names` (copies of [`master`]) and one
+    /// screenshot, in the game folder `Jeu`: `(state, clips, screenshot)`.
+    fn library(temp: &Path, names: &[&str]) -> (AppState, Vec<MediaItem>, MediaItem) {
+        clipper_core::init().unwrap();
+        let root = temp.join("lib");
+        std::fs::create_dir_all(root.join("Jeu")).unwrap();
+        for name in names {
+            std::fs::copy(master(), root.join("Jeu").join(name)).unwrap();
+        }
+        write_png(&root.join("Jeu").join("shot.png"));
+        let state = state_with_library(temp, &root);
+        let (clips, shots): (Vec<_>, Vec<_>) = indexed(&state)
+            .into_iter()
+            .partition(|item| item.kind == MediaKind::Clip);
+        assert_eq!(clips.len(), names.len());
+        (state, clips, shots.into_iter().next().unwrap())
+    }
+
+    fn session_dir(state: &AppState) -> PathBuf {
+        lock(&state.editor).session.as_ref().unwrap().dir.clone()
+    }
+
+    /// The path of `url` (`http://edit.localhost/<token>/<file>`).
+    fn path_of(url: &str) -> &str {
+        url.strip_prefix("http://edit.localhost").unwrap()
+    }
+
+    #[test]
+    fn a_clip_is_loaded_with_its_tracks_and_its_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let view = editor_load_impl(&state, clips[0].id).unwrap();
+
+        assert_eq!(view.item, clips[0]);
+        assert_eq!((view.width, view.height), (320, 180));
+        assert_eq!(view.fps, (30, 1));
+        assert_eq!(view.codec, Some(Codec::H264));
+        assert!(
+            (1_950..=2_100).contains(&view.duration_ms),
+            "{}",
+            view.duration_ms
+        );
+        assert_eq!(view.warning, None);
+        assert_eq!(view.presets, builtin_presets());
+
+        // The raw clip.
+        let fresh = &view.state;
+        assert_eq!((fresh.start_ms, fresh.end_ms), (0, view.duration_ms));
+        assert_eq!(fresh.source.duration_ms, view.duration_ms);
+        assert_eq!(fresh.source.bytes, clips[0].bytes);
+        assert_eq!(fresh.source.mtime_ms, clips[0].mtime_ms);
+        assert_eq!(fresh.audio.mode, AudioMode::Original);
+        assert_eq!(fresh.format, Format::Original { crop: None });
+
+        // Mix, Jeu, Micro: « Jeu + Voix + Micro » is never shown.
+        let kinds: Vec<Track> = view.tracks.iter().map(|track| track.track).collect();
+        assert_eq!(kinds, [Track::Mix, Track::Game, Track::Mic]);
+        let dir = session_dir(&state);
+        let token = dir.file_name().unwrap().to_str().unwrap().to_owned();
+        assert_eq!(dir.parent().unwrap(), state.editor_dir);
+        let urls: Vec<&str> = view.tracks.iter().map(|track| track.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [1, 2, 3].map(|stream| format!("http://edit.localhost/{token}/track-{stream}.m4a"))
+        );
+        for track in &view.tracks {
+            assert_eq!(track.waveform.len(), 1000);
+            let served = edit_response(&state, path_of(&track.url), Some("bytes=0-"));
+            assert_eq!(served.status(), StatusCode::PARTIAL_CONTENT);
+            assert_eq!(served.headers()["content-type"], "audio/mp4");
+            assert_eq!(&served.body()[4..8], b"ftyp", "an MP4");
+        }
+        let peak = |track: usize| *view.tracks[track].waveform.iter().max().unwrap();
+        assert!((120..=135).contains(&peak(0)), "Mix: {}", peak(0));
+        assert_eq!(peak(2), 0, "Micro is silent");
+        // Nothing half written is left.
+        let mut files: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        assert_eq!(
+            files,
+            ["filmstrip.jpg", "track-1.m4a", "track-2.m4a", "track-3.m4a"]
+        );
+
+        assert_eq!(
+            view.source_url,
+            format!("http://edit.localhost/{token}/source")
+        );
+        let source = edit_response(&state, path_of(&view.source_url), Some("bytes=0-99"));
+        assert_eq!(source.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            source.body(),
+            &std::fs::read(&clips[0].path).unwrap()[..100]
+        );
+        let strip = edit_response(&state, path_of(&view.filmstrip_url), None);
+        assert_eq!(strip.status(), StatusCode::OK);
+        assert_eq!(strip.headers()["content-type"], "image/jpeg");
+        assert_eq!(&strip.body()[..2], [0xFF, 0xD8], "a JPEG");
+    }
+
+    #[test]
+    fn a_new_session_replaces_and_deletes_the_old_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4", "b.mp4"]);
+        let first = editor_load_impl(&state, clips[0].id).unwrap();
+        let first_dir = session_dir(&state);
+        assert!(first_dir.is_dir());
+
+        let second = editor_load_impl(&state, clips[1].id).unwrap();
+        let second_dir = session_dir(&state);
+        assert_ne!(first_dir, second_dir);
+        assert!(!first_dir.exists(), "the folder of the first session");
+        assert!(second_dir.is_dir());
+        assert_eq!(second.item, clips[1]);
+        let old = edit_response(&state, path_of(&first.source_url), None);
+        assert_eq!(old.status(), StatusCode::NOT_FOUND);
+        let new = edit_response(&state, path_of(&second.source_url), Some("bytes=0-9"));
+        assert_eq!(new.status(), StatusCode::PARTIAL_CONTENT);
+        // The commands of the first clip are refused; nothing was written
+        // to the clips.
+        assert_eq!(
+            editor_reset_impl(&state, clips[0].id).unwrap_err(),
+            NOT_OPEN
+        );
+        for clip in &clips {
+            assert_eq!(
+                std::fs::read(&clip.path).unwrap(),
+                std::fs::read(master()).unwrap()
+            );
+        }
+
+        // A load that fails leaves no session and no folder.
+        let gone = editor_load_impl(&state, 999).unwrap_err();
+        assert_eq!(gone, "Ce média n'est plus dans la bibliothèque");
+        assert!(lock(&state.editor).session.is_none());
+        assert!(!second_dir.exists());
+        let left = std::fs::read_dir(&state.editor_dir).unwrap().count();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn loading_a_screenshot_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, shot) = library(temp.path(), &["a.mp4"]);
+        assert_eq!(
+            editor_load_impl(&state, shot.id).unwrap_err(),
+            "Seuls les clips s'éditent"
+        );
+        assert!(lock(&state.editor).session.is_none());
+        assert!(!state.editor_dir.exists() || state.editor_dir.read_dir().unwrap().count() == 0);
+
+        // « Éditer » itself refuses it, and leaves what is pending.
+        editor_open_impl(&state, clips[0].id).unwrap();
+        assert_eq!(editor_pending_impl(&state), Some(clips[0].id));
+        assert_eq!(
+            editor_open_impl(&state, shot.id).unwrap_err(),
+            "Seuls les clips s'éditent"
+        );
+        assert_eq!(
+            editor_open_impl(&state, 999).unwrap_err(),
+            "Ce média n'est plus dans la bibliothèque"
+        );
+        assert_eq!(editor_pending_impl(&state), Some(clips[0].id));
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_clip_does_not_open() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        // Replaced since it was indexed.
+        std::fs::write(&clips[0].path, b"not an mp4").unwrap();
+        let error = editor_load_impl(&state, clips[0].id).unwrap_err();
+        assert!(
+            error.starts_with("Le clip n'a pas pu être ouvert : "),
+            "{error}"
+        );
+        assert!(lock(&state.editor).session.is_none());
+        assert_eq!(std::fs::read_dir(&state.editor_dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn saved_settings_come_back() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let id = clips[0].id;
+        let view = editor_load_impl(&state, id).unwrap();
+        let mut edit = view.state.clone();
+        edit.start_ms = 200;
+        edit.end_ms = 1_800;
+        edit.splits_ms = vec![600, 900];
+        edit.removed_ms = vec![600];
+        edit.format = Format::VerticalCrop { center_x: 0.25 };
+        edit.audio.mode = AudioMode::Separate;
+        edit.audio.game.gain = 1.5;
+        edit.audio.mic.muted = true;
+        edit.quality = Quality::Precise;
+        edit.preset = Some("Vertical · rognage".into());
+        editor_save_impl(&state, id, edit.clone()).unwrap();
+
+        let again = editor_load_impl(&state, id).unwrap();
+        assert_eq!(again.state, edit);
+        assert_eq!(again.warning, None);
+
+        // « Tout réinitialiser »: the raw clip, now and at the next load.
+        let reset = editor_reset_impl(&state, id).unwrap();
+        assert_eq!(reset, view.state);
+        assert_eq!(editor_load_impl(&state, id).unwrap().state, view.state);
+
+        assert_eq!(
+            editor_save_impl(&state, 999, edit).unwrap_err(),
+            "Ce média n'est plus dans la bibliothèque"
+        );
+    }
+
+    #[test]
+    fn an_invalid_state_is_not_saved() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let id = clips[0].id;
+        let view = editor_load_impl(&state, id).unwrap();
+        let saved = || {
+            state
+                .with_library(|library| library.edit(id))
+                .unwrap()
+                .unwrap()
+        };
+
+        // Less than 100 ms kept.
+        let mut short = view.state.clone();
+        short.splits_ms = vec![50];
+        short.removed_ms = vec![50];
+        assert_eq!(
+            editor_save_impl(&state, id, short).unwrap_err(),
+            "Il faut garder au moins 100 ms du clip"
+        );
+        assert_eq!(saved(), None);
+        // Beyond the clip.
+        let mut long = view.state.clone();
+        long.end_ms += 1;
+        let error = editor_save_impl(&state, id, long).unwrap_err();
+        assert!(error.contains("do not fit a clip"), "{error}");
+        assert_eq!(saved(), None);
+
+        // What is saved is the state made consistent.
+        let mut untidy = view.state.clone();
+        untidy.splits_ms = vec![900, 600, 900, 5_000_000];
+        untidy.audio.game.gain = 7.0;
+        editor_save_impl(&state, id, untidy).unwrap();
+        let tidy: EditState = serde_json::from_str(&saved().unwrap()).unwrap();
+        assert_eq!(tidy.splits_ms, [600, 900]);
+        assert_eq!(tidy.audio.game.gain, 2.0);
+    }
+
+    #[test]
+    fn settings_that_no_longer_fit_the_clip_are_brought_back_or_reset() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let id = clips[0].id;
+        let view = editor_load_impl(&state, id).unwrap();
+        let save_raw = |edit: &EditState| {
+            let json = serde_json::to_string(edit).unwrap();
+            state
+                .with_library(|library| library.set_edit(id, Some(&json)))
+                .unwrap()
+                .unwrap();
+        };
+
+        // Made on a longer version of the file: brought back, and said.
+        let mut longer = view.state.clone();
+        longer.source.duration_ms = 60_000;
+        longer.end_ms = 60_000;
+        longer.splits_ms = vec![1_000, 30_000];
+        longer.removed_ms = vec![30_000];
+        save_raw(&longer);
+        let fitted = editor_load_impl(&state, id).unwrap();
+        assert_eq!(fitted.state.end_ms, view.duration_ms);
+        assert_eq!(fitted.state.splits_ms, [1_000]);
+        assert_eq!(fitted.state.removed_ms, [0u64; 0]);
+        assert_eq!(fitted.state.source, view.state.source);
+        assert!(fitted.warning.unwrap().starts_with("Le clip a changé"));
+
+        // What `fit` leaves keeps less than 100 ms: the raw clip.
+        let mut nothing = view.state.clone();
+        nothing.source.duration_ms = 60_000;
+        nothing.end_ms = 60_000;
+        nothing.splits_ms = vec![50];
+        nothing.removed_ms = vec![50];
+        save_raw(&nothing);
+        let reset = editor_load_impl(&state, id).unwrap();
+        assert_eq!(reset.state, view.state);
+        assert_eq!(reset.warning.as_deref(), Some(SETTINGS_RESET));
+
+        // Not the JSON of an edit.
+        state
+            .with_library(|library| library.set_edit(id, Some("{\"version\": 99}")))
+            .unwrap()
+            .unwrap();
+        let unreadable = editor_load_impl(&state, id).unwrap();
+        assert_eq!(unreadable.state, view.state);
+        assert_eq!(unreadable.warning.as_deref(), Some(SETTINGS_RESET));
+    }
+
+    #[test]
+    fn the_plan_of_an_export_is_that_of_the_core() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let id = clips[0].id;
+        let view = editor_load_impl(&state, id).unwrap();
+
+        let mut edit = view.state.clone();
+        edit.start_ms = 1_500;
+        let plan = editor_plan_impl(&state, id, &edit, "Original").unwrap();
+        assert_eq!(plan.quality, Quality::Fast);
+        assert_eq!(plan.file_stem, "a (édité)");
+        // Back to the keyframe of the second 1.
+        assert_eq!(plan.segments_us[0].0, 1_000_000);
+        assert_eq!(plan.start_extra_ms, 500);
+        let titles: Vec<&str> = plan
+            .audio
+            .iter()
+            .map(|track| track.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Mix", "Jeu", "Micro"]);
+
+        edit.format = Format::VerticalBlur;
+        let vertical = editor_plan_impl(&state, id, &edit, "Vertical · fond flou").unwrap();
+        assert_eq!((vertical.width, vertical.height), (1080, 1920));
+        assert_eq!(vertical.file_stem, "a (vertical)");
+
+        assert_eq!(
+            editor_plan_impl(&state, id, &edit, "Inconnu").unwrap_err(),
+            "Préréglage inconnu : Inconnu"
+        );
+        // A preset of another format.
+        let wrong = editor_plan_impl(&state, id, &edit, "Original").unwrap_err();
+        assert!(wrong.contains("Original"), "{wrong}");
+        assert_eq!(
+            editor_plan_impl(&state, id + 100, &edit, "Original").unwrap_err(),
+            NOT_OPEN
+        );
+    }
+
+    /// A `make_proxy` that sends some progress and writes `out`.
+    fn quick_proxy(
+        _source: &Path,
+        _info: &SourceInfo,
+        out: &Path,
+        _cancel: &AtomicBool,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<(), EditError> {
+        for step in [0.0, 0.001, 0.002, 0.5, 0.504, 1.0] {
+            progress(step);
+        }
+        std::fs::write(out, b"proxy")?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_proxy_is_made_once_per_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let id = clips[0].id;
+        let events = Recorder::default();
+        assert_eq!(
+            editor_proxy_impl(&state, &events, id, &quick_proxy).unwrap_err(),
+            NOT_OPEN
+        );
+        editor_load_impl(&state, id).unwrap();
+        let token = session_dir(&state)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+
+        let url = editor_proxy_impl(&state, &events, id, &quick_proxy).unwrap();
+        assert_eq!(url, format!("http://edit.localhost/{token}/proxy.mp4"));
+        // Small steps are not sent.
+        assert_eq!(
+            events.payloads(EDITOR_PROXY_PROGRESS),
+            [0.0, 0.5, 1.0].map(|progress| serde_json::json!({ "progress": progress }))
+        );
+        let served = edit_response(&state, path_of(&url), None);
+        assert_eq!(served.status(), StatusCode::OK);
+        assert_eq!(served.headers()["content-type"], "video/mp4");
+        assert_eq!(served.body(), b"proxy");
+
+        // Asked again: the same file, nothing made.
+        let never: MakeProxy<'_> = &|_, _, _, _, _| panic!("made twice");
+        assert_eq!(editor_proxy_impl(&state, &events, id, never).unwrap(), url);
+        assert_eq!(events.payloads(EDITOR_PROXY_PROGRESS).len(), 3);
+
+        // A proxy that fails says why, in French then in English.
+        editor_load_impl(&state, id).unwrap();
+        let failing: MakeProxy<'_> =
+            &|_, _, _, _, _| Err(EditError::Ffmpeg("no h264_amf encoder".into()));
+        assert_eq!(
+            editor_proxy_impl(&state, &events, id, failing).unwrap_err(),
+            "La copie d'aperçu a échoué : FFmpeg error: no h264_amf encoder"
+        );
+    }
+
+    #[test]
+    fn closing_the_window_cancels_the_proxy() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let id = clips[0].id;
+        editor_open_impl(&state, id).unwrap();
+        editor_load_impl(&state, id).unwrap();
+        let dir = session_dir(&state);
+        let cancel = lock(&state.editor)
+            .session
+            .as_ref()
+            .unwrap()
+            .proxy_cancel
+            .clone();
+
+        let (started, wait_started) = mpsc::channel();
+        let started = std::sync::Mutex::new(started);
+        // A `make_proxy` that encodes until it is cancelled, its `.part`
+        // file open meanwhile.
+        let endless = move |_: &Path,
+                            _: &SourceInfo,
+                            out: &Path,
+                            cancel: &AtomicBool,
+                            progress: &mut dyn FnMut(f32)|
+              -> Result<(), EditError> {
+            let part = out.with_extension("mp4.part");
+            let file = std::fs::File::create(&part)?;
+            progress(0.0);
+            lock(&started).send(()).unwrap();
+            while !cancel.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            drop(file);
+            std::fs::remove_file(&part)?;
+            Err(EditError::Cancelled)
+        };
+        std::thread::scope(|scope| {
+            let proxy = scope.spawn(|| {
+                let events = Recorder::default();
+                editor_proxy_impl(&state, &events, id, &endless)
+            });
+            wait_started.recv().unwrap();
+            assert!(!cancel.load(Ordering::SeqCst));
+
+            // The window is destroyed.
+            editor::window_closed(&state);
+            assert!(cancel.load(Ordering::SeqCst));
+            assert_eq!(proxy.join().unwrap().unwrap_err(), PROXY_CANCELLED);
+        });
+        assert!(!dir.exists(), "the folder of the session");
+        assert!(lock(&state.editor).session.is_none());
+        assert_eq!(editor_pending_impl(&state), None);
+        let events = Recorder::default();
+        assert_eq!(
+            editor_proxy_impl(&state, &events, id, &quick_proxy).unwrap_err(),
+            NOT_OPEN
+        );
+    }
+
+    #[test]
+    fn a_load_overtaken_by_another_clip_gives_way() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4", "b.mp4"]);
+        // « Éditer » on b while a was about to load.
+        editor_open_impl(&state, clips[1].id).unwrap();
+        assert_eq!(
+            editor_load_impl(&state, clips[0].id).unwrap_err(),
+            ANOTHER_CLIP
+        );
+        assert!(lock(&state.editor).session.is_none());
+        assert_eq!(std::fs::read_dir(&state.editor_dir).unwrap().count(), 0);
+        let view = editor_load_impl(&state, clips[1].id).unwrap();
+        assert_eq!(view.item, clips[1]);
+    }
+
+    #[test]
+    fn the_events_of_the_editor_have_these_json_names() {
+        assert_eq!(
+            serde_json::to_value(EditorLoad { id: 42 }).unwrap(),
+            serde_json::json!({ "id": 42 })
+        );
+        assert_eq!(
+            serde_json::to_value(ProxyProgress { progress: 0.5 }).unwrap(),
+            serde_json::json!({ "progress": 0.5 })
+        );
+        assert_eq!(EDITOR_LOAD, "editor-load");
+        assert_eq!(EDITOR_PROXY_PROGRESS, "editor-proxy-progress");
+    }
+}

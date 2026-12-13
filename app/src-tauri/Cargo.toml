@@ -14,6 +14,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 clipper-core = { path = "../../crates/clipper-core" }
+clipper-edit = { path = "../../crates/clipper-edit" }
 clipper-library = { path = "../../crates/clipper-library" }
 serde.workspace = true
 # Payloads of the events sent by the commands.

@@ -13,8 +13,12 @@ import { open } from '@tauri-apps/plugin-dialog'
 import type {
   Config,
   DeleteResult,
+  EditorLoad,
+  EditorView,
+  EditState,
   EngineRequest,
   EngineStatus,
+  ExportPlan,
   GameCount,
   GameProfile,
   HotkeyConfig,
@@ -26,6 +30,7 @@ import type {
   MoveReport,
   ProfileOverrides,
   ProfilesView,
+  ProxyProgress,
   SettingsView,
   WindowKind,
 } from './types'
@@ -166,7 +171,36 @@ export const engineRequest = (action: EngineRequest) => call<void>('engine_reque
 export const engineStatus = () => call<EngineStatus>('engine_status')
 export const openWindow = (kind: WindowKind) => call<void>('open_window', { kind })
 
+// Editor.
+
+/// « Éditer »: opens the editor window on the clip `id`, or shows it again
+/// with that clip (`onEditorLoad`). Rejects for a screenshot.
+export const editorOpen = (id: number) => call<void>('editor_open', { id })
+/// For the editor page when it loads: the clip it was opened for.
+export const editorPending = () => call<number | null>('editor_pending')
+/// Loads the clip in the editor (a few hundred milliseconds). The files of
+/// the clip loaded before are deleted and its URLs answer 404.
+export const editorLoad = (id: number) => call<EditorView>('editor_load', { id })
+/// Saves the edit settings of the clip; rejects with the reason when they
+/// are not valid (less than 100 ms kept…).
+export const editorSave = (id: number, state: EditState) => call<void>('editor_save', { id, state })
+/// « Tout réinitialiser »: clears the saved settings, answers the raw clip.
+export const editorReset = (id: number) => call<EditState>('editor_reset', { id })
+/// What an export of `state` with the preset named `preset` would write.
+export const editorPlan = (id: number, state: EditState, preset: string) =>
+  call<ExportPlan>('editor_plan', { id, state, preset })
+/// The URL of the preview proxy (a copy the window can play when it cannot
+/// play the clip itself), made at the first call of a load: it answers when
+/// the proxy is ready, which may take longer than the clip lasts
+/// (`onEditorProxyProgress`). Rejects when the editor closes or loads
+/// another clip meanwhile.
+export const editorProxy = (id: number) => call<string>('editor_proxy', { id })
+
 // Events.
+
+export const onEditorLoad = (callback: (load: EditorLoad) => void) => on<EditorLoad>('editor-load', callback)
+export const onEditorProxyProgress = (callback: (progress: ProxyProgress) => void) =>
+  on<ProxyProgress>('editor-proxy-progress', callback)
 
 export const onEngineStatus = (callback: (status: EngineStatus) => void) =>
   on<EngineStatus>('engine-status', callback)

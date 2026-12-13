@@ -11,6 +11,7 @@
 //! copies them, and the contract test of this module keeps the copies in
 //! step (`app/src/lib/fixtures/`).
 
+pub mod editor;
 pub mod engine;
 pub mod library;
 pub mod settings;
@@ -33,6 +34,9 @@ pub const LIBRARY_MOVE_PROGRESS: &str = "library-move-progress";
 /// Name of the event sent when the library has moved
 /// ([`clipper_library::MoveReport`]).
 pub const LIBRARY_MOVE_DONE: &str = "library-move-done";
+
+// The events of the editor: [`crate::editor::EDITOR_LOAD`],
+// [`crate::editor::EDITOR_PROXY_PROGRESS`].
 
 /// Where the commands send their events: the windows, or a recorder in the
 /// tests.
