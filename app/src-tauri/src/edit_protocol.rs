@@ -12,9 +12,11 @@
 //! first [`OPEN_RANGE_MAX`] bytes. A range outside the file, or that cannot
 //! be read: `416`. An unknown token or file, a closed session: `404`.
 //!
-//! The answers carry `Access-Control-Allow-Origin: *`: the page is another
-//! origin, and Web Audio only gives the samples of an `<audio>` it may read
-//! (`crossorigin="anonymous"`).
+//! A request from a page of the app (its `Origin`: `http://tauri.localhost`,
+//! or the dev server in a debug build) is answered with that origin in
+//! `Access-Control-Allow-Origin`: the page is another origin, and Web Audio
+//! only gives the samples of an `<audio>` it may read
+//! (`crossorigin="anonymous"`). Any other origin is not allowed to read.
 //!
 //! The requests are served by [`WORKERS`] threads below normal priority,
 //! started with the first request, as the thumbnails are
@@ -102,8 +104,29 @@ fn empty(status: StatusCode) -> Response<Vec<u8>> {
     let mut response = Response::new(Vec::new());
     *response.status_mut() = status;
     response
-        .headers_mut()
-        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".parse().unwrap());
+}
+
+/// The origin of the pages of the app (WebView2), and of the dev server
+/// in a debug build.
+const APP_ORIGINS: &[&str] = if cfg!(debug_assertions) {
+    &["http://tauri.localhost", "http://localhost:1420"]
+} else {
+    &["http://tauri.localhost"]
+};
+
+/// `response` for a request that came from `origin` (its `Origin` header):
+/// only the pages of the app may read it from script (Web Audio).
+pub(crate) fn for_origin(
+    mut response: Response<Vec<u8>>,
+    origin: Option<&str>,
+) -> Response<Vec<u8>> {
+    let headers = response.headers_mut();
+    headers.insert(header::VARY, "Origin".parse().unwrap());
+    if let Some(origin) = origin.filter(|origin| APP_ORIGINS.contains(origin))
+        && let Ok(value) = origin.parse()
+    {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+    }
     response
 }
 
@@ -159,13 +182,16 @@ fn file_response(path: &Path, content_type: &str, range: Option<&str>) -> Respon
     if status == StatusCode::PARTIAL_CONTENT && body.is_empty() {
         return unsatisfiable();
     }
-    let content_range = format!("bytes {start}-{}/{len}", start + body.len() as u64 - 1);
+    // Only a `206` has a range, and its body is not empty: an empty file
+    // answered `200` has no last byte.
+    let content_range = (status == StatusCode::PARTIAL_CONTENT)
+        .then(|| format!("bytes {start}-{}/{len}", start + body.len() as u64 - 1));
     let mut response = empty(status);
     *response.body_mut() = body;
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, content_type.parse().unwrap());
     headers.insert(header::ACCEPT_RANGES, "bytes".parse().unwrap());
-    if status == StatusCode::PARTIAL_CONTENT {
+    if let Some(content_range) = content_range {
         headers.insert(header::CONTENT_RANGE, content_range.parse().unwrap());
     }
     response
@@ -201,8 +227,13 @@ pub fn handle(
     responder: UriSchemeResponder,
 ) {
     let app = ctx.app_handle();
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let Some(pool) = app.try_state::<EditPool>() else {
-        responder.respond(empty(StatusCode::NOT_FOUND));
+        responder.respond(for_origin(empty(StatusCode::NOT_FOUND), origin.as_deref()));
         return;
     };
     let range = match request.headers().get(header::RANGE) {
@@ -211,12 +242,16 @@ pub fn handle(
         Some(value) => value.to_str().map(|range| Some(range.to_owned())),
     };
     let Ok(range) = range else {
-        responder.respond(empty(StatusCode::RANGE_NOT_SATISFIABLE));
+        responder.respond(for_origin(
+            empty(StatusCode::RANGE_NOT_SATISFIABLE),
+            origin.as_deref(),
+        ));
         return;
     };
     pool.submit(Job {
         path: request.uri().path().to_owned(),
         range,
+        origin,
         app: app.clone(),
         responder,
     });
@@ -231,6 +266,8 @@ pub struct EditPool {
 struct Job {
     path: String,
     range: Option<String>,
+    /// The `Origin` header of the request.
+    origin: Option<String>,
     app: AppHandle,
     responder: UriSchemeResponder,
 }
@@ -251,8 +288,10 @@ impl EditPool {
         match queue.try_send(job) {
             Ok(()) => {}
             Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) => {
-                job.responder
-                    .respond(empty(StatusCode::SERVICE_UNAVAILABLE));
+                job.responder.respond(for_origin(
+                    empty(StatusCode::SERVICE_UNAVAILABLE),
+                    job.origin.as_deref(),
+                ));
             }
         }
     }
@@ -274,7 +313,8 @@ fn serve(receiver: &Mutex<Receiver<Job>>) {
             &job.path,
             job.range.as_deref(),
         );
-        job.responder.respond(response);
+        job.responder
+            .respond(for_origin(response, job.origin.as_deref()));
     }
 }
 
@@ -409,7 +449,6 @@ mod tests {
         assert_eq!(whole.status(), StatusCode::OK);
         assert_eq!(header_of(&whole, header::CONTENT_TYPE), "video/mp4");
         assert_eq!(header_of(&whole, header::ACCEPT_RANGES), "bytes");
-        assert_eq!(header_of(&whole, header::ACCESS_CONTROL_ALLOW_ORIGIN), "*");
         assert!(whole.headers().get(header::CONTENT_RANGE).is_none());
         assert_eq!(whole.body(), &bytes);
 
@@ -440,6 +479,55 @@ mod tests {
             assert_eq!(header_of(&refused, header::CONTENT_RANGE), "bytes */1000");
             assert!(refused.body().is_empty());
         }
+    }
+
+    #[test]
+    fn only_the_pages_of_the_app_may_read_the_files() {
+        let allowed = |origin: Option<&str>| {
+            let response = for_origin(empty(StatusCode::OK), origin);
+            assert_eq!(header_of(&response, header::VARY), "Origin");
+            response
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .map(|value| value.to_str().unwrap().to_owned())
+        };
+        assert_eq!(
+            allowed(Some("http://tauri.localhost")).as_deref(),
+            Some("http://tauri.localhost")
+        );
+        // The dev server, in a debug build only.
+        assert_eq!(
+            allowed(Some("http://localhost:1420")).is_some(),
+            cfg!(debug_assertions)
+        );
+        for other in [
+            None,
+            Some("null"),
+            Some("https://tauri.localhost"),
+            Some("http://tauri.localhost.example.com"),
+            Some("http://localhost:1421"),
+            Some("https://example.com"),
+        ] {
+            assert_eq!(allowed(other), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_file_is_served_without_a_range() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("clip.mp4");
+        std::fs::write(&source, b"").unwrap();
+        let state = state_with_session(temp.path(), &source);
+        let url = format!("/{TOKEN}/source");
+
+        let whole = edit_response(&state, &url, None);
+        assert_eq!(whole.status(), StatusCode::OK);
+        assert!(whole.body().is_empty());
+        assert!(whole.headers().get(header::CONTENT_RANGE).is_none());
+        // Nothing of it can be asked.
+        let part = edit_response(&state, &url, Some("bytes=0-"));
+        assert_eq!(part.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(header_of(&part, header::CONTENT_RANGE), "bytes */0");
     }
 
     #[test]

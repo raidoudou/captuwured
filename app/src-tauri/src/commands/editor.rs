@@ -112,6 +112,13 @@ fn session_of(state: &AppState, id: i64) -> Result<(std::path::PathBuf, SourceIn
         .ok_or_else(|| NOT_OPEN.into())
 }
 
+/// Whether the editor was asked to show another clip than `id` since.
+fn overtaken(state: &AppState, id: i64) -> bool {
+    lock(&state.editor)
+        .pending
+        .is_some_and(|pending| pending != id)
+}
+
 fn has_mix(info: &SourceInfo) -> bool {
     info.tracks.iter().any(|track| track.track == Track::Mix)
 }
@@ -120,7 +127,9 @@ fn has_mix(info: &SourceInfo) -> bool {
 /// to show. The caller then opens the window and tells it.
 pub(crate) fn editor_open_impl(state: &AppState, id: i64) -> Result<(), String> {
     clip(state, id)?;
-    lock(&state.editor).pending = Some(id);
+    let mut slot = lock(&state.editor);
+    slot.pending = Some(id);
+    slot.generation += 1;
     Ok(())
 }
 
@@ -134,6 +143,11 @@ pub(crate) fn editor_pending_impl(state: &AppState) -> Option<i64> {
 /// are extracted and drawn, its filmstrip is made, on a thread below normal
 /// priority. Blocks (a few hundred milliseconds): not for the UI thread.
 pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, String> {
+    // A load overtaken by « Éditer » on another clip: what the window shows
+    // (or is about to load) stays.
+    if overtaken(state, id) {
+        return Err(ANOTHER_CLIP.into());
+    }
     // Whatever comes next, the editor no longer shows the previous clip.
     editor::close_session(state);
     let item = clip(state, id)?;
@@ -165,6 +179,7 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
         if slot.pending.is_some_and(|pending| pending != id) {
             Err(session)
         } else {
+            slot.generation += 1;
             Ok(slot.session.replace(session))
         }
     };
@@ -268,10 +283,12 @@ fn build(
     Ok((session, view))
 }
 
-/// Saves the edit settings of the media `id`, made consistent
-/// ([`EditState::validate`]); settings that cannot be are refused with the
-/// reason.
+/// Saves the edit settings of the clip `id`, loaded in the editor, made
+/// consistent ([`EditState::validate`]); settings that cannot be are
+/// refused with the reason.
 pub(crate) fn editor_save_impl(state: &AppState, id: i64, edit: EditState) -> Result<(), String> {
+    session_of(state, id)?;
+    clip(state, id)?;
     let edit = edit.validate().map_err(|e| e.to_string())?;
     let json = serde_json::to_string(&edit)
         .map_err(|e| titled("Les réglages n'ont pas été enregistrés", e))?;
@@ -760,10 +777,7 @@ mod tests {
         assert_eq!(reset, view.state);
         assert_eq!(editor_load_impl(&state, id).unwrap().state, view.state);
 
-        assert_eq!(
-            editor_save_impl(&state, 999, edit).unwrap_err(),
-            "Ce média n'est plus dans la bibliothèque"
-        );
+        assert_eq!(editor_save_impl(&state, 999, edit).unwrap_err(), NOT_OPEN);
     }
 
     #[test]
@@ -1023,9 +1037,74 @@ mod tests {
             ANOTHER_CLIP
         );
         assert!(lock(&state.editor).session.is_none());
-        assert_eq!(std::fs::read_dir(&state.editor_dir).unwrap().count(), 0);
+        assert!(
+            !state.editor_dir.exists() || state.editor_dir.read_dir().unwrap().count() == 0,
+            "nothing made for a"
+        );
         let view = editor_load_impl(&state, clips[1].id).unwrap();
         assert_eq!(view.item, clips[1]);
+        let dir = session_dir(&state);
+
+        // A load of a, late, once b is shown: b stays.
+        assert_eq!(
+            editor_load_impl(&state, clips[0].id).unwrap_err(),
+            ANOTHER_CLIP
+        );
+        assert_eq!(session_dir(&state), dir);
+        assert!(dir.is_dir());
+        let source = edit_response(&state, path_of(&view.source_url), Some("bytes=0-9"));
+        assert_eq!(source.status(), StatusCode::PARTIAL_CONTENT);
+    }
+
+    #[test]
+    fn an_editor_opened_again_keeps_its_clip_when_the_old_window_is_gone() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4", "b.mp4"]);
+        editor_open_impl(&state, clips[0].id).unwrap();
+        editor_load_impl(&state, clips[0].id).unwrap();
+        let dir = session_dir(&state);
+
+        // The window is destroyed; « Éditer » (on the same clip, or on
+        // another) opens a new one before the closing thread runs.
+        for again in [clips[0].id, clips[1].id] {
+            let destroyed = editor::generation(&state);
+            editor_open_impl(&state, again).unwrap();
+            editor::window_closed_since(&state, destroyed);
+            assert_eq!(editor_pending_impl(&state), Some(again));
+            assert_eq!(session_dir(&state), dir, "left to the next load");
+        }
+
+        // Nothing happened since: the session closes.
+        let destroyed = editor::generation(&state);
+        editor::window_closed_since(&state, destroyed);
+        assert_eq!(editor_pending_impl(&state), None);
+        assert!(lock(&state.editor).session.is_none());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn only_the_clip_loaded_has_its_settings_saved() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, shot) = library(temp.path(), &["a.mp4", "b.mp4"]);
+        let view = editor_load_impl(&state, clips[0].id).unwrap();
+        let saved = |id: i64| {
+            state
+                .with_library(|library| library.edit(id))
+                .unwrap()
+                .unwrap()
+        };
+        for id in [clips[1].id, shot.id, 999] {
+            assert_eq!(
+                editor_save_impl(&state, id, view.state.clone()).unwrap_err(),
+                NOT_OPEN,
+                "{id}"
+            );
+            if id != 999 {
+                assert_eq!(saved(id), None);
+            }
+        }
+        editor_save_impl(&state, clips[0].id, view.state.clone()).unwrap();
+        assert!(saved(clips[0].id).is_some());
     }
 
     #[test]

@@ -55,6 +55,10 @@ pub struct EditorSlot {
     /// `None` once the window is gone.
     pub pending: Option<i64>,
     pub session: Option<EditorSession>,
+    /// Counts the `editor_open` and the sessions installed: a window closed
+    /// before it changed must not close what a window opened after it
+    /// asked for ([`window_closed_since`]).
+    pub generation: u64,
 }
 
 /// The clip loaded in the editor window.
@@ -178,16 +182,23 @@ pub fn clean_leftovers(root: &Path) {
     remove_dir(root);
 }
 
-/// A new session token: 16 hexadecimal digits nobody can guess from the
-/// previous ones (the keys of `RandomState` come from the system).
+/// A new session token: 16 hexadecimal digits from the random number
+/// generator of the system, which nobody can guess.
 pub(crate) fn new_token() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    hasher.write_u128(now);
-    format!("{:016x}", hasher.finish())
+    let mut bytes = [0u8; 8];
+    if let Err(e) = getrandom::fill(&mut bytes) {
+        // Never seen on Windows (`ProcessPrng` does not fail); the clock,
+        // mixed by the keys of `RandomState`, is still hard to guess.
+        tracing::warn!("no random token: {e}");
+        use std::hash::{BuildHasher, Hasher};
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        hasher.write_u128(now);
+        bytes = hasher.finish().to_le_bytes();
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// What identifies the version of the file at `path`, analysed as `info`.
@@ -255,6 +266,31 @@ pub(crate) fn close_session(state: &AppState) {
 pub(crate) fn window_closed(state: &AppState) {
     let session = {
         let mut slot = lock(&state.editor);
+        slot.pending = None;
+        slot.session.take()
+    };
+    if let Some(session) = session {
+        session.close();
+    }
+}
+
+/// Where the editor is when its window is destroyed: read at once (on the
+/// UI thread, the lock is only held for an instant), for
+/// [`window_closed_since`].
+pub(crate) fn generation(state: &AppState) -> u64 {
+    lock(&state.editor).generation
+}
+
+/// [`window_closed`], unless the editor was opened again (« Éditer ») or
+/// loaded a clip since `generation` was read: what the new window asked for
+/// stays, and its own loads close the old session. Blocks: not for the UI
+/// thread.
+pub(crate) fn window_closed_since(state: &AppState, generation: u64) {
+    let session = {
+        let mut slot = lock(&state.editor);
+        if slot.generation != generation {
+            return;
+        }
         slot.pending = None;
         slot.session.take()
     };

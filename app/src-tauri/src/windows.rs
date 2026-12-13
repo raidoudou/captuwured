@@ -187,11 +187,19 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
     if window.label() == WindowKind::Editor.spec().label {
         let app = window.app_handle().clone();
+        // Read now: an editor opened again before the thread runs keeps
+        // what it asked for.
+        let Some(generation) = app
+            .try_state::<AppState>()
+            .map(|state| crate::editor::generation(&state))
+        else {
+            return;
+        };
         // It waits for the proxy to stop and deletes files: not on the UI
         // thread.
         crate::spawn("clipper-app-editor-close", move || {
             if let Some(state) = app.try_state::<AppState>() {
-                crate::editor::window_closed(&state);
+                crate::editor::window_closed_since(&state, generation);
             }
         });
         return;
