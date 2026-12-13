@@ -2,8 +2,26 @@
   import { onMount } from 'svelte'
 
   // Before the first share to a ShareX host (catbox.moe…): its files are
-  // public. Accepted once per uploader (`shareAcceptPublic`).
-  let { name, onconfirm, onclose }: { name: string; onconfirm: () => void; onclose: () => void } = $props()
+  // public. Accepted once per uploader (`shareAcceptPublic`). The settings
+  // ask it too, when an uploader is picked for the automatic uploads: their
+  // own title, button and a line on what follows.
+  let {
+    name,
+    title,
+    confirmLabel = 'Partager',
+    note = null,
+    onconfirm,
+    onclose,
+  }: {
+    name: string
+    /// Default: « Ce fichier sera public sur <name> ».
+    title?: string
+    confirmLabel?: string
+    /// A second paragraph (what the choice does).
+    note?: string | null
+    onconfirm: () => void
+    onclose: () => void
+  } = $props()
 
   let dialog: HTMLDialogElement
   let cancel: HTMLButtonElement
@@ -16,18 +34,19 @@
 </script>
 
 <dialog bind:this={dialog} onclose={onclose} aria-labelledby="public-title" aria-describedby="public-text">
-  <h2 id="public-title" class="display">Ce fichier sera public sur {name}</h2>
+  <h2 id="public-title" class="display">{title ?? `Ce fichier sera public sur ${name}`}</h2>
   <p id="public-text">
     Les fichiers envoyés à {name} sont publics : toute personne qui a le lien peut les voir, et ils restent en ligne. Raidtech
     Clipper ne peut pas les supprimer ensuite.
   </p>
+  {#if note}<p class="note">{note}</p>{/if}
   <div class="actions">
     <button
       class="btn pri"
       onclick={() => {
         onconfirm()
         dialog.close()
-      }}>Partager</button
+      }}>{confirmLabel}</button
     >
     <button class="btn" bind:this={cancel} onclick={() => dialog.close()}>Annuler</button>
   </div>
@@ -58,6 +77,10 @@
     margin: 0;
     color: var(--mut);
     font-size: 13.5px;
+  }
+
+  .note {
+    margin-top: 8px;
   }
 
   .actions {

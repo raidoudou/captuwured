@@ -6,11 +6,26 @@
 <script lang="ts">
   import { tick } from 'svelte'
 
+  import ConfirmPublic from '../library/ConfirmPublic.svelte'
   import Icon from '../lib/Icon.svelte'
+  import { shareAcceptPublic } from '../lib/api'
   import { stem } from '../lib/format'
-  import { FIELDS, effective, formatValue, setInherited, setValue, type Field } from '../lib/profileForm'
+  import {
+    FIELDS,
+    SHARE_ROWS,
+    UPLOAD_WHEN,
+    autoPublicWarning,
+    displayName,
+    effective,
+    formatValue,
+    setInherited,
+    setValue,
+    withShareDefault,
+    type Field,
+  } from '../lib/profileForm'
   import { DEFAULT_MBPS, FPS_CHOICES, RESOLUTIONS, TRACKS, validateOverrides } from '../lib/settingsForm'
-  import type { Codec, GameProfile, ProfileOverrides, Track } from '../lib/types'
+  import { destinationOptions } from '../lib/shareForm'
+  import type { Codec, GameProfile, ProfileOverrides, ShareConfig, Track } from '../lib/types'
   import Segmented from './Segmented.svelte'
 
   // The keys of one game profile: each one inherited (the value of the
@@ -18,7 +33,9 @@
   let {
     uid,
     profile,
-    base,
+    base: profileBase,
+    share,
+    uploaders,
     draft = $bindable(),
     dirty,
     current,
@@ -37,6 +54,11 @@
     profile: GameProfile
     /// `[profile]` of `config.toml`, inherited.
     base: ProfileOverrides
+    /// `[share]` as saved: the destination inherited when `[profile]` sets
+    /// none, and the « fichier public » warnings accepted.
+    share: ShareConfig | null
+    /// The ShareX uploaders imported, by name.
+    uploaders: string[]
     draft: ProfileDraft
     dirty: boolean
     /// The game the engine follows now.
@@ -57,9 +79,59 @@
     ondelete: () => void
   } = $props()
 
+  /// What the game inherits: `[profile]`, with the destination of `[share]`
+  /// when `[profile]` sets none.
+  let base = $derived(withShareDefault(profileBase, share?.default_destination ?? 'fireshare'))
+  let publicOk = $derived(share?.public_ok ?? [])
+
+  /// The recording keys, then the « Partage » group.
+  const ROWS: readonly { field: Field; label: string; description?: string }[] = [...FIELDS, ...SHARE_ROWS]
+
   let errors = $derived(validateOverrides(draft.overrides))
   let canSave = $derived(dirty && !busy && Object.keys(errors).length === 0)
-  let own = $derived(FIELDS.filter(({ field }) => draft.overrides[field] !== undefined).length)
+  let own = $derived(ROWS.filter(({ field }) => draft.overrides[field] !== undefined).length)
+
+  const visibility = [
+    { value: 'private', label: 'Privée' },
+    { value: 'public', label: 'Publique' },
+  ] as const
+
+  // The « fichier public » dialog: before the game sends to a ShareX host on
+  // its own.
+  let asking = $state<{ name: string; note: string; resolve: (ok: boolean) => void } | null>(null)
+  let publicError = $state<string | null>(null)
+
+  /// `next` replaces the keys of the game, once the warning of the ShareX
+  /// host it would send to on its own is accepted (when it is a new one).
+  /// `false`: declined or refused, nothing changed.
+  async function apply(next: ProfileOverrides): Promise<boolean> {
+    const before = autoPublicWarning(base, draft.overrides, publicOk)
+    const name = autoPublicWarning(base, next, publicOk)
+    if (name && name !== before) {
+      const clips = effective('upload_auto', base, next).value
+      const shots = effective('upload_screenshots', base, next).value
+      const what = clips && shots ? 'chaque clip et chaque capture' : clips ? 'chaque clip' : 'chaque capture'
+      const game = displayName({ ...profile, name: draft.name.trim() || profile.name })
+      const note = `Avec l'envoi automatique, ${what} de ${game} partira là-bas dès ${clips ? "qu'il est sauvegardé" : "qu'elle est prise"}.`
+      const ok = await new Promise<boolean>((resolve) => (asking = { name, note, resolve }))
+      if (!ok) return false
+      publicError = null
+      try {
+        await shareAcceptPublic(name)
+      } catch (e) {
+        publicError = String(e)
+        return false
+      }
+    }
+    draft.overrides = next
+    return true
+  }
+
+  /// A share key changed by its control; the control shows the value kept
+  /// until then (and again when the warning is declined).
+  async function change<F extends Field>(field: F, value: Required<ProfileOverrides>[F]) {
+    await apply(setValue(draft.overrides, field, value))
+  }
 
   /// The bitrate shown when « Auto » is turned off.
   let mbps = $state(DEFAULT_MBPS)
@@ -92,7 +164,7 @@
   /// Set for this game, starting from the value it inherits; the focus goes
   /// to the control.
   async function customize(field: Field) {
-    set(field, effective(field, base, draft.overrides).value)
+    if (!(await apply(setValue(draft.overrides, field, effective(field, base, draft.overrides).value)))) return
     await tick()
     const control = document.getElementById(id(field))
     const target = control?.querySelector<HTMLElement>('input:checked, input, select') ?? control
@@ -101,14 +173,13 @@
 
   /// Inherited again; the focus stays on the button of the line.
   async function inherit(field: Field) {
-    draft.overrides = setInherited(draft.overrides, field)
+    await apply(setInherited(draft.overrides, field))
     await tick()
     document.getElementById(`${id(field)}-b`)?.focus()
   }
 
   function resetAll() {
-    // `upload_auto` (Plan 6, not shown) stays as it is.
-    draft.overrides = FIELDS.reduce((o, { field }) => setInherited(o, field), draft.overrides)
+    void apply(ROWS.reduce((o, { field }) => setInherited(o, field), draft.overrides))
   }
 
   function toggleTrack(track: Track, on: boolean) {
@@ -149,13 +220,15 @@
     </div>
   </div>
 
-  {#each FIELDS as { field, label } (field)}
+  {#each ROWS as { field, label, description } (field)}
     {@const value = effective(field, base, draft.overrides)}
     {@const mine = value.from === 'jeu'}
     {@const fieldError = errors[field]}
+    {#if field === SHARE_ROWS[0].field}<h4 class="grp">Partage</h4>{/if}
     <div class="line" class:mine class:invalid={!!fieldError}>
       <div class="text">
         <label class="title" id="{id(field)}-t" for={mine ? id(field) : `${id(field)}-b`}>{label}</label>
+        {#if description}<span class="desc" id="{id(field)}-x">{description}</span>{/if}
         {#if mine}
           <span class="desc" id="{id(field)}-d">
             Pour ce jeu. Par défaut : {formatValue(field, effective(field, base, {}).value)}.
@@ -254,6 +327,52 @@
               bind:value={() => draft.overrides.hotsampling_factor ?? 2, (v) => set('hotsampling_factor', v)}
               options={factors}
             />
+          {:else if field === 'upload_auto' || field === 'upload_screenshots' || field === 'share_strip_voice'}
+            <span class="state" aria-hidden="true">{draft.overrides[field] ? 'Activé' : 'Désactivé'}</span>
+            <input
+              type="checkbox"
+              role="switch"
+              class="tg"
+              id={id(field)}
+              checked={draft.overrides[field] === true}
+              onchange={(e) => {
+                const on = e.currentTarget.checked
+                // Shown as it is until the change is kept.
+                e.currentTarget.checked = !on
+                void change(field, on)
+              }}
+              aria-describedby="{id(field)}-d"
+            />
+          {:else if field === 'share_destination'}
+            {@const current = draft.overrides.share_destination ?? ''}
+            <select
+              id={id(field)}
+              class="fld dest"
+              value={current}
+              onchange={(e) => {
+                const next = e.currentTarget.value
+                e.currentTarget.value = current
+                void change('share_destination', next)
+              }}
+              aria-describedby="{id(field)}-d"
+            >
+              {#each destinationOptions(uploaders, current) as option (option.value)}
+                <option value={option.value}>{option.label}</option>
+              {/each}
+            </select>
+          {:else if field === 'upload_when'}
+            <Segmented
+              id={id(field)}
+              bind:value={() => draft.overrides.upload_when ?? 'limited', (v) => set('upload_when', v)}
+              options={UPLOAD_WHEN}
+            />
+          {:else if field === 'fireshare_public'}
+            <Segmented
+              id={id(field)}
+              bind:value={() => (draft.overrides.fireshare_public ? 'public' : 'private'),
+              (v) => set('fireshare_public', v === 'public')}
+              options={visibility}
+            />
           {/if}
         {/if}
         <button
@@ -285,6 +404,13 @@
     </div>
   {/if}
 
+  {#if publicError}
+    <div class="failed" role="alert">
+      <Icon name="warn" size={14} />
+      <span>{publicError}<span class="detail">La destination et l'envoi automatique n'ont pas changé.</span></span>
+    </div>
+  {/if}
+
   {#if deleteError}
     <div class="failed" role="alert">
       <Icon name="warn" size={14} />
@@ -308,6 +434,21 @@
       {saving ? 'Enregistrement…' : 'Enregistrer le profil'}
     </button>
   </div>
+
+  {#if asking}
+    {@const ask = asking}
+    <ConfirmPublic
+      name={ask.name}
+      title="Envoyer vers {ask.name} ?"
+      confirmLabel="J'ai compris, utiliser {ask.name}"
+      note={ask.note}
+      onconfirm={() => ask.resolve(true)}
+      onclose={() => {
+        ask.resolve(false)
+        asking = null
+      }}
+    />
+  {/if}
 </div>
 
 <style>
@@ -382,6 +523,16 @@
 
   .name .fld {
     width: 240px;
+  }
+
+  .dest {
+    width: 220px;
+  }
+
+  .grp {
+    margin: 16px 0 2px;
+    font-size: 13.5px;
+    font-weight: 600;
   }
 
   .num {

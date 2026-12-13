@@ -6,6 +6,8 @@ import {
   BUILTIN,
   FIELDS,
   SHARE_FIELDS,
+  SHARE_ROWS,
+  autoPublicWarning,
   chips,
   displayName,
   effective,
@@ -16,6 +18,7 @@ import {
   setInherited,
   setValue,
   splitWarning,
+  withShareDefault,
 } from './profileForm'
 import type { GameProfile, ProfileOverrides, ProfilesView, SettingsView } from './types'
 
@@ -41,6 +44,89 @@ describe('effective', () => {
       value: 'auto',
       from: 'jeu',
     })
+  })
+})
+
+describe('the six share keys', () => {
+  const values: ProfileOverrides = {
+    upload_auto: true,
+    upload_screenshots: true,
+    share_destination: 'discord',
+    upload_when: 'after_game',
+    fireshare_public: true,
+    share_strip_voice: true,
+  }
+
+  it('are shown in the « Partage » group, in the order of the mockup', () => {
+    expect(SHARE_ROWS.map((r) => r.field)).toEqual([
+      'upload_auto',
+      'upload_screenshots',
+      'share_destination',
+      'upload_when',
+      'fireshare_public',
+      'share_strip_voice',
+    ])
+    expect([...SHARE_ROWS.map((r) => r.field)].sort()).toEqual([...SHARE_FIELDS].sort())
+  })
+
+  it('are inherited from `[profile]`, else from the built-in values', () => {
+    for (const field of SHARE_FIELDS) {
+      expect(effective(field, values, {})).toEqual({ value: values[field], from: 'défaut' })
+      if (field !== 'share_destination') {
+        expect(effective(field, {}, {})).toEqual({ value: BUILTIN[field], from: 'défaut' })
+      }
+    }
+  })
+
+  it('are set for the game first, false included', () => {
+    const game: ProfileOverrides = {
+      upload_auto: false,
+      upload_screenshots: false,
+      share_destination: 'sxcu:catbox.moe',
+      upload_when: 'now',
+      fireshare_public: false,
+      share_strip_voice: false,
+    }
+    for (const field of SHARE_FIELDS) expect(effective(field, values, game)).toEqual({ value: game[field], from: 'jeu' })
+  })
+
+  it('inherit the destination of `[share]` when `[profile]` sets none', () => {
+    const base = withShareDefault({}, 'sxcu:catbox.moe')
+    expect(effective('share_destination', base, {})).toEqual({ value: 'sxcu:catbox.moe', from: 'défaut' })
+    expect(effective('share_destination', withShareDefault({ share_destination: 'discord' }, 'fireshare'), {}).value).toBe(
+      'discord',
+    )
+  })
+
+  it('are written in French', () => {
+    expect(formatValue('upload_auto', true)).toBe('Oui')
+    expect(formatValue('share_destination', 'fireshare')).toBe('Fireshare')
+    expect(formatValue('share_destination', 'sxcu:Zipline')).toBe('Zipline')
+    expect(formatValue('upload_when', 'limited')).toBe('Débit limité')
+    expect(formatValue('upload_when', 'after_game')).toBe('Après la partie')
+    expect(formatValue('upload_when', 'now')).toBe('Tout de suite')
+    expect(formatValue('fireshare_public', true)).toBe('Publique')
+    expect(formatValue('fireshare_public', false)).toBe('Privée')
+    expect(formatValue('share_strip_voice', false)).toBe('Non')
+  })
+})
+
+describe('autoPublicWarning', () => {
+  const base = withShareDefault({}, 'fireshare')
+
+  it('names the ShareX host the game would send to on its own', () => {
+    expect(autoPublicWarning(base, { upload_auto: true, share_destination: 'sxcu:catbox.moe' }, [])).toBe('catbox.moe')
+    expect(autoPublicWarning(base, { upload_screenshots: true, share_destination: 'sxcu:catbox.moe' }, [])).toBe(
+      'catbox.moe',
+    )
+    // Inherited: the destination of the default profile.
+    expect(autoPublicWarning(withShareDefault({}, 'sxcu:Zipline'), { upload_auto: true }, [])).toBe('Zipline')
+  })
+
+  it('says nothing without an automatic upload, once accepted, or for Fireshare', () => {
+    expect(autoPublicWarning(base, { share_destination: 'sxcu:catbox.moe' }, [])).toBeNull()
+    expect(autoPublicWarning(base, { upload_auto: true, share_destination: 'sxcu:catbox.moe' }, ['catbox.moe'])).toBeNull()
+    expect(autoPublicWarning(base, { upload_auto: true }, [])).toBeNull()
   })
 })
 
@@ -135,12 +221,18 @@ describe('chips', () => {
     ])
   })
 
-  it('say nothing for an empty profile, nor for the upload of Plan 6', () => {
+  it('say nothing for an empty profile', () => {
     expect(chips({})).toEqual([])
-    expect(chips({ upload_auto: true })).toEqual([])
-    expect(
-      chips({ upload_screenshots: true, share_destination: 'discord', upload_when: 'now', share_strip_voice: true }),
-    ).toEqual([])
+  })
+
+  it('name the automatic upload and its destination, after the recording', () => {
+    expect(chips({ upload_auto: true, fps: 30, share_destination: 'sxcu:catbox.moe', upload_screenshots: true })).toEqual([
+      '30 i/s',
+      'Envoi auto',
+      'Captures envoyées',
+      'Vers catbox.moe',
+    ])
+    expect(chips({ upload_auto: false, upload_when: 'now', share_strip_voice: true, fireshare_public: true })).toEqual([])
   })
 
   it('name the buffer turned off and the codec', () => {

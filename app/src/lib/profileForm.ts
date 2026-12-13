@@ -5,7 +5,8 @@
 
 import { formatBufferLength, stem } from './format'
 import { DEFAULT_PROFILE, TRACKS } from './settingsForm'
-import type { GameProfile, ProfileOverrides } from './types'
+import { destinationLabel, publicWarning } from './shareForm'
+import type { GameProfile, ProfileOverrides, UploadWhen } from './types'
 
 /// A key of a profile.
 export type Field = keyof ProfileOverrides
@@ -15,7 +16,7 @@ export type Field = keyof ProfileOverrides
 export type Provenance = 'jeu' | 'défaut'
 
 /// The share keys (Plan 6), which `Config::default()` leaves out. The editor
-/// does not show them (yet): a file that has them keeps them.
+/// shows them in their own group (`SHARE_ROWS`).
 export const SHARE_FIELDS = [
   'upload_auto',
   'upload_screenshots',
@@ -55,6 +56,55 @@ export const FIELDS: readonly { field: Exclude<Field, ShareField>; label: string
   { field: 'hotsampling', label: 'Screenshots agrandis (hotsampling)' },
   { field: 'hotsampling_factor', label: 'Facteur du hotsampling' },
 ]
+
+/// The « Partage » group of the editor, in its order (mockup, section 3).
+export const SHARE_ROWS: readonly { field: ShareField; label: string; description?: string }[] = [
+  {
+    field: 'upload_auto',
+    label: 'Envoyer chaque clip automatiquement',
+    description: 'Le lien arrive dans le presse-papier sans autre geste.',
+  },
+  { field: 'upload_screenshots', label: 'Envoyer chaque capture automatiquement' },
+  { field: 'share_destination', label: 'Destination' },
+  {
+    field: 'upload_when',
+    label: "Moment de l'envoi pendant la partie",
+    description: '« Débit limité » protège votre ping.',
+  },
+  { field: 'fireshare_public', label: 'Visibilité sur Fireshare' },
+  {
+    field: 'share_strip_voice',
+    label: 'Retirer ma voix et mon micro',
+    description: 'La copie envoyée garde seulement le son du jeu.',
+  },
+]
+
+/// The choices of « Moment de l'envoi pendant la partie ».
+export const UPLOAD_WHEN: readonly { value: UploadWhen; label: string }[] = [
+  { value: 'limited', label: 'Débit limité' },
+  { value: 'after_game', label: 'Après la partie' },
+  { value: 'now', label: 'Tout de suite' },
+]
+
+/// `[profile]` as the games inherit it: its destination, else that of
+/// `[share]` (`default_destination`). `[profile]` itself never gets one
+/// from the window. Known limit: once `[profile]` sets one, a game can pick
+/// another destination but not « that of `[share]` » again.
+export function withShareDefault(base: ProfileOverrides, defaultDestination: string): ProfileOverrides {
+  return { ...base, share_destination: base.share_destination ?? defaultDestination }
+}
+
+/// The ShareX host whose « fichier public » warning is to be accepted
+/// before the game sends to it on its own (clips or captures); else `null`.
+/// `base`: `withShareDefault`.
+export function autoPublicWarning(
+  base: ProfileOverrides,
+  game: ProfileOverrides,
+  publicOk: readonly string[],
+): string | null {
+  const auto = effective('upload_auto', base, game).value || effective('upload_screenshots', base, game).value
+  return publicWarning(effective('share_destination', base, game).value, auto, publicOk)
+}
 
 /// The value `field` takes for the game, and where it comes from.
 export function effective<F extends Field>(
@@ -115,6 +165,12 @@ export function formatValue<F extends Field>(field: F, value: Required<ProfileOv
     }
     case 'hotsampling_factor':
       return `×${v}`
+    case 'share_destination':
+      return destinationLabel(String(v))
+    case 'upload_when':
+      return UPLOAD_WHEN.find((w) => w.value === v)?.label ?? String(v)
+    case 'fireshare_public':
+      return v ? 'Publique' : 'Privée'
     default:
       return yesNo(v as boolean)
   }
@@ -138,8 +194,11 @@ function chip(field: Field, value: Required<ProfileOverrides>[Field]): string | 
     case 'hotsampling_factor':
       return `Hotsampling ${formatValue(field, value as number)}`
     case 'upload_auto':
+      return value ? 'Envoi auto' : null
     case 'upload_screenshots':
+      return value ? 'Captures envoyées' : null
     case 'share_destination':
+      return `Vers ${destinationLabel(String(value))}`
     case 'upload_when':
     case 'fireshare_public':
     case 'share_strip_voice':
@@ -152,7 +211,7 @@ function chip(field: Field, value: Required<ProfileOverrides>[Field]): string | 
 
 /// What `game` changes from the default, in the order of the editor.
 export function chips(game: ProfileOverrides): string[] {
-  return FIELDS.flatMap(({ field }) => {
+  return [...FIELDS, ...SHARE_ROWS].flatMap(({ field }) => {
     const value = game[field]
     const text = value === undefined ? null : chip(field, value)
     return text ? [text] : []

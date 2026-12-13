@@ -3,6 +3,7 @@
 // `[profile]` left out, an AV1 codec, a value the form does not show) stays
 // as it was.
 
+import { applyShareForm, rebaseShare, toShareForm, validateShare, type ShareForm } from './shareForm'
 import type { Codec, Config, HotkeyConfig, ProfileOverrides, Resolution, Theme, Track } from './types'
 
 /// `Track::ALL` with the titles of `Track::title`, in MP4 order.
@@ -73,6 +74,8 @@ export interface SettingsForm {
   hotsampling_factor: number
   /// Executables never taken for a game.
   exclude: string[]
+  /// Partage: `[share]` and the default Fireshare visibility. No secret.
+  share: ShareForm
 }
 
 export function toForm(config: Config, autostart = false): SettingsForm {
@@ -98,6 +101,7 @@ export function toForm(config: Config, autostart = false): SettingsForm {
     hotsampling: p.hotsampling,
     hotsampling_factor: p.hotsampling_factor,
     exclude: [...config.detection.exclude],
+    share: toShareForm(config),
   }
 }
 
@@ -127,14 +131,15 @@ export function fromForm(form: SettingsForm, base: Config): Config {
   }
   if (!sameBitrate(form, before)) profile.bitrate_mbps = form.bitrateAuto ? 'auto' : form.bitrateMbps
   if (!sameTracks(form, before)) profile.tracks = form.tracks.filter((t) => t.on).map((t) => t.track)
+  // `[share]`, and `fireshare_public` of `[profile]` once changed.
+  const shared = applyShareForm(form.share, { ...base, profile })
   return {
-    ...base,
+    ...shared,
     library_dir: form.library_dir,
     feedback_sound: form.feedback_sound,
     hotkeys: { ...form.hotkeys },
     screenshots: { ...base.screenshots, clipboard: form.clipboard },
     detection: { ...base.detection, exclude: [...form.exclude] },
-    profile,
     ui: { ...base.ui, theme: form.theme },
   }
 }
@@ -150,6 +155,8 @@ export function rebase(form: SettingsForm, before: SettingsForm, after: Settings
       for (const which of Object.keys(form.hotkeys) as (keyof HotkeyConfig)[]) {
         if (form.hotkeys[which] !== before.hotkeys[which]) next.hotkeys[which] = form.hotkeys[which]
       }
+    } else if (key === 'share') {
+      next.share = rebaseShare(form.share, before.share, after.share)
     } else if (key === 'tracks') {
       form.tracks.forEach((track, i) => {
         if (track.on !== before.tracks[i].on) next.tracks[i].on = track.on
@@ -196,12 +203,15 @@ export function validateOverrides(o: Partial<ProfileOverrides>): Record<string, 
 
 /// The errors of the form, by field (keys of `[profile]`).
 export function validate(form: SettingsForm): Record<string, string> {
-  return validateOverrides({
-    buffer_seconds: form.buffer_seconds,
-    fps: form.fps,
-    bitrate_mbps: form.bitrateAuto ? 'auto' : form.bitrateMbps,
-    hotsampling_factor: form.hotsampling_factor,
-  })
+  return {
+    ...validateShare(form.share),
+    ...validateOverrides({
+      buffer_seconds: form.buffer_seconds,
+      fps: form.fps,
+      bitrate_mbps: form.bitrateAuto ? 'auto' : form.bitrateMbps,
+      hotsampling_factor: form.hotsampling_factor,
+    }),
+  }
 }
 
 /// Above this, the memory of the buffer is worth a warning.

@@ -39,6 +39,7 @@ import type {
   ProfileOverrides,
   ProfilesView,
   SettingsView,
+  ShareConfig,
   ShareDestination,
   ShareItem,
   ShareSettingsView,
@@ -400,6 +401,8 @@ const commands: Record<string, (args: Args) => unknown> = {
       status.pending_settings = true
       emit('engine-status', status)
     }
+    // `[share]` changed in the window: `share_settings` reads it from then on.
+    if (JSON.stringify(config.share) !== JSON.stringify(settings.config.share)) shareSettings.config = clone(config.share)
     settings = { ...settings, config, autostart: Boolean(args.autostart), library_dir: to }
     emit('config-changed', config)
     if (relocating && args.moveFiles) fakeMove(from, to)
@@ -572,7 +575,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   share_destinations: (args): ShareDestination[] => {
     const id = args.id as number | null
-    const share = shareSettings.config
+    const share = shareConfig()
     const done = (dest: string) =>
       id !== null && shares.some((s) => s.media_id === id && s.destination === dest && s.stage === 'done')
     const row = (dest: string, label: string, configured: boolean): ShareDestination => {
@@ -588,7 +591,7 @@ const commands: Record<string, (args: Args) => unknown> = {
       ),
     ]
   },
-  share_settings: (): ShareSettingsView => shareSettings,
+  share_settings: (): ShareSettingsView => ({ ...shareSettings, config: shareConfig() }),
   share_set_secret: (args) => {
     const key = String(args.key)
     const set = typeof args.value === 'string' && args.value !== ''
@@ -604,7 +607,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   share_test_fireshare: async (): Promise<FireshareTest> => {
     await new Promise((resolve) => setTimeout(resolve, 500))
-    const share = shareSettings.config
+    const share = shareConfig()
     const token: FireshareTest['token'] = !share.fireshare_url
       ? { status: 'error', message: "Renseignez l'adresse du serveur Fireshare" }
       : !shareSettings.fireshare_token_set
@@ -637,14 +640,19 @@ const commands: Record<string, (args: Args) => unknown> = {
     if (name !== 'catbox.moe' && !shareSettings.uploaders.some((u) => u.name === name)) {
       throw `L'uploader ${name} n'est pas configuré`
     }
-    if (shareSettings.config.public_ok.includes(name)) return
-    shareSettings.config.public_ok.push(name)
-    if (settings.config) {
-      settings.config.share = clone(shareSettings.config)
-      emit('config-changed', settings.config)
-    }
+    const share = shareConfig()
+    if (share.public_ok.includes(name)) return
+    const public_ok = [...share.public_ok, name]
+    shareSettings.config = { ...share, public_ok }
+    if (!settings.config) return
+    settings = { ...settings, config: { ...settings.config, share: { ...settings.config.share, public_ok } } }
+    emit('config-changed', settings.config)
   },
 }
+
+/// `[share]` of the share fixture (a Fireshare set up) until the settings
+/// are saved: then that of `config.toml`, as the app reads it.
+const shareConfig = (): ShareConfig => shareSettings.config
 
 // The shares: those of the fixtures, then those asked, which go through
 // their stages in a few seconds (`share-changed`) and end with a link
@@ -672,10 +680,10 @@ function updateShare(share: ShareItem, change: Partial<ShareItem>): void {
 }
 
 function startShare(item: MediaItem, asked: string | null): ShareStartResult {
-  const destination = asked ?? settings.config?.profile.share_destination ?? shareSettings.config.default_destination
+  const destination = asked ?? settings.config?.profile.share_destination ?? shareConfig().default_destination
   const label = destination === 'fireshare' ? 'Fireshare' : destination === 'discord' ? 'Discord' : destination.slice(5)
   // As the app: a ShareX host asks its « fichier public » warning first.
-  if (destination.startsWith('sxcu:') && !shareSettings.config.public_ok.includes(label)) {
+  if (destination.startsWith('sxcu:') && !shareConfig().public_ok.includes(label)) {
     return { kind: 'needs_public_ok', share_id: null, url: null, name: label }
   }
   const existing = shares.find((s) => s.media_id === item.id && s.destination === destination && s.stage !== 'failed' && s.stage !== 'cancelled')
