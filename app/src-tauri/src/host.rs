@@ -11,6 +11,18 @@
 //!   each for an instant: never the engine lock nor the `config` lock of
 //!   the [`AppState`], which may be held for as long as a recorder start. A
 //!   toast never waits for settings being applied;
+//! - what is told of the state (tooltip, menu, `engine-status`) is told
+//!   under the `publishing` lock, state read included: whoever publishes
+//!   last publishes the latest state. Two threads publish (the event thread
+//!   after each event, a command or a start after it changed the engine),
+//!   and without it the older of two states could be sent last and stay
+//!   shown. Lock order, after those of the [`AppState`] (`saving`, then
+//!   `config`): the engine lock, then `publishing`, then the state or the
+//!   settings copy. `publishing` is taken after the engine lock was
+//!   released or on its own, never with `config` held, and only held across
+//!   calls that never wait (the icon is updated by the UI thread when it
+//!   gets to it, an event is queued). Toasts and the library index stay
+//!   outside it;
 //! - once the queue is closed without [`EngineHost::shutdown`], the engine
 //!   thread died: the same thread, which has nothing left to read, takes
 //!   the engine lock, drops the dead engine (its hotkeys are released: they
@@ -97,29 +109,6 @@ pub(crate) trait EventSink: Clone + Send + 'static {
     fn media(&self, path: &Path);
 }
 
-/// Handles one event of the engine. The toast comes before the library:
-/// its lock may be busy, and a toast tells that the key press worked.
-pub(crate) fn dispatch(status: &Mutex<EngineStatus>, event: &EngineEvent, sink: &impl EventSink) {
-    match event {
-        EngineEvent::Error(message) => tracing::error!("engine: {message}"),
-        EngineEvent::Warning(message) => tracing::warn!("engine: {message}"),
-        other => tracing::info!("engine: {other:?}"),
-    }
-    let now = {
-        let mut status = lock(status);
-        status.apply(event);
-        status.clone()
-    };
-    sink.tray(&now);
-    if let Some(toast) = toast_for(event) {
-        sink.toast(toast);
-    }
-    sink.status(&now);
-    if let Some(path) = media_path(event) {
-        sink.media(path);
-    }
-}
-
 /// What to do with an engine whose thread died.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AfterDeath {
@@ -202,6 +191,11 @@ struct Inner {
     factory: Box<Factory>,
     /// The engine lock. May be held for seconds (start, settings applied).
     engine: Mutex<Slot>,
+    /// Held while the state is read and told to the icon and the windows,
+    /// so that the states are told in the order they were read (see the
+    /// module docs). After the engine lock, before `status` and `settings`;
+    /// never across a call that waits.
+    publishing: Mutex<()>,
     /// Held for an instant, never across a call that waits.
     status: Mutex<EngineStatus>,
     /// The settings last given to the engine, and where its profiles are:
@@ -220,7 +214,9 @@ struct Slot {
     /// Number of the engine in `engine`: an event thread only acts on the
     /// end of its own engine.
     generation: u64,
-    /// When an engine was last started in place of a dead one.
+    /// When an engine was last started in place of a dead one; forgotten
+    /// when one is started on purpose (settings saved, « Redémarrer le
+    /// moteur »).
     restarted_at: Option<Instant>,
 }
 
@@ -240,6 +236,7 @@ impl EngineHost {
             inner: Arc::new(Inner {
                 factory,
                 engine: Mutex::default(),
+                publishing: Mutex::default(),
                 status: Mutex::default(),
                 settings: Mutex::default(),
                 hotkeys_suspended: AtomicBool::new(false),
@@ -266,29 +263,83 @@ impl EngineHost {
         }
     }
 
-    /// Tooltip, menu and `engine-status` for the state as it is now.
+    /// Handles one event of the engine: the state takes it and is told
+    /// (under `publishing`), then the toast, then the library, whose lock
+    /// may be busy: a toast tells that the key press worked.
+    fn dispatch(&self, event: &EngineEvent, sink: &impl EventSink) {
+        match event {
+            EngineEvent::Error(message) => tracing::error!("engine: {message}"),
+            EngineEvent::Warning(message) => tracing::warn!("engine: {message}"),
+            other => tracing::info!("engine: {other:?}"),
+        }
+        {
+            let _publishing = lock(&self.inner.publishing);
+            let now = {
+                let mut status = lock(&self.inner.status);
+                status.apply(event);
+                status.clone()
+            };
+            sink.tray(&now);
+            sink.status(&now);
+        }
+        if let Some(toast) = toast_for(event) {
+            sink.toast(toast);
+        }
+        if let Some(path) = media_path(event) {
+            sink.media(path);
+        }
+    }
+
+    /// Tooltip, menu and `engine-status` for the state as it is now. The
+    /// caller holds neither the engine lock nor the `config` lock of the
+    /// [`AppState`].
     fn publish(&self, sink: &impl EventSink) {
+        let _publishing = lock(&self.inner.publishing);
         let status = self.status();
         sink.tray(&status);
         sink.status(&status);
     }
 
-    /// The engine does not run because of `message` (invalid settings,
-    /// hotkey taken by another program…): state, toast, windows told.
+    /// Tells the icon and the windows the state and the hotkeys as they are
+    /// now, e.g. after the settings changed. Never waits for the engine;
+    /// the caller must not hold the `config` lock of the [`AppState`].
+    pub fn republish(&self, app: &AppHandle) {
+        self.publish(&AppSink(app.clone()));
+    }
+
+    /// The engine does not run because of `message` (invalid settings…):
+    /// state, windows told, toast. May wait for an engine being started
+    /// (the state it leaves must not be replaced halfway): from the UI
+    /// thread only while none can be, as at startup.
     pub fn fail(&self, app: &AppHandle, message: String) {
         self.fail_with(&AppSink(app.clone()), message);
     }
 
     fn fail_with(&self, sink: &impl EventSink, message: String) {
+        {
+            let _slot = lock(&self.inner.engine);
+            self.set_failed(&message);
+        }
+        self.tell_failure(sink, message);
+    }
+
+    /// The state becomes "stopped because of `message`". With the engine
+    /// lock held: an engine started right after replaces this state, never
+    /// the other way round.
+    fn set_failed(&self, message: &str) {
         tracing::error!("engine not running: {message}");
-        let status = EngineStatus {
-            error: Some(message.clone()),
+        *lock(&self.inner.status) = EngineStatus {
+            error: Some(message.into()),
             ..EngineStatus::default()
         };
-        *lock(&self.inner.status) = status.clone();
-        sink.tray(&status);
+    }
+
+    /// After [`set_failed`](Self::set_failed), once the engine lock is
+    /// released: the state as it is now (an engine may have been started
+    /// since) to the icon and the windows, and the reason in a toast.
+    fn tell_failure(&self, sink: &impl EventSink, message: String) {
+        self.publish(sink);
         sink.toast(Toast::error(message));
-        sink.status(&status);
     }
 
     /// Starts the engine on the `clipper-app-start` thread and returns at
@@ -330,20 +381,27 @@ impl EngineHost {
         }
         // An engine that ended, if any.
         slot.engine = None;
+        // Started on purpose: should it die, it is restarted once like the
+        // first one, however recent the last automatic restart.
+        slot.restarted_at = None;
         let started = self.start_locked(&mut slot, sink, config, paths);
+        if let Err(message) = &started {
+            self.set_failed(message);
+        }
         drop(slot);
         match started {
             Ok(()) => {
                 tracing::info!("engine started");
                 self.publish(sink);
             }
-            Err(message) => self.fail_with(sink, message),
+            Err(message) => self.tell_failure(sink, message),
         }
     }
 
     /// Starts an engine into the empty `slot` and has its events read. On
-    /// an error nothing runs and the caller tells why
-    /// ([`fail_with`](Self::fail_with), which also resets the state).
+    /// an error nothing runs; the caller resets the state before it
+    /// releases the engine lock ([`set_failed`](Self::set_failed)), then
+    /// tells why ([`tell_failure`](Self::tell_failure)).
     fn start_locked(
         &self,
         slot: &mut Slot,
@@ -362,7 +420,7 @@ impl EngineHost {
         //    come after;
         // 2. the event thread is spawned; should that fail, the engine is
         //    stopped here (its hotkeys released) before the error is
-        //    returned, and the caller's `fail_with` replaces the state of 1;
+        //    returned, and the caller's `set_failed` replaces the state of 1;
         // 3. the engine is put in the slot, still under the engine lock:
         //    an event thread that already saw the queue close waits for
         //    this lock and finds its own engine there.
@@ -389,7 +447,7 @@ impl EngineHost {
     /// The `clipper-app-events` thread: until the engine ends.
     fn read_events(&self, sink: impl EventSink, events: Receiver<EngineEvent>, generation: u64) {
         for event in events {
-            dispatch(&self.inner.status, &event, &sink);
+            self.dispatch(&event, &sink);
         }
         self.engine_ended(&sink, generation);
     }
@@ -425,6 +483,9 @@ impl EngineHost {
                  (détail dans le journal)"
             )),
         };
+        if let Err(message) = &restarted {
+            self.set_failed(message);
+        }
         drop(slot);
         match restarted {
             Ok(()) => {
@@ -432,7 +493,7 @@ impl EngineHost {
                 sink.toast(Toast::info(ENGINE_RESTARTED));
                 self.publish(sink);
             }
-            Err(message) => self.fail_with(sink, message),
+            Err(message) => self.tell_failure(sink, message),
         }
     }
 
@@ -734,15 +795,143 @@ mod tests {
         }
     }
 
-    fn dispatched(status: &Mutex<EngineStatus>, event: EngineEvent) -> Vec<String> {
+    fn dispatched(host: &EngineHost, event: EngineEvent) -> Vec<String> {
         let sink = Recorded::default();
-        dispatch(status, &event, &sink);
+        host.dispatch(&event, &sink);
         sink.0.lock().unwrap().clone()
+    }
+
+    fn buffer_started() -> EngineEvent {
+        EngineEvent::BufferStarted {
+            target: "Bureau (monitor 1)".into(),
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            codec: Codec::Hevc,
+            bitrate_bps: 20_000_000,
+            seconds: 120,
+            audio_tracks: Vec::new(),
+        }
+    }
+
+    /// A sink whose first `tray` waits (the UI thread is busy, say) until
+    /// it is released, and that keeps the `pending_settings` of the states
+    /// sent to the windows, in order.
+    #[derive(Clone)]
+    struct Gated {
+        entered: SyncSender<()>,
+        release: Arc<Mutex<Receiver<()>>>,
+        waited: Arc<AtomicBool>,
+        sent: Arc<Mutex<Vec<bool>>>,
+    }
+
+    impl EventSink for Gated {
+        fn tray(&self, _status: &EngineStatus) {
+            if !self.waited.swap(true, Ordering::SeqCst) {
+                self.entered.send(()).unwrap();
+                let release = self.release.lock().unwrap();
+                let _ = release.recv_timeout(Duration::from_secs(5));
+            }
+        }
+
+        fn toast(&self, _toast: Toast) {}
+
+        fn status(&self, status: &EngineStatus) {
+            self.sent.lock().unwrap().push(status.pending_settings);
+        }
+
+        fn media(&self, _path: &Path) {}
+    }
+
+    #[test]
+    fn a_publish_never_tells_an_older_state_after_a_newer_one() {
+        let host = Fake::default().host();
+        host.dispatch(&buffer_started(), &Recorded::default());
+        let (entered_tx, entered) = sync_channel(1);
+        let (release, release_rx) = sync_channel(1);
+        let sink = Gated {
+            entered: entered_tx,
+            release: Arc::new(Mutex::new(release_rx)),
+            waited: Arc::default(),
+            sent: Arc::default(),
+        };
+
+        // Settings saved: the command publishes the state it read…
+        let publisher = {
+            let (host, sink) = (host.clone(), sink.clone());
+            std::thread::spawn(move || host.publish(&sink))
+        };
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        // … while the engine says that they wait for the next buffer.
+        let (done_tx, done) = sync_channel(1);
+        let dispatcher = {
+            let (host, sink) = (host.clone(), sink.clone());
+            std::thread::spawn(move || {
+                host.dispatch(&EngineEvent::Warning(SETTINGS_PENDING.into()), &sink);
+                let _ = done_tx.send(());
+            })
+        };
+        // The event waits for the publish to be over; should it not, it is
+        // given the time to get ahead of it.
+        let overtook = done.recv_timeout(Duration::from_millis(150)).is_ok();
+        release.send(()).unwrap();
+        publisher.join().unwrap();
+        dispatcher.join().unwrap();
+
+        assert!(!overtook, "the event was told before the older state");
+        assert_eq!(*sink.sent.lock().unwrap(), [false, true]);
+        assert!(host.status().pending_settings);
+    }
+
+    #[test]
+    fn a_failure_is_shown_then_toasted() {
+        let host = Fake::default().host();
+        let sink = Recorded::default();
+        host.fail_with(&sink, "config.toml: line 2".into());
+        assert_eq!(
+            *sink.0.lock().unwrap(),
+            [
+                "tray buffer=false",
+                "status pending=false",
+                "toast Raidtech Clipper : erreur"
+            ]
+        );
+        assert_eq!(
+            host.status(),
+            EngineStatus {
+                error: Some("config.toml: line 2".into()),
+                ..EngineStatus::default()
+            }
+        );
+    }
+
+    #[test]
+    fn a_start_on_purpose_forgets_the_last_automatic_restart() {
+        const RESTARTED: &str = "toast Le moteur a redémarré après une erreur";
+        let fake = Fake::default();
+        let host = fake.started();
+        fake.kill_engine();
+        wait_until("the engine is restarted", || fake.count(RESTARTED) == 1);
+        fake.kill_engine();
+        wait_until("the host gives up", || host.status().error.is_some());
+
+        // « Redémarrer le moteur », or settings saved.
+        host.start_with(fake.clone(), Config::default(), paths());
+        wait_until("the engine runs", || host.status().running);
+        assert_eq!(fake.count("start"), 3);
+
+        // Dead within the minute of the old automatic restart: that one no
+        // longer counts, this engine is restarted once too.
+        fake.kill_engine();
+        wait_until("the engine is restarted", || fake.count(RESTARTED) == 2);
+        assert!(host.status().running);
+        assert_eq!(host.status().error, None);
+        assert_eq!(fake.count("start"), 4);
     }
 
     #[test]
     fn a_saved_clip_is_announced_before_it_is_indexed() {
-        let status = Mutex::new(EngineStatus::default());
+        let host = Fake::default().host();
         let event = EngineEvent::ClipSaved {
             info: ClipInfo {
                 path: PathBuf::from(r"C:\lib\Bureau\a.mp4"),
@@ -753,11 +942,11 @@ mod tests {
             elapsed: Duration::from_millis(200),
         };
         assert_eq!(
-            dispatched(&status, event),
+            dispatched(&host, event),
             [
                 "tray buffer=false",
-                "toast Clip enregistré",
                 "status pending=false",
+                "toast Clip enregistré",
                 r"media C:\lib\Bureau\a.mp4",
             ]
         );
@@ -765,44 +954,34 @@ mod tests {
 
     #[test]
     fn the_state_shown_is_the_one_after_the_event() {
-        let status = Mutex::new(EngineStatus::default());
-        let started = EngineEvent::BufferStarted {
-            target: "Bureau (monitor 1)".into(),
-            width: 1920,
-            height: 1080,
-            fps: 60,
-            codec: Codec::Hevc,
-            bitrate_bps: 20_000_000,
-            seconds: 120,
-            audio_tracks: Vec::new(),
-        };
+        let host = Fake::default().host();
         assert_eq!(
-            dispatched(&status, started),
+            dispatched(&host, buffer_started()),
             ["tray buffer=true", "status pending=false"]
         );
         assert_eq!(
-            dispatched(&status, EngineEvent::Warning(SETTINGS_PENDING.into())),
+            dispatched(&host, EngineEvent::Warning(SETTINGS_PENDING.into())),
             ["tray buffer=true", "status pending=true"]
         );
-        assert!(status.lock().unwrap().pending_settings);
+        assert!(host.status().pending_settings);
         let stopped = EngineEvent::BufferStopped {
             reason: StopReason::Toggled,
         };
         assert_eq!(
-            dispatched(&status, stopped),
+            dispatched(&host, stopped),
             ["tray buffer=false", "status pending=false"]
         );
     }
 
     #[test]
     fn a_warning_of_a_key_press_is_a_toast_and_no_file() {
-        let status = Mutex::new(EngineStatus::default());
+        let host = Fake::default().host();
         assert_eq!(
-            dispatched(&status, EngineEvent::Warning(NO_BUFFER.into())),
+            dispatched(&host, EngineEvent::Warning(NO_BUFFER.into())),
             [
                 "tray buffer=false",
-                "toast Raidtech Clipper",
-                "status pending=false"
+                "status pending=false",
+                "toast Raidtech Clipper"
             ]
         );
     }

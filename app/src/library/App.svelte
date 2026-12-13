@@ -28,6 +28,7 @@
     groupByGame,
     isFiltered,
     localDay,
+    rootMissingAfter,
     sortItems,
     toQuery,
     type FilterState,
@@ -175,8 +176,10 @@
   }
 
   function changed(change: LibraryChange) {
+    // The notice of a missing folder follows the rescan behind the change.
+    rootMissing = rootMissingAfter(rootMissing, change)
     if (change.reset) {
-      // The core has rescanned already.
+      // The core has rescanned already: no second walk of the disk here.
       moving = null
       void load()
     } else {
@@ -292,7 +295,7 @@
   async function rename(item: MediaItem, name: string) {
     const renamed = await libraryRename(item.id, name)
     // No event for a rename: the answer is the change.
-    absorb({ added: [], updated: [renamed], removed: [], reset: false })
+    absorb({ added: [], updated: [renamed], removed: [], reset: false, root_missing: null })
   }
 
   function askDelete(ids: number[]) {
@@ -308,7 +311,7 @@
       const gone = new Set(result.deleted)
       const next = nextAfterRemoval(shown, gone, focused)
       const lostFocus = focused !== null && gone.has(focused)
-      absorb({ added: [], updated: [], removed: result.deleted, reset: false })
+      absorb({ added: [], updated: [], removed: result.deleted, reset: false, root_missing: null })
       kept = result.kept.map((k) => ({ name: names.get(k.id) ?? `#${k.id}`, reason: k.reason }))
       if (lostFocus) {
         focused = next

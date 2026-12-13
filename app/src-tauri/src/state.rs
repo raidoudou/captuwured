@@ -1,15 +1,19 @@
 //! What the app shares between its threads and its commands.
 //!
-//! Lock order: `saving`, then `config`, then `library`.
+//! Lock order: `saving`, then `config`, then `library`; and `saving`, then
+//! the locks of the [`EngineHost`] in their own order (the engine lock,
+//! then `publishing`, then its state or its copy of the settings: see
+//! [`crate::host`]).
 //!
 //! - `saving` is held for a whole save, reset or restart of the settings
 //!   (`config.toml` written, engine given the settings), so that two of
 //!   them never interleave; it **may** be held across calls to the
 //!   [`EngineHost`]. Nothing else takes it.
 //! - `config` is **never held across a call to the [`EngineHost`]**
-//!   (`apply_config`, `start`, `suspend_hotkeys`, `request`…): those wait
-//!   for the engine, up to a recorder start. Read or replace the settings,
-//!   release the lock, then call the host.
+//!   (`apply_config`, `start`, `suspend_hotkeys`, `request`, `republish`,
+//!   `fail`…): those wait for the engine, up to a recorder start, or take
+//!   `publishing`, which is never taken with `config` held. Read or replace
+//!   the settings, release the lock, then call the host.
 //! - The locks of the [`EngineHost`] are never held together with
 //!   `library`.
 //! - The event thread of the host takes neither `config` nor the engine
@@ -74,6 +78,9 @@ pub struct LibraryChange {
     pub removed: Vec<i64>,
     /// The index changed as a whole: the windows read it again.
     pub reset: bool,
+    /// After a rescan: whether it found the library folder missing
+    /// (unplugged disk…). `None`: the change does not come from a rescan.
+    pub root_missing: Option<bool>,
 }
 
 impl LibraryChange {
@@ -85,10 +92,12 @@ impl LibraryChange {
         }
     }
 
-    /// The index is to be read again.
-    pub fn reset() -> LibraryChange {
+    /// The index is to be read again, after the rescan that gave `report`
+    /// (`None`: it failed).
+    pub fn reset(report: Option<&RescanReport>) -> LibraryChange {
         LibraryChange {
             reset: true,
+            root_missing: report.map(|report| report.root_missing),
             ..LibraryChange::default()
         }
     }
@@ -267,9 +276,23 @@ mod tests {
 
     #[test]
     fn a_library_change_is_sent_with_these_json_names() {
+        let json = |change: LibraryChange| serde_json::to_value(change).unwrap();
+        // The rescan failed: nothing is known of the folder.
         assert_eq!(
-            serde_json::to_value(LibraryChange::reset()).unwrap(),
-            serde_json::json!({ "added": [], "updated": [], "removed": [], "reset": true })
+            json(LibraryChange::reset(None)),
+            serde_json::json!({
+                "added": [], "updated": [], "removed": [], "reset": true, "root_missing": null
+            })
+        );
+        let mut report = RescanReport::default();
+        assert_eq!(
+            json(LibraryChange::reset(Some(&report)))["root_missing"],
+            false
+        );
+        report.root_missing = true;
+        assert_eq!(
+            json(LibraryChange::reset(Some(&report)))["root_missing"],
+            true
         );
     }
 

@@ -1,14 +1,17 @@
 //! What is on disk under the library root, and what the names say.
 //!
 //! Only `<root>\<folder>\*.mp4|*.png` are media (depth 1; the game is the
-//! folder name). `.part` files there are saves in progress, or leftovers of
-//! a crash once old enough.
+//! folder name). The `.part` files there that are named as the app names
+//! its files are saves in progress, or leftovers of a crash once old enough;
+//! any other `.part` belongs to another program (a download in progress…)
+//! and is never touched.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::Metadata;
 use std::io;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
@@ -35,29 +38,40 @@ pub(crate) struct DiskFile {
 #[derive(Debug, Default)]
 pub(crate) struct Walk {
     pub files: Vec<DiskFile>,
-    /// Orphan `.part` files deleted.
+    /// Orphan `.part` files of the app deleted.
     pub parts_deleted: u32,
-    /// Game folders (lowercase names) that could not be listed completely:
+    /// Game folders that could not be listed completely, by lowercase name:
     /// a file missing from `files` may still be there.
-    pub incomplete: HashSet<String>,
+    pub incomplete: HashMap<String, Incomplete>,
+}
+
+/// A game folder that could not be listed completely.
+#[derive(Debug)]
+pub(crate) struct Incomplete {
+    /// Its name, as on disk.
+    pub name: String,
+    /// Windows refused to list it (`System Volume Information`…), as
+    /// opposed to a failure that may not last.
+    pub denied: bool,
 }
 
 impl Walk {
     /// Whether the game folder `game` was not listed completely.
     pub(crate) fn is_incomplete(&self, game: &str) -> bool {
-        self.incomplete.contains(&game.to_lowercase())
+        self.incomplete.contains_key(&game.to_lowercase())
     }
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Game folders (lowercase) whose listing fails on this thread.
-    pub(crate) static FAIL_LISTING: std::cell::RefCell<HashSet<String>> =
-        std::cell::RefCell::new(HashSet::new());
+    /// Game folders (lowercase) whose listing fails on this thread, and how.
+    pub(crate) static FAIL_LISTING: std::cell::RefCell<HashMap<String, io::ErrorKind>> =
+        std::cell::RefCell::new(HashMap::new());
 }
 
-/// Media files of the game folders of `root`. Orphan `.part` files are
-/// deleted when `delete_parts`. An error listing the root itself is returned
+/// Media files of the game folders of `root`. Orphan `.part` files of the
+/// app ([`is_own_part`]) are deleted when `delete_parts`; no other file ever
+/// is. An error listing the root itself is returned
 /// (nothing is known); an error inside a game folder marks it incomplete.
 pub(crate) fn walk(root: &Path, delete_parts: bool) -> io::Result<Walk> {
     let mut walk = Walk::default();
@@ -71,7 +85,10 @@ pub(crate) fn walk(root: &Path, delete_parts: bool) -> io::Result<Walk> {
         };
         if let Err(e) = walk_game(&dir.path(), &game, delete_parts, &mut walk) {
             tracing::warn!("cannot list {} completely: {e}", dir.path().display());
-            walk.incomplete.insert(game.to_lowercase());
+            let denied = e.kind() == io::ErrorKind::PermissionDenied;
+            let key = game.to_lowercase();
+            walk.incomplete
+                .insert(key, Incomplete { name: game, denied });
         }
     }
     Ok(walk)
@@ -79,8 +96,8 @@ pub(crate) fn walk(root: &Path, delete_parts: bool) -> io::Result<Walk> {
 
 fn walk_game(dir: &Path, game: &str, delete_parts: bool, walk: &mut Walk) -> io::Result<()> {
     #[cfg(test)]
-    if FAIL_LISTING.with(|f| f.borrow().contains(&game.to_lowercase())) {
-        return Err(io::Error::other("listing failure (test)"));
+    if let Some(kind) = FAIL_LISTING.with(|f| f.borrow().get(&game.to_lowercase()).copied()) {
+        return Err(io::Error::new(kind, "listing failure (test)"));
     }
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
@@ -90,7 +107,9 @@ fn walk_game(dir: &Path, game: &str, delete_parts: bool, walk: &mut Walk) -> io:
             continue;
         }
         if is_part(&path) {
-            if delete_parts && is_orphan_part(&meta) {
+            if !is_own_part(&path) {
+                note_foreign_part(&path);
+            } else if delete_parts && is_orphan_part(&meta) {
                 match std::fs::remove_file(&path) {
                     Ok(()) => walk.parts_deleted += 1,
                     Err(e) => tracing::warn!("cannot delete {}: {e}", path.display()),
@@ -125,6 +144,37 @@ fn is_part(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("part"))
+}
+
+/// Whether the `.part` file `path` is one the app wrote: `<name>.mp4.part`
+/// or `<name>.png.part` where `<name>` ends with the date the app puts in
+/// its file names. The library folder is any folder the user chose, so any
+/// other `.part` there (a download of a browser, of yt-dlp…) is someone
+/// else's file. A leftover of a file the user renamed is not recognized
+/// either: it stays.
+fn is_own_part(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let lower = name.to_lowercase();
+    [".mp4.part", ".png.part"]
+        .iter()
+        .filter(|suffix| lower.ends_with(*suffix))
+        // The suffixes are ASCII: as long in `name` as in `lower`.
+        .filter_map(|suffix| name.get(..name.len().checked_sub(suffix.len())?))
+        .any(|stem| taken_at_from_name(stem).is_some())
+}
+
+/// Says once per file that a `.part` that is not the app's is left alone.
+fn note_foreign_part(path: &Path) {
+    static NOTED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+    let mut noted = NOTED.lock().unwrap_or_else(PoisonError::into_inner);
+    if noted
+        .get_or_insert_with(HashSet::new)
+        .insert(path.to_path_buf())
+    {
+        tracing::info!("{} is not a save of the app: left alone", path.display());
+    }
 }
 
 fn is_orphan_part(meta: &Metadata) -> bool {
@@ -165,6 +215,19 @@ fn normal_components(path: &Path) -> Vec<String> {
         .filter(|c| !matches!(c, Component::CurDir))
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
         .collect()
+}
+
+/// The root of the drive or of the network share `path` is on (`D:\`,
+/// `\\server\share\`); `None` for a path that names neither.
+pub(crate) fn volume_root(path: &Path) -> Option<PathBuf> {
+    match path.components().next()? {
+        Component::Prefix(prefix) => {
+            let mut root = prefix.as_os_str().to_owned();
+            root.push(r"\");
+            Some(PathBuf::from(root))
+        }
+        _ => None,
+    }
 }
 
 /// Whether two paths name the same file (case ignored).

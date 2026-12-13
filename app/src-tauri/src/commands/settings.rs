@@ -22,7 +22,6 @@ use super::{
 use crate::host::notify;
 use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, MoveGuard, library_root, lock};
 use crate::status::Toast;
-use crate::tray;
 
 /// What the settings window shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -38,6 +37,10 @@ pub struct SettingsView {
     pub library_dir: String,
     /// « Démarrer avec Windows »: the Registry key, not `config.toml`.
     pub autostart: bool,
+    /// `config.toml` no longer holds the settings in use: it was changed
+    /// outside the app (or cannot be read any more). Nothing can be saved
+    /// until it is read again (« Recharger », `settings_reload`).
+    pub stale: bool,
 }
 
 /// The game profiles, and the files that could not be read.
@@ -91,11 +94,44 @@ const NOT_SAVED: &str = "Les réglages n'ont pas été enregistrés";
 /// program…): nothing was written.
 const NOT_APPLIED: &str = "Les réglages n'ont pas été appliqués";
 
+/// Refusal of a save while `config.toml` no longer holds the settings in
+/// use: writing the form would silently undo what was changed by hand.
+pub(crate) const CONFIG_STALE: &str =
+    "config.toml a été modifié en dehors de l'application : cliquez sur Recharger";
+
+/// Title, in the settings window, of a `config.toml` read again whose
+/// library folder cannot be followed.
+const RELOADED_LIBRARY_STAYS: &str =
+    "config.toml a été relu, mais la bibliothèque ne suit pas son dossier";
+
+/// Title of a library folder that cannot be told when `config.toml` is
+/// read again (no folder of videos on this account…).
+const RELOADED_NO_FOLDER: &str = "Dossier de la bibliothèque introuvable";
+
+/// The same after « Redémarrer le moteur » of the notification area.
+const RESTARTED_LIBRARY_STAYS: &str =
+    "Le moteur a pris config.toml, mais la bibliothèque ne suit pas son dossier";
+
 /// Title of a failed change of « Démarrer avec Windows ».
 const AUTOSTART_FAILED: &str = "« Démarrer avec Windows » n'a pas pu être changé";
 
+/// Whether `config.toml` no longer holds `in_use`, the settings of the
+/// state: changed outside the app since they were read or written, or not
+/// readable any more. Another text for the same settings (a comment added)
+/// is not a change. Settings that could not be read are not stale: the
+/// window shows their error instead.
+fn is_stale(paths: &ConfigPaths, in_use: &Result<Config, String>) -> bool {
+    match in_use {
+        Ok(in_use) => load_config(paths).ok().as_ref() != Some(in_use),
+        Err(_) => false,
+    }
+}
+
+/// What the settings window shows. The caller holds `saving`, or the view
+/// may say `stale` in the middle of a save.
 pub(crate) fn settings_view(state: &AppState, autostart: bool) -> SettingsView {
     let config = lock(&state.config).clone();
+    let stale = is_stale(&state.paths, &config);
     let library_dir = library_root(config.as_ref().ok())
         .map(|dir| dir.display().to_string())
         .unwrap_or_default();
@@ -109,6 +145,7 @@ pub(crate) fn settings_view(state: &AppState, autostart: bool) -> SettingsView {
         config_file: state.paths.config_file().display().to_string(),
         library_dir,
         autostart,
+        stale,
     }
 }
 
@@ -195,20 +232,41 @@ pub(crate) fn is_reserved(root: &Path, dirs: &[PathBuf]) -> bool {
     dirs.iter().any(|dir| root.starts_with(comparable(dir)))
 }
 
-/// The library folder of `new` when it is not that of the settings in use,
-/// marked as moving (refused while it already moves). Not created yet: see
-/// [`create_root`]. A folder inside the app's own folders is refused
-/// ([`RESERVED_ROOT`]), even when it is the one in use.
+/// The folder the library is in, or is moving to.
+///
+/// While it moves: the folder of the settings in use, which the index
+/// takes at the end of the move. Otherwise the folder of the index itself,
+/// which is not that of the settings when it could not follow them (a
+/// folder that could not be created, a move that was going on): comparing
+/// with the settings would then never let it follow. Without an index, the
+/// folder of the settings.
+fn current_root(state: &AppState) -> Result<PathBuf, clipper_core::CoreError> {
+    if !state.is_moving()
+        && let Ok(root) = state.with_library(|library| library.root().to_path_buf())
+    {
+        return Ok(root);
+    }
+    library_root(lock(&state.config).as_ref().ok())
+}
+
+/// The library folder of `new` when the library is not there
+/// ([`current_root`]), marked as moving (refused while it already moves).
+/// Not created yet: see [`create_root`]. A folder inside the app's own
+/// folders is refused ([`RESERVED_ROOT`]), even when it is the one in use.
+/// A folder that cannot be told is an error under `title`.
+///
+/// The caller holds `saving`: moves only begin under it.
 fn relocation_for(
     state: &AppState,
     new: &Config,
     move_files: bool,
+    title: &str,
 ) -> Result<Option<Relocation>, String> {
-    let old = library_root(lock(&state.config).as_ref().ok()).map_err(|e| titled(NOT_SAVED, e))?;
-    let root = library_root(Some(new)).map_err(|e| titled(NOT_SAVED, e))?;
+    let root = library_root(Some(new)).map_err(|e| titled(title, e))?;
     if is_reserved(&root, &app_dirs(&state.paths.dir)) {
         return Err(RESERVED_ROOT.into());
     }
+    let old = current_root(state).map_err(|e| titled(title, e))?;
     if same_dir(&old, &root) {
         return Ok(None);
     }
@@ -232,7 +290,10 @@ fn create_root(relocation: Option<&Relocation>) -> Result<(), String> {
 /// Saves the settings of the form. In this order, so that `config.toml`
 /// never holds settings the engine refused (it would not start next time):
 ///
-/// 1. refused while `config.toml` cannot be read ([`CONFIG_UNREADABLE`]);
+/// 1. refused while `config.toml` cannot be read ([`CONFIG_UNREADABLE`]),
+///    and when it no longer holds the settings in use, changed by hand
+///    since ([`CONFIG_STALE`]): the form was filled from the settings in
+///    use, and writing it would silently undo the change;
 /// 2. checked as `config.toml` is read: an error names the key;
 /// 3. a change of library folder is refused while the library moves;
 /// 4. engine running: it takes `config` (the new folder is where it saves
@@ -261,8 +322,11 @@ pub(crate) fn settings_save_impl(
         Ok(old) => old,
         Err(_) => return Err(CONFIG_UNREADABLE.into()),
     };
+    if load_config(&state.paths).ok().as_ref() != Some(&old) {
+        return Err(CONFIG_STALE.into());
+    }
     check(&config)?;
-    let relocation = relocation_for(state, &config, move_files)?;
+    let relocation = relocation_for(state, &config, move_files, NOT_SAVED)?;
     let running = match host.apply_running(&config) {
         Some(Err(refusal)) => return Err(titled(NOT_APPLIED, refusal)),
         Some(Ok(())) => true,
@@ -332,7 +396,7 @@ pub(crate) fn settings_reset_impl(
 ) -> Result<(SettingsView, Option<Relocation>), String> {
     const NOT_RESET: &str = "Les réglages n'ont pas été réinitialisés";
     let _saving = lock(&state.saving);
-    let relocation = relocation_for(state, &Config::default(), false)?;
+    let relocation = relocation_for(state, &Config::default(), false, NOT_RESET)?;
     create_root(relocation.as_ref())?;
     let file = state.paths.config_file();
     if file.exists() {
@@ -368,8 +432,11 @@ pub(crate) fn settings_reset_impl(
 /// of the settings window). Still unreadable: the view says why, and nothing
 /// else changes. Readable: as after a reset, the state takes it, then the
 /// engine (started if it does not run) and the windows (`config-changed`);
-/// the library follows its folder (its files are not moved). The file is
-/// not written. Holds `saving` throughout.
+/// the library follows its folder (its files are not moved). A folder it
+/// cannot follow (one of the app's, one that cannot be created, a move in
+/// progress) is told in `library_problem` and stops nothing else: the
+/// engine is given the file all the same, as at startup. The file is not
+/// written. Holds `saving` throughout.
 ///
 /// Also the « Redémarrer le moteur » of the notification area
 /// ([`reload_and_restart`]).
@@ -377,21 +444,29 @@ pub(crate) fn settings_reload_impl(
     state: &AppState,
     host: &dyn SettingsHost,
     events: &dyn Events,
-) -> Result<Reloaded, String> {
+) -> Reloaded {
     let _saving = lock(&state.saving);
     let config = match load_config(&state.paths) {
         Ok(config) => config,
         Err(e) => {
             *lock(&state.config) = Err(e.to_string());
-            return Ok(Reloaded {
+            return Reloaded {
                 view: settings_view(state, host.autostart()),
                 relocation: None,
                 refused: None,
-            });
+                library_problem: None,
+            };
         }
     };
-    let relocation = relocation_for(state, &config, false)?;
-    create_root(relocation.as_ref())?;
+    // Before the state takes the file: without an index, the folder the
+    // library is in is that of the settings in use. A relocation whose
+    // folder cannot be created is given up (the library no longer moves).
+    let followed = relocation_for(state, &config, false, RELOADED_NO_FOLDER)
+        .and_then(|relocation| create_root(relocation.as_ref()).map(|()| relocation));
+    let (relocation, library_problem) = match followed {
+        Ok(relocation) => (relocation, None),
+        Err(problem) => (None, Some(problem)),
+    };
     *lock(&state.config) = Ok(config.clone());
     let applied = match host.apply_running(&config) {
         Some(applied) => applied,
@@ -401,7 +476,7 @@ pub(crate) fn settings_reload_impl(
         }
     };
     send(events, CONFIG_CHANGED, &config);
-    Ok(Reloaded {
+    Reloaded {
         view: settings_view(state, host.autostart()),
         // The state follows the file whatever the engine said: so does the
         // library.
@@ -409,7 +484,8 @@ pub(crate) fn settings_reload_impl(
         refused: applied
             .err()
             .map(|e| titled("config.toml a été relu, mais le moteur ne l'a pas pris", e)),
-    })
+        library_problem,
+    }
 }
 
 /// What [`settings_reload_impl`] did.
@@ -421,6 +497,10 @@ pub(crate) struct Reloaded {
     pub relocation: Option<Relocation>,
     /// The engine kept its settings (a hotkey taken…): French message.
     pub refused: Option<String>,
+    /// The library could not follow the folder of the file read (a folder
+    /// of the app, a folder that cannot be created, a move in progress):
+    /// why. The engine took the file all the same.
+    pub library_problem: Option<String>,
 }
 
 /// The « Redémarrer le moteur » entry of the notification area: as
@@ -429,23 +509,41 @@ pub(crate) struct Reloaded {
 pub(crate) fn reload_and_restart(app: &AppHandle) {
     let state = app.state::<AppState>();
     let host = AppHost { app, state: &state };
-    match settings_reload_impl(&state, &host, app) {
-        Ok(reloaded) => {
-            if let Some(error) = reloaded.view.error {
-                state.host.fail(app, error);
-            }
-            refresh_tray(app, &state);
-            if let Some(relocation) = reloaded.relocation {
-                spawn_relocation(app, relocation);
-            }
-            if let Some(refused) = reloaded.refused {
-                notify(app, Toast::error(refused));
-            }
-        }
-        Err(e) => {
-            tracing::error!("engine restart: {e}");
-            notify(app, Toast::error(e));
-        }
+    let reloaded = settings_reload_impl(&state, &host, app);
+    if let Some(error) = reloaded.view.error {
+        state.host.fail(app, error);
+    }
+    state.host.republish(app);
+    if let Some(relocation) = reloaded.relocation {
+        spawn_relocation(app, relocation);
+    }
+    if let Some(refused) = reloaded.refused {
+        tracing::error!("engine restart: {refused}");
+        notify(app, Toast::error(refused));
+    }
+    if let Some(problem) = reloaded.library_problem {
+        let problem = titled(RESTARTED_LIBRARY_STAYS, problem);
+        tracing::error!("engine restart: {problem}");
+        notify(app, Toast::error(problem));
+    }
+}
+
+/// What `settings_reload` answers, once the engine was given the file: the
+/// view, or what went wrong (the engine's refusal, the library that does
+/// not follow).
+pub(crate) fn reload_answer(
+    view: SettingsView,
+    refused: Option<String>,
+    library_problem: Option<String>,
+) -> Result<SettingsView, String> {
+    let problems: Vec<String> = refused
+        .into_iter()
+        .chain(library_problem.map(|problem| titled(RELOADED_LIBRARY_STAYS, problem)))
+        .collect();
+    if problems.is_empty() {
+        Ok(view)
+    } else {
+        Err(problems.join(" — "))
     }
 }
 
@@ -492,7 +590,11 @@ pub(crate) fn relocate_impl(
         .and_then(|()| state.rescan_and_tidy());
     // The rescans of the windows may run again.
     drop(relocation);
-    send(events, LIBRARY_CHANGED, &LibraryChange::reset());
+    send(
+        events,
+        LIBRARY_CHANGED,
+        &LibraryChange::reset(rescanned.as_ref().ok()),
+    );
     match (problem, rescanned) {
         (Some(problem), _) => Err(problem),
         (None, Err(e)) => Err(e),
@@ -639,17 +741,14 @@ fn spawn_relocation(app: &AppHandle, relocation: Relocation) {
     });
 }
 
-/// After the settings changed: the tooltip and the menu of the
-/// notification area show the hotkeys in use.
-fn refresh_tray(app: &AppHandle, state: &AppState) {
-    tray::refresh(app, &state.host.status(), &state.host.hotkeys());
-}
-
 #[tauri::command]
 pub async fn settings_get(app: AppHandle) -> Result<SettingsView, String> {
     blocking(app, |app| {
         let state = app.state::<AppState>();
         let autostart = AppHost { app, state: &state }.autostart();
+        // Not in the middle of a save, whose file is written before the
+        // state takes the settings: the view would say `stale`.
+        let _saving = lock(&state.saving);
         Ok(settings_view(&state, autostart))
     })
     .await
@@ -669,7 +768,8 @@ pub async fn settings_save(
         let host = AppHost { app, state: &state };
         let (view, relocation) =
             settings_save_impl(&state, &host, app, config, autostart, move_files)?;
-        refresh_tray(app, &state);
+        // The menu shows the hotkeys in use.
+        state.host.republish(app);
         if let Some(relocation) = relocation {
             spawn_relocation(app, relocation);
         }
@@ -684,7 +784,7 @@ pub async fn settings_reset(app: AppHandle) -> Result<SettingsView, String> {
         let state = app.state::<AppState>();
         let host = AppHost { app, state: &state };
         let (view, relocation) = settings_reset_impl(&state, &host, app)?;
-        refresh_tray(app, &state);
+        state.host.republish(app);
         if let Some(relocation) = relocation {
             spawn_relocation(app, relocation);
         }
@@ -698,15 +798,12 @@ pub async fn settings_reload(app: AppHandle) -> Result<SettingsView, String> {
     blocking(app, |app| {
         let state = app.state::<AppState>();
         let host = AppHost { app, state: &state };
-        let reloaded = settings_reload_impl(&state, &host, app)?;
-        refresh_tray(app, &state);
+        let reloaded = settings_reload_impl(&state, &host, app);
+        state.host.republish(app);
         if let Some(relocation) = reloaded.relocation {
             spawn_relocation(app, relocation);
         }
-        match reloaded.refused {
-            Some(refused) => Err(refused),
-            None => Ok(reloaded.view),
-        }
+        reload_answer(reloaded.view, reloaded.refused, reloaded.library_problem)
     })
     .await
 }
@@ -1043,11 +1140,265 @@ mod tests {
         .unwrap();
         let host = FakeHost::default();
         let events = Recorder::default();
-        let error = settings_reload_impl(&state, &host, &events).unwrap_err();
-        assert_eq!(error, RESERVED_ROOT);
+        let reloaded = settings_reload_impl(&state, &host, &events);
+        // The library does not go there…
+        assert_eq!(reloaded.library_problem.as_deref(), Some(RESERVED_ROOT));
+        assert!(reloaded.relocation.is_none());
         assert!(!inside.exists());
-        assert!(host.log().is_empty(), "{:?}", host.log());
-        assert_eq!(*lock(&state.config), Ok(Config::default()));
+        assert!(!state.is_moving());
+        // … but « Redémarrer le moteur » still starts the engine, with the
+        // file as it is read.
+        assert_eq!(host.log(), ["apply Alt+F10", "start Alt+F10"]);
+        assert!(reloaded.refused.is_none());
+        let read = Config {
+            library_dir: Some(inside),
+            ..Config::default()
+        };
+        assert_eq!(*lock(&state.config), Ok(read.clone()));
+        assert_eq!(reloaded.view.config, Some(read));
+        assert_eq!(events.names(), [CONFIG_CHANGED]);
+
+        // The settings window is told once the engine has been given the file.
+        let answer = reload_answer(reloaded.view, reloaded.refused, reloaded.library_problem);
+        assert_eq!(
+            answer.unwrap_err(),
+            format!(
+                "config.toml a été relu, mais la bibliothèque ne suit pas son dossier : {RESERVED_ROOT}"
+            )
+        );
+    }
+
+    #[test]
+    fn a_reloaded_config_whose_folder_cannot_be_created_still_restarts_the_engine() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        let file = temp.path().join("file.txt");
+        fs::write(&file, "x").unwrap();
+        fs::write(
+            state.paths.config_file(),
+            format!(
+                "library_dir = '{}'\n[hotkeys]\nclip = \"Ctrl+K\"\n",
+                file.join("Clips").display()
+            ),
+        )
+        .unwrap();
+        let host = FakeHost {
+            refuse: true,
+            ..FakeHost::running()
+        };
+        let events = Recorder::default();
+        let reloaded = settings_reload_impl(&state, &host, &events);
+        let problem = reloaded.library_problem.clone().unwrap();
+        assert!(
+            problem.starts_with("Impossible de créer le dossier "),
+            "{problem}"
+        );
+        assert!(reloaded.relocation.is_none());
+        assert!(!state.is_moving(), "the move was given up");
+        assert_eq!(host.log(), ["apply Ctrl+K"]);
+        // Both are told: the engine's refusal, then the library.
+        let refused = reloaded.refused.clone().unwrap();
+        let answer = reload_answer(reloaded.view, reloaded.refused, reloaded.library_problem);
+        assert_eq!(
+            answer.unwrap_err(),
+            format!(
+                "{refused} — config.toml a été relu, mais la bibliothèque ne suit pas son dossier : {problem}"
+            )
+        );
+    }
+
+    #[test]
+    fn a_reload_without_a_problem_answers_the_view() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        let view = settings_view(&state, true);
+        assert_eq!(reload_answer(view.clone(), None, None), Ok(view.clone()));
+        assert_eq!(
+            reload_answer(view, Some("refus".into()), None),
+            Err("refus".to_string())
+        );
+    }
+
+    /// A user's `config.toml` changed in an editor while the app runs.
+    const EDITED: &str = "# my settings\nfeedback_sound = false\n[hotkeys]\nclip = \"Ctrl+J\"\n";
+
+    #[test]
+    fn a_config_changed_by_hand_is_not_overwritten_by_a_save() {
+        for by_hand in [EDITED, "feedback_sound = \n"] {
+            let temp = tempfile::tempdir().unwrap();
+            let state = state_with_config(temp.path(), MINE);
+            assert!(!settings_view(&state, false).stale);
+            fs::write(state.paths.config_file(), by_hand).unwrap();
+            assert!(settings_view(&state, false).stale, "{by_hand}");
+
+            let host = FakeHost::running();
+            let events = Recorder::default();
+            let error =
+                settings_save_impl(&state, &host, &events, with_clip("Ctrl+K"), true, false)
+                    .unwrap_err();
+            assert_eq!(
+                error,
+                "config.toml a été modifié en dehors de l'application : cliquez sur Recharger"
+            );
+            assert_eq!(config_text(&state), by_hand);
+            assert!(host.log().is_empty(), "nothing applied: {:?}", host.log());
+            assert!(events.names().is_empty());
+            assert_eq!(*lock(&state.config), Ok(Config::default()));
+        }
+    }
+
+    #[test]
+    fn once_read_again_a_config_changed_by_hand_can_be_saved() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        fs::write(state.paths.config_file(), EDITED).unwrap();
+        let host = FakeHost::running();
+        let events = Recorder::default();
+        let reloaded = settings_reload_impl(&state, &host, &events);
+        assert!(!reloaded.view.stale);
+        let mut config = reloaded.view.config.unwrap();
+        assert_eq!(config.hotkeys.clip, "Ctrl+J");
+        config.feedback_sound = true;
+        let (view, _) =
+            settings_save_impl(&state, &host, &events, config.clone(), false, false).unwrap();
+        assert!(!view.stale);
+        let text = config_text(&state);
+        assert!(text.starts_with("# my settings\n"), "{text}");
+        assert!(text.contains("clip = \"Ctrl+J\""), "{text}");
+        assert!(text.contains("feedback_sound = true"), "{text}");
+    }
+
+    #[test]
+    fn a_comment_added_by_hand_does_not_refuse_a_save() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        // Same settings, another text: nothing of the user's would be undone.
+        fs::write(
+            state.paths.config_file(),
+            format!("{MINE}# a note of mine\n"),
+        )
+        .unwrap();
+        assert!(!settings_view(&state, false).stale);
+        let host = FakeHost::running();
+        let events = Recorder::default();
+        settings_save_impl(&state, &host, &events, with_clip("Ctrl+K"), false, false).unwrap();
+        let text = config_text(&state);
+        assert!(text.contains("# a note of mine"), "{text}");
+        assert!(text.contains("clip = \"Ctrl+K\""), "{text}");
+    }
+
+    #[test]
+    fn settings_saved_with_every_key_changed_can_be_saved_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        let host = FakeHost::running();
+        let events = Recorder::default();
+        // What is written must read back as the settings in use, or the next
+        // save would be refused as changed by hand.
+        let mut config = Config {
+            library_dir: Some(temp.path().join("Clips é")),
+            feedback_sound: false,
+            ..Config::default()
+        };
+        config.hotkeys.clip = "Ctrl+Shift+F10".into();
+        config.screenshots.clipboard = !config.screenshots.clipboard;
+        config.detection.exclude = vec!["obs64.exe".into(), "Jeu é.exe".into()];
+        config.profile = ProfileOverrides {
+            auto_buffer: Some(false),
+            buffer_seconds: Some(45),
+            fps: Some(120),
+            bitrate_mbps: Some(Bitrate::Mbps(80)),
+            codec: Some(Codec::H264),
+            mic: Some(false),
+            ..config.profile
+        };
+        let (view, _moved) =
+            settings_save_impl(&state, &host, &events, config.clone(), false, false).unwrap();
+        assert!(!view.stale);
+        config.feedback_sound = true;
+        let (view, none) =
+            settings_save_impl(&state, &host, &events, config.clone(), false, false).unwrap();
+        assert!(none.is_none());
+        assert_eq!(view.config, Some(config));
+    }
+
+    /// `state`, with a `config.toml` that holds `text`, read.
+    fn read_config(state: &AppState, text: &str) {
+        fs::create_dir_all(&state.paths.dir).unwrap();
+        fs::write(state.paths.config_file(), text).unwrap();
+        *lock(&state.config) = load_config(&state.paths).map_err(|e| e.to_string());
+        assert!(lock(&state.config).is_ok());
+    }
+
+    fn in_folder(root: &Path) -> Config {
+        Config {
+            library_dir: Some(root.to_path_buf()),
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn the_library_follows_from_where_its_index_is() {
+        let temp = tempfile::tempdir().unwrap();
+        let (a, b) = (temp.path().join("A"), temp.path().join("B"));
+        fs::create_dir_all(&a).unwrap();
+        let state = state_with_library(temp.path(), &a);
+        // The settings say B, but the index could not follow them then (a
+        // folder that could not be created, a move in progress): still on A.
+        read_config(&state, &format!("library_dir = '{}'\n", b.display()));
+        let host = FakeHost::running();
+        let events = Recorder::default();
+
+        // A, where the index is: nothing to follow.
+        let (_, relocation) =
+            settings_save_impl(&state, &host, &events, in_folder(&a), false, false).unwrap();
+        assert!(relocation.is_none());
+        // B again: this time the index follows.
+        let (_, relocation) =
+            settings_save_impl(&state, &host, &events, in_folder(&b), false, false).unwrap();
+        assert_eq!(relocation.unwrap().root, b);
+    }
+
+    #[test]
+    fn other_settings_are_saved_while_the_index_has_not_followed_yet() {
+        let temp = tempfile::tempdir().unwrap();
+        let (a, b) = (temp.path().join("A"), temp.path().join("B"));
+        fs::create_dir_all(&a).unwrap();
+        let state = state_with_library(temp.path(), &a);
+        read_config(&state, &format!("library_dir = '{}'\n", a.display()));
+        let host = FakeHost::running();
+        let events = Recorder::default();
+        let (_, relocation) =
+            settings_save_impl(&state, &host, &events, in_folder(&b), false, true).unwrap();
+        let relocation = relocation.unwrap();
+        // The move is going on: the index is still on A, the settings on B.
+        let mut same_folder = in_folder(&b);
+        same_folder.feedback_sound = false;
+        let (_, none) =
+            settings_save_impl(&state, &host, &events, same_folder, false, false).unwrap();
+        assert!(none.is_none());
+        let error =
+            settings_save_impl(&state, &host, &events, in_folder(&a), false, false).unwrap_err();
+        assert_eq!(error, MOVE_IN_PROGRESS);
+        drop(relocation);
+    }
+
+    #[test]
+    fn the_windows_are_told_when_the_new_folder_is_missing() {
+        let temp = tempfile::tempdir().unwrap();
+        let old_root = temp.path().join("A");
+        write_png(&old_root.join("Jeu").join("a.png"));
+        let state = state_with_library(temp.path(), &old_root);
+        // Unplugged between the save and the end of the move, say.
+        let gone = temp.path().join("Débranché");
+        let events = Recorder::default();
+        let relocation = Relocation::begin(&state, gone, false).unwrap();
+        relocate_impl(&state, relocation, &events).unwrap();
+        let sent = events.payloads(LIBRARY_CHANGED);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["reset"], true);
+        assert_eq!(sent[0]["root_missing"], true);
+        assert_eq!(indexed(&state).len(), 1, "nothing removed");
     }
 
     #[test]
@@ -1185,7 +1536,9 @@ mod tests {
             view,
             relocation,
             refused,
-        } = settings_reload_impl(&state, &host, &events).unwrap();
+            library_problem,
+        } = settings_reload_impl(&state, &host, &events);
+        assert!(library_problem.is_none());
         assert!(relocation.is_none());
         assert!(refused.is_none());
         assert_eq!(view.config, None);
@@ -1201,7 +1554,9 @@ mod tests {
             view,
             relocation,
             refused,
-        } = settings_reload_impl(&state, &host, &events).unwrap();
+            library_problem,
+        } = settings_reload_impl(&state, &host, &events);
+        assert!(library_problem.is_none());
         assert!(relocation.is_none(), "same default folder");
         assert!(refused.is_none());
         assert_eq!(view.error, None);
@@ -1234,7 +1589,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let reloaded = settings_reload_impl(&state, &host, &events).unwrap();
+        let reloaded = settings_reload_impl(&state, &host, &events);
         let error = reloaded.refused.unwrap();
         assert!(
             error.starts_with("config.toml a été relu, mais le moteur ne l'a pas pris : "),
@@ -1262,7 +1617,7 @@ mod tests {
             format!("library_dir = '{}'\n", new_root.display()),
         )
         .unwrap();
-        let reloaded = settings_reload_impl(&state, &host, &events).unwrap();
+        let reloaded = settings_reload_impl(&state, &host, &events);
         assert!(reloaded.refused.is_none());
         assert_eq!(reloaded.view.library_dir, new_root.display().to_string());
         let relocation = reloaded.relocation.unwrap();
@@ -1277,9 +1632,10 @@ mod tests {
     #[test]
     fn a_failed_write_gives_the_old_settings_and_autostart_back() {
         let temp = tempfile::tempdir().unwrap();
-        let state = AppState::for_tests(temp.path(), Err("no library".into()));
-        // `config.toml` cannot be read nor written: it is a folder.
-        fs::create_dir_all(state.paths.config_file()).unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        // `config.toml` cannot be written: the name of its temporary file
+        // is taken by a folder.
+        fs::create_dir_all(state.paths.dir.join("config.toml.part")).unwrap();
         let host = FakeHost::running();
         let events = Recorder::default();
         let error = settings_save_impl(&state, &host, &events, with_clip("Ctrl+K"), true, false)
@@ -1328,6 +1684,7 @@ mod tests {
         );
         assert_eq!(events.names(), [LIBRARY_CHANGED]);
         assert_eq!(events.payloads(LIBRARY_CHANGED)[0]["reset"], true);
+        assert_eq!(events.payloads(LIBRARY_CHANGED)[0]["root_missing"], false);
         assert!(!state.is_moving());
     }
 

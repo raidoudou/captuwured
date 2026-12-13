@@ -116,10 +116,16 @@ pub struct RescanReport {
     /// Changed files, and files found again after a move or a rename (same `id`).
     pub updated: Vec<MediaItem>,
     pub removed: Vec<i64>,
-    /// Orphan `.part` files older than 10 minutes, deleted.
+    /// Orphan `.part` files of the app older than 10 minutes, deleted.
     pub parts_deleted: u32,
     /// The library folder does not exist (unplugged disk…): nothing was removed.
     pub root_missing: bool,
+    /// Rows of files outside the library folder (an old folder) kept because
+    /// their drive or network share cannot be reached now.
+    pub kept_offline: u32,
+    /// Game folders that could not be listed completely (their names, in
+    /// order): their rows were left alone, and no row was removed.
+    pub incomplete: Vec<String>,
 }
 
 impl RescanReport {

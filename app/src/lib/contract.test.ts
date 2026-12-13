@@ -120,7 +120,9 @@ describe('fixtures of the core', () => {
       config_file: true,
       library_dir: true,
       autostart: true,
+      stale: true,
     })
+    expect(view.stale).toBe(false)
     const profile = view.config.profile
     expect(profile.codec).toBe('hevc')
     expect(profile.resolution).toBe('native')
@@ -183,11 +185,23 @@ describe('fixtures of the core', () => {
       removed: true,
       parts_deleted: true,
       root_missing: true,
+      kept_offline: true,
+      incomplete: true,
       skipped: true,
     })
     expect(fixtures.libraryRescan.root_missing).toBe(false)
+    expect(fixtures.libraryRescan.kept_offline).toBe(2)
+    expect(fixtures.libraryRescan.incomplete).toEqual(['Elden Ring'])
     expect(fixtures.libraryRescan.skipped).toBe(false)
+    expectKeys<LibraryChange>(fixtures.libraryChange, {
+      added: true,
+      updated: true,
+      removed: true,
+      reset: true,
+      root_missing: true,
+    })
     expect(fixtures.libraryChange.reset).toBe(false)
+    expect(fixtures.libraryChange.root_missing).toBe(false)
     expect(fixtures.gameCount.map((g) => g.game)).toEqual(['Bureau', 'Star Citizen'])
   })
 })

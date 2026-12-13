@@ -59,6 +59,12 @@ export interface RescanReport {
   parts_deleted: number
   /// The library folder is missing (unplugged disk): nothing was removed.
   root_missing: boolean
+  /// Rows of files left in an old folder, kept because their drive or
+  /// network share cannot be reached now.
+  kept_offline: number
+  /// Game folders that could not be listed completely (their names): their
+  /// rows were left alone, and no row was removed.
+  incomplete: string[]
 }
 
 /// `LibraryRescan`: what `library_rescan` answers.
@@ -76,6 +82,10 @@ export interface LibraryChange {
   updated: MediaItem[]
   removed: number[]
   reset: boolean
+  /// After a rescan: whether the library folder was found missing. `null`:
+  /// the change does not come from a rescan (a file just saved), nothing
+  /// is known of the folder.
+  root_missing: boolean | null
 }
 
 /// `KeptMedia`: a media that did not go to the recycle bin.
@@ -178,6 +188,9 @@ export interface SettingsView {
   /// The folder in use (the default one when `library_dir` is `null`).
   library_dir: string
   autostart: boolean
+  /// `config.toml` was changed outside the app since it was read: saving is
+  /// refused until it is read again (offer `settingsReload`).
+  stale: boolean
 }
 
 /// `GameProfile`: a file of `profiles\`. `file` is ignored when sent back.

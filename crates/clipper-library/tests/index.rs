@@ -219,18 +219,49 @@ fn a_file_changed_after_the_probe_step_is_probed_again() {
 }
 
 #[test]
-fn old_part_files_are_deleted_recent_ones_kept() {
+fn old_part_files_of_the_app_are_deleted_recent_ones_kept() {
     let (dir, root) = sample_root();
-    let old = root.join("Jeu A").join("old.mp4.part");
-    let recent = root.join("Jeu A").join("recent.mp4.part");
-    std::fs::write(&old, b"crashed save").unwrap();
+    let game = root.join("Jeu A");
+    let old = game.join("Jeu A 2026-03-07 09-04-05.mp4.part");
+    let old_shot = game.join("Jeu A 2026-03-07 09-04-06 (2).PNG.part");
+    let recent = game.join("Jeu A 2026-03-07 09-04-07.mp4.part");
+    for part in [&old, &old_shot] {
+        std::fs::write(part, b"crashed save").unwrap();
+        set_mtime(part, SystemTime::now() - Duration::from_secs(11 * 60));
+    }
     std::fs::write(&recent, b"save in progress").unwrap();
-    set_mtime(&old, SystemTime::now() - Duration::from_secs(11 * 60));
     let mut lib = open(dir.path(), &root);
     let report = lib.rescan().unwrap();
-    assert_eq!(report.parts_deleted, 1);
-    assert!(!old.exists());
+    assert_eq!(report.parts_deleted, 2);
+    assert!(!old.exists() && !old_shot.exists());
     assert!(recent.exists());
+    assert_eq!(all(&lib).len(), 2, "a .part is never indexed");
+}
+
+#[test]
+fn part_files_of_other_programs_are_never_deleted() {
+    let (dir, root) = sample_root();
+    let game = root.join("Jeu A");
+    // Downloads in progress (a browser, yt-dlp…) in a folder the user chose
+    // as the library, and a dated name that is not a `.mp4` nor a `.png`.
+    let foreign = [
+        game.join("film.mkv.part"),
+        game.join("video.mp4.part"),
+        game.join("Jeu A 2026-03-07 09-04-05.mkv.part"),
+        game.join("Jeu A 2026-03-07 09-04-05.part"),
+    ];
+    for part in &foreign {
+        std::fs::write(part, b"someone else's download").unwrap();
+        set_mtime(part, SystemTime::now() - Duration::from_secs(3600));
+    }
+    let mut lib = open(dir.path(), &root);
+    for _ in 0..2 {
+        let report = lib.rescan().unwrap();
+        assert_eq!(report.parts_deleted, 0);
+    }
+    for part in &foreign {
+        assert!(part.exists(), "{} was deleted", part.display());
+    }
     assert_eq!(all(&lib).len(), 2, "a .part is never indexed");
 }
 

@@ -5,13 +5,19 @@
 //!
 //! Rescan rules ([`Library::rescan`]):
 //! - missing root (unplugged disk…): `root_missing`, **no** row removed;
-//! - a row is never removed while its file exists at its recorded path,
-//!   even outside the current root (root changed without moving the files,
-//!   interrupted move): such rows stay listed;
-//! - a game folder that cannot be listed completely: its rows stay untouched,
-//!   and no missing row is removed during that rescan;
-//! - `<root>\<folder>\*.part` older than 10 minutes: deleted (an orphan of a
-//!   crash); more recent: kept (a save in progress);
+//! - a row is never removed, nor given to another file, while its file
+//!   exists at its recorded path, even outside the current root (root changed
+//!   without moving the files, interrupted move): such rows stay listed;
+//! - a row outside the current root whose drive or network share cannot be
+//!   reached stays too (`kept_offline`): nothing says its file is gone;
+//! - a game folder that cannot be listed completely (`incomplete`): its rows
+//!   stay untouched, and no missing row is removed during that rescan. A
+//!   folder Windows refuses to list and that holds no row is ignored instead
+//!   (`System Volume Information` in a library that is the root of a drive);
+//! - `<root>\<folder>\<name> <date>.mp4.part` or `.png.part`, named as the app
+//!   names its files, older than 10 minutes: deleted (an orphan of a crash);
+//!   more recent: kept (a save in progress). Any other `.part` is another
+//!   program's file (a download in progress…): never deleted;
 //! - known path, same `(bytes, mtime_ms)`: nothing; changed: metadata read again;
 //! - row whose file is gone: attached to the one unindexed file with the same
 //!   `(bytes, mtime_ms)` if there is exactly one (moved or renamed: `id`,

@@ -123,13 +123,19 @@ export const libraryRescan = () => call<LibraryRescan>('library_rescan')
 
 export const settingsGet = () => call<SettingsView>('settings_get')
 /// Returns once applied and written; a move of the files goes on after
-/// (`onMoveProgress`, `onMoveDone`).
+/// (`onMoveProgress`, `onMoveDone`). Refused when `config.toml` was changed
+/// outside the app since it was read (`stale` of the view): `settingsReload`
+/// first.
 export const settingsSave = (config: Config, autostart: boolean, moveFiles: boolean) =>
   call<SettingsView>('settings_save', { config, autostart, moveFiles })
-/// `config.toml` put aside as `config.toml.bak`, the model written instead.
+/// `config.toml` put aside as `config.toml.bak-YYYYMMDD-HHMMSS`, the model
+/// written instead.
 export const settingsReset = () => call<SettingsView>('settings_reset')
-/// `config.toml` read again (fixed by hand): `error` says why when it still
-/// cannot be read; otherwise the engine takes it, as after a reset.
+/// `config.toml` read again (fixed or changed by hand): `error` says why
+/// when it still cannot be read; otherwise the engine takes it, as after a
+/// reset. Rejects, once the engine was given the file, when the engine
+/// refused it or when the library cannot follow its folder: the settings
+/// are those of the file all the same (`config-changed` was sent).
 export const settingsReload = () => call<SettingsView>('settings_reload')
 /// Bytes of memory the buffer would take, for the main screen.
 export const bufferEstimate = (profile: ProfileOverrides, game: ProfileOverrides | null = null) =>

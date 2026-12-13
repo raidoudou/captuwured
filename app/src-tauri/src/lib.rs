@@ -147,18 +147,23 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         // Files added, moved or deleted while the app was not running.
         let rescan_app = app.clone();
         spawn("clipper-app-rescan", move || {
-            match rescan_app.state::<AppState>().rescan_and_tidy() {
-                Ok(report) => {
+            // Not while the library moves to another folder (a « Redémarrer
+            // le moteur » right after the start): the rows of the files in
+            // transit would be dropped. The move ends with its own rescan.
+            match rescan_app.state::<AppState>().rescan_unless_moving() {
+                Ok(Some(report)) => {
                     tracing::info!(
                         "library rescan: {} added, {} updated, {} removed",
                         report.added.len(),
                         report.updated.len(),
                         report.removed.len()
                     );
-                    if let Err(e) = rescan_app.emit(LIBRARY_CHANGED, LibraryChange::reset()) {
+                    let change = LibraryChange::reset(Some(&report));
+                    if let Err(e) = rescan_app.emit(LIBRARY_CHANGED, change) {
                         tracing::warn!("{LIBRARY_CHANGED} not sent: {e}");
                     }
                 }
+                Ok(None) => tracing::info!("library rescan: left to the move in progress"),
                 Err(message) => tracing::warn!("library rescan: {message}"),
             }
         });

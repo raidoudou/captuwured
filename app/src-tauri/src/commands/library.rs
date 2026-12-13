@@ -158,6 +158,7 @@ pub(crate) fn library_rescan_impl(
             updated: report.updated.clone(),
             removed: report.removed.clone(),
             reset: false,
+            root_missing: Some(report.root_missing),
         };
         send(events, LIBRARY_CHANGED, &change);
     }
@@ -383,7 +384,9 @@ mod tests {
         assert!(indexed(&state).is_empty());
         assert_eq!(
             events.payloads(LIBRARY_CHANGED),
-            [serde_json::json!({ "added": [], "updated": [], "removed": [a.id], "reset": false })]
+            [serde_json::json!({
+                "added": [], "updated": [], "removed": [a.id], "reset": false, "root_missing": false
+            })]
         );
     }
 

@@ -6,6 +6,7 @@ import {
   groupByGame,
   isFiltered,
   matchesQuery,
+  rootMissingAfter,
   sortItems,
   toQuery,
   type FilterState,
@@ -40,6 +41,7 @@ const change = (fields: Partial<LibraryChange>): LibraryChange => ({
   updated: [],
   removed: [],
   reset: false,
+  root_missing: null,
   ...fields,
 })
 
@@ -196,6 +198,23 @@ describe('applyChange', () => {
     const copy = [...list]
     applyChange(list, change({ removed: [1], added: [media(3)] }), {})
     expect(list).toEqual(copy)
+  })
+})
+
+describe('rootMissingAfter', () => {
+  it('follows the rescan the core ran before a reset', () => {
+    // The disk was plugged back in, then « Redémarrer le moteur ».
+    expect(rootMissingAfter(true, change({ reset: true, root_missing: false }))).toBe(false)
+    expect(rootMissingAfter(false, change({ reset: true, root_missing: true }))).toBe(true)
+  })
+
+  it('follows any change that comes from a rescan', () => {
+    expect(rootMissingAfter(true, change({ added: [media(1)], root_missing: false }))).toBe(false)
+  })
+
+  it('keeps what was known when the change says nothing of the folder', () => {
+    expect(rootMissingAfter(true, change({ added: [media(1)] }))).toBe(true)
+    expect(rootMissingAfter(false, change({ reset: true }))).toBe(false)
   })
 })
 

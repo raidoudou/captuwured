@@ -66,7 +66,9 @@
   let errors = $derived(form ? validate(form) : {})
   let dirty = $derived(!!form && !!saved && isDirty(form, saved))
   let saving = $state(false)
-  let canSave = $derived(dirty && !saving && Object.keys(errors).length === 0)
+  /// Not while `config.toml` waits to be read again (`stale`): the core
+  /// would refuse.
+  let canSave = $derived(dirty && !saving && !view?.stale && Object.keys(errors).length === 0)
   /// An action of the broken-file state is running.
   let busy = $state(false)
   let saveError = $state<string | null>(null)
@@ -126,7 +128,8 @@
   /// what the event does not carry (folder in use, file, autostart).
   function configChanged(config: Config) {
     if (!view) return
-    view = { ...view, config, error: null }
+    // The core took these settings from the file or wrote them to it.
+    view = { ...view, config, error: null, stale: false }
     const next = toForm(config, saved?.autostart ?? view.autostart)
     form = form && saved && dirty ? rebase($state.snapshot(form), saved, next) : structuredClone(next)
     saved = next
@@ -172,6 +175,15 @@
       // as it is, to be fixed.
       saveError = String(e)
       if (opened && !move?.progress) move = null
+      // Refused because `config.toml` was changed by hand meanwhile: the
+      // notice that offers to read it again.
+      settingsGet()
+        .then((fresh) => {
+          if (!view || !fresh.stale) return
+          view = { ...view, stale: true }
+          saveError = null
+        })
+        .catch(() => {})
     } finally {
       saving = false
     }
@@ -182,10 +194,14 @@
     saveError = null
   }
 
-  /// The ways out of a broken `config.toml`.
+  /// The ways out of a broken `config.toml`, and of one changed by hand
+  /// (« Recharger »: the form takes the settings of the file).
   async function recover(action: () => Promise<SettingsView>) {
+    if (busy) return
     busy = true
     actionError = null
+    saveError = null
+    savedNotice = false
     try {
       const next = await action()
       adopt(next)
@@ -255,6 +271,15 @@
   let notices = $derived.by(() => {
     const list: Notice[] = []
     if (loadError) list.push({ key: 'load', tone: 'danger', title: 'Les réglages ne sont pas disponibles.', detail: loadError })
+    if (view?.stale && !view.error)
+      list.push({
+        key: 'stale',
+        tone: 'danger',
+        title: "config.toml a été modifié en dehors de l'application.",
+        text: "Rechargez-le pour reprendre ses réglages : rien ne peut être enregistré avant, et les modifications en cours ici seront perdues.",
+        detail: view.config_file,
+        action: { label: 'Recharger', run: () => void recover(settingsReload) },
+      })
     if (saveError)
       list.push({
         key: 'save',

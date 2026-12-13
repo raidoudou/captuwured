@@ -114,6 +114,13 @@ export function applyChange(items: MediaItem[], change: LibraryChange, query: Li
   return next
 }
 
+/// Whether the library folder is missing, after `change`: what the rescan
+/// behind the change found, or `known` when the change comes from no
+/// rescan.
+export function rootMissingAfter(known: boolean, change: LibraryChange): boolean {
+  return change.root_missing ?? known
+}
+
 const ORDERS: Record<SortKey, (a: MediaItem, b: MediaItem) => number> = {
   newest: newestFirst,
   oldest: (a, b) => -newestFirst(a, b),

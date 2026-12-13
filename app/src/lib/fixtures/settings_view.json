@@ -39,5 +39,6 @@
   },
   "config_file": "C:\\Users\\Exemple\\AppData\\Roaming\\Raidtech Clipper\\config.toml",
   "error": null,
-  "library_dir": "C:\\Users\\Exemple\\Videos\\Raidtech Clipper"
+  "library_dir": "C:\\Users\\Exemple\\Videos\\Raidtech Clipper",
+  "stale": false
 }

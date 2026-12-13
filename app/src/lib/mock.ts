@@ -112,14 +112,18 @@ const clone = <T>(value: T): T => structuredClone(value)
 // size of the library (`0`: empty), `?rescan=skipped|missing` a library
 // that is moving or whose folder is missing.
 // The settings page: `?config=broken` an unreadable `config.toml` (fixed by
-// « Recharger » or « Réinitialiser »), `?save=refused` a save the engine
-// refuses (hotkey taken by another program).
+// « Recharger » or « Réinitialiser »), `?config=stale` a `config.toml`
+// changed outside the app (saving is refused until « Recharger »),
+// `?save=refused` a save the engine refuses (hotkey taken by another
+// program), `?delete=refused` a profile the recycle bin does not take.
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
 const theme = params.get('theme')
 const mediaCount = Number(params.get('media') ?? MOCK_MEDIA_COUNT)
 const rescanCase = params.get('rescan')
 const brokenConfig = params.get('config') === 'broken'
+const staleConfig = params.get('config') === 'stale'
 const refuseSave = params.get('save') === 'refused'
+const refuseDelete = params.get('delete') === 'refused'
 
 const media = generateMedia(Number.isInteger(mediaCount) && mediaCount >= 0 ? mediaCount : MOCK_MEDIA_COUNT)
 let settings = clone(settingsViewFixture as SettingsView)
@@ -131,6 +135,7 @@ if (brokenConfig) {
     error: 'TOML parse error at line 14, column 7\n   |\n14 | fps = soixante\n   |       ^\ninvalid string\nexpected `"`, `\'`',
   }
 }
+if (staleConfig) settings = { ...settings, stale: true }
 const profiles = clone(profilesViewFixture as ProfilesView)
 const status = clone(engineStatusFixture as EngineStatus)
 const listeners = new Map<string, Set<(payload: unknown) => void>>()
@@ -169,7 +174,7 @@ function fakeMove(from: string, to: string): void {
       if (i === files.length - 1) {
         moving = false
         emit('library-move-done', report)
-        emit('library-changed', { added: [], updated: [], removed: [], reset: true })
+        emit('library-changed', { added: [], updated: [], removed: [], reset: true, root_missing: false })
       }
     }, 500 * (i + 1))
   })
@@ -207,6 +212,8 @@ const commands: Record<string, (args: Args) => unknown> = {
     removed: [],
     parts_deleted: 0,
     root_missing: rescanCase === 'missing',
+    kept_offline: 0,
+    incomplete: [],
     skipped: rescanCase === 'skipped',
   }),
   settings_get: () => settings,
@@ -214,6 +221,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     // As long as the engine takes to answer.
     await new Promise((resolve) => setTimeout(resolve, 600))
     if (!settings.config) throw "config.toml n'est pas lisible : réinitialisez-le ou ouvrez le fichier"
+    if (settings.stale) throw "config.toml a été modifié en dehors de l'application : cliquez sur Recharger"
     const config = args.config as Config
     const from = settings.library_dir
     const to = config.library_dir ?? LIBRARY_DIR
@@ -237,8 +245,13 @@ const commands: Record<string, (args: Args) => unknown> = {
     return settings
   },
   settings_reload: (): SettingsView => {
-    // As if the user had fixed the file meanwhile.
-    return commands.settings_reset({}) as SettingsView
+    // As if the user had fixed the file meanwhile; a file changed by hand
+    // (`?config=stale`) is read with another clip hotkey.
+    const changedByHand = settings.stale
+    settings = clone(settingsViewFixture as SettingsView)
+    if (changedByHand && settings.config) settings.config.hotkeys.clip = 'Ctrl+Shift+F10'
+    emit('config-changed', settings.config)
+    return settings
   },
   buffer_estimate: (args): number => {
     const merged: ProfileOverrides = { ...(args.profile as ProfileOverrides), ...((args.game ?? {}) as ProfileOverrides) }
@@ -281,6 +294,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   profile_delete: async (args) => {
     await new Promise((resolve) => setTimeout(resolve, 300))
     const found = findProfile(String(args.exe))
+    if (refuseDelete) throw "Le profil n'a pas été supprimé : the file is open in another program"
     profiles.profiles.splice(profiles.profiles.indexOf(found), 1)
   },
   hotkeys_check: (args) => checkHotkeys(args.hotkeys as HotkeyConfig),

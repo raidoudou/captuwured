@@ -137,7 +137,7 @@ impl Library {
             report.root_missing = true;
             return Ok(report);
         }
-        let walk = scan::walk(&self.root, true)?;
+        let mut walk = scan::walk(&self.root, true)?;
         report.parts_deleted = walk.parts_deleted;
         let probe_of = |file: &DiskFile| -> Probe {
             cache
@@ -148,6 +148,29 @@ impl Library {
         };
 
         let rows = self.list(&LibraryQuery::default())?;
+        // A folder Windows never lets the app list (`System Volume
+        // Information` when the library is the root of a drive…) and that
+        // holds nothing of the index hides no indexed file: it is ignored,
+        // or no row would ever be removed again.
+        let indexed_games: HashSet<String> = rows
+            .iter()
+            .filter_map(|row| game_of(&self.root, &row.path))
+            .map(|game| game.to_lowercase())
+            .collect();
+        walk.incomplete
+            .retain(|key, dir| !dir.denied || indexed_games.contains(key));
+        report.incomplete = walk.incomplete.values().map(|d| d.name.clone()).collect();
+        report.incomplete.sort();
+        // Whether the drive or the share of a path cannot be reached now,
+        // asked once per volume (a share that is away answers slowly).
+        let mut volumes: HashMap<PathBuf, bool> = HashMap::new();
+        let mut offline = |path: &Path| {
+            scan::volume_root(path).is_some_and(|volume| {
+                *volumes
+                    .entry(volume)
+                    .or_insert_with_key(|volume| !volume.is_dir())
+            })
+        };
         let mut on_disk: HashMap<String, DiskFile> = walk
             .files
             .iter()
@@ -189,8 +212,14 @@ impl Library {
                 // Not listed, but its folder could not be read entirely.
                 None if game.as_deref().is_some_and(|g| walk.is_incomplete(g)) => {}
                 // Outside the root (old folder, interrupted move…): kept
-                // while the file is there.
+                // while its disk is unplugged or its share away (nothing
+                // says the file is gone)…
+                None if game.is_none() && offline(&row.path) => report.kept_offline += 1,
+                // … and while the file is there.
                 None if game.is_none() && row.path.is_file() => {}
+                // A file back at its path since the listing is not gone:
+                // its row is neither removed nor given to another file.
+                None if row.path.is_file() => {}
                 None => missing.push(row),
             }
         }
@@ -229,9 +258,8 @@ impl Library {
                     update_row(&tx, &item)?;
                     report.updated.push(with_name(item));
                 }
-                // An incomplete listing may have missed where it went; a
-                // file back at its path is not gone.
-                None if !walk.incomplete.is_empty() || row.path.is_file() => {}
+                // An incomplete listing may have missed where it went.
+                None if !walk.incomplete.is_empty() => {}
                 None => {
                     tx.execute("DELETE FROM media WHERE id = ?1", [row.id])?;
                     report.removed.push(row.id);
@@ -657,8 +685,170 @@ mod tests {
             .unwrap();
     }
 
+    /// The listing of `games` fails with `kind` on this thread (none: no
+    /// listing fails any more).
+    fn fail_listing_with(games: &[&str], kind: std::io::ErrorKind) {
+        FAIL_LISTING
+            .with(|f| *f.borrow_mut() = games.iter().map(|g| (g.to_lowercase(), kind)).collect());
+    }
+
     fn fail_listing(games: &[&str]) {
-        FAIL_LISTING.with(|f| *f.borrow_mut() = games.iter().map(|g| g.to_lowercase()).collect());
+        fail_listing_with(games, std::io::ErrorKind::Other);
+    }
+
+    fn set_path(lib: &Library, id: i64, path: &Path) {
+        lib.conn
+            .execute(
+                "UPDATE media SET path = ?1 WHERE id = ?2",
+                params![path.to_str().unwrap(), id],
+            )
+            .unwrap();
+    }
+
+    /// `path` with the modification time of `like`.
+    fn copy_mtime(path: &Path, like: &Path) {
+        let mtime = std::fs::metadata(like).unwrap().modified().unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+    }
+
+    /// The root of a drive letter that does not exist on this machine.
+    fn missing_drive() -> PathBuf {
+        ('D'..='Z')
+            .rev()
+            .map(|letter| PathBuf::from(format!(r"{letter}:\")))
+            .find(|root| !root.exists())
+            .expect("a free drive letter")
+    }
+
+    #[test]
+    fn a_row_of_an_old_folder_on_an_offline_drive_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Lib");
+        write_png(&root.join("G1").join("a.png"), 4);
+        write_png(&root.join("G1").join("b.png"), 8);
+        let mut lib = Library::open(&dir.path().join("library.db"), root.clone()).unwrap();
+        let added = lib.rescan().unwrap().added;
+        let (a, b) = (added[0].id, added[1].id);
+        // `a` was left in an old library folder, on a drive that is now
+        // unplugged; `b` in an old folder of a drive that is there.
+        let unplugged = missing_drive()
+            .join("Anciens clips")
+            .join("G1")
+            .join("a.png");
+        set_path(&lib, a, &unplugged);
+        set_path(&lib, b, &dir.path().join("Ancien").join("G1").join("b.png"));
+        std::fs::remove_file(root.join("G1").join("a.png")).unwrap();
+        std::fs::remove_file(root.join("G1").join("b.png")).unwrap();
+
+        let report = lib.rescan().unwrap();
+        assert_eq!(report.removed, [b], "{report:?}");
+        assert_eq!(report.kept_offline, 1, "{report:?}");
+        assert_eq!(lib.get(a).unwrap().path, unplugged);
+        // Kept, and counted, at every rescan while the drive is away.
+        let report = lib.rescan().unwrap();
+        assert!(report.is_empty(), "{report:?}");
+        assert_eq!(report.kept_offline, 1);
+    }
+
+    #[test]
+    fn the_volume_of_a_path_is_its_drive_or_its_share() {
+        assert_eq!(
+            scan::volume_root(Path::new(r"D:\Clips\Jeu\a.mp4")),
+            Some(PathBuf::from(r"D:\"))
+        );
+        assert_eq!(
+            scan::volume_root(Path::new(r"\\nas\videos\Clips\Jeu\a.mp4")),
+            Some(PathBuf::from(r"\\nas\videos\"))
+        );
+        assert_eq!(scan::volume_root(Path::new(r"Clips\Jeu\a.mp4")), None);
+        assert_eq!(scan::volume_root(Path::new(r"\Clips\a.mp4")), None);
+    }
+
+    #[test]
+    fn a_denied_folder_without_rows_does_not_block_deletions() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Lib");
+        write_png(&root.join("G1").join("a.png"), 4);
+        let mut lib = Library::open(&dir.path().join("library.db"), root.clone()).unwrap();
+        let id = lib.rescan().unwrap().added[0].id;
+        // A folder Windows never lets the app read, in a library that is
+        // the root of a drive: it holds nothing of the index.
+        std::fs::create_dir_all(root.join("System Volume Information")).unwrap();
+        std::fs::remove_file(root.join("G1").join("a.png")).unwrap();
+        fail_listing_with(
+            &["System Volume Information"],
+            std::io::ErrorKind::PermissionDenied,
+        );
+        let report = lib.rescan();
+        fail_listing(&[]);
+        let report = report.unwrap();
+        assert_eq!(report.removed, [id], "{report:?}");
+        assert!(report.incomplete.is_empty(), "{report:?}");
+    }
+
+    #[test]
+    fn a_denied_folder_with_rows_and_a_failed_listing_are_incomplete() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Lib");
+        write_png(&root.join("G1").join("a.png"), 4);
+        write_png(&root.join("G2").join("b.png"), 8);
+        std::fs::create_dir_all(root.join("G3")).unwrap();
+        let mut lib = Library::open(&dir.path().join("library.db"), root.clone()).unwrap();
+        assert_eq!(lib.rescan().unwrap().added.len(), 2);
+        std::fs::remove_file(root.join("G2").join("b.png")).unwrap();
+
+        // Denied, but it holds a row: its files may still be there.
+        fail_listing_with(&["G1"], std::io::ErrorKind::PermissionDenied);
+        let report = lib.rescan();
+        fail_listing(&[]);
+        let report = report.unwrap();
+        assert!(report.removed.is_empty(), "{report:?}");
+        assert_eq!(report.incomplete, ["G1"]);
+
+        // Any other failure, with or without rows: a file may have moved
+        // there.
+        fail_listing(&["G3", "G1"]);
+        let report = lib.rescan();
+        fail_listing(&[]);
+        let report = report.unwrap();
+        assert!(report.removed.is_empty(), "{report:?}");
+        assert_eq!(report.incomplete, ["G1", "G3"]);
+
+        let report = lib.rescan().unwrap();
+        assert_eq!(report.removed.len(), 1, "{report:?}");
+        assert!(report.incomplete.is_empty());
+    }
+
+    #[test]
+    fn a_row_whose_file_is_still_there_is_never_reattached() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Lib");
+        write_png(&root.join("G1").join("a.png"), 4);
+        let mut lib = Library::open(&dir.path().join("library.db"), root.clone()).unwrap();
+        let id = lib.rescan().unwrap().added[0].id;
+        // The file of the row exists but the listing does not show it (here:
+        // not a media name; in the field: back between the listing and now).
+        let kept = root.join("G1").join("a.bak");
+        std::fs::rename(root.join("G1").join("a.png"), &kept).unwrap();
+        set_path(&lib, id, &kept);
+        // An identical file, not indexed: it must not take the row over.
+        let copy = root.join("G2").join("copie.png");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::copy(&kept, &copy).unwrap();
+        copy_mtime(&copy, &kept);
+
+        let report = lib.rescan().unwrap();
+        assert!(
+            report.updated.is_empty() && report.removed.is_empty(),
+            "{report:?}"
+        );
+        assert_eq!(report.added.len(), 1, "{report:?}");
+        assert_eq!(lib.get(id).unwrap().path, kept);
     }
 
     #[test]
