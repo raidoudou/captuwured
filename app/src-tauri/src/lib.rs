@@ -6,6 +6,7 @@
 pub mod commands;
 pub mod edit_protocol;
 pub mod editor;
+pub mod exports;
 pub mod host;
 pub mod logging;
 pub mod protocol;
@@ -131,6 +132,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         saving: Default::default(),
         editor: Default::default(),
         editor_dir,
+        exports: Default::default(),
     });
     app.manage(protocol::ThumbPool::default());
     app.manage(edit_protocol::EditPool::default());
@@ -233,6 +235,10 @@ pub fn run() {
             commands::editor::editor_reset,
             commands::editor::editor_plan,
             commands::editor::editor_proxy,
+            commands::editor::editor_export,
+            commands::editor::editor_export_cancel,
+            commands::editor::editor_pause_buffer,
+            commands::library::library_show,
         ])
         .on_window_event(windows::on_window_event)
         .setup(|app| {

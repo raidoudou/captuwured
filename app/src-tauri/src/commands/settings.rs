@@ -1729,7 +1729,7 @@ mod tests {
         let before = indexed(&state);
         let ids: Vec<i64> = before.iter().map(|item| item.id).collect();
 
-        let rescans = Cell::new(0);
+        let rescans = std::sync::atomic::AtomicU32::new(0);
         let events = Recorder {
             on_send: Some(Box::new(|event: &str| {
                 if event != LIBRARY_MOVE_PROGRESS {
@@ -1742,13 +1742,13 @@ mod tests {
                 assert!(report.report.is_empty());
                 let now: Vec<i64> = indexed(&state).iter().map(|item| item.id).collect();
                 assert_eq!(now, ids);
-                rescans.set(rescans.get() + 1);
+                rescans.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             })),
             ..Recorder::default()
         };
         let relocation = Relocation::begin(&state, new_root.clone(), true).unwrap();
         relocate_impl(&state, relocation, &events).unwrap();
-        assert_eq!(rescans.get(), 2);
+        assert_eq!(rescans.load(std::sync::atomic::Ordering::SeqCst), 2);
 
         assert_eq!(
             events.names(),

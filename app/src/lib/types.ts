@@ -401,3 +401,28 @@ export interface EditorLoad {
 export interface ProxyProgress {
   progress: number
 }
+
+/// Where an export is: `waiting` for the buffer to stop (two AMF sessions
+/// cannot run together), `running`, then `done`, `failed` or `cancelled`.
+export type ExportPhase = 'waiting' | 'running' | 'done' | 'failed' | 'cancelled'
+
+/// Payload of `editor-export`. One export at a time, for the whole app: it
+/// goes on when the editor closes.
+export interface ExportEvent {
+  /// The clip exported (the original).
+  media_id: number
+  phase: ExportPhase
+  /// From 0 to 1, never going back; 1 when done.
+  progress: number
+  /// The copy, once done.
+  path: string | null
+  /// The copy in the library, once done (`null`: not indexed yet).
+  copy_id: number | null
+  /// Why it failed (French, an English detail after the colon).
+  error: string | null
+}
+
+/// Payload of `library-select`: the media the library window is to select.
+export interface LibrarySelect {
+  id: number
+}

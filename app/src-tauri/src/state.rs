@@ -24,7 +24,7 @@
 //!   ([`AppState::rescan`]) nor while they go to the recycle bin.
 //! - `editor` is held alone, for a few statements: never with another lock
 //!   of this list, never while a file is read or written (see
-//!   [`crate::editor`]).
+//!   [`crate::editor`]). So is the slot of [`ExportJobs`].
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +37,7 @@ use clipper_library::{Library, LibraryError, MediaItem, RescanReport, Thumbnaile
 use serde::Serialize;
 
 use crate::editor::EditorSlot;
+use crate::exports::ExportJobs;
 use crate::host::EngineHost;
 
 /// Name of the event that carries a [`LibraryChange`].
@@ -66,6 +67,8 @@ pub struct AppState {
     /// Where the editing sessions keep their temporary files, one folder
     /// each (`%LOCALAPPDATA%\Raidtech Clipper\editor`).
     pub editor_dir: PathBuf,
+    /// The export of the editor that runs, if any: see [`crate::exports`].
+    pub exports: ExportJobs,
 }
 
 /// Held while the library moves to another folder; dropped, the move is
@@ -232,6 +235,7 @@ impl AppState {
             saving: Mutex::default(),
             editor: Mutex::default(),
             editor_dir: dir.join("editor"),
+            exports: ExportJobs::default(),
         }
     }
 }
@@ -253,6 +257,7 @@ mod tests {
             moving: Arc::default(),
             saving: Mutex::default(),
             editor: Mutex::default(),
+            exports: ExportJobs::default(),
         }
     }
 

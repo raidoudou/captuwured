@@ -26,6 +26,7 @@ use clipper_edit::{
 use super::editor::{EditorView, TrackView};
 use super::library::{DeleteResult, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
+use crate::exports::{ExportEvent, ExportPhase};
 use crate::state::LibraryChange;
 use crate::status::{BufferStatus, EngineStatus};
 
@@ -304,6 +305,19 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
         ("editor_view", json(editor_view())),
         ("export_plan", json(export_plan())),
         ("presets", json(builtin_presets())),
+        (
+            "export_event",
+            json(ExportEvent {
+                media_id: 42,
+                phase: ExportPhase::Done,
+                progress: 1.0,
+                path: Some(library(
+                    r"Star Citizen\Star Citizen 2026-12-12 21-04-33 (édité).mp4",
+                )),
+                copy_id: Some(44),
+                error: None,
+            }),
+        ),
     ]
 }
 
@@ -395,4 +409,9 @@ fn the_values_the_front_relies_on() {
     );
     assert_eq!(plan["audio"][0]["sources"], serde_json::json!([[1, 1.0]]));
     assert_eq!(plan["audio"][0]["default"], true);
+
+    let event = &all["export_event"];
+    assert_eq!(event["phase"], "done");
+    assert_eq!(event["copy_id"], 44);
+    assert!(event["error"].is_null());
 }

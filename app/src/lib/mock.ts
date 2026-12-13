@@ -20,6 +20,7 @@ import type {
   EditorView,
   EditState,
   EngineStatus,
+  ExportEvent,
   ExportPlan,
   GameCount,
   GameProfile,
@@ -451,6 +452,63 @@ const commands: Record<string, (args: Args) => unknown> = {
     }
     return editorViewFixture.source_url.replace(/source$/, 'proxy.mp4')
   },
+  editor_export: (args) => {
+    const item = editedClip(args.id)
+    const name = String(args.name).replace(/[<>:"/\\|?*]/g, '').trim()
+    if (!name || /^[. ]*$/.test(name)) throw "Ce nom n'est pas valide"
+    if (exporting) throw 'Un export est déjà en cours'
+    fakeExport(item, name)
+  },
+  editor_export_cancel: () => {
+    if (exporting) exporting.cancelled = true
+  },
+  editor_pause_buffer: () => {
+    if (!status.buffer) return
+    status.buffer = null
+    emit('engine-status', status)
+  },
+  library_show: (args) => {
+    const item = media.find((m) => m.id === args.id)
+    if (!item) throw "Ce média n'est plus dans la bibliothèque"
+    emit('library-select', { id: item.id })
+  },
+}
+
+/// The fake export that runs, if any.
+let exporting: { cancelled: boolean } | null = null
+
+/// An export of `item` as `<name>.mp4` in 2 s, told as the app tells it;
+/// the copy joins the library at the end.
+function fakeExport(item: MediaItem, name: string): void {
+  const job = { cancelled: false }
+  exporting = job
+  const tell = (event: Partial<ExportEvent>) =>
+    emit('editor-export', {
+      media_id: item.id,
+      phase: 'running',
+      progress: 0,
+      path: null,
+      copy_id: null,
+      error: null,
+      ...event,
+    } satisfies ExportEvent)
+  void (async () => {
+    for (let step = 0; step < 20; step++) {
+      if (job.cancelled) {
+        exporting = null
+        tell({ phase: 'cancelled' })
+        return
+      }
+      tell({ progress: step / 20 })
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    const path = `${item.path.slice(0, item.path.lastIndexOf('\\') + 1)}${name}.mp4`
+    const copy: MediaItem = { ...item, id: media.reduce((max, m) => Math.max(max, m.id), 0) + 1, name: `${name}.mp4`, path }
+    media.unshift(copy)
+    emit('library-changed', { added: [copy], updated: [], removed: [], reset: false, root_missing: null })
+    exporting = null
+    tell({ phase: 'done', progress: 1, path, copy_id: copy.id })
+  })()
 }
 
 /// Thumbnail of a fake media: a plain color per game, lighter or darker

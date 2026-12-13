@@ -1,0 +1,968 @@
+//! The exports of the editor, in the background ([`ExportJobs`]).
+//!
+//! One export at a time; it belongs to the app, not to the editing session:
+//! closing the editor or loading another clip does not stop it. It runs on
+//! the thread `clipper-app-export` at `THREAD_PRIORITY_LOWEST` (the decoder
+//! of `clipper-edit` has its own lowest-priority thread), and tells where it
+//! is with [`EDITOR_EXPORT`] events. A copy made is indexed at once
+//! (`library-changed`) and told in a toast; a failure is told in a toast and
+//! leaves no file (`clipper-edit` writes a `.part` and deletes it); a
+//! cancellation is not told.
+//!
+//! An AMF encoding beside the one of the replay buffer: when two AMF
+//! sessions cannot run together ([`AMF_SHARED`] `false`), a precise export
+//! (or a preview proxy) waits while the buffer runs, reading its state every
+//! [`POLL`] only while it waits. A fast export never encodes a picture and
+//! never waits.
+//!
+//! Locks: [`ExportJobs::current`] is held for a few statements, never with
+//! another lock of the app.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use clipper_edit::{EditError, ExportPlan, Quality, SourceInfo};
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+use windows::Win32::System::Threading::THREAD_PRIORITY_LOWEST;
+
+use crate::commands::{Events, send};
+use crate::host::{EngineHost, notify};
+use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
+use crate::status::Toast;
+
+/// Whether an AMF session of the editor runs beside the one of the replay
+/// buffer. Measured by the Task 1 of Plan 5 on the RX 7900 XTX of the
+/// project: an export at 280 fps beside a 3440×1440 HEVC buffer, no frame
+/// of the buffer dropped. `false` would make the precise exports and the
+/// preview proxy wait for the buffer to stop.
+pub const AMF_SHARED: bool = true;
+
+/// Name of the event that tells where the export is ([`ExportEvent`]).
+pub const EDITOR_EXPORT: &str = "editor-export";
+
+/// How often the state of the buffer is read while an encoding waits.
+pub const POLL: Duration = Duration::from_secs(1);
+
+/// Least progress between two [`ExportPhase::Running`] events.
+const PROGRESS_STEP: f32 = 0.01;
+
+pub(crate) const BUSY: &str = "Un export est déjà en cours";
+
+/// Where an export is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportPhase {
+    /// It waits for the buffer to stop (two AMF sessions do not run
+    /// together on this machine).
+    Waiting,
+    Running,
+    /// The copy is written (`path`), and indexed (`copy_id`) when it could
+    /// be.
+    Done,
+    /// Nothing was written; `error` says why (in French, an English detail
+    /// after the colon).
+    Failed,
+    /// Nothing was written; nothing to tell.
+    Cancelled,
+}
+
+/// Payload of [`EDITOR_EXPORT`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExportEvent {
+    /// The clip exported (the original).
+    pub media_id: i64,
+    pub phase: ExportPhase,
+    /// From 0 to 1, never going back while it runs; 1 when done.
+    pub progress: f32,
+    /// The copy, once done.
+    pub path: Option<PathBuf>,
+    /// The copy in the index, once done (`None`: not indexed, the next
+    /// rescan catches it up).
+    pub copy_id: Option<i64>,
+    /// What went wrong, when it failed.
+    pub error: Option<String>,
+}
+
+/// Writes a copy: [`clipper_edit::export`], or a fake in the tests. Any
+/// function of its signature is one.
+pub(crate) trait Exporter: Send + Sync {
+    fn export(
+        &self,
+        source: &Path,
+        info: &SourceInfo,
+        plan: &ExportPlan,
+        out_dir: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<PathBuf, EditError>;
+}
+
+impl<F> Exporter for F
+where
+    F: Fn(
+            &Path,
+            &SourceInfo,
+            &ExportPlan,
+            &Path,
+            &AtomicBool,
+            &mut dyn FnMut(f32),
+        ) -> Result<PathBuf, EditError>
+        + Send
+        + Sync,
+{
+    fn export(
+        &self,
+        source: &Path,
+        info: &SourceInfo,
+        plan: &ExportPlan,
+        out_dir: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<PathBuf, EditError> {
+        self(source, info, plan, out_dir, cancel, progress)
+    }
+}
+
+/// Whether the replay buffer records: the engine, or a fake in the tests.
+pub(crate) trait BufferWatch: Send + Sync {
+    fn buffer_running(&self) -> bool;
+}
+
+impl BufferWatch for EngineHost {
+    fn buffer_running(&self) -> bool {
+        self.status().buffer.is_some()
+    }
+}
+
+/// What an export works with once its command has answered: the app, or a
+/// fake in the tests.
+pub(crate) trait ExportEnv: Send + Sync + 'static {
+    fn app_state(&self) -> &AppState;
+    fn events(&self) -> &dyn Events;
+    fn toast(&self, toast: Toast);
+    fn buffer(&self) -> &dyn BufferWatch;
+}
+
+impl ExportEnv for AppHandle {
+    fn app_state(&self) -> &AppState {
+        Manager::state::<AppState>(self).inner()
+    }
+
+    fn events(&self) -> &dyn Events {
+        self
+    }
+
+    fn toast(&self, toast: Toast) {
+        notify(self, toast);
+    }
+
+    fn buffer(&self) -> &dyn BufferWatch {
+        &self.app_state().host
+    }
+}
+
+/// The export of the app, if one runs.
+pub struct ExportJobs {
+    amf_shared: bool,
+    poll: Duration,
+    /// The cancellation flag of the export that runs.
+    current: Mutex<Option<Arc<AtomicBool>>>,
+    /// The thread of the last export, for the tests to wait for it.
+    #[cfg(test)]
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl Default for ExportJobs {
+    fn default() -> Self {
+        ExportJobs::new(AMF_SHARED, POLL)
+    }
+}
+
+/// What one export writes, and from what.
+pub(crate) struct ExportJob {
+    pub media_id: i64,
+    /// The original: only read.
+    pub source: PathBuf,
+    pub info: SourceInfo,
+    /// Its `file_stem` is the name the copy is asked to have.
+    pub plan: ExportPlan,
+    /// The folder of the original (its game).
+    pub out_dir: PathBuf,
+    /// When the original was created: given to the copy, so that the
+    /// library dates it as the original when its name has no date.
+    pub created: Option<SystemTime>,
+}
+
+impl ExportJobs {
+    pub(crate) fn new(amf_shared: bool, poll: Duration) -> ExportJobs {
+        ExportJobs {
+            amf_shared,
+            poll,
+            current: Mutex::default(),
+            #[cfg(test)]
+            thread: Mutex::default(),
+        }
+    }
+
+    /// Whether an export runs.
+    pub fn busy(&self) -> bool {
+        lock(&self.current).is_some()
+    }
+
+    /// Asks the export that runs, if any, to stop.
+    pub fn cancel(&self) {
+        if let Some(cancel) = &*lock(&self.current) {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Before an AMF encoding: while two AMF sessions cannot run together
+    /// and the buffer runs, waits for it to stop, its state read every
+    /// [`POLL`]; `waiting` is called once if it has to. `false`: `cancel`
+    /// was raised meanwhile.
+    pub(crate) fn wait_for_amf(
+        &self,
+        buffer: &dyn BufferWatch,
+        cancel: &AtomicBool,
+        waiting: impl FnOnce(),
+    ) -> bool {
+        if self.amf_shared || !buffer.buffer_running() {
+            return !cancel.load(Ordering::SeqCst);
+        }
+        waiting();
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return false;
+            }
+            std::thread::sleep(self.poll);
+            if cancel.load(Ordering::SeqCst) {
+                return false;
+            }
+            if !buffer.buffer_running() {
+                return true;
+            }
+        }
+    }
+
+    /// Waits for the thread of the last export to end.
+    #[cfg(test)]
+    pub(crate) fn join(&self) {
+        if let Some(thread) = lock(&self.thread).take() {
+            thread.join().unwrap();
+        }
+    }
+}
+
+/// Frees the slot of the export when dropped, whatever happens to its
+/// thread.
+struct Slot<'a>(&'a ExportJobs);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.current) = None;
+    }
+}
+
+/// Starts `job` on its own thread; refused while another export runs.
+/// Returns at once: the export tells where it is with [`EDITOR_EXPORT`].
+pub(crate) fn start(
+    env: Arc<dyn ExportEnv>,
+    exporter: Arc<dyn Exporter>,
+    job: ExportJob,
+) -> Result<(), String> {
+    let jobs = &env.app_state().exports;
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut current = lock(&jobs.current);
+        if current.is_some() {
+            return Err(BUSY.into());
+        }
+        *current = Some(Arc::clone(&cancel));
+    }
+    let worker_env = Arc::clone(&env);
+    let spawned = std::thread::Builder::new()
+        .name("clipper-app-export".into())
+        .spawn(move || {
+            crate::editor::set_priority(THREAD_PRIORITY_LOWEST);
+            let env = &*worker_env;
+            let slot = Slot(&env.app_state().exports);
+            run(env, &*exporter, job, &cancel, slot);
+        });
+    match spawned {
+        Ok(_thread) => {
+            #[cfg(test)]
+            {
+                *lock(&jobs.thread) = Some(_thread);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            *lock(&jobs.current) = None;
+            Err(crate::commands::titled("L'export n'a pas pu démarrer", e))
+        }
+    }
+}
+
+/// How an export ended.
+enum Outcome {
+    Done(PathBuf),
+    Failed(String),
+    Cancelled,
+}
+
+/// The export `job`, on its thread: `slot` is freed before the last event
+/// is sent, so that the window may start another export as soon as it is
+/// told this one ended.
+fn run(
+    env: &dyn ExportEnv,
+    exporter: &dyn Exporter,
+    job: ExportJob,
+    cancel: &AtomicBool,
+    slot: Slot,
+) {
+    let jobs = &env.app_state().exports;
+    let events = env.events();
+    let tell = |phase: ExportPhase, progress: f32| {
+        send(
+            events,
+            EDITOR_EXPORT,
+            &ExportEvent {
+                media_id: job.media_id,
+                phase,
+                progress,
+                path: None,
+                copy_id: None,
+                error: None,
+            },
+        );
+    };
+    let name = format!("{}.mp4", job.plan.file_stem);
+    let failed = |detail: &dyn std::fmt::Display| format!("L'export de {name} a échoué : {detail}");
+
+    let encodes = job.plan.quality == Quality::Precise;
+    let ready = if encodes {
+        jobs.wait_for_amf(env.buffer(), cancel, || tell(ExportPhase::Waiting, 0.0))
+    } else {
+        !cancel.load(Ordering::SeqCst)
+    };
+    let outcome = if !ready {
+        Outcome::Cancelled
+    } else {
+        tell(ExportPhase::Running, 0.0);
+        let mut sent = 0.0f32;
+        let exported = catch_unwind(AssertUnwindSafe(|| {
+            exporter.export(
+                &job.source,
+                &job.info,
+                &job.plan,
+                &job.out_dir,
+                cancel,
+                &mut |done| {
+                    if done >= sent + PROGRESS_STEP && done < 1.0 {
+                        sent = done;
+                        tell(ExportPhase::Running, done);
+                    }
+                },
+            )
+        }));
+        match exported {
+            Ok(Ok(path)) => Outcome::Done(path),
+            Ok(Err(EditError::Cancelled)) => Outcome::Cancelled,
+            Ok(Err(e)) => Outcome::Failed(failed(&e)),
+            Err(panic) => {
+                let detail = panic
+                    .downcast_ref::<&str>()
+                    .map(|text| (*text).to_owned())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_default();
+                Outcome::Failed(failed(&format!("the export panicked: {detail}")))
+            }
+        }
+    };
+
+    let mut last = ExportEvent {
+        media_id: job.media_id,
+        phase: ExportPhase::Cancelled,
+        progress: 0.0,
+        path: None,
+        copy_id: None,
+        error: None,
+    };
+    let toast = match outcome {
+        Outcome::Done(path) => {
+            last.phase = ExportPhase::Done;
+            last.progress = 1.0;
+            last.copy_id = index(env, &path, job.created);
+            let toast = Toast::info(format!(
+                "Copie exportée : {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+            last.path = Some(path);
+            Some(toast)
+        }
+        Outcome::Failed(message) => {
+            tracing::warn!("{message}");
+            last.phase = ExportPhase::Failed;
+            last.error = Some(message.clone());
+            Some(Toast::error(message))
+        }
+        Outcome::Cancelled => {
+            tracing::info!("export of {name} cancelled");
+            None
+        }
+    };
+    drop(slot);
+    send(events, EDITOR_EXPORT, &last);
+    if let Some(toast) = toast {
+        env.toast(toast);
+    }
+}
+
+/// The copy at `path` dated as the original (`created`), then indexed and
+/// told with `library-changed`. Its id, when it could be indexed.
+fn index(env: &dyn ExportEnv, path: &Path, created: Option<SystemTime>) -> Option<i64> {
+    if let Some(created) = created {
+        use std::os::windows::fs::FileTimesExt;
+        let dated = std::fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.set_times(std::fs::FileTimes::new().set_created(created)));
+        if let Err(e) = dated {
+            tracing::warn!("{} not dated as its original: {e}", path.display());
+        }
+    }
+    match env
+        .app_state()
+        .with_library(|library| library.add_file(path))
+    {
+        Ok(Ok(Some(item))) => {
+            let id = item.id;
+            send(env.events(), LIBRARY_CHANGED, &LibraryChange::added(item));
+            Some(id)
+        }
+        // Not in the library folder (moved meanwhile): the copy is there all
+        // the same.
+        Ok(Ok(None)) => None,
+        Ok(Err(e)) => {
+            tracing::warn!("{} not indexed: {e}", path.display());
+            None
+        }
+        // No index (told at startup).
+        Err(_) => None,
+    }
+}
+
+/// « Mettre le buffer en pause » of the editor: the buffer is stopped if it
+/// runs (`toggle`, as its hotkey would), never started.
+pub(crate) fn pause_buffer(
+    buffer: &dyn BufferWatch,
+    toggle: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if buffer.buffer_running() {
+        toggle()
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use clipper_edit::{EditState, Format};
+    use clipper_library::MediaItem;
+    use serde_json::Value;
+
+    use super::*;
+    use crate::commands::editor::tests::{FakeBuffer, master};
+    use crate::commands::editor::{
+        INVALID_NAME, editor_export_impl, editor_load_impl, editor_open_impl,
+    };
+    use crate::commands::testing::{Recorder, indexed, state_with_library};
+
+    /// The app as an export sees it, with a buffer and toasts of the test.
+    struct TestEnv {
+        state: AppState,
+        events: Recorder<'static>,
+        toasts: Mutex<Vec<Toast>>,
+        buffer: FakeBuffer,
+    }
+
+    impl ExportEnv for TestEnv {
+        fn app_state(&self) -> &AppState {
+            &self.state
+        }
+
+        fn events(&self) -> &dyn Events {
+            &self.events
+        }
+
+        fn toast(&self, toast: Toast) {
+            lock(&self.toasts).push(toast);
+        }
+
+        fn buffer(&self) -> &dyn BufferWatch {
+            &self.buffer
+        }
+    }
+
+    impl TestEnv {
+        fn exports(&self) -> Vec<Value> {
+            self.events.payloads(EDITOR_EXPORT)
+        }
+
+        fn phases(&self) -> Vec<String> {
+            self.exports()
+                .iter()
+                .map(|event| event["phase"].as_str().unwrap().to_owned())
+                .collect()
+        }
+
+        fn toasts(&self) -> Vec<Toast> {
+            lock(&self.toasts).clone()
+        }
+
+        /// Waits (10 s at most) for `phase` to be told.
+        fn wait_for(&self, phase: &str) {
+            let since = Instant::now();
+            while !self.phases().iter().any(|told| told == phase) {
+                assert!(
+                    since.elapsed() < Duration::from_secs(10),
+                    "no {phase}: {:?}",
+                    self.phases()
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+
+        fn set_buffer(&self, running: bool) {
+            self.buffer.0.store(running, Ordering::SeqCst);
+        }
+    }
+
+    /// When the clip of the tests was created: its name has no date, so
+    /// the library dates it so.
+    fn long_ago() -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_578_000_000)
+    }
+
+    /// The clip `Jeu\a.mp4` (a copy of [`master`]) in a library, loaded in
+    /// the editor; the exports of the app see AMF as `amf_shared` and read
+    /// the buffer every 5 ms.
+    fn setup(temp: &Path, amf_shared: bool) -> (Arc<TestEnv>, MediaItem, EditState) {
+        clipper_core::init().unwrap();
+        let root = temp.join("lib");
+        std::fs::create_dir_all(root.join("Jeu")).unwrap();
+        let source = root.join("Jeu").join("a.mp4");
+        std::fs::copy(master(), &source).unwrap();
+        {
+            use std::os::windows::fs::FileTimesExt;
+            let file = std::fs::File::options().write(true).open(&source).unwrap();
+            file.set_times(std::fs::FileTimes::new().set_created(long_ago()))
+                .unwrap();
+        }
+        let mut state = state_with_library(temp, &root);
+        state.exports = ExportJobs::new(amf_shared, Duration::from_millis(5));
+        let clip = indexed(&state).remove(0);
+        editor_open_impl(&state, clip.id).unwrap();
+        let view = editor_load_impl(&state, clip.id).unwrap();
+        let env = Arc::new(TestEnv {
+            state,
+            events: Recorder::default(),
+            toasts: Mutex::default(),
+            buffer: FakeBuffer(AtomicBool::new(false)),
+        });
+        (env, clip, view.state)
+    }
+
+    fn export_with(
+        env: &Arc<TestEnv>,
+        exporter: impl Exporter + 'static,
+        id: i64,
+        edit: &EditState,
+        name: &str,
+    ) -> Result<(), String> {
+        let preset = if edit.format.kind().is_vertical() {
+            "Vertical · fond flou"
+        } else {
+            "Original"
+        };
+        let env: Arc<dyn ExportEnv> = Arc::clone(env) as Arc<dyn ExportEnv>;
+        editor_export_impl(env, Arc::new(exporter), id, edit, preset, name)
+    }
+
+    /// An export that says it is half done and copies the clip.
+    fn quick(
+        source: &Path,
+        _info: &SourceInfo,
+        plan: &ExportPlan,
+        out_dir: &Path,
+        _cancel: &AtomicBool,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<PathBuf, EditError> {
+        progress(0.0);
+        progress(0.001);
+        progress(0.5);
+        progress(1.0);
+        let path = out_dir.join(format!("{}.mp4", plan.file_stem));
+        std::fs::copy(source, &path)?;
+        Ok(path)
+    }
+
+    /// An export held until the test opens it (or cancels it).
+    #[derive(Default)]
+    struct Gate {
+        started: AtomicBool,
+        open: AtomicBool,
+        /// `(name, priority)` of the thread of the export.
+        thread: Mutex<Option<(String, i32)>>,
+    }
+
+    impl Gate {
+        fn wait_started(&self) {
+            let since = Instant::now();
+            while !self.started.load(Ordering::SeqCst) {
+                assert!(since.elapsed() < Duration::from_secs(10), "not started");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
+    fn gated(gate: Arc<Gate>) -> impl Exporter + 'static {
+        move |source: &Path,
+              info: &SourceInfo,
+              plan: &ExportPlan,
+              out_dir: &Path,
+              cancel: &AtomicBool,
+              progress: &mut dyn FnMut(f32)|
+              -> Result<PathBuf, EditError> {
+            use windows::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
+            // SAFETY: the pseudo-handle of the calling thread is always valid.
+            let priority = unsafe { GetThreadPriority(GetCurrentThread()) };
+            let name = std::thread::current().name().unwrap_or_default().to_owned();
+            *lock(&gate.thread) = Some((name, priority));
+            gate.started.store(true, Ordering::SeqCst);
+            while !gate.open.load(Ordering::SeqCst) {
+                if cancel.load(Ordering::SeqCst) {
+                    return Err(EditError::Cancelled);
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            quick(source, info, plan, out_dir, cancel, progress)
+        }
+    }
+
+    fn files_of(dir: &Path) -> Vec<String> {
+        let mut files: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn a_second_export_is_refused_while_one_runs() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        let gate = Arc::new(Gate::default());
+        export_with(&env, gated(Arc::clone(&gate)), clip.id, &edit, "a (édité)").unwrap();
+        gate.wait_started();
+        assert!(env.state.exports.busy());
+
+        let second = export_with(&env, quick, clip.id, &edit, "autre").unwrap_err();
+        assert_eq!(second, "Un export est déjà en cours");
+        assert_eq!(second, BUSY);
+
+        // Its thread: named, at the lowest priority.
+        let (name, priority) = lock(&gate.thread).clone().unwrap();
+        assert_eq!(name, "clipper-app-export");
+        assert_eq!(priority, THREAD_PRIORITY_LOWEST.0);
+
+        gate.open.store(true, Ordering::SeqCst);
+        env.state.exports.join();
+        assert!(!env.state.exports.busy());
+        assert_eq!(env.phases().last().unwrap(), "done");
+        // Free again.
+        export_with(&env, quick, clip.id, &edit, "autre").unwrap();
+        env.state.exports.join();
+        assert_eq!(
+            files_of(clip.path.parent().unwrap()),
+            ["a (édité).mp4", "a.mp4", "autre.mp4"]
+        );
+    }
+
+    #[test]
+    fn precise_waits_for_the_buffer_when_amf_is_not_shared() {
+        for amf_shared in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let (env, clip, mut edit) = setup(temp.path(), amf_shared);
+            edit.quality = Quality::Precise;
+            env.set_buffer(true);
+            export_with(&env, quick, clip.id, &edit, "a (édité)").unwrap();
+            if amf_shared {
+                env.state.exports.join();
+                assert_eq!(env.phases(), ["running", "running", "done"]);
+                continue;
+            }
+            env.wait_for("waiting");
+            std::thread::sleep(Duration::from_millis(50));
+            assert_eq!(env.phases(), ["waiting"], "nothing while the buffer runs");
+            assert_eq!(env.exports()[0]["progress"], 0.0);
+            assert!(env.state.exports.busy());
+
+            env.set_buffer(false);
+            env.state.exports.join();
+            assert_eq!(env.phases(), ["waiting", "running", "running", "done"]);
+        }
+    }
+
+    #[test]
+    fn fast_never_waits() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), false);
+        assert_eq!(edit.quality, Quality::Fast);
+        env.set_buffer(true);
+        export_with(&env, quick, clip.id, &edit, "a (édité)").unwrap();
+        env.state.exports.join();
+        assert_eq!(env.phases(), ["running", "running", "done"]);
+    }
+
+    #[test]
+    fn a_finished_export_is_indexed_and_told() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        // The name asked, cleaned.
+        export_with(&env, quick, clip.id, &edit, "  Mon clip: le meilleur ").unwrap();
+        env.state.exports.join();
+
+        let copy = clip.path.with_file_name("Mon clip le meilleur.mp4");
+        assert!(copy.is_file());
+        let changes = env.events.payloads(LIBRARY_CHANGED);
+        assert_eq!(changes.len(), 1);
+        let added: MediaItem = serde_json::from_value(changes[0]["added"][0].clone()).unwrap();
+        assert_eq!(added.path, copy);
+        assert_eq!(added.game, clip.game);
+        assert_eq!(added.taken_at, clip.taken_at, "the date of the original");
+        assert!(clip.taken_at.starts_with("2020-01-0"), "{}", clip.taken_at);
+        assert_eq!(indexed(&env.state).len(), 2);
+
+        let events = env.exports();
+        assert_eq!(
+            events,
+            [
+                serde_json::json!({ "media_id": clip.id, "phase": "running", "progress": 0.0,
+                    "path": null, "copy_id": null, "error": null }),
+                serde_json::json!({ "media_id": clip.id, "phase": "running", "progress": 0.5,
+                    "path": null, "copy_id": null, "error": null }),
+                serde_json::json!({ "media_id": clip.id, "phase": "done", "progress": 1.0,
+                    "path": copy, "copy_id": added.id, "error": null }),
+            ]
+        );
+        assert_eq!(
+            env.toasts(),
+            [Toast::info("Copie exportée : Mon clip le meilleur.mp4")]
+        );
+        assert_eq!(env.toasts()[0].title, "Raidtech Clipper");
+        // The original is untouched.
+        assert_eq!(
+            std::fs::read(&clip.path).unwrap(),
+            std::fs::read(master()).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_name_that_cleans_to_nothing_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        for name in ["", "  ", "??", " . "] {
+            assert_eq!(
+                export_with(&env, quick, clip.id, &edit, name).unwrap_err(),
+                INVALID_NAME,
+                "{name:?}"
+            );
+        }
+        assert_eq!(INVALID_NAME, "Ce nom n'est pas valide");
+        assert!(!env.state.exports.busy());
+        assert!(env.phases().is_empty());
+    }
+
+    #[test]
+    fn an_export_whose_source_vanished_fails_cleanly() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        std::fs::remove_file(&clip.path).unwrap();
+        export_with(&env, clipper_edit::export, clip.id, &edit, "a (édité)").unwrap();
+        env.state.exports.join();
+
+        assert_eq!(env.phases().last().unwrap(), "failed");
+        let last = env.exports().pop().unwrap();
+        let error = last["error"].as_str().unwrap();
+        assert!(
+            error.starts_with("L'export de a (édité).mp4 a échoué : "),
+            "{error}"
+        );
+        assert!(last["path"].is_null() && last["copy_id"].is_null());
+        let toasts = env.toasts();
+        assert_eq!(toasts, [Toast::error(error)]);
+        assert!(files_of(clip.path.parent().unwrap()).is_empty(), "no .part");
+        assert!(env.events.payloads(LIBRARY_CHANGED).is_empty());
+        assert!(!env.state.exports.busy());
+    }
+
+    #[test]
+    fn cancel_ends_without_toast() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, mut edit) = setup(temp.path(), false);
+        let gate = Arc::new(Gate::default());
+        export_with(&env, gated(Arc::clone(&gate)), clip.id, &edit, "a (édité)").unwrap();
+        gate.wait_started();
+        env.state.exports.cancel();
+        env.state.exports.join();
+        assert_eq!(env.phases(), ["running", "cancelled"]);
+        assert!(env.toasts().is_empty());
+        assert_eq!(files_of(clip.path.parent().unwrap()), ["a.mp4"]);
+
+        // Cancelled while it waits for the buffer: never runs.
+        edit.quality = Quality::Precise;
+        env.set_buffer(true);
+        let never = |_: &Path,
+                     _: &SourceInfo,
+                     _: &ExportPlan,
+                     _: &Path,
+                     _: &AtomicBool,
+                     _: &mut dyn FnMut(f32)|
+         -> Result<PathBuf, EditError> { panic!("started") };
+        export_with(&env, never, clip.id, &edit, "a (édité)").unwrap();
+        env.wait_for("waiting");
+        env.state.exports.cancel();
+        env.state.exports.join();
+        assert_eq!(
+            env.phases(),
+            ["running", "cancelled", "waiting", "cancelled"]
+        );
+        assert!(env.toasts().is_empty());
+        // Nothing runs: cancelling again does nothing.
+        env.state.exports.cancel();
+        assert!(!env.state.exports.busy());
+    }
+
+    #[test]
+    fn closing_the_editor_does_not_stop_an_export() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        let gate = Arc::new(Gate::default());
+        export_with(&env, gated(Arc::clone(&gate)), clip.id, &edit, "a (édité)").unwrap();
+        gate.wait_started();
+
+        crate::editor::window_closed(&env.state);
+        assert!(lock(&env.state.editor).session.is_none());
+        gate.open.store(true, Ordering::SeqCst);
+        env.state.exports.join();
+
+        assert_eq!(env.phases().last().unwrap(), "done");
+        assert!(clip.path.with_file_name("a (édité).mp4").is_file());
+        assert_eq!(
+            env.toasts(),
+            [Toast::info("Copie exportée : a (édité).mp4")]
+        );
+    }
+
+    #[test]
+    fn an_export_that_panics_fails_and_frees_its_place() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        let boom = |_: &Path,
+                    _: &SourceInfo,
+                    _: &ExportPlan,
+                    _: &Path,
+                    _: &AtomicBool,
+                    _: &mut dyn FnMut(f32)|
+         -> Result<PathBuf, EditError> { panic!("boom") };
+        export_with(&env, boom, clip.id, &edit, "a (édité)").unwrap();
+        env.state.exports.join();
+        let last = env.exports().pop().unwrap();
+        assert_eq!(last["phase"], "failed");
+        assert_eq!(
+            last["error"],
+            "L'export de a (édité).mp4 a échoué : the export panicked: boom"
+        );
+        assert_eq!(env.toasts().len(), 1);
+        assert!(!env.state.exports.busy());
+        export_with(&env, quick, clip.id, &edit, "a (édité)").unwrap();
+        env.state.exports.join();
+        assert_eq!(env.phases().last().unwrap(), "done");
+    }
+
+    #[test]
+    fn only_the_clip_loaded_is_exported() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, mut edit) = setup(temp.path(), AMF_SHARED);
+        assert_eq!(
+            export_with(&env, quick, clip.id + 100, &edit, "x").unwrap_err(),
+            "Ce clip n'est pas ouvert dans l'éditeur"
+        );
+        // A preset of another format: the plan says why.
+        edit.format = Format::VerticalBlur;
+        let env_dyn: Arc<dyn ExportEnv> = Arc::clone(&env) as Arc<dyn ExportEnv>;
+        let wrong = editor_export_impl(env_dyn, Arc::new(quick), clip.id, &edit, "Original", "x")
+            .unwrap_err();
+        assert!(wrong.contains("Original"), "{wrong}");
+        assert!(env.phases().is_empty());
+    }
+
+    #[test]
+    fn the_buffer_is_paused_only_when_it_runs() {
+        let toggled = AtomicBool::new(false);
+        let toggle = || {
+            toggled.store(true, Ordering::SeqCst);
+            Ok(())
+        };
+        pause_buffer(&FakeBuffer(AtomicBool::new(false)), toggle).unwrap();
+        assert!(!toggled.load(Ordering::SeqCst), "never started");
+        pause_buffer(&FakeBuffer(AtomicBool::new(true)), toggle).unwrap();
+        assert!(toggled.load(Ordering::SeqCst));
+        let refused = pause_buffer(&FakeBuffer(AtomicBool::new(true)), || {
+            Err("Le moteur ne tourne pas".to_string())
+        });
+        assert_eq!(refused.unwrap_err(), "Le moteur ne tourne pas");
+    }
+
+    #[test]
+    fn the_export_event_has_these_json_names() {
+        assert_eq!(EDITOR_EXPORT, "editor-export");
+        let event = ExportEvent {
+            media_id: 42,
+            phase: ExportPhase::Done,
+            progress: 1.0,
+            path: Some(PathBuf::from(r"C:\Clips\Jeu\a (édité).mp4")),
+            copy_id: Some(43),
+            error: None,
+        };
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            serde_json::json!({
+                "media_id": 42, "phase": "done", "progress": 1.0,
+                "path": r"C:\Clips\Jeu\a (édité).mp4", "copy_id": 43, "error": null
+            })
+        );
+        let phases: Vec<Value> = [
+            ExportPhase::Waiting,
+            ExportPhase::Running,
+            ExportPhase::Done,
+            ExportPhase::Failed,
+            ExportPhase::Cancelled,
+        ]
+        .iter()
+        .map(|phase| serde_json::to_value(phase).unwrap())
+        .collect();
+        assert_eq!(
+            phases,
+            ["waiting", "running", "done", "failed", "cancelled"].map(Value::from)
+        );
+    }
+}

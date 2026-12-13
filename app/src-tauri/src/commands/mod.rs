@@ -36,7 +36,8 @@ pub const LIBRARY_MOVE_PROGRESS: &str = "library-move-progress";
 pub const LIBRARY_MOVE_DONE: &str = "library-move-done";
 
 // The events of the editor: [`crate::editor::EDITOR_LOAD`],
-// [`crate::editor::EDITOR_PROXY_PROGRESS`].
+// [`crate::editor::EDITOR_PROXY_PROGRESS`], [`crate::exports::EDITOR_EXPORT`];
+// of the library: [`library::LIBRARY_SELECT`].
 
 /// Where the commands send their events: the windows, or a recorder in the
 /// tests.
@@ -122,7 +123,7 @@ pub(crate) mod testing {
     pub(crate) struct Recorder<'a> {
         pub sent: Mutex<Vec<(String, Value)>>,
         #[allow(clippy::type_complexity)]
-        pub on_send: Option<Box<dyn Fn(&str) + 'a>>,
+        pub on_send: Option<Box<dyn Fn(&str) + Send + Sync + 'a>>,
     }
 
     impl Recorder<'_> {

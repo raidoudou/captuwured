@@ -4,12 +4,14 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
+use clipper_core::engine::EngineAction;
+use clipper_core::library::clean_name;
 use clipper_core::settings::{Codec, Track};
 use clipper_edit::{
-    EditError, EditState, ExportPlan, Preset, SourceInfo, analyze, builtin_presets, extract_track,
-    filmstrip, make_proxy, plan_export, waveform,
+    EditError, EditState, ExportPlan, Preset, SourceInfo, analyze, builtin_presets, export,
+    extract_track, filmstrip, make_proxy, plan_export, waveform,
 };
 use clipper_library::{LibraryError, MediaItem, MediaKind};
 use serde::Serialize;
@@ -20,6 +22,7 @@ use super::{Events, blocking, send, titled};
 use crate::editor::{
     self, EDITOR_LOAD, EDITOR_PROXY_PROGRESS, EditFile, EditorLoad, EditorSession, ProxyProgress,
 };
+use crate::exports::{self, BufferWatch, ExportEnv, ExportJob, Exporter};
 use crate::state::{AppState, lock};
 use crate::windows::{self as app_windows, WindowKind};
 
@@ -39,6 +42,7 @@ const NOT_OPEN: &str = "Ce clip n'est pas ouvert dans l'éditeur";
 const ANOTHER_CLIP: &str = "Un autre clip a été ouvert dans l'éditeur";
 const EDITOR_CLOSED: &str = "L'éditeur a été fermé";
 const PROXY_CANCELLED: &str = "La copie d'aperçu a été annulée";
+pub(crate) const INVALID_NAME: &str = "Ce nom n'est pas valide";
 const SETTINGS_RESET: &str =
     "Les réglages enregistrés ne conviennent plus à ce clip : ils ont été réinitialisés.";
 
@@ -332,6 +336,48 @@ pub(crate) fn editor_plan_impl(
     plan_export(edit, &info, &preset, &stem).map_err(|e| e.to_string())
 }
 
+/// Starts the export of `edit` of the clip `id`, loaded in the editor,
+/// with the preset named `preset`, as `<name>.mp4` (` (2)`… when taken) in
+/// the folder of the clip. The plan is that of [`editor_plan_impl`], with
+/// `name` (cleaned) in place of its `file_stem`. Returns once the export
+/// has started: it tells where it is with [`crate::exports::EDITOR_EXPORT`],
+/// and goes on when the editor closes. Refused while another one runs.
+pub(crate) fn editor_export_impl(
+    env: Arc<dyn ExportEnv>,
+    exporter: Arc<dyn Exporter>,
+    id: i64,
+    edit: &EditState,
+    preset: &str,
+    name: &str,
+) -> Result<(), String> {
+    let state = env.app_state();
+    let mut plan = editor_plan_impl(state, id, edit, preset)?;
+    plan.file_stem = clean_name(name).ok_or(INVALID_NAME)?;
+    let (_, info) = session_of(state, id)?;
+    // Where it is now: it may have been renamed since it was loaded.
+    let item = clip(state, id)?;
+    let out_dir = item
+        .path
+        .parent()
+        .ok_or_else(|| titled("L'export a échoué", "the clip has no folder"))?
+        .to_path_buf();
+    let created = std::fs::metadata(&item.path)
+        .and_then(|meta| meta.created())
+        .ok();
+    exports::start(
+        Arc::clone(&env),
+        exporter,
+        ExportJob {
+            media_id: id,
+            source: item.path,
+            info,
+            plan,
+            out_dir,
+            created,
+        },
+    )
+}
+
 /// Makes a preview proxy ([`make_proxy`], or a fake in the tests).
 pub(crate) type MakeProxy<'a> = &'a (
         dyn Fn(&Path, &SourceInfo, &Path, &AtomicBool, &mut dyn FnMut(f32)) -> Result<(), EditError>
@@ -341,11 +387,14 @@ pub(crate) type MakeProxy<'a> = &'a (
 /// The URL of the preview proxy of the clip `id` loaded in the editor,
 /// made now if this session has none yet: on a thread at the lowest
 /// priority, its progress sent as [`EDITOR_PROXY_PROGRESS`]. The session
-/// closing (window closed, another clip loaded) cancels it. Blocks for the
-/// whole encoding: for Tauri's blocking pool.
+/// closing (window closed, another clip loaded) cancels it. Like a precise
+/// export, it waits for the buffer to stop when two AMF sessions cannot run
+/// together ([`crate::exports::AMF_SHARED`]). Blocks for the whole
+/// encoding: for Tauri's blocking pool.
 pub(crate) fn editor_proxy_impl(
     state: &AppState,
     events: &dyn Events,
+    buffer: &dyn BufferWatch,
     id: i64,
     make: MakeProxy<'_>,
 ) -> Result<String, String> {
@@ -372,6 +421,11 @@ pub(crate) fn editor_proxy_impl(
     // Asked twice (the first request was still encoding): made once.
     if out.is_file() {
         return Ok(url);
+    }
+    if !state.exports.wait_for_amf(buffer, &cancel, || {
+        tracing::info!("preview proxy waits for the buffer to stop")
+    }) {
+        return Err(PROXY_CANCELLED.into());
     }
     let made = std::thread::scope(|scope| {
         let (sender, progress) = mpsc::channel::<f32>();
@@ -481,13 +535,50 @@ pub async fn editor_plan(
 #[tauri::command]
 pub async fn editor_proxy(app: AppHandle, id: i64) -> Result<String, String> {
     blocking(app, move |app| {
-        editor_proxy_impl(&app.state::<AppState>(), app, id, &make_proxy)
+        let state = app.state::<AppState>();
+        editor_proxy_impl(&state, app, &state.host, id, &make_proxy)
+    })
+    .await
+}
+
+/// Answers once the export has started (its plan made); the rest comes as
+/// `editor-export` events.
+#[tauri::command]
+pub async fn editor_export(
+    app: AppHandle,
+    id: i64,
+    state: EditState,
+    preset: String,
+    name: String,
+) -> Result<(), String> {
+    blocking(app, move |app| {
+        let env: Arc<dyn ExportEnv> = Arc::new(app.clone());
+        editor_export_impl(env, Arc::new(export), id, &state, &preset, &name)
+    })
+    .await
+}
+
+/// Stops the export that runs, if any: it ends with an `editor-export`
+/// event `cancelled`, without a toast.
+#[tauri::command]
+pub async fn editor_export_cancel(app: AppHandle) -> Result<(), String> {
+    app.state::<AppState>().exports.cancel();
+    Ok(())
+}
+
+/// « Mettre le buffer en pause »: stops the buffer if it records (an export
+/// waits for it), never starts it.
+#[tauri::command]
+pub async fn editor_pause_buffer(app: AppHandle) -> Result<(), String> {
+    blocking(app, |app| {
+        let host = &app.state::<AppState>().host;
+        exports::pause_buffer(host, || host.request(EngineAction::ToggleBuffer))
     })
     .await
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
     use std::process::Command;
     use std::sync::OnceLock;
@@ -500,11 +591,22 @@ mod tests {
     use crate::commands::testing::{Recorder, indexed, state_with_library, write_png};
     use crate::edit_protocol::edit_response;
 
+    /// A buffer that tells whether it records, as the test says.
+    pub(crate) struct FakeBuffer(pub AtomicBool);
+
+    impl BufferWatch for FakeBuffer {
+        fn buffer_running(&self) -> bool {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+
+    static NO_BUFFER: FakeBuffer = FakeBuffer(AtomicBool::new(false));
+
     /// A test clip made once by the `ffmpeg` of the `PATH` (libx264: for the
     /// test sources only): 320×180, 30 fps, 2 s, one keyframe per second,
     /// the tracks Mix (a tone), Jeu (another), Micro (silence) and « Jeu +
     /// Voix + Micro ».
-    fn master() -> &'static Path {
+    pub(crate) fn master() -> &'static Path {
         static MASTER: OnceLock<PathBuf> = OnceLock::new();
         MASTER.get_or_init(|| {
             let path = tempfile::Builder::new()
@@ -930,7 +1032,7 @@ mod tests {
         let id = clips[0].id;
         let events = Recorder::default();
         assert_eq!(
-            editor_proxy_impl(&state, &events, id, &quick_proxy).unwrap_err(),
+            editor_proxy_impl(&state, &events, &NO_BUFFER, id, &quick_proxy).unwrap_err(),
             NOT_OPEN
         );
         editor_load_impl(&state, id).unwrap();
@@ -940,7 +1042,7 @@ mod tests {
             .to_string_lossy()
             .into_owned();
 
-        let url = editor_proxy_impl(&state, &events, id, &quick_proxy).unwrap();
+        let url = editor_proxy_impl(&state, &events, &NO_BUFFER, id, &quick_proxy).unwrap();
         assert_eq!(url, format!("http://edit.localhost/{token}/proxy.mp4"));
         // Small steps are not sent.
         assert_eq!(
@@ -954,7 +1056,10 @@ mod tests {
 
         // Asked again: the same file, nothing made.
         let never: MakeProxy<'_> = &|_, _, _, _, _| panic!("made twice");
-        assert_eq!(editor_proxy_impl(&state, &events, id, never).unwrap(), url);
+        assert_eq!(
+            editor_proxy_impl(&state, &events, &NO_BUFFER, id, never).unwrap(),
+            url
+        );
         assert_eq!(events.payloads(EDITOR_PROXY_PROGRESS).len(), 3);
 
         // A proxy that fails says why, in French then in English.
@@ -962,9 +1067,52 @@ mod tests {
         let failing: MakeProxy<'_> =
             &|_, _, _, _, _| Err(EditError::Ffmpeg("no h264_amf encoder".into()));
         assert_eq!(
-            editor_proxy_impl(&state, &events, id, failing).unwrap_err(),
+            editor_proxy_impl(&state, &events, &NO_BUFFER, id, failing).unwrap_err(),
             "La copie d'aperçu a échoué : FFmpeg error: no h264_amf encoder"
         );
+    }
+
+    #[test]
+    fn a_proxy_waits_for_the_buffer_when_amf_is_not_shared() {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut state, clips, _) = library(temp.path(), &["a.mp4"]);
+        state.exports = crate::exports::ExportJobs::new(false, Duration::from_millis(5));
+        let id = clips[0].id;
+        editor_load_impl(&state, id).unwrap();
+        let buffer = FakeBuffer(AtomicBool::new(true));
+        let made = AtomicBool::new(false);
+        let watch = |_: &Path,
+                     _: &SourceInfo,
+                     out: &Path,
+                     _: &AtomicBool,
+                     _: &mut dyn FnMut(f32)|
+         -> Result<(), EditError> {
+            made.store(true, Ordering::SeqCst);
+            std::fs::write(out, b"proxy")?;
+            Ok(())
+        };
+        std::thread::scope(|scope| {
+            let proxy = scope
+                .spawn(|| editor_proxy_impl(&state, &Recorder::default(), &buffer, id, &watch));
+            std::thread::sleep(Duration::from_millis(60));
+            assert!(!made.load(Ordering::SeqCst), "not while the buffer runs");
+            buffer.0.store(false, Ordering::SeqCst);
+            assert!(proxy.join().unwrap().is_ok());
+        });
+        assert!(made.load(Ordering::SeqCst));
+
+        // The editor closes while it waits: cancelled, nothing made.
+        editor_load_impl(&state, id).unwrap();
+        buffer.0.store(true, Ordering::SeqCst);
+        made.store(false, Ordering::SeqCst);
+        std::thread::scope(|scope| {
+            let proxy = scope
+                .spawn(|| editor_proxy_impl(&state, &Recorder::default(), &buffer, id, &watch));
+            std::thread::sleep(Duration::from_millis(30));
+            editor::window_closed(&state);
+            assert_eq!(proxy.join().unwrap().unwrap_err(), PROXY_CANCELLED);
+        });
+        assert!(!made.load(Ordering::SeqCst));
     }
 
     #[test]
@@ -1006,7 +1154,7 @@ mod tests {
         std::thread::scope(|scope| {
             let proxy = scope.spawn(|| {
                 let events = Recorder::default();
-                editor_proxy_impl(&state, &events, id, &endless)
+                editor_proxy_impl(&state, &events, &NO_BUFFER, id, &endless)
             });
             wait_started.recv().unwrap();
             assert!(!cancel.load(Ordering::SeqCst));
@@ -1021,7 +1169,7 @@ mod tests {
         assert_eq!(editor_pending_impl(&state), None);
         let events = Recorder::default();
         assert_eq!(
-            editor_proxy_impl(&state, &events, id, &quick_proxy).unwrap_err(),
+            editor_proxy_impl(&state, &events, &NO_BUFFER, id, &quick_proxy).unwrap_err(),
             NOT_OPEN
         );
     }

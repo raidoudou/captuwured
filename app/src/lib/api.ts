@@ -18,6 +18,7 @@ import type {
   EditState,
   EngineRequest,
   EngineStatus,
+  ExportEvent,
   ExportPlan,
   GameCount,
   GameProfile,
@@ -25,6 +26,7 @@ import type {
   LibraryChange,
   LibraryQuery,
   LibraryRescan,
+  LibrarySelect,
   MediaItem,
   MoveProgress,
   MoveReport,
@@ -195,12 +197,29 @@ export const editorPlan = (id: number, state: EditState, preset: string) =>
 /// (`onEditorProxyProgress`). Rejects when the editor closes or loads
 /// another clip meanwhile.
 export const editorProxy = (id: number) => call<string>('editor_proxy', { id })
+/// Starts the export of `state` with the preset named `preset`, as
+/// `<name>.mp4` beside the clip (` (2)`… when taken). Answers once started;
+/// the rest comes as `onEditorExport`. Rejects with « Un export est déjà en
+/// cours » or « Ce nom n'est pas valide ».
+export const editorExport = (id: number, state: EditState, preset: string, name: string) =>
+  call<void>('editor_export', { id, state, preset, name })
+/// Stops the export that runs: it ends `cancelled`, without a toast.
+export const editorExportCancel = () => call<void>('editor_export_cancel')
+/// Stops the buffer if it records (an export `waiting` for it), never starts it.
+export const editorPauseBuffer = () => call<void>('editor_pause_buffer')
+/// « Afficher dans la bibliothèque »: opens the library window and selects
+/// the media `id` in it (`onLibrarySelect`).
+export const libraryShow = (id: number) => call<void>('library_show', { id })
 
 // Events.
 
 export const onEditorLoad = (callback: (load: EditorLoad) => void) => on<EditorLoad>('editor-load', callback)
 export const onEditorProxyProgress = (callback: (progress: ProxyProgress) => void) =>
   on<ProxyProgress>('editor-proxy-progress', callback)
+export const onEditorExport = (callback: (event: ExportEvent) => void) =>
+  on<ExportEvent>('editor-export', callback)
+export const onLibrarySelect = (callback: (select: LibrarySelect) => void) =>
+  on<LibrarySelect>('library-select', callback)
 
 export const onEngineStatus = (callback: (status: EngineStatus) => void) =>
   on<EngineStatus>('engine-status', callback)

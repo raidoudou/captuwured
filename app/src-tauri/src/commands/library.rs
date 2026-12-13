@@ -257,6 +257,45 @@ pub async fn library_open(app: AppHandle, id: i64) -> Result<(), String> {
     .await
 }
 
+/// Name of the event that asks the library window to select a media
+/// ([`LibrarySelect`]).
+pub const LIBRARY_SELECT: &str = "library-select";
+
+/// Payload of [`LIBRARY_SELECT`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LibrarySelect {
+    pub id: i64,
+}
+
+/// « Afficher dans la bibliothèque » (a copy just exported): the media `id`
+/// must be indexed; the window is told to select it. The caller opens the
+/// window first.
+pub(crate) fn library_show_impl(
+    state: &AppState,
+    events: &dyn Events,
+    id: i64,
+) -> Result<(), String> {
+    state
+        .with_library(|library| library.get(id))?
+        .map_err(|e| match e {
+            LibraryError::NotFound(_) => "Ce média n'est plus dans la bibliothèque".into(),
+            other => read_failed(other),
+        })?;
+    send(events, LIBRARY_SELECT, &LibrarySelect { id });
+    Ok(())
+}
+
+/// Opens (or shows) the library window and selects the media `id` in it.
+#[tauri::command]
+pub async fn library_show(app: AppHandle, id: i64) -> Result<(), String> {
+    blocking(app, move |app| {
+        crate::windows::open(app, crate::windows::WindowKind::Library)
+            .map_err(|e| titled("La fenêtre n'a pas pu être ouverte", e))?;
+        library_show_impl(&app.state::<AppState>(), app, id)
+    })
+    .await
+}
+
 /// To call when the library window opens: a `ClipSaved` lost in a full
 /// event queue is caught up here.
 #[tauri::command]
@@ -458,6 +497,27 @@ mod tests {
         assert_eq!(error, "La bibliothèque n'a pas pu être ouverte : x");
         let events = Recorder::default();
         assert!(library_rescan_impl(&state, &events).is_err());
+    }
+
+    #[test]
+    fn a_media_shown_is_selected_in_the_library() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Jeu").join("a.png"));
+        let state = state_with_library(temp.path(), &root);
+        let a = indexed(&state).remove(0);
+        let events = Recorder::default();
+        library_show_impl(&state, &events, a.id).unwrap();
+        assert_eq!(
+            events.payloads(LIBRARY_SELECT),
+            [serde_json::json!({ "id": a.id })]
+        );
+        assert_eq!(LIBRARY_SELECT, "library-select");
+        assert_eq!(
+            library_show_impl(&state, &events, 999).unwrap_err(),
+            "Ce média n'est plus dans la bibliothèque"
+        );
+        assert_eq!(events.payloads(LIBRARY_SELECT).len(), 1);
     }
 
     #[test]
