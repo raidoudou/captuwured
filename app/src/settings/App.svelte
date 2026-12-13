@@ -15,12 +15,13 @@
     openConfigFile,
     openWindow,
     settingsReload,
+    settingsGet,
     settingsReset,
     settingsSave,
     type Unlisten,
   } from '../lib/api'
-  import { fromForm, isDirty, toForm, validate, type SettingsForm } from '../lib/settingsForm'
-  import type { Config, EngineStatus, MoveProgress, MoveReport, SettingsView, Theme } from '../lib/types'
+  import { fromForm, isDirty, rebase, toForm, validate, type SettingsForm } from '../lib/settingsForm'
+  import type { Config, EngineStatus, MoveProgress, MoveReport, ProfileOverrides, SettingsView, Theme } from '../lib/types'
   import ConfigError from './ConfigError.svelte'
   import Detection from './Detection.svelte'
   import General from './General.svelte'
@@ -93,11 +94,17 @@
   })
 
   // The memory of the buffer with the settings of the form.
+  // Only the default profile counts: the text of what would be written,
+  // which changes only with it (the effect does not run for a hotkey).
+  let estimated = $derived.by(() => {
+    const base = view?.config
+    if (!form || !base || Object.keys(errors).length) return null
+    return JSON.stringify(fromForm($state.snapshot(form), base).profile)
+  })
   let estimateToken = 0
   $effect(() => {
-    const base = view?.config
-    if (!form || !base || Object.keys(errors).length) return
-    const profile = fromForm($state.snapshot(form), base).profile
+    if (estimated === null) return
+    const profile = JSON.parse(estimated) as ProfileOverrides
     const token = ++estimateToken
     const timer = setTimeout(() => {
       bufferEstimate(profile)
@@ -107,14 +114,20 @@
     return () => clearTimeout(timer)
   })
 
-  /// Saved here or elsewhere: the form follows, unless it is being edited
-  /// (then only what it is compared with changes).
+  /// Saved here or elsewhere: the form follows. Being edited, it keeps the
+  /// edits, put on the new settings (`rebase`). The view is read again for
+  /// what the event does not carry (folder in use, file, autostart).
   function configChanged(config: Config) {
     if (!view) return
     view = { ...view, config, error: null }
     const next = toForm(config, saved?.autostart ?? view.autostart)
-    if (!form || !dirty) form = structuredClone(next)
+    form = form && saved && dirty ? rebase($state.snapshot(form), saved, next) : structuredClone(next)
     saved = next
+    settingsGet()
+      .then((fresh) => {
+        if (fresh.config && JSON.stringify(fresh.config) === JSON.stringify(view?.config)) view = fresh
+      })
+      .catch(() => {})
   }
 
   onMount(() => {
@@ -139,8 +152,11 @@
     saving = true
     saveError = null
     savedNotice = false
-    // The progress may come before the answer.
-    if (moveFiles) move = { from, progress: null, report: null }
+    // The progress may come before the answer. A move already running keeps
+    // its panel (this save will be refused).
+    const running = !!move && !move.report
+    const opened = moveFiles && !running
+    if (opened) move = { from, progress: null, report: null }
     try {
       adopt(await settingsSave(config, edited.autostart, moveFiles))
       savedNotice = true
@@ -148,7 +164,7 @@
       // Refused (by the engine, or while the library moves): the form stays
       // as it is, to be fixed.
       saveError = String(e)
-      if (moveFiles && !move?.progress) move = null
+      if (opened && !move?.progress) move = null
     } finally {
       saving = false
     }

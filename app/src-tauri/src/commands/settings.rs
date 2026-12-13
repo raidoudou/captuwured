@@ -310,17 +310,24 @@ pub(crate) fn settings_reset_impl(
 /// engine (started if it does not run) and the windows (`config-changed`);
 /// the library follows its folder (its files are not moved). The file is
 /// not written. Holds `saving` throughout.
+///
+/// Also the « Redémarrer le moteur » of the notification area
+/// ([`reload_and_restart`]).
 pub(crate) fn settings_reload_impl(
     state: &AppState,
     host: &dyn SettingsHost,
     events: &dyn Events,
-) -> Result<(SettingsView, Option<Relocation>), String> {
+) -> Result<Reloaded, String> {
     let _saving = lock(&state.saving);
     let config = match load_config(&state.paths) {
         Ok(config) => config,
         Err(e) => {
             *lock(&state.config) = Err(e.to_string());
-            return Ok((settings_view(state, host.autostart()), None));
+            return Ok(Reloaded {
+                view: settings_view(state, host.autostart()),
+                relocation: None,
+                refused: None,
+            });
         }
     };
     let relocation = relocation_for(state, &config, false)?;
@@ -334,8 +341,52 @@ pub(crate) fn settings_reload_impl(
         }
     };
     send(events, CONFIG_CHANGED, &config);
-    applied.map_err(|e| titled("config.toml a été relu, mais le moteur ne l'a pas pris", e))?;
-    Ok((settings_view(state, host.autostart()), relocation))
+    Ok(Reloaded {
+        view: settings_view(state, host.autostart()),
+        // The state follows the file whatever the engine said: so does the
+        // library.
+        relocation,
+        refused: applied
+            .err()
+            .map(|e| titled("config.toml a été relu, mais le moteur ne l'a pas pris", e)),
+    })
+}
+
+/// What [`settings_reload_impl`] did.
+#[derive(Debug)]
+pub(crate) struct Reloaded {
+    /// `error` set: `config.toml` still cannot be read.
+    pub view: SettingsView,
+    /// The library goes to the folder of the file read.
+    pub relocation: Option<Relocation>,
+    /// The engine kept its settings (a hotkey taken…): French message.
+    pub refused: Option<String>,
+}
+
+/// The « Redémarrer le moteur » entry of the notification area: as
+/// « Recharger » of the settings window. A file that still cannot be read
+/// stops the engine with its error. Off the UI thread.
+pub(crate) fn reload_and_restart(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let host = AppHost { app, state: &state };
+    match settings_reload_impl(&state, &host, app) {
+        Ok(reloaded) => {
+            if let Some(error) = reloaded.view.error {
+                state.host.fail(app, error);
+            }
+            refresh_tray(app, &state);
+            if let Some(relocation) = reloaded.relocation {
+                spawn_relocation(app, relocation);
+            }
+            if let Some(refused) = reloaded.refused {
+                notify(app, Toast::error(refused));
+            }
+        }
+        Err(e) => {
+            tracing::error!("engine restart: {e}");
+            notify(app, Toast::error(e));
+        }
+    }
 }
 
 /// The library follows the folder of the settings (on the `clipper-app-move`
@@ -587,12 +638,15 @@ pub async fn settings_reload(app: AppHandle) -> Result<SettingsView, String> {
     blocking(app, |app| {
         let state = app.state::<AppState>();
         let host = AppHost { app, state: &state };
-        let (view, relocation) = settings_reload_impl(&state, &host, app)?;
+        let reloaded = settings_reload_impl(&state, &host, app)?;
         refresh_tray(app, &state);
-        if let Some(relocation) = relocation {
+        if let Some(relocation) = reloaded.relocation {
             spawn_relocation(app, relocation);
         }
-        Ok(view)
+        match reloaded.refused {
+            Some(refused) => Err(refused),
+            None => Ok(reloaded.view),
+        }
     })
     .await
 }
@@ -987,8 +1041,13 @@ mod tests {
         let events = Recorder::default();
 
         // Still broken: the view says why, nothing else happens.
-        let (view, relocation) = settings_reload_impl(&state, &host, &events).unwrap();
+        let Reloaded {
+            view,
+            relocation,
+            refused,
+        } = settings_reload_impl(&state, &host, &events).unwrap();
         assert!(relocation.is_none());
+        assert!(refused.is_none());
         assert_eq!(view.config, None);
         assert!(view.error.as_deref().unwrap().contains("fsp"), "{view:?}");
         assert!(host.log().is_empty(), "{:?}", host.log());
@@ -998,8 +1057,13 @@ mod tests {
         // the file is left as the user wrote it.
         let fixed = "# mine\n[profile]\nfps = 30\n[hotkeys]\nclip = \"Ctrl+K\"\n";
         fs::write(state.paths.config_file(), fixed).unwrap();
-        let (view, relocation) = settings_reload_impl(&state, &host, &events).unwrap();
+        let Reloaded {
+            view,
+            relocation,
+            refused,
+        } = settings_reload_impl(&state, &host, &events).unwrap();
         assert!(relocation.is_none(), "same default folder");
+        assert!(refused.is_none());
         assert_eq!(view.error, None);
         let config = view.config.unwrap();
         assert_eq!(config.profile.fps, Some(30));
@@ -1021,15 +1085,53 @@ mod tests {
             ..FakeHost::running()
         };
         let events = Recorder::default();
-        fs::write(state.paths.config_file(), "[hotkeys]\nclip = \"Ctrl+K\"\n").unwrap();
-        let error = settings_reload_impl(&state, &host, &events).unwrap_err();
+        let new_root = temp.path().join("Clips relus");
+        fs::write(
+            state.paths.config_file(),
+            format!(
+                "library_dir = '{}'\n[hotkeys]\nclip = \"Ctrl+K\"\n",
+                new_root.display()
+            ),
+        )
+        .unwrap();
+        let reloaded = settings_reload_impl(&state, &host, &events).unwrap();
+        let error = reloaded.refused.unwrap();
         assert!(
             error.starts_with("config.toml a été relu, mais le moteur ne l'a pas pris : "),
             "{error}"
         );
-        // The state follows the file, as after a reset.
+        // The state follows the file, as after a reset, and so does the
+        // library, refused or not.
         assert!(lock(&state.config).is_ok());
         assert_eq!(events.names(), [CONFIG_CHANGED]);
+        let relocation = reloaded.relocation.unwrap();
+        assert_eq!(relocation.root, new_root);
+        assert!(!relocation.move_files, "the files are never moved");
+        assert!(new_root.is_dir());
+    }
+
+    #[test]
+    fn a_config_read_again_with_another_folder_moves_the_index() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), "feedback_sound = \n");
+        let host = FakeHost::default();
+        let events = Recorder::default();
+        let new_root = temp.path().join("Ailleurs");
+        fs::write(
+            state.paths.config_file(),
+            format!("library_dir = '{}'\n", new_root.display()),
+        )
+        .unwrap();
+        let reloaded = settings_reload_impl(&state, &host, &events).unwrap();
+        assert!(reloaded.refused.is_none());
+        assert_eq!(reloaded.view.library_dir, new_root.display().to_string());
+        let relocation = reloaded.relocation.unwrap();
+        assert_eq!(relocation.root, new_root);
+        assert!(!relocation.move_files);
+        assert!(state.is_moving(), "no rescan until the index follows");
+        assert_eq!(host.log(), ["apply Alt+F10", "start Alt+F10"]);
+        drop(relocation);
+        assert!(!state.is_moving());
     }
 
     #[test]

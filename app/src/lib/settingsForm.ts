@@ -139,6 +139,28 @@ export function fromForm(form: SettingsForm, base: Config): Config {
   }
 }
 
+/// The settings changed elsewhere while `form` was being edited: the edits
+/// (what `form` changed from `before`, the settings it was opened with) put
+/// on `after`, the settings now saved. What the user did not touch takes
+/// the new value. Plain objects (snapshots), not reactive state.
+export function rebase(form: SettingsForm, before: SettingsForm, after: SettingsForm): SettingsForm {
+  const next = structuredClone(after)
+  for (const key of Object.keys(form) as (keyof SettingsForm)[]) {
+    if (key === 'hotkeys') {
+      for (const which of Object.keys(form.hotkeys) as (keyof HotkeyConfig)[]) {
+        if (form.hotkeys[which] !== before.hotkeys[which]) next.hotkeys[which] = form.hotkeys[which]
+      }
+    } else if (key === 'tracks') {
+      form.tracks.forEach((track, i) => {
+        if (track.on !== before.tracks[i].on) next.tracks[i].on = track.on
+      })
+    } else if (JSON.stringify(form[key]) !== JSON.stringify(before[key])) {
+      Object.assign(next, { [key]: structuredClone(form[key]) })
+    }
+  }
+  return next
+}
+
 /// A new library folder: « Déplacer les fichiers existants » starts unticked.
 export function withLibraryDir(form: SettingsForm, dir: string): SettingsForm {
   return { ...form, library_dir: dir, moveFiles: false }

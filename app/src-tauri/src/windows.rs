@@ -3,6 +3,7 @@
 //! The editor (Plan 5) will be one more [`WindowKind`].
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
 
@@ -51,6 +52,65 @@ impl WindowKind {
     }
 }
 
+/// The hotkeys the picker of the settings window suspends. A `true` from the
+/// page may still be on its way when the window is destroyed: it must never
+/// land after the `false` of [`on_window_event`], or the hotkeys would stay
+/// suspended with no window. So the window is marked gone at once (on the
+/// UI thread, without waiting), and both sides call the engine in turn: a
+/// `true` that comes after the mark is dropped, one already passing it is
+/// followed by the `false`.
+pub(crate) struct PickerSuspension {
+    window_open: AtomicBool,
+    order: Mutex<()>,
+}
+
+impl PickerSuspension {
+    pub(crate) const fn new() -> Self {
+        PickerSuspension {
+            window_open: AtomicBool::new(false),
+            order: Mutex::new(()),
+        }
+    }
+
+    pub(crate) fn window_opened(&self) {
+        self.window_open.store(true, Ordering::SeqCst);
+    }
+
+    /// From the `Destroyed` event, before [`Self::lift`]: from now on a
+    /// `true` is dropped.
+    pub(crate) fn window_destroyed(&self) {
+        self.window_open.store(false, Ordering::SeqCst);
+    }
+
+    /// What the page asks (`hotkeys_suspend`); `suspend` calls the engine.
+    pub(crate) fn request(
+        &self,
+        suspended: bool,
+        suspend: impl FnOnce(bool) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let _order = lock(&self.order);
+        if suspended && !self.window_open.load(Ordering::SeqCst) {
+            tracing::info!("hotkeys not suspended: the settings window is gone");
+            return Ok(());
+        }
+        suspend(suspended)
+    }
+
+    /// The hotkeys registered again once the window is gone, after any
+    /// request already on its way. Waits for the engine: not on the UI
+    /// thread.
+    pub(crate) fn lift(
+        &self,
+        suspend: impl FnOnce(bool) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let _order = lock(&self.order);
+        suspend(false)
+    }
+}
+
+/// The one of the app.
+pub(crate) static PICKER: PickerSuspension = PickerSuspension::new();
+
 /// One window is created at a time: two clicks in a row find the window of
 /// the first one instead of failing on a label already taken.
 static OPENING: Mutex<()> = Mutex::new(());
@@ -67,6 +127,10 @@ pub fn open(app: &AppHandle, kind: WindowKind) -> tauri::Result<()> {
         window.show()?;
         window.unminimize()?;
         return window.set_focus();
+    }
+    // Before its page can ask anything.
+    if kind == WindowKind::Settings {
+        PICKER.window_opened();
     }
     // Closing it destroys it: the default of Tauri, nothing keeps it hidden.
     WebviewWindowBuilder::new(app, spec.label, WebviewUrl::App(spec.page.into()))
@@ -114,11 +178,13 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if window.label() != WindowKind::Settings.spec().label {
         return;
     }
+    // At once: a `true` still on its way is dropped from now on.
+    PICKER.window_destroyed();
     let app = window.app_handle().clone();
     // It waits for the engine: not on the UI thread.
     crate::spawn("clipper-app-hotkeys", move || {
         if let Some(state) = app.try_state::<AppState>()
-            && let Err(e) = state.host.suspend_hotkeys(false)
+            && let Err(e) = PICKER.lift(|suspended| state.host.suspend_hotkeys(suspended))
         {
             // The engine also says so in an event: a toast.
             tracing::warn!("hotkeys not registered again: {e}");
@@ -156,6 +222,68 @@ mod tests {
                 min_size: (720.0, 520.0),
             }
         );
+    }
+
+    type Log = std::sync::Arc<Mutex<Vec<bool>>>;
+
+    /// What the engine was asked, in order.
+    fn recorder() -> (Log, impl Fn(bool) -> Result<(), String> + Clone) {
+        let log = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let sink = log.clone();
+        (log, move |suspended| {
+            lock(&sink).push(suspended);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn the_picker_suspends_while_the_window_is_open() {
+        let picker = PickerSuspension::new();
+        let (log, suspend) = recorder();
+        picker.window_opened();
+        picker.request(true, suspend.clone()).unwrap();
+        picker.request(false, suspend).unwrap();
+        assert_eq!(*lock(&log), [true, false]);
+    }
+
+    #[test]
+    fn a_suspension_arriving_after_the_window_is_gone_is_dropped() {
+        let picker = PickerSuspension::new();
+        let (log, suspend) = recorder();
+        picker.window_opened();
+        picker.window_destroyed();
+        picker.lift(suspend.clone()).unwrap();
+        // The `true` sent just before the window closed lands now.
+        picker.request(true, suspend.clone()).unwrap();
+        // A `false` still goes through.
+        picker.request(false, suspend).unwrap();
+        assert_eq!(*lock(&log), [false, false]);
+    }
+
+    #[test]
+    fn a_suspension_already_on_its_way_is_followed_by_the_lift() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        static PICKER_UNDER_TEST: PickerSuspension = PickerSuspension::new();
+        let (log, suspend) = recorder();
+        PICKER_UNDER_TEST.window_opened();
+        let (entered, wait_entered) = mpsc::channel();
+        let slow = {
+            let suspend = suspend.clone();
+            move |suspended| {
+                entered.send(()).unwrap();
+                // The engine takes its time; the window closes meanwhile.
+                std::thread::sleep(Duration::from_millis(100));
+                suspend(suspended)
+            }
+        };
+        let page = std::thread::spawn(move || PICKER_UNDER_TEST.request(true, slow));
+        wait_entered.recv().unwrap();
+        PICKER_UNDER_TEST.window_destroyed();
+        PICKER_UNDER_TEST.lift(suspend).unwrap();
+        page.join().unwrap().unwrap();
+        assert_eq!(*lock(&log), [true, false], "the lift comes last");
     }
 
     #[test]

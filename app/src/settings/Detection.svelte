@@ -40,7 +40,7 @@
   </div>
   {#if exclude.length}
     <ul class="excluded" aria-labelledby="exclude-t">
-      {#each exclude as exe, i (exe)}
+      {#each exclude as exe, i (i)}
         <li>
           <span class="exe">{exe}</span>
           <!-- An edit of the form, undone until « Enregistrer »: no confirmation. ui-craft-detect-ignore-next-line -->

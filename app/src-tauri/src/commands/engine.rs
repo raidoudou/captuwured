@@ -62,11 +62,13 @@ pub async fn engine_status(app: AppHandle) -> Result<EngineStatus, String> {
 }
 
 /// `true` while the hotkey picker listens: the keys reach the window. A
-/// stopped engine: nothing to do, not an error.
+/// stopped engine: nothing to do, not an error. A `true` arriving once the
+/// settings window is gone is dropped ([`windows::PICKER`]).
 #[tauri::command]
 pub async fn hotkeys_suspend(app: AppHandle, suspended: bool) -> Result<(), String> {
     blocking(app, move |app| {
-        app.state::<AppState>().host.suspend_hotkeys(suspended)
+        let state = app.state::<AppState>();
+        windows::PICKER.request(suspended, |suspended| state.host.suspend_hotkeys(suspended))
     })
     .await
 }

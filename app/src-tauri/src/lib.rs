@@ -21,7 +21,7 @@ use clipper_library::{Library, Thumbnailer, default_thumbs_dir};
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
 use host::{EngineHost, notify};
-use state::{AppState, LIBRARY_CHANGED, LibraryChange, library_root, library_unavailable, lock};
+use state::{AppState, LIBRARY_CHANGED, LibraryChange, library_root, library_unavailable};
 use status::Toast;
 use windows::WindowKind;
 
@@ -76,26 +76,13 @@ pub(crate) fn quit(app: &AppHandle) {
 
 /// The « Redémarrer le moteur » entry of the menu, offered while the
 /// engine is stopped on an error: `config.toml` is read again (it may have
-/// been fixed by hand) and the engine started with it. Off the UI thread.
+/// been fixed by hand), the engine started with it and the library follows
+/// its folder, as « Recharger » of the settings window does. Off the UI
+/// thread.
 pub(crate) fn restart_engine(app: &AppHandle) {
     let app = app.clone();
     spawn("clipper-app-restart", move || {
-        let state = app.state::<AppState>();
-        // Not in the middle of a save or a reset of the settings.
-        let _saving = lock(&state.saving);
-        let config = load_config(&state.paths).map_err(|e| e.to_string());
-        // Released before the host is called (lock order of `state`).
-        *lock(&state.config) = config.clone();
-        match config {
-            Ok(config) => {
-                // The settings window shows what was read.
-                if let Err(e) = app.emit(commands::CONFIG_CHANGED, &config) {
-                    tracing::warn!("{} not sent: {e}", commands::CONFIG_CHANGED);
-                }
-                state.host.start(&app, config, state.paths.clone());
-            }
-            Err(message) => state.host.fail(&app, message),
-        }
+        commands::settings::reload_and_restart(&app)
     });
 }
 

@@ -16,7 +16,7 @@
   import Icon from '../lib/Icon.svelte'
   import { hotkeysCheck } from '../lib/api'
   import { hotkeyKeys } from '../lib/format'
-  import { pickerKey } from '../lib/hotkey'
+  import { pickerKey, sameCombo } from '../lib/hotkey'
   import type { HotkeyConfig } from '../lib/types'
 
   type Which = keyof HotkeyConfig
@@ -53,7 +53,13 @@
 
   let shown = $derived(conflict?.combo ?? (held.length ? `${held.join('+')}+…` : ''))
 
+  /// Each capture has its own number: an answer of `hotkeys_check` that
+  /// comes back once the capture was cancelled (or another one started) is
+  /// dropped, error included.
+  let capture = 0
+
   async function start() {
+    capture++
     error = null
     conflict = null
     held = []
@@ -66,6 +72,7 @@
 
   async function stop(refocus: boolean) {
     if (!listening) return
+    capture++
     listening = false
     checking = false
     held = []
@@ -95,12 +102,13 @@
     if (read && 'leave' in read) return // Tab: the focus leaves, which cancels.
     e.preventDefault()
     e.stopPropagation()
+    // Escape cancels even while a combination is being checked.
+    if (read && 'cancel' in read) return stop(true)
     if (e.repeat || checking) return
     if (!read) {
       held = modifiers(e)
       return
     }
-    if ('cancel' in read) return stop(true)
     held = []
     if ('error' in read) {
       error = { title: read.error }
@@ -111,23 +119,25 @@
     error = null
     conflict = null
     // The combination in use, typed again: nothing changes.
-    if (combo.toLowerCase() === hotkeys[which].toLowerCase()) return take(hotkeys[which])
-    const other = (Object.keys(hotkeys) as Which[]).find(
-      (k) => k !== which && hotkeys[k].toLowerCase() === combo.toLowerCase(),
-    )
+    if (sameCombo(combo, hotkeys[which])) return take(hotkeys[which])
+    const other = (Object.keys(hotkeys) as Which[]).find((k) => k !== which && sameCombo(hotkeys[k], combo))
     if (other) {
       conflict = { combo, other }
       return
     }
     checking = true
+    const token = capture
+    let refusal: string | null = null
     try {
       await hotkeysCheck({ ...hotkeys, [which]: combo })
-      take(combo)
     } catch (reason) {
-      error = { title: 'Ce raccourci ne peut pas être utilisé.', detail: String(reason) }
-    } finally {
-      checking = false
+      refusal = String(reason)
     }
+    // Cancelled meanwhile: the answer is for nobody.
+    if (token !== capture) return
+    checking = false
+    if (refusal === null) take(combo)
+    else error = { title: 'Ce raccourci ne peut pas être utilisé.', detail: refusal }
   }
 
   /// A modifier let go: shown no more (Alt alone must not reach the window).

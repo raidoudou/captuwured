@@ -44,6 +44,35 @@ export function comboFromKey(e: KeyInput): { combo: string } | { error: string }
   return { combo: parts.filter(Boolean).join('+') }
 }
 
+/// A combination as `Hotkey::parse` reads it (`alt+ctrl+1`, `Control+Z`…),
+/// written as `comboFromKey` writes it (`Ctrl+Alt+1`); `null` when it is
+/// not one. Two texts of the same hotkey give the same result.
+export function normalizeCombo(text: string): string | null {
+  const parts = text.split('+').map((p) => p.trim().toLowerCase())
+  const key = parts.pop()
+  const mods = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }
+  for (const part of parts) {
+    if (part === 'ctrl' || part === 'control') mods.ctrlKey = true
+    else if (part === 'alt') mods.altKey = true
+    else if (part === 'shift') mods.shiftKey = true
+    else if (part === 'win') mods.metaKey = true
+    else return null
+  }
+  if (!key) return null
+  const upper = key.toUpperCase()
+  const code = /^[A-Z]$/.test(upper) ? `Key${upper}` : /^[0-9]$/.test(upper) ? `Digit${upper}` : upper
+  const read = keyOf(code)
+  if (!read) return null
+  const order = [mods.ctrlKey && 'Ctrl', mods.altKey && 'Alt', mods.shiftKey && 'Shift', mods.metaKey && 'Win', read.name]
+  return order.filter(Boolean).join('+')
+}
+
+/// Whether two texts are the same hotkey (`alt+ctrl+1` and `Ctrl+Alt+1`);
+/// texts that are not hotkeys are compared as written, case ignored.
+export function sameCombo(a: string, b: string): boolean {
+  return (normalizeCombo(a) ?? a.trim().toLowerCase()) === (normalizeCombo(b) ?? b.trim().toLowerCase())
+}
+
 /// A key press while the picker listens. Escape cancels and Tab (alone or
 /// with Shift) leaves the field, which cancels too: neither is ever read as a
 /// combination. Anything else goes to `comboFromKey`.

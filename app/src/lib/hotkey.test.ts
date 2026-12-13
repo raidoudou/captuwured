@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { comboFromKey, pickerKey, type KeyInput } from './hotkey'
+import { comboFromKey, normalizeCombo, pickerKey, sameCombo, type KeyInput } from './hotkey'
 
 const key = (code: string, mods: Partial<Omit<KeyInput, 'code'>> = {}): KeyInput => ({
   code,
@@ -57,6 +57,29 @@ describe('comboFromKey', () => {
     expect(comboFromKey(key('ControlRight', { ctrlKey: true }))).toBeNull()
     expect(comboFromKey(key('ShiftLeft', { shiftKey: true }))).toBeNull()
     expect(comboFromKey(key('MetaLeft', { metaKey: true }))).toBeNull()
+  })
+})
+
+describe('normalizeCombo / sameCombo', () => {
+  it('writes any spelling of `Hotkey::parse` in the order of `comboFromKey`', () => {
+    expect(normalizeCombo('alt+ctrl+1')).toBe('Ctrl+Alt+1')
+    expect(normalizeCombo('Control+z')).toBe('Ctrl+Z')
+    expect(normalizeCombo(' win + shift + f24 ')).toBe('Shift+Win+F24')
+    expect(normalizeCombo('Alt+F10')).toBe('Alt+F10')
+  })
+
+  it('is null for what is not a hotkey', () => {
+    expect(normalizeCombo('')).toBeNull()
+    expect(normalizeCombo('Alt+')).toBeNull()
+    expect(normalizeCombo('Hyper+A')).toBeNull()
+    expect(normalizeCombo('Alt+Tab')).toBeNull()
+  })
+
+  it('sees the same hotkey under two spellings', () => {
+    expect(sameCombo('alt+ctrl+1', 'Ctrl+Alt+1')).toBe(true)
+    expect(sameCombo('alt+f10', 'Alt+F10')).toBe(true)
+    expect(sameCombo('Alt+F10', 'Alt+F1')).toBe(false)
+    expect(sameCombo('Alt+F10', 'Ctrl+Alt+F10')).toBe(false)
   })
 })
 

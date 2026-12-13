@@ -7,6 +7,7 @@ import {
   estimateWarning,
   fromForm,
   isDirty,
+  rebase,
   toForm,
   validate,
   validateOverrides,
@@ -109,6 +110,49 @@ describe('withLibraryDir', () => {
   it('unticks the box again for another folder', () => {
     const form = { ...withLibraryDir(toForm(defaults()), 'D:\\Clips'), moveFiles: true }
     expect(withLibraryDir(form, 'E:\\Clips').moveFiles).toBe(false)
+  })
+})
+
+describe('rebase', () => {
+  it('keeps the edits and takes the rest from the settings saved meanwhile', () => {
+    const before = toForm(defaults())
+    const form = structuredClone(before)
+    form.fps = 30
+    form.hotkeys.clip = 'Ctrl+K'
+    form.tracks[1].on = false
+    form.exclude.push('obs64.exe')
+    const changed = defaults()
+    changed.feedback_sound = false
+    changed.hotkeys.screenshot = 'Alt+F2'
+    changed.profile.buffer_seconds = 300
+    changed.ui.theme = 'dark'
+    const after = toForm(changed)
+
+    const next = rebase(form, before, after)
+    expect(next.fps).toBe(30)
+    expect(next.hotkeys).toEqual({ clip: 'Ctrl+K', screenshot: 'Alt+F2', toggle_buffer: 'Alt+F9' })
+    expect(next.tracks.map((t) => t.on)).toEqual([true, false, true, true, true])
+    expect(next.exclude).toEqual(['obs64.exe'])
+    expect(next.feedback_sound).toBe(false)
+    expect(next.buffer_seconds).toBe(300)
+    expect(next.theme).toBe('dark')
+    expect(isDirty(next, after)).toBe(true)
+  })
+
+  it('gives the new settings when nothing was edited', () => {
+    const before = toForm(defaults())
+    const changed = defaults()
+    changed.profile.fps = 120
+    const after = toForm(changed)
+    expect(rebase(structuredClone(before), before, after)).toEqual(after)
+  })
+
+  it('keeps a new folder and its box', () => {
+    const before = toForm(defaults())
+    const form = { ...withLibraryDir(before, 'D:\\Clips'), moveFiles: true }
+    const next = rebase(form, before, toForm(defaults()))
+    expect(next.library_dir).toBe('D:\\Clips')
+    expect(next.moveFiles).toBe(true)
   })
 })
 
