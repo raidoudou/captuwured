@@ -1,0 +1,146 @@
+# Writes app/src-tauri/licenses/THIRD-PARTY.txt: the licences of the third-party code shipped in
+# the installer, i.e. the Rust crates compiled into raidtech-clipper.exe (normal dependencies,
+# Windows x64, workspace crates excluded) and the npm packages bundled into the front end (read from
+# the source maps of a throwaway Vite build). FFmpeg is covered separately (FFMPEG.md).
+# Nothing is downloaded: cargo runs with --locked --offline and npm packages come from app/node_modules.
+# Run from a session prepared with scripts/dev-env.ps1, after `npm ci` in app/.
+
+$ErrorActionPreference = "Stop"
+
+$root = Split-Path -Parent $PSScriptRoot
+$app = Join-Path $root "app"
+$out = Join-Path $app "src-tauri\licenses\THIRD-PARTY.txt"
+$licenseFile = '^(licen[cs]e|copying|notice|unlicense)([-._].*)?$'
+
+function Get-LicenseTexts([string]$dir) {
+    Get-ChildItem -LiteralPath $dir -File |
+        Where-Object { $_.Name -match $licenseFile } |
+        Sort-Object Name |
+        ForEach-Object {
+            [pscustomobject]@{
+                File = $_.Name
+                Text = ((Get-Content -LiteralPath $_.FullName -Raw) -replace "`r`n", "`n").Trim()
+            }
+        }
+}
+
+# --- Rust crates -----------------------------------------------------------------------------
+Push-Location $root
+try {
+    $json = cargo metadata --format-version 1 --locked --offline --filter-platform x86_64-pc-windows-msvc
+    if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed" }
+}
+finally { Pop-Location }
+$meta = $json | ConvertFrom-Json -Depth 100
+
+$packages = @{}
+foreach ($p in $meta.packages) { $packages[$p.id] = $p }
+$nodes = @{}
+foreach ($n in $meta.resolve.nodes) { $nodes[$n.id] = $n }
+$members = [System.Collections.Generic.HashSet[string]]::new([string[]]$meta.workspace_members)
+
+$appId = ($meta.packages | Where-Object name -eq "raidtech-clipper").id
+$seen = [System.Collections.Generic.HashSet[string]]::new()
+$queue = [System.Collections.Generic.Queue[string]]::new()
+$queue.Enqueue($appId)
+while ($queue.Count -gt 0) {
+    $id = $queue.Dequeue()
+    foreach ($dep in $nodes[$id].deps) {
+        # Normal dependencies only: build scripts and dev-dependencies are not shipped.
+        if (-not ($dep.dep_kinds | Where-Object { $null -eq $_.kind })) { continue }
+        if ($seen.Add($dep.pkg)) { $queue.Enqueue($dep.pkg) }
+    }
+}
+
+$components = @()
+foreach ($id in $seen) {
+    if ($members.Contains($id)) { continue }
+    $p = $packages[$id]
+    $components += [pscustomobject]@{
+        Kind    = "crate"
+        Name    = $p.name
+        Version = $p.version
+        License = if ($p.license) { $p.license } else { "voir le fichier de licence" }
+        Url     = if ($p.repository) { $p.repository } else { "https://crates.io/crates/$($p.name)" }
+        Texts   = @(Get-LicenseTexts (Split-Path -Parent $p.manifest_path))
+    }
+}
+
+# --- npm packages ----------------------------------------------------------------------------
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) "clipper-licenses-$([guid]::NewGuid())"
+Push-Location $app
+try {
+    npx vite build --sourcemap --outDir $tmp --emptyOutDir --logLevel error
+    if ($LASTEXITCODE -ne 0) { throw "vite build failed" }
+    $npmNames = Get-ChildItem -LiteralPath $tmp -Recurse -Filter *.map |
+        ForEach-Object { (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).sources } |
+        ForEach-Object { if ($_ -match 'node_modules/((@[^/]+/)?[^/]+)/') { $Matches[1] } } |
+        Sort-Object -Unique
+}
+finally {
+    Pop-Location
+    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}
+foreach ($name in $npmNames) {
+    $dir = Join-Path $app "node_modules\$name"
+    $pkg = Get-Content -LiteralPath (Join-Path $dir "package.json") -Raw | ConvertFrom-Json
+    $repo = if ($pkg.repository.url) { $pkg.repository.url } elseif ($pkg.repository) { $pkg.repository } else { "https://www.npmjs.com/package/$name" }
+    $components += [pscustomobject]@{
+        Kind    = "npm"
+        Name    = $name
+        Version = $pkg.version
+        License = $pkg.license
+        Url     = $repo
+        Texts   = @(Get-LicenseTexts $dir)
+    }
+}
+
+# --- Output ----------------------------------------------------------------------------------
+$components = $components | Sort-Object Kind, Name, { [string]$_.Version }
+$sb = [System.Text.StringBuilder]::new()
+$line = "=" * 78
+[void]$sb.AppendLine("Raidtech Clipper : licences des composants tiers")
+[void]$sb.AppendLine("Généré par scripts/third-party-licenses.ps1 (ne pas modifier à la main).")
+[void]$sb.AppendLine("")
+[void]$sb.AppendLine("Raidtech Clipper est sous GPL-3.0-or-later (LICENSE). FFmpeg, chargé en DLL, est décrit")
+[void]$sb.AppendLine("dans FFMPEG.md (LGPL-3.0-or-later, FFmpeg-LGPL-3.0.txt). Ce fichier liste les crates Rust")
+[void]$sb.AppendLine("compilées dans raidtech-clipper.exe et les paquets npm inclus dans l'interface, puis le")
+[void]$sb.AppendLine("texte de leurs licences (chaque texte identique n'est donné qu'une fois).")
+
+foreach ($kind in @(@("crate", "Crates Rust"), @("npm", "Paquets npm"))) {
+    $list = @($components | Where-Object Kind -eq $kind[0])
+    [void]$sb.AppendLine("").AppendLine($line).AppendLine("$($kind[1]) ($($list.Count))").AppendLine($line)
+    foreach ($c in $list) {
+        [void]$sb.AppendLine("$($c.Name) $($c.Version) : $($c.License) ($($c.Url))")
+    }
+}
+
+# Identical texts are written once, under the list of the components that carry them.
+$groups = [ordered]@{}
+foreach ($c in $components) {
+    if ($c.Texts.Count -eq 0) {
+        $key = "(aucun fichier de licence dans le paquet ; licence déclarée : $($c.License))"
+        if (-not $groups.Contains($key)) { $groups[$key] = [System.Collections.Generic.List[string]]::new() }
+        $groups[$key].Add("$($c.Name) $($c.Version)")
+        continue
+    }
+    foreach ($t in $c.Texts) {
+        if (-not $groups.Contains($t.Text)) { $groups[$t.Text] = [System.Collections.Generic.List[string]]::new() }
+        $groups[$t.Text].Add("$($c.Name) $($c.Version) ($($t.File))")
+    }
+}
+[void]$sb.AppendLine("").AppendLine($line).AppendLine("Textes des licences").AppendLine($line)
+foreach ($text in $groups.Keys) {
+    [void]$sb.AppendLine("")
+    [void]$sb.AppendLine("-" * 78)
+    foreach ($who in $groups[$text]) { [void]$sb.AppendLine($who) }
+    [void]$sb.AppendLine("-" * 78)
+    [void]$sb.AppendLine($text)
+}
+
+$content = $sb.ToString() -replace "`r`n", "`n"
+[System.IO.File]::WriteAllText($out, $content, [System.Text.UTF8Encoding]::new($false))
+$crates = @($components | Where-Object Kind -eq "crate").Count
+$npm = @($components | Where-Object Kind -eq "npm").Count
+$missing = @($components | Where-Object { $_.Texts.Count -eq 0 }).Count
+Write-Host "Wrote $out ($crates crates, $npm npm packages, $missing without a licence file)"

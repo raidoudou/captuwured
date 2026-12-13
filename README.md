@@ -2,7 +2,33 @@
 
 Enregistreur de clips de jeu pour Windows, façon « replay buffer » : il capture l'écran ou la fenêtre du jeu via Windows.Graphics.Capture (aucune injection dans le jeu), encode en continu avec l'encodeur matériel AMD (AMF, HEVC par défaut), garde les dernières secondes en mémoire et écrit un clip MP4 dès qu'on appuie sur le raccourci (`Alt+F10` par défaut).
 
-Licence : GPL-3.0 (voir `LICENSE`). FFmpeg est utilisé en build LGPL partagé (DLL).
+Licence : GPL-3.0-or-later (voir `LICENSE`). FFmpeg est utilisé en build LGPL partagé (DLL) ; voir « Licences ».
+
+## Installer
+
+Lancer `Raidtech Clipper_0.1.0_x64-setup.exe` (voir « Compiler l'installeur » pour le produire). L'installation se fait
+pour l'utilisateur courant, sans droits d'administrateur, dans `%LOCALAPPDATA%\Raidtech Clipper\`, avec un raccourci
+dans le menu Démarrer. Si WebView2 manque (Windows 11 l'a toujours), l'installeur télécharge son programme
+d'installation depuis Microsoft. Configuration : Windows 10 22H2 x64 ou Windows 11 x64, GPU AMD (encodeurs AMF).
+
+L'app vit dans la zone de notification. L'option « Démarrer avec Windows » (réglages, Général) la lance à l'ouverture de
+session, sans fenêtre.
+
+Désinstaller : Paramètres Windows → Applications → Raidtech Clipper. Les réglages, les profils et l'index de la
+bibliothèque restent, sauf si la case de suppression des données est cochée ; les clips et screenshots ne sont jamais
+supprimés.
+
+### Emplacement des fichiers
+
+| Quoi | Où |
+|---|---|
+| Programme, DLL FFmpeg, licences | `%LOCALAPPDATA%\Raidtech Clipper\` (`licenses\`) |
+| Réglages | `%APPDATA%\Raidtech Clipper\config.toml` |
+| Profils par jeu | `%APPDATA%\Raidtech Clipper\profiles\<exe>.toml` |
+| Index de la bibliothèque (SQLite) | `%APPDATA%\Raidtech Clipper\library.db` |
+| Miniatures (cache, reconstructible) | `%LOCALAPPDATA%\Raidtech Clipper\thumbs\` |
+| Journal de l'app (7 jours) | `%LOCALAPPDATA%\Raidtech Clipper\logs\` |
+| Clips et screenshots | `%USERPROFILE%\Videos\Raidtech Clipper\<Jeu>\` (modifiable dans les réglages) |
 
 ## Compiler
 
@@ -21,6 +47,9 @@ Versions utilisées : FFmpeg **9.1** (build BtbN `win64-lgpl-shared`) avec la cr
    ```powershell
    .\scripts\setup-ffmpeg.ps1
    ```
+
+   Le script télécharge une archive épinglée (voir « FFmpeg épinglé ») et vérifie son SHA-256 avant d'extraire quoi
+   que ce soit : en cas d'écart, il s'arrête et `third_party/ffmpeg/` reste tel quel.
 
 3. Dans chaque nouvelle session PowerShell, préparer l'environnement (définit `LIBCLANG_PATH` et ajoute `third_party\ffmpeg\bin` au `PATH` pour que les tests et binaires trouvent les DLL FFmpeg) :
 
@@ -51,6 +80,65 @@ npm run tauri dev
 ```
 
 Autres commandes, depuis `app/` : `npm run dev` (front seul dans un navigateur, sur `http://localhost:1420`), `npm run check` (types, `svelte-check`), `npm test` (Vitest), `npm run build` (front dans `app/dist/`). `cargo build -p raidtech-clipper` compile l'exécutable de l'app depuis la racine.
+
+## Compiler l'installeur
+
+```powershell
+. .\scripts\dev-env.ps1
+cd app
+npm ci
+npm run tauri build
+```
+
+Résultat : `target\release\bundle\nsis\Raidtech Clipper_0.1.0_x64-setup.exe` (installeur NSIS, français et anglais).
+Au premier build, le CLI Tauri télécharge NSIS et ses greffons depuis les dépôts officiels de Tauri
+(`github.com/tauri-apps/binary-releases`) dans `%LOCALAPPDATA%\tauri\NSIS`. L'installeur embarque l'exe, les DLL de
+`third_party\ffmpeg\bin` (à côté de l'exe) et `app\src-tauri\licenses\` (dans `licenses\`) ; la configuration est
+dans `app\src-tauri\tauri.conf.json` (section `bundle`) et `app\src-tauri\installer-hooks.nsh` (suppression des
+données à la désinstallation).
+
+Après un changement de dépendances (crates Rust ou paquets npm inclus dans le front), régénérer la liste des licences
+tierces, puis la commiter :
+
+```powershell
+.\scripts\third-party-licenses.ps1
+```
+
+L'icône est provisoire : elle est générée depuis `app\src-tauri\icons\source.svg`. Pour la changer, remplacer ce
+fichier puis lancer, depuis `app\` : `npm run tauri icon src-tauri/icons/source.svg`.
+
+## FFmpeg épinglé
+
+`scripts\setup-ffmpeg.ps1` télécharge une version **datée** du build BtbN (`autobuild-2026-12-11-12-45`, FFmpeg
+`n9.1-34-g0cad0744d7`, variante `win64-lgpl-shared-9.1`), jamais `latest`, et vérifie son SHA-256 inscrit dans le
+script. Le détail (URL, empreinte, commit des sources) est dans `app\src-tauri\licenses\FFMPEG.md`.
+
+**Risque connu :** BtbN supprime ses versions datées au bout de quelques semaines. L'URL épinglée finira donc par
+répondre 404 et le script échouera au téléchargement sur une machine qui n'a pas encore `third_party\ffmpeg\`. Dans ce
+cas :
+
+1. Ouvrir <https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases> (anciennement `BtbN/FFmpeg-Builds`) et choisir la
+   release `autobuild-…` la plus récente qui propose `ffmpeg-n9.1-…-win64-lgpl-shared-9.1.zip` (même version majeure,
+   sinon `ffmpeg-next` ne compile plus).
+2. Relever son SHA-256 dans le fichier `checksums.sha256` de cette release (ou le champ « sha256 » de l'asset).
+3. Mettre à jour `Release`, `Name` et `Sha256` dans `$pins` de `scripts\setup-ffmpeg.ps1`, puis la version, l'URL,
+   l'empreinte et le commit dans `app\src-tauri\licenses\FFMPEG.md` (le commit est dans le nom :
+   `n9.1-34-g0cad0744d7` → `0cad0744d7`) ; si le texte de la licence change, recopier `third_party\ffmpeg\LICENSE.txt`.
+4. `.\scripts\setup-ffmpeg.ps1 -Force`, puis `cargo test` et un nouvel installeur.
+
+Une machine qui a déjà `third_party\ffmpeg\` n'est pas touchée (le script ne télécharge rien sans `-Force`).
+
+## Licences
+
+- Raidtech Clipper : GPL-3.0-or-later (`LICENSE`).
+- FFmpeg : bibliothèques sous LGPL-3.0-or-later (build configuré avec `--enable-version3`), liées dynamiquement et
+  livrées en DLL non modifiées, remplaçables par l'utilisateur. Version exacte, sources et conditions dans
+  `app\src-tauri\licenses\FFMPEG.md`. Les encodeurs AMD AMF sont ceux de FFmpeg (en-têtes AMF, licence MIT, compilés
+  dans les DLL par BtbN) ; le projet ne distribue aucun en-tête ni SDK AMD.
+- Crates Rust et paquets npm inclus dans l'app : `app\src-tauri\licenses\THIRD-PARTY.txt`, généré par
+  `scripts\third-party-licenses.ps1`.
+
+L'installeur copie ces fichiers dans `licenses\` du dossier d'installation.
 
 ## Utilisation (clipper-cli)
 
