@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ConfigPaths, describe_toml_error};
 use crate::CoreError;
+use crate::game::lists::GameLists;
 use crate::library::sanitize_name;
 use crate::scale::output_size;
 use crate::settings::{AudioSettings, Codec, Track, VideoSettings, default_bitrate_bps};
@@ -182,14 +183,18 @@ pub enum UploadWhen {
     Now,
 }
 
-/// Checks a share destination: `fireshare`, `discord` or `sxcu:<name>`
-/// (a name that is not blank). The error names `key`.
+/// Checks a share destination: `fireshare`, `discord` or `sxcu:<name>`.
+/// The name is a file name under `uploaders\`: not blank, no space around
+/// it, no `/`, `\` or `..`. The error names `key`.
 pub(crate) fn validate_destination(key: &str, destination: &str) -> Result<(), String> {
     let valid = match destination {
         "fireshare" | "discord" => true,
-        other => other
-            .strip_prefix("sxcu:")
-            .is_some_and(|name| !name.trim().is_empty()),
+        other => other.strip_prefix("sxcu:").is_some_and(|name| {
+            !name.is_empty()
+                && name.trim() == name
+                && !name.contains(['/', '\\'])
+                && !name.contains("..")
+        }),
     };
     if valid {
         Ok(())
@@ -640,24 +645,38 @@ pub fn find_profile<'a>(profiles: &'a [GameProfile], exe: &str) -> Option<&'a Ga
     profiles.iter().find(|p| p.exe.to_lowercase() == exe)
 }
 
-/// The profile of the game called `game` (a library folder name): its
-/// `name`, or for a profile without one the name of its executable without
-/// the extension; case-insensitive.
+/// The profile of the game whose library folder is `game`, case-insensitive.
+/// A profile's folder is its display name ([`GameLists::display_name`]: its
+/// `name`, else the built-in name, else the executable without `.exe`) made
+/// a file name ([`sanitize_name`]). Failing that, a profile also matches
+/// the folder it had before it was named (built-in name) and its executable
+/// stem. Its own folder wins over an older one.
 pub fn find_profile_by_game<'a>(
     profiles: &'a [GameProfile],
     game: &str,
 ) -> Option<&'a GameProfile> {
-    let game = game.to_lowercase();
-    profiles.iter().find(|p| {
-        let own = match &p.name {
-            Some(name) => name.as_str(),
-            None => Path::new(&p.exe)
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or(&p.exe),
-        };
-        own.to_lowercase() == game
-    })
+    if game.trim().is_empty() {
+        return None;
+    }
+    let wanted = sanitize_name(game).to_lowercase();
+    let folder = |name: &str| sanitize_name(name).to_lowercase();
+    let unnamed = GameLists::default();
+    let unnamed_folder = |p: &GameProfile| folder(&unnamed.display_name(&p.exe));
+    profiles
+        .iter()
+        .find(|p| match &p.name {
+            Some(name) => folder(name) == wanted,
+            None => unnamed_folder(p) == wanted,
+        })
+        .or_else(|| {
+            profiles.iter().find(|p| {
+                let stem = Path::new(p.exe.trim())
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or(&p.exe);
+                unnamed_folder(p) == wanted || folder(stem) == wanted
+            })
+        })
 }
 
 /// Creates `profiles\<exe without .exe>.toml` with `exe` and `name`. A path
@@ -913,11 +932,63 @@ mod tests {
         assert_eq!(exe("star citizen"), Some("StarCitizen.exe"));
         assert_eq!(exe("EldenRing"), Some("eldenring.exe"));
         assert_eq!(exe("eldenring"), Some("eldenring.exe"));
-        // A named profile is not found by its exe, nor by anything else.
-        assert_eq!(exe("StarCitizen"), None);
+        // A named profile also matches its exe stem (folders from before it
+        // was named).
+        assert_eq!(exe("StarCitizen"), Some("StarCitizen.exe"));
         assert_eq!(exe("eldenring.exe"), None);
         assert_eq!(exe("Other"), None);
         assert_eq!(exe(""), None);
+    }
+
+    #[test]
+    fn find_profile_by_game_follows_the_library_folder_names() {
+        let (_temp, paths) = temp_paths();
+        // No name: the built-in name is the folder.
+        write_profile(&paths, "sc.toml", "exe = \"StarCitizen.exe\"\n");
+        write_profile(&paths, "hd.toml", "exe = \"HELLDIVERS2.exe\"\n");
+        // A name with characters Windows refuses: the sanitized folder.
+        write_profile(
+            &paths,
+            "w.toml",
+            "exe = \"witcher3.exe\"\nname = \"The Witcher 3: Wild Hunt\"\n",
+        );
+        let (profiles, warnings) = load_game_profiles(&paths);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let exe = |game: &str| find_profile_by_game(&profiles, game).map(|p| p.exe.as_str());
+        assert_eq!(exe("Star Citizen"), Some("StarCitizen.exe"));
+        assert_eq!(exe("StarCitizen"), Some("StarCitizen.exe"));
+        assert_eq!(exe("Helldivers 2"), Some("HELLDIVERS2.exe"));
+        assert_eq!(exe("The Witcher 3 Wild Hunt"), Some("witcher3.exe"));
+        assert_eq!(exe("the witcher 3 wild hunt"), Some("witcher3.exe"));
+        assert_eq!(exe("The Witcher 3: Wild Hunt"), Some("witcher3.exe"));
+        assert_eq!(exe("witcher3"), Some("witcher3.exe"));
+        assert_eq!(exe("Jeu"), None);
+    }
+
+    #[test]
+    fn an_sxcu_destination_is_a_plain_file_name() {
+        for good in [
+            "fireshare",
+            "discord",
+            "sxcu:catbox.moe",
+            "sxcu:Mon uploader",
+        ] {
+            assert_eq!(validate_destination("d", good), Ok(()), "{good}");
+        }
+        for bad in [
+            "sxcu:../evil",
+            "sxcu:..",
+            "sxcu:a/b",
+            "sxcu:a\\b",
+            "sxcu: catbox.moe",
+            "sxcu:catbox.moe ",
+            "sxcu:",
+            "sxcu:   ",
+            "sxcu:a..b",
+        ] {
+            let error = validate_destination("share_destination", bad).unwrap_err();
+            assert!(error.contains("share_destination"), "{bad}: {error}");
+        }
     }
 
     #[test]

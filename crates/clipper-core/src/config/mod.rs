@@ -124,15 +124,7 @@ impl ShareConfig {
     pub fn validate(&self) -> Result<(), String> {
         profile::validate_destination("default_destination", &self.default_destination)?;
         if let Some(url) = &self.fireshare_url {
-            let lower = url.to_ascii_lowercase();
-            let rest = lower
-                .strip_prefix("https://")
-                .or_else(|| lower.strip_prefix("http://"));
-            if !rest.is_some_and(|rest| !rest.trim().is_empty()) {
-                return Err(format!(
-                    "fireshare_url = \"{url}\": expected an http:// or https:// address"
-                ));
-            }
+            check_fireshare_url(url)?;
         }
         if !(1..=2048).contains(&self.discord_limit_mib) {
             return Err(format!(
@@ -148,6 +140,48 @@ impl ShareConfig {
         }
         Ok(())
     }
+}
+
+/// Checks the Fireshare address: `http://` or `https://`, a host, no user
+/// name or password (`user:pass@`), no whitespace. The error never quotes
+/// the address: at most its scheme and host, since a mistyped one may hold
+/// a secret (user info, query).
+fn check_fireshare_url(url: &str) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    let scheme = ["https://", "http://"]
+        .into_iter()
+        .find(|scheme| lower.starts_with(scheme));
+    let Some(scheme) = scheme else {
+        return Err("fireshare_url: expected an http:// or https:// address".into());
+    };
+    let rest = &url[scheme.len()..];
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (user_info, host_port) = match authority.rsplit_once('@') {
+        Some((user_info, host_port)) => (Some(user_info), host_port),
+        None => (None, authority),
+    };
+    let host = host_port
+        .rsplit_once(':')
+        .map_or(host_port, |(host, _port)| host);
+    let host_shown: String = host
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '[' | ']'))
+        .collect();
+    let shown = format!("{scheme}{host_shown}");
+    if user_info.is_some() {
+        return Err(format!(
+            "fireshare_url ({shown}): no user name or password in the address"
+        ));
+    }
+    if url.chars().any(char::is_whitespace) {
+        return Err(format!(
+            "fireshare_url ({shown}): the address contains spaces"
+        ));
+    }
+    if host.is_empty() {
+        return Err(format!("fireshare_url ({shown}): the address has no host"));
+    }
+    Ok(())
 }
 
 /// An `f32` written with its shortest decimal form (`5.1`, not the
@@ -553,6 +587,22 @@ mod tests {
             assert!(message.contains("[share]"), "{line}: {message}");
             assert!(message.contains(key), "{line}: {message}");
         }
+        for line in [
+            "fireshare_url = \"https://admin:hunter2secret@clips.example.com/?k=v\"",
+            "fireshare_url = \"https://hunter2secret@clips.example.com\"",
+            "fireshare_url = \"https://clips.example.com/a b?hunter2secret\"",
+            "fireshare_url = \" https://clips.example.com?token=hunter2secret\"",
+            "fireshare_url = \"https://clips.example.com\\t?hunter2secret\"",
+            "fireshare_url = \"clips.example.com?token=hunter2secret\"",
+        ] {
+            let message = config_error(&format!("[share]\n{line}\n"));
+            assert!(message.contains("fireshare_url"), "{line}: {message}");
+            assert!(!message.contains("hunter2secret"), "{line}: {message}");
+            assert!(!message.contains("admin"), "{line}: {message}");
+        }
+        let message =
+            config_error("[share]\nfireshare_url = \"https://u:p@clips.example.com:8443/x\"\n");
+        assert!(message.contains("https://clips.example.com"), "{message}");
         let message = config_error("[share]\ntoken = \"x\"\n");
         assert!(
             message.contains("token") && message.contains("line 2"),
