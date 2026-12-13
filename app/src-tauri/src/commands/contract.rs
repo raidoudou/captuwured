@@ -17,7 +17,7 @@ use clipper_library::{
 };
 use serde::Serialize;
 
-use super::library::{DeleteResult, KeptMedia};
+use super::library::{DeleteResult, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
 use crate::state::LibraryChange;
 use crate::status::{BufferStatus, EngineStatus};
@@ -105,13 +105,16 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
     vec![
         ("media_item", json(clip())),
         (
-            "rescan_report",
-            json(RescanReport {
-                added: vec![screenshot()],
-                updated: vec![clip()],
-                removed: vec![7, 8],
-                parts_deleted: 1,
-                root_missing: false,
+            "library_rescan",
+            json(LibraryRescan {
+                report: RescanReport {
+                    added: vec![screenshot()],
+                    updated: vec![clip()],
+                    removed: vec![7, 8],
+                    parts_deleted: 1,
+                    root_missing: false,
+                },
+                skipped: false,
             }),
         ),
         (

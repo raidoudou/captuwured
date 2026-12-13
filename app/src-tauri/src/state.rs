@@ -1,7 +1,11 @@
 //! What the app shares between its threads and its commands.
 //!
-//! Lock order: `config`, then `library`.
+//! Lock order: `saving`, then `config`, then `library`.
 //!
+//! - `saving` is held for a whole save, reset or restart of the settings
+//!   (`config.toml` written, engine given the settings), so that two of
+//!   them never interleave; it **may** be held across calls to the
+//!   [`EngineHost`]. Nothing else takes it.
 //! - `config` is **never held across a call to the [`EngineHost`]**
 //!   (`apply_config`, `start`, `suspend_hotkeys`, `request`…): those wait
 //!   for the engine, up to a recorder start. Read or replace the settings,
@@ -45,6 +49,10 @@ pub struct AppState {
     /// The library is being moved to another folder ([`MoveGuard`]): no
     /// rescan meanwhile, it would drop the rows of the files in transit.
     pub moving: Arc<AtomicBool>,
+    /// Serializes the saves, resets and restarts of the settings (see the
+    /// module docs). Never the `config` lock for that: it must not be held
+    /// across a call to the engine.
+    pub saving: Mutex<()>,
 }
 
 /// Held while the library moves to another folder; dropped, the move is
@@ -122,25 +130,59 @@ impl AppState {
     /// the files are probed, so a toast or a list never waits for a rescan.
     /// The outer `Err` is [`with_library`](Self::with_library)'s.
     pub fn rescan(&self) -> Result<Result<RescanReport, LibraryError>, String> {
+        self.rescan_checked(false)
+            .map(|done| done.map(|report| report.unwrap_or_default()))
+    }
+
+    /// [`rescan`](Self::rescan); with `unless_moving`, `Ok(Ok(None))` when
+    /// the library is moving, checked again under the library lock right
+    /// before the index is changed.
+    fn rescan_checked(
+        &self,
+        unless_moving: bool,
+    ) -> Result<Result<Option<RescanReport>, LibraryError>, String> {
         let plan = match self.with_library(|library| library.prepare_rescan())? {
             Ok(plan) => plan,
             Err(e) => return Ok(Err(e)),
         };
         let cache = plan.probe();
-        self.with_library(|library| library.rescan_with(cache))
+        self.with_library(|library| {
+            // A move plans its files under this lock: once it is marked,
+            // the rows of the files in transit must stay.
+            if unless_moving && self.is_moving() {
+                return Ok(None);
+            }
+            library.rescan_with(cache).map(Some)
+        })
     }
 
     /// [`rescan`](Self::rescan), then the thumbnails of the media gone are
     /// deleted and the failed ones will be tried again. Blocks: not for the
     /// UI thread. `Err`: the message to show.
     pub fn rescan_and_tidy(&self) -> Result<RescanReport, String> {
-        let report = self
-            .rescan()?
-            .map_err(|e| format!("La bibliothèque n'a pas pu être relue : {e}"))?;
-        for id in &report.removed {
-            self.thumbs.forget(*id);
+        Ok(self.tidy(self.rescan_checked(false)?)?.unwrap_or_default())
+    }
+
+    /// [`rescan_and_tidy`](Self::rescan_and_tidy), skipped (`None`) while
+    /// the library moves to another folder.
+    pub fn rescan_unless_moving(&self) -> Result<Option<RescanReport>, String> {
+        if self.is_moving() {
+            return Ok(None);
         }
-        self.thumbs.clear_failures();
+        self.tidy(self.rescan_checked(true)?)
+    }
+
+    fn tidy(
+        &self,
+        done: Result<Option<RescanReport>, LibraryError>,
+    ) -> Result<Option<RescanReport>, String> {
+        let report = done.map_err(|e| format!("La bibliothèque n'a pas pu être relue : {e}"))?;
+        if let Some(report) = &report {
+            for id in &report.removed {
+                self.thumbs.forget(*id);
+            }
+            self.thumbs.clear_failures();
+        }
         Ok(report)
     }
 
@@ -169,6 +211,7 @@ impl AppState {
             library: Mutex::new(library),
             thumbs: Thumbnailer::new(dir.join("thumbs")),
             moving: Arc::default(),
+            saving: Mutex::default(),
         }
     }
 }
@@ -187,6 +230,7 @@ mod tests {
             library: Mutex::new(library),
             thumbs: Thumbnailer::new(thumbs),
             moving: Arc::default(),
+            saving: Mutex::default(),
         }
     }
 

@@ -61,6 +61,14 @@ export interface RescanReport {
   root_missing: boolean
 }
 
+/// `LibraryRescan`: what `library_rescan` answers.
+export interface LibraryRescan extends RescanReport {
+  /// Nothing was done (the report is empty): the library is moving to
+  /// another folder. It is read again at the end of the move
+  /// (`library-changed` with `reset`).
+  skipped: boolean
+}
+
 /// `LibraryChange`, payload of `library-changed`. `reset`: read the index
 /// again (`added`, `updated`, `removed` are then empty).
 export interface LibraryChange {

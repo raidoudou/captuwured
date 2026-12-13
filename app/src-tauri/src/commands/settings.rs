@@ -134,9 +134,14 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     key(a) == key(b)
 }
 
-/// The library folder of `new` when it is not that of the settings in use:
-/// created (the index never follows a folder that does not exist), and
-/// marked as moving.
+/// Refusal of a save while `config.toml` cannot be read: writing the form
+/// over it would replace every setting the user had there.
+pub(crate) const CONFIG_UNREADABLE: &str =
+    "config.toml n'est pas lisible : réinitialisez-le ou ouvrez le fichier";
+
+/// The library folder of `new` when it is not that of the settings in use,
+/// marked as moving (refused while it already moves). Not created yet: see
+/// [`create_root`].
 fn relocation_for(
     state: &AppState,
     new: &Config,
@@ -147,29 +152,40 @@ fn relocation_for(
     if same_dir(&old, &root) {
         return Ok(None);
     }
-    let relocation = Relocation::begin(state, root, move_files)?;
+    Relocation::begin(state, root, move_files).map(Some)
+}
+
+/// Creates the new library folder: the index never follows a folder that
+/// does not exist.
+fn create_root(relocation: Option<&Relocation>) -> Result<(), String> {
+    let Some(relocation) = relocation else {
+        return Ok(());
+    };
     std::fs::create_dir_all(&relocation.root).map_err(|e| {
         format!(
             "Impossible de créer le dossier {} : {e}",
             relocation.root.display()
         )
-    })?;
-    Ok(Some(relocation))
+    })
 }
 
 /// Saves the settings of the form. In this order, so that `config.toml`
 /// never holds settings the engine refused (it would not start next time):
 ///
-/// 1. checked as `config.toml` is read: an error names the key;
-/// 2. a new library folder is created (refused while the library moves);
-/// 3. engine running: it takes `config` (the new folder is where it saves
+/// 1. refused while `config.toml` cannot be read ([`CONFIG_UNREADABLE`]);
+/// 2. checked as `config.toml` is read: an error names the key;
+/// 3. a change of library folder is refused while the library moves;
+/// 4. engine running: it takes `config` (the new folder is where it saves
 ///    from now on), or refuses it and nothing changes;
-/// 4. « Démarrer avec Windows »;
-/// 5. `config.toml` written (comments kept); a failure gives the engine its
-///    old settings back. Engine stopped: started once the file is written;
-/// 6. the state, then `config-changed`.
+/// 5. the new library folder is created;
+/// 6. « Démarrer avec Windows »;
+/// 7. `config.toml` written (comments kept). Any failure from 5 on gives
+///    the engine its old settings back (and « Démarrer avec Windows » its
+///    old value). Engine stopped: started once the file is written;
+/// 8. the state, then `config-changed`.
 ///
-/// The [`Relocation`] returned, if any, is for [`relocate_impl`].
+/// Holds `saving` throughout. The [`Relocation`] returned, if any, is for
+/// [`relocate_impl`].
 pub(crate) fn settings_save_impl(
     state: &AppState,
     host: &dyn SettingsHost,
@@ -178,23 +194,29 @@ pub(crate) fn settings_save_impl(
     autostart: bool,
     move_files: bool,
 ) -> Result<(SettingsView, Option<Relocation>), String> {
+    let _saving = lock(&state.saving);
+    // The `config` lock is released at the end of this statement: it is
+    // never held across a call to the engine.
+    let old = match lock(&state.config).clone() {
+        Ok(old) => old,
+        Err(_) => return Err(CONFIG_UNREADABLE.into()),
+    };
     check(&config)?;
     let relocation = relocation_for(state, &config, move_files)?;
-    // The `config` lock is not held across a call to the engine.
-    let old = lock(&state.config).clone();
     let running = match host.apply_running(&config) {
         Some(Err(refusal)) => return Err(titled(NOT_APPLIED, refusal)),
         Some(Ok(())) => true,
         None => false,
     };
     let undo_apply = || {
-        if running
-            && let Ok(old) = &old
-            && let Some(Err(e)) = host.apply_running(old)
-        {
+        if running && let Some(Err(e)) = host.apply_running(&old) {
             tracing::warn!("old settings not given back to the engine: {e}");
         }
     };
+    if let Err(e) = create_root(relocation.as_ref()) {
+        undo_apply();
+        return Err(e);
+    }
     let autostart_was = host.autostart();
     if autostart != autostart_was
         && let Err(e) = host.set_autostart(autostart)
@@ -204,8 +226,10 @@ pub(crate) fn settings_save_impl(
     }
     if let Err(e) = save_config(&state.paths, &config) {
         undo_apply();
-        if autostart != autostart_was {
-            let _ = host.set_autostart(autostart_was);
+        if autostart != autostart_was
+            && let Err(e) = host.set_autostart(autostart_was)
+        {
+            tracing::warn!("« Démarrer avec Windows » not set back to {autostart_was}: {e}");
         }
         return Err(titled(NOT_SAVED, e));
     }
@@ -217,25 +241,51 @@ pub(crate) fn settings_save_impl(
     Ok((settings_view(state, autostart), relocation))
 }
 
-/// Puts a `config.toml` aside as `config.toml.bak` and writes the model in
-/// its place: the way out of a file that cannot be read. The engine gets
-/// the default settings (started if it does not run); the library goes
-/// back to the default folder (its files are not moved).
+/// `config.toml.bak-<YYYYMMDD-HHMMSS>` next to `file` (local time), with
+/// ` (2)`, ` (3)`… if taken: an earlier backup is never replaced.
+fn backup_name(file: &Path) -> PathBuf {
+    let t = clipper_core::library::local_now();
+    let stamp = format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    );
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let base = file.with_file_name(format!("{name}.bak-{stamp}"));
+    let mut candidate = base.clone();
+    let mut n = 2;
+    while candidate.exists() {
+        candidate = file.with_file_name(format!("{name}.bak-{stamp} ({n})"));
+        n += 1;
+    }
+    candidate
+}
+
+/// Puts a `config.toml` aside as `config.toml.bak-<YYYYMMDD-HHMMSS>` and
+/// writes the model in its place: the way out of a file that cannot be
+/// read. The engine gets the default settings (started if it does not
+/// run); the library goes back to the default folder (its files are not
+/// moved). Holds `saving` throughout.
 pub(crate) fn settings_reset_impl(
     state: &AppState,
     host: &dyn SettingsHost,
     events: &dyn Events,
 ) -> Result<(SettingsView, Option<Relocation>), String> {
     const NOT_RESET: &str = "Les réglages n'ont pas été réinitialisés";
+    let _saving = lock(&state.saving);
     let relocation = relocation_for(state, &Config::default(), false)?;
+    create_root(relocation.as_ref())?;
     let file = state.paths.config_file();
     if file.exists() {
-        let mut bak = file.clone().into_os_string();
-        bak.push(".bak");
-        std::fs::rename(&file, PathBuf::from(bak)).map_err(|e| titled(NOT_RESET, e))?;
+        std::fs::rename(&file, backup_name(&file)).map_err(|e| titled(NOT_RESET, e))?;
     }
     // A missing file is written from the model.
     let config = load_config(&state.paths).map_err(|e| titled(NOT_RESET, e))?;
+    // Unlike a save, the state takes the defaults before the engine is
+    // asked: the file already holds them (the old one is only a backup
+    // now), and the state follows the file. Should the engine refuse them
+    // (a default hotkey taken by another program), it keeps its old
+    // settings until the user fixes the hotkey and saves; the command says
+    // so.
     *lock(&state.config) = Ok(config.clone());
     let applied = match host.apply_running(&config) {
         Some(applied) => applied,
@@ -736,20 +786,25 @@ mod tests {
 
     #[test]
     fn a_broken_config_file_is_not_overwritten_by_a_save() {
-        let temp = tempfile::tempdir().unwrap();
-        let state = state_with_config(temp.path(), "feedback_sound = \n");
-        assert!(lock(&state.config).is_err());
-        let host = FakeHost::default();
-        let events = Recorder::default();
-        let error = settings_save_impl(&state, &host, &events, Config::default(), false, false)
-            .unwrap_err();
-        assert!(
-            error.starts_with("Les réglages n'ont pas été enregistrés : "),
-            "{error}"
-        );
-        assert!(error.contains("line 1"), "{error}");
-        assert_eq!(config_text(&state), "feedback_sound = \n");
-        assert_eq!(host.log(), ["apply Alt+F10"], "not started");
+        // A syntax error, and a file that parses but does not validate:
+        // writing the form there would replace the user's settings.
+        for broken in [
+            "feedback_sound = \n",
+            "# mine\nfeedback_sound = false\n[profile]\nfps = 0\n",
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let state = state_with_config(temp.path(), broken);
+            assert!(lock(&state.config).is_err());
+            let before = fs::read(state.paths.config_file()).unwrap();
+            let host = FakeHost::running();
+            let events = Recorder::default();
+            let error = settings_save_impl(&state, &host, &events, Config::default(), true, false)
+                .unwrap_err();
+            assert_eq!(error, CONFIG_UNREADABLE);
+            assert_eq!(fs::read(state.paths.config_file()).unwrap(), before);
+            assert!(host.log().is_empty(), "{:?}", host.log());
+            assert!(events.names().is_empty());
+        }
     }
 
     #[test]
@@ -810,7 +865,9 @@ mod tests {
             "{error}"
         );
         assert_eq!(config_text(&state), MINE);
-        assert!(host.log().is_empty());
+        // Created only once the engine took the settings, which it then
+        // gets back.
+        assert_eq!(host.log(), ["apply Alt+F10", "apply Alt+F10"]);
         assert!(!state.is_moving());
     }
 
@@ -836,12 +893,69 @@ mod tests {
         assert!(relocation.is_none(), "already in the default folder");
         assert_eq!(view.error, None);
         assert_eq!(view.config, Some(Config::default()));
-        let mut bak = state.paths.config_file().into_os_string();
-        bak.push(".bak");
-        assert_eq!(fs::read_to_string(PathBuf::from(bak)).unwrap(), broken);
+        let backups = || -> Vec<(String, String)> {
+            let mut found: Vec<(String, String)> = fs::read_dir(&state.paths.dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("config.toml.bak-")
+                })
+                .map(|path| {
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    (name, fs::read_to_string(&path).unwrap())
+                })
+                .collect();
+            found.sort();
+            found
+        };
+        let first = backups();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].1, broken);
+        let stamp = first[0].0.trim_start_matches("config.toml.bak-");
+        assert!(
+            stamp.len() == 15 && stamp.as_bytes()[8] == b'-',
+            "YYYYMMDD-HHMMSS: {stamp}"
+        );
         assert_eq!(config_text(&state), clipper_core::config::DEFAULT_CONFIG);
         assert_eq!(host.log(), ["apply Alt+F10", "start Alt+F10"]);
         assert_eq!(events.names(), [CONFIG_CHANGED]);
+
+        // A second reset (within the same second, say) keeps the first backup.
+        settings_reset_impl(&state, &host, &events).unwrap();
+        let second = backups();
+        assert_eq!(second.len(), 2);
+        assert!(second.contains(&first[0]), "{second:?}");
+    }
+
+    #[test]
+    fn a_failed_write_gives_the_old_settings_and_autostart_back() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_tests(temp.path(), Err("no library".into()));
+        // `config.toml` cannot be read nor written: it is a folder.
+        fs::create_dir_all(state.paths.config_file()).unwrap();
+        let host = FakeHost::running();
+        let events = Recorder::default();
+        let error = settings_save_impl(&state, &host, &events, with_clip("Ctrl+K"), true, false)
+            .unwrap_err();
+        assert!(
+            error.starts_with("Les réglages n'ont pas été enregistrés : "),
+            "{error}"
+        );
+        assert_eq!(
+            host.log(),
+            [
+                "apply Ctrl+K",
+                "autostart true",
+                "apply Alt+F10",
+                "autostart false"
+            ]
+        );
+        assert!(!host.autostart());
+        assert_eq!(*lock(&state.config), Ok(Config::default()));
+        assert!(events.names().is_empty());
     }
 
     #[test]
@@ -893,7 +1007,8 @@ mod tests {
                 // The library window opened meanwhile: its rescan must not
                 // drop the rows of the files in transit.
                 let report = library_rescan_impl(&state, &Recorder::default()).unwrap();
-                assert!(report.is_empty());
+                assert!(report.skipped);
+                assert!(report.report.is_empty());
                 let now: Vec<i64> = indexed(&state).iter().map(|item| item.id).collect();
                 assert_eq!(now, ids);
                 rescans.set(rescans.get() + 1);

@@ -127,18 +127,31 @@ pub(crate) fn library_delete_impl(
     Ok(result)
 }
 
+/// What `library_rescan` answers: the [`RescanReport`], and whether the
+/// rescan was skipped because the library is moving to another folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct LibraryRescan {
+    #[serde(flatten)]
+    pub report: RescanReport,
+    /// Nothing was done (the report is empty): the library is moving; it is
+    /// rescanned at the end of the move (`library-changed`, `reset`).
+    pub skipped: bool,
+}
+
 /// Brings the index in line with the disk (files saved while an event was
 /// lost, changed by hand…) and tells the windows what changed. Blocks.
-/// While the library moves to another folder, does nothing and returns an
-/// empty report: the rows of the files in transit would be dropped.
+/// While the library moves to another folder, does nothing (`skipped`):
+/// the rows of the files in transit would be dropped.
 pub(crate) fn library_rescan_impl(
     state: &AppState,
     events: &dyn Events,
-) -> Result<RescanReport, String> {
-    if state.is_moving() {
-        return Ok(RescanReport::default());
-    }
-    let report = state.rescan_and_tidy()?;
+) -> Result<LibraryRescan, String> {
+    let Some(report) = state.rescan_unless_moving()? else {
+        return Ok(LibraryRescan {
+            skipped: true,
+            ..LibraryRescan::default()
+        });
+    };
     if !report.is_empty() {
         let change = LibraryChange {
             added: report.added.clone(),
@@ -148,7 +161,10 @@ pub(crate) fn library_rescan_impl(
         };
         send(events, LIBRARY_CHANGED, &change);
     }
-    Ok(report)
+    Ok(LibraryRescan {
+        report,
+        skipped: false,
+    })
 }
 
 /// The command line of the Explorer: the file selected in its folder, or
@@ -243,7 +259,7 @@ pub async fn library_open(app: AppHandle, id: i64) -> Result<(), String> {
 /// To call when the library window opens: a `ClipSaved` lost in a full
 /// event queue is caught up here.
 #[tauri::command]
-pub async fn library_rescan(app: AppHandle) -> Result<RescanReport, String> {
+pub async fn library_rescan(app: AppHandle) -> Result<LibraryRescan, String> {
     blocking(app, |app| {
         library_rescan_impl(&app.state::<AppState>(), app)
     })
@@ -350,13 +366,20 @@ mod tests {
         let events = Recorder::default();
         let guard = state.begin_move().unwrap();
         let report = library_rescan_impl(&state, &events).unwrap();
-        assert_eq!(report, RescanReport::default());
+        assert_eq!(
+            report,
+            LibraryRescan {
+                report: RescanReport::default(),
+                skipped: true
+            }
+        );
         assert_eq!(indexed(&state), std::slice::from_ref(&a), "nothing removed");
         assert!(events.names().is_empty());
 
         drop(guard);
         let report = library_rescan_impl(&state, &events).unwrap();
-        assert_eq!(report.removed, [a.id]);
+        assert!(!report.skipped);
+        assert_eq!(report.report.removed, [a.id]);
         assert!(indexed(&state).is_empty());
         assert_eq!(
             events.payloads(LIBRARY_CHANGED),
@@ -374,7 +397,7 @@ mod tests {
         write_png(&root.join("Bureau").join("shot.png"));
         let events = Recorder::default();
         let report = library_rescan_impl(&state, &events).unwrap();
-        assert_eq!(report.added.len(), 1);
+        assert_eq!(report.report.added.len(), 1);
         let sent = events.payloads(LIBRARY_CHANGED);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["added"][0]["name"], "shot.png");

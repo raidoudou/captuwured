@@ -1,7 +1,7 @@
 // The front's only way to the core: one typed function per Tauri command,
 // one subscription per event. Outside Tauri (`npm run dev` in a browser),
-// everything goes to the fake backend of `mock.ts`, loaded on demand so
-// that it never weighs on the app.
+// everything goes to the fake backend of `mock.ts`, which only exists in
+// development builds (never in the app's bundle).
 //
 // Errors are French messages ready to be shown (the rejected value of the
 // promise is a string).
@@ -19,12 +19,12 @@ import type {
   HotkeyConfig,
   LibraryChange,
   LibraryQuery,
+  LibraryRescan,
   MediaItem,
   MoveProgress,
   MoveReport,
   ProfileOverrides,
   ProfilesView,
-  RescanReport,
   SettingsView,
   WindowKind,
 } from './types'
@@ -60,12 +60,19 @@ const tauriBackend: Backend = {
 let fakeBackend: Backend | undefined
 let loading: Promise<Backend> | undefined
 
-/// The backend, loaded once.
+/// What a production page outside the app answers.
+const OUTSIDE_THE_APP = "Raidtech Clipper : cette page ne fonctionne que dans l'application"
+
+/// The backend, loaded once. The fake one only exists in development:
+/// `import.meta.env.DEV` is `false` in a production build, so the import of
+/// `mock.ts` is removed from the bundle.
 function backend(): Promise<Backend> {
-  loading ??= isTauri()
-    ? Promise.resolve(tauriBackend)
-    : import('./mock').then((mock) => (fakeBackend = mock.mockBackend))
-  return loading
+  if (isTauri()) return Promise.resolve(tauriBackend)
+  if (import.meta.env.DEV) {
+    loading ??= import('./mock').then((mock) => (fakeBackend = mock.mockBackend))
+    return loading
+  }
+  return Promise.reject(OUTSIDE_THE_APP)
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -88,9 +95,10 @@ export const libraryDelete = (ids: number[]) => call<DeleteResult>('library_dele
 export const libraryReveal = (id: number | null = null) => call<void>('library_reveal', { id })
 /// The file in its default application.
 export const libraryOpen = (id: number) => call<void>('library_open', { id })
-/// To call when the library window opens (catches up a lost event). Empty
-/// while the library moves to another folder.
-export const libraryRescan = () => call<RescanReport>('library_rescan')
+/// To call when the library window opens (catches up a lost event). While
+/// the library moves to another folder it does nothing and says so with
+/// `skipped` (show it; the move ends with `library-changed` + `reset`).
+export const libraryRescan = () => call<LibraryRescan>('library_rescan')
 
 // Settings.
 

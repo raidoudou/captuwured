@@ -16,7 +16,7 @@ import mediaItem from './fixtures/media_item.json'
 import moveProgress from './fixtures/move_progress.json'
 import moveReport from './fixtures/move_report.json'
 import profilesView from './fixtures/profiles_view.json'
-import rescanReport from './fixtures/rescan_report.json'
+import libraryRescan from './fixtures/library_rescan.json'
 import settingsView from './fixtures/settings_view.json'
 import { MOCK_MEDIA_COUNT } from './mock'
 import type {
@@ -32,7 +32,7 @@ import type {
   MoveReport,
   ProfilesView,
   Resolution,
-  RescanReport,
+  LibraryRescan,
   SettingsView,
   Theme,
   Track,
@@ -62,7 +62,7 @@ const fixtures = {
   moveProgress: moveProgress satisfies Loose<MoveProgress>,
   moveReport: moveReport satisfies Loose<MoveReport>,
   profilesView: profilesView satisfies Loose<ProfilesView>,
-  rescanReport: rescanReport satisfies Loose<RescanReport>,
+  libraryRescan: libraryRescan satisfies Loose<LibraryRescan>,
   settingsView: settingsView satisfies Loose<SettingsView>,
 }
 
@@ -106,7 +106,7 @@ describe('fixtures of the core', () => {
   it('a media item', () => {
     expectMedia(fixtures.mediaItem)
     expect(fixtures.mediaItem.kind).toBe('clip')
-    for (const item of [...fixtures.rescanReport.added, ...fixtures.rescanReport.updated]) {
+    for (const item of [...fixtures.libraryRescan.added, ...fixtures.libraryRescan.updated]) {
       expectMedia(item)
     }
     for (const item of fixtures.libraryChange.added) expectMedia(item)
@@ -177,7 +177,16 @@ describe('fixtures of the core', () => {
     expect(fixtures.deleteResult.kept[0]).toEqual({ id: 43, reason: 'the file is open in another program' })
     expect(fixtures.moveProgress.moved?.id).toBe(42)
     expect(fixtures.moveReport.failed[0]).toHaveLength(2)
-    expect(fixtures.rescanReport.root_missing).toBe(false)
+    expectKeys<LibraryRescan>(fixtures.libraryRescan, {
+      added: true,
+      updated: true,
+      removed: true,
+      parts_deleted: true,
+      root_missing: true,
+      skipped: true,
+    })
+    expect(fixtures.libraryRescan.root_missing).toBe(false)
+    expect(fixtures.libraryRescan.skipped).toBe(false)
     expect(fixtures.libraryChange.reset).toBe(false)
     expect(fixtures.gameCount.map((g) => g.game)).toEqual(['Bureau', 'Star Citizen'])
   })

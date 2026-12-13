@@ -19,10 +19,10 @@ import type {
   GameProfile,
   HotkeyConfig,
   LibraryQuery,
+  LibraryRescan,
   MediaItem,
   ProfileOverrides,
   ProfilesView,
-  RescanReport,
   SettingsView,
 } from './types'
 
@@ -146,12 +146,13 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   library_reveal: () => undefined,
   library_open: () => undefined,
-  library_rescan: (): RescanReport => ({
+  library_rescan: (): LibraryRescan => ({
     added: [],
     updated: [],
     removed: [],
     parts_deleted: 0,
     root_missing: false,
+    skipped: false,
   }),
   settings_get: () => settings,
   settings_save: (args): SettingsView => {

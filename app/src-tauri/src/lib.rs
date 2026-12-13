@@ -81,6 +81,8 @@ pub(crate) fn restart_engine(app: &AppHandle) {
     let app = app.clone();
     spawn("clipper-app-restart", move || {
         let state = app.state::<AppState>();
+        // Not in the middle of a save or a reset of the settings.
+        let _saving = lock(&state.saving);
         let config = load_config(&state.paths).map_err(|e| e.to_string());
         // Released before the host is called (lock order of `state`).
         *lock(&state.config) = config.clone();
@@ -124,6 +126,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         library: Mutex::new(library),
         thumbs: Thumbnailer::new(thumbs_dir),
         moving: Default::default(),
+        saving: Default::default(),
     });
     app.manage(protocol::ThumbPool::default());
     let state = app.state::<AppState>();
