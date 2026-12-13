@@ -435,8 +435,8 @@ pub(crate) fn settings_reset_impl(
 /// the library follows its folder (its files are not moved). A folder it
 /// cannot follow (one of the app's, one that cannot be created, a move in
 /// progress) is told in `library_problem` and stops nothing else: the
-/// engine is given the file all the same, as at startup. The file is not
-/// written. Holds `saving` throughout.
+/// engine is given the file all the same, but keeps saving where the
+/// library is. The file is not written. Holds `saving` throughout.
 ///
 /// Also the « Redémarrer le moteur » of the notification area
 /// ([`reload_and_restart`]).
@@ -461,6 +461,7 @@ pub(crate) fn settings_reload_impl(
     // Before the state takes the file: without an index, the folder the
     // library is in is that of the settings in use. A relocation whose
     // folder cannot be created is given up (the library no longer moves).
+    let old_root = current_root(state).ok();
     let followed = relocation_for(state, &config, false, RELOADED_NO_FOLDER)
         .and_then(|relocation| create_root(relocation.as_ref()).map(|()| relocation));
     let (relocation, library_problem) = match followed {
@@ -468,10 +469,20 @@ pub(crate) fn settings_reload_impl(
         Err(problem) => (None, Some(problem)),
     };
     *lock(&state.config) = Ok(config.clone());
-    let applied = match host.apply_running(&config) {
+    // The library stays where it is: so do the engine's clips. A folder
+    // that cannot be created (or one of the app's) would make every clip
+    // fail until the user fixes it.
+    let engine_config = match (&library_problem, old_root) {
+        (Some(_), Some(root)) => Config {
+            library_dir: Some(root),
+            ..config.clone()
+        },
+        _ => config.clone(),
+    };
+    let applied = match host.apply_running(&engine_config) {
         Some(applied) => applied,
         None => {
-            host.start(&config);
+            host.start(&engine_config);
             Ok(())
         }
     };
@@ -499,7 +510,8 @@ pub(crate) struct Reloaded {
     pub refused: Option<String>,
     /// The library could not follow the folder of the file read (a folder
     /// of the app, a folder that cannot be created, a move in progress):
-    /// why. The engine took the file all the same.
+    /// why. The engine took the file all the same, saving where the library
+    /// is.
     pub library_problem: Option<String>,
 }
 
@@ -899,6 +911,8 @@ mod tests {
         refuse: bool,
         autostart: Cell<bool>,
         log: RefCell<Vec<String>>,
+        /// The library folder of every config given to the engine.
+        engine_dirs: RefCell<Vec<Option<PathBuf>>>,
     }
 
     impl FakeHost {
@@ -912,10 +926,17 @@ mod tests {
         fn log(&self) -> Vec<String> {
             self.log.borrow().clone()
         }
+
+        fn engine_dirs(&self) -> Vec<Option<PathBuf>> {
+            self.engine_dirs.borrow().clone()
+        }
     }
 
     impl SettingsHost for FakeHost {
         fn apply_running(&self, config: &Config) -> Option<Result<(), String>> {
+            self.engine_dirs
+                .borrow_mut()
+                .push(config.library_dir.clone());
             self.log
                 .borrow_mut()
                 .push(format!("apply {}", config.hotkeys.clip));
@@ -930,6 +951,9 @@ mod tests {
         }
 
         fn start(&self, config: &Config) {
+            self.engine_dirs
+                .borrow_mut()
+                .push(config.library_dir.clone());
             self.log
                 .borrow_mut()
                 .push(format!("start {}", config.hotkeys.clip));
@@ -1140,6 +1164,7 @@ mod tests {
         .unwrap();
         let host = FakeHost::default();
         let events = Recorder::default();
+        let old_root = current_root(&state).unwrap();
         let reloaded = settings_reload_impl(&state, &host, &events);
         // The library does not go there…
         assert_eq!(reloaded.library_problem.as_deref(), Some(RESERVED_ROOT));
@@ -1147,8 +1172,9 @@ mod tests {
         assert!(!inside.exists());
         assert!(!state.is_moving());
         // … but « Redémarrer le moteur » still starts the engine, with the
-        // file as it is read.
+        // file as it is read, saving where the library still is.
         assert_eq!(host.log(), ["apply Alt+F10", "start Alt+F10"]);
+        assert_eq!(host.engine_dirs(), [Some(old_root.clone()), Some(old_root)]);
         assert!(reloaded.refused.is_none());
         let read = Config {
             library_dir: Some(inside),
@@ -1187,6 +1213,7 @@ mod tests {
             ..FakeHost::running()
         };
         let events = Recorder::default();
+        let old_root = current_root(&state).unwrap();
         let reloaded = settings_reload_impl(&state, &host, &events);
         let problem = reloaded.library_problem.clone().unwrap();
         assert!(
@@ -1196,6 +1223,9 @@ mod tests {
         assert!(reloaded.relocation.is_none());
         assert!(!state.is_moving(), "the move was given up");
         assert_eq!(host.log(), ["apply Ctrl+K"]);
+        // The engine keeps saving where the library is, not in a folder that
+        // cannot be created: a clip there would fail.
+        assert_eq!(host.engine_dirs(), [Some(old_root)]);
         // Both are told: the engine's refusal, then the library.
         let refused = reloaded.refused.clone().unwrap();
         let answer = reload_answer(reloaded.view, reloaded.refused, reloaded.library_problem);
