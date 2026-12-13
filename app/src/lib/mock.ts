@@ -583,7 +583,9 @@ const commands: Record<string, (args: Args) => unknown> = {
       row('fireshare', 'Fireshare', Boolean(share.fireshare_url) && shareSettings.fireshare_token_set),
       row('discord', 'Discord', true),
       row('sxcu:catbox.moe', 'catbox.moe', true),
-      ...shareSettings.uploaders.map((u) => row(`sxcu:${u.name}`, u.name, true)),
+      ...shareSettings.uploaders.map((u) =>
+        row(`sxcu:${u.name}`, u.name, u.secrets.every((field) => uploaderSecrets.has(`uploader/${u.name}/${field}`))),
+      ),
     ]
   },
   share_settings: (): ShareSettingsView => shareSettings,
@@ -596,6 +598,8 @@ const commands: Record<string, (args: Args) => unknown> = {
       const [, name, field] = key.match(/^uploader\/([^/]+)\/(.+)$/) ?? []
       const uploader = shareSettings.uploaders.find((u) => u.name === name)
       if (!uploader?.secrets.includes(field)) throw `Secret inconnu : ${key}`
+      if (set) uploaderSecrets.add(key)
+      else uploaderSecrets.delete(key)
     }
   },
   share_test_fireshare: async (): Promise<FireshareTest> => {
@@ -626,6 +630,7 @@ const commands: Record<string, (args: Args) => unknown> = {
       throw `L'uploader n'a pas été retiré : ${name} n'est pas importé`
     }
     shareSettings.uploaders = shareSettings.uploaders.filter((u) => u.name !== name)
+    for (const key of [...uploaderSecrets]) if (key.startsWith(`uploader/${name}/`)) uploaderSecrets.delete(key)
   },
   share_accept_public: (args) => {
     const name = String(args.name)
@@ -648,6 +653,10 @@ const commands: Record<string, (args: Args) => unknown> = {
 const OPEN_STAGES: ShareStage[] = ['pending', 'copying', 'uploading', 'linking', 'publishing']
 const shares: ShareItem[] = [clone(shareItemFixture as ShareItem), clone(shareEventFixture as ShareItem)]
 const shareSettings = clone(shareSettingsFixture as ShareSettingsView)
+/// Secrets of the uploaders saved (`uploader/<name>/<field>`): an uploader
+/// is configured once all of its are. Those of the fixture are; one
+/// imported has none yet, as in the app.
+const uploaderSecrets = new Set(shareSettings.uploaders.flatMap((u) => u.secrets.map((field) => `uploader/${u.name}/${field}`)))
 /// The last run of each share started.
 const runs = new Map<number, number>()
 

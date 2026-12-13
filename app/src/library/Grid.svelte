@@ -6,6 +6,7 @@
   import { formatBytes, formatCount } from '../lib/format'
   import type { MediaItem } from '../lib/types'
   import MediaCard from './MediaCard.svelte'
+  import type { Badge } from './share'
 
   // The grid, grouped by game (mockup B). Every card is in the page (no
   // virtualisation): off screen, `content-visibility: auto` skips their
@@ -14,6 +15,7 @@
   // stop (`tabStop`); the page moves it with the arrows.
   let {
     groups,
+    badge,
     folded,
     selected,
     tabStop,
@@ -26,6 +28,8 @@
     onclear,
   }: {
     groups: GameGroup[]
+    /// The share badge of a card (`badgeFor`).
+    badge: (item: MediaItem) => Badge | null
     /// Games folded by their header: their cards are not shown.
     folded: ReadonlySet<string>
     selected: ReadonlySet<number>
@@ -75,6 +79,7 @@
           {#each group.items as item (item.id)}
             <MediaCard
               {item}
+              badge={badge(item)}
               selected={selected.has(item.id)}
               tabbable={item.id === tabStop}
               onpick={(event) => onpick(item, event)}

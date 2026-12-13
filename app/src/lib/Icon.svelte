@@ -33,6 +33,11 @@
     'mark-in': '<path d="M6 2.5H3.5v11H6"/><path d="M8 8h5.5M11 5.5L13.5 8 11 10.5"/>',
     'mark-out': '<path d="M10 2.5h2.5v11H10"/><path d="M2.5 8H8M5.5 5.5L8 8l-2.5 2.5"/>',
     crop: '<path d="M4.5 1.5v10h10"/><path d="M1.5 4.5h10v10"/>',
+    share: '<path d="M8 10V2.5M5 5.5l3-3 3 3"/><path d="M2.5 9.5v4h11v-4"/>',
+    cloud: '<path d="M4.5 12.5h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.3 7a2.8 2.8 0 0 0 .2 5.5z"/>',
+    copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>',
+    link: '<path d="M6.8 9.2l2.4-2.4"/><path d="M7.5 4.5l1.2-1.2a2.6 2.6 0 0 1 3.7 3.7l-1.2 1.2M8.5 11.5l-1.2 1.2a2.6 2.6 0 0 1-3.7-3.7l1.2-1.2"/>',
+    retry: '<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M11.8 1.8v2.9H8.9"/>',
   } as const
 
   export type IconName = keyof typeof PATHS

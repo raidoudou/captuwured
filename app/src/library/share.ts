@@ -1,0 +1,147 @@
+// Sharing in the library, without the page: the key `P`, the « Partager
+// vers… » menu, the badge of a card and the lines of the « Partages » panel.
+
+import type { IconName } from '../lib/Icon.svelte'
+import type { Config, MediaItem, ShareDestination, ShareItem, ShareStage } from '../lib/types'
+
+type Media = Pick<MediaItem, 'id' | 'kind'>
+
+/// Tries of a share before it fails (`MAX_ATTEMPTS` of `src-tauri/src/shares.rs`).
+export const SHARE_MAX_ATTEMPTS = 8
+
+/// The stages of a share not over yet.
+export const OPEN_STAGES: readonly ShareStage[] = ['pending', 'copying', 'uploading', 'linking', 'publishing']
+
+export const isOpen = (stage: ShareStage) => OPEN_STAGES.includes(stage)
+
+/// The built-in ShareX uploader, always offered.
+const CATBOX = 'sxcu:catbox.moe'
+
+/// `P` (Shift or not, no other modifier): the media selected alone, clip
+/// or screenshot, to share; else `null`. A key held shares once.
+export function shareShortcut(
+  event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey' | 'repeat'>,
+  selection: readonly Media[],
+): number | null {
+  if (event.repeat) return null
+  if (event.key.toLowerCase() !== 'p' || event.ctrlKey || event.altKey || event.metaKey) return null
+  return selection.length === 1 ? selection[0].id : null
+}
+
+/// The icon of a destination.
+export const destinationIcon = (destination: string): IconName =>
+  destination === 'fireshare' ? 'cloud' : destination === 'discord' ? 'copy' : 'share'
+
+/// The destination of the default profile (a game may set its own).
+export const defaultDestination = (config: Config | null): string | null =>
+  config ? (config.profile.share_destination ?? config.share.default_destination) : null
+
+/// A ShareX host whose « fichier public » warning is not accepted yet:
+/// its name; else `null`.
+export function publicToAccept(destination: string | null, config: Config | null): string | null {
+  if (!destination?.startsWith('sxcu:') || !config) return null
+  const name = destination.slice(5)
+  return config.share.public_ok.includes(name) ? null : name
+}
+
+/// An entry of « Partager vers… ».
+export interface DestinationEntry {
+  id: string
+  label: string
+  /// Already shared there: checked.
+  done: boolean
+  /// On the right: `par défaut`, `public` (ShareX hosts) or nothing.
+  hint: string | null
+  /// The « fichier public » warning is to be accepted first.
+  needsPublicOk: boolean
+}
+
+/// The entries of « Partager vers… »: the destinations configured, plus
+/// Discord and catbox.moe, which need nothing. `defaultId`: the default
+/// destination, said as such.
+export function menuFor(destinations: readonly ShareDestination[], defaultId: string | null = null): DestinationEntry[] {
+  return destinations
+    .filter((d) => d.configured || d.id === 'discord' || d.id === CATBOX)
+    .map((d) => ({
+      id: d.id,
+      label: d.id === 'discord' ? 'Copier pour Discord' : d.label,
+      done: d.done,
+      hint: d.id === defaultId ? 'par défaut' : d.id.startsWith('sxcu:') ? 'public' : null,
+      needsPublicOk: d.needs_public_ok,
+    }))
+}
+
+/// The badge of a card: `up` (« Envoi… », with the progress of its upload
+/// when known), `ok` (« Partagé ») or `ko` (« Échec »).
+export interface Badge {
+  tone: 'up' | 'ok' | 'ko'
+  label: string
+  /// From 0 to 1; `null`: not sending yet, or not known.
+  progress: number | null
+}
+
+/// What the card of `item` shows: a share of it in progress in `shares`
+/// first (it comes before the media is updated), else its `upload_status`.
+export function badgeFor(item: Pick<MediaItem, 'id' | 'upload_status'>, shares: readonly ShareItem[]): Badge | null {
+  const open = shares.find((s) => s.media_id === item.id && isOpen(s.stage))
+  if (open || item.upload_status === 'queued' || item.upload_status === 'uploading') {
+    return { tone: 'up', label: 'Envoi…', progress: open?.stage === 'uploading' ? open.progress : null }
+  }
+  if (item.upload_status === 'done') return { tone: 'ok', label: 'Partagé', progress: null }
+  if (item.upload_status === 'failed') return { tone: 'ko', label: 'Échec', progress: null }
+  return null
+}
+
+const STAGE_LABELS: Record<ShareStage, string> = {
+  pending: 'En attente',
+  copying: 'Préparation',
+  uploading: 'Envoi',
+  linking: 'Lien…',
+  publishing: 'Mise en publique',
+  done: 'Partagé',
+  failed: 'Échec',
+  cancelled: 'Annulé',
+}
+
+export const stageLabel = (stage: ShareStage) => STAGE_LABELS[stage]
+
+/// `HH:MM`, local time.
+function clock(ms: number): string {
+  const d = new Date(ms)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/// What a line of the panel says of its share, and its color (`ok`, `ko`,
+/// or `null`: the muted text).
+export function shareStatus(share: ShareItem): { tone: 'ok' | 'ko' | null; text: string } {
+  const { stage } = share
+  if (isOpen(stage)) {
+    if (share.error && share.next_try_ms !== null) {
+      return {
+        tone: null,
+        text: `${share.error} · nouvel essai à ${clock(share.next_try_ms)} (${share.attempts}/${SHARE_MAX_ATTEMPTS})`,
+      }
+    }
+    const percent = stage === 'copying' || stage === 'uploading' ? ` ${Math.round(share.progress * 100)} %` : ''
+    return { tone: null, text: stageLabel(stage) + percent }
+  }
+  if (stage === 'done') {
+    if (share.destination === 'discord') return { tone: 'ok', text: 'Prêt à coller' }
+    return { tone: 'ok', text: ['Partagé', share.note, clock(share.updated_ms)].filter(Boolean).join(' · ') }
+  }
+  if (stage === 'failed') return { tone: 'ko', text: share.error ? `Échec : ${share.error}` : 'Échec' }
+  return { tone: null, text: stageLabel(stage) }
+}
+
+/// `list` (most recent first) with `item` changed or added, `limit` at
+/// most. An event older than the share known is ignored.
+export function mergeShare(list: readonly ShareItem[], item: ShareItem, limit: number): ShareItem[] {
+  const known = list.find((s) => s.id === item.id)
+  if (known && known.updated_ms > item.updated_ms) return [...list]
+  return [item, ...list.filter((s) => s.id !== item.id)].sort((a, b) => b.updated_ms - a.updated_ms).slice(0, limit)
+}
+
+/// The panel: « En cours », then « Récents », each in the order of `list`.
+export function splitShares(list: readonly ShareItem[]): { open: ShareItem[]; recent: ShareItem[] } {
+  return { open: list.filter((s) => isOpen(s.stage)), recent: list.filter((s) => !isOpen(s.stage)) }
+}
