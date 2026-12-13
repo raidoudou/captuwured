@@ -1,0 +1,206 @@
+/* The tokens of the front: the only file with colors. Direction B
+   « Fluent » (docs/design/2026-12-plan-4-maquettes.html, tab B), light and
+   dark; only the tokens change between the two. Both blocks define the
+   same set of tokens (checked by theme.test.ts).
+
+   The first block is the table of the plan, as is. The second one is
+   derived from the mockup, for what the table does not name: fields, the
+   strong bottom line of the controls, hover, the pill on thumbnails, menus,
+   the backdrop of the dialogs. */
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --mica: #EEF0F3;
+  --main: #F9FAFB;
+  --card: #FFFFFF;
+  --sub: #F7F8FA;
+  --tx: #1B1B1B;
+  --mut: #5C5F66;
+  --dim: #8A8D93;
+  --acc: #005FB8;
+  --on-acc: #FFFFFF;
+  --line: rgba(0,0,0,.08);
+  --ok: #0F7B0F;
+  --ok-bg: #DFF6DD;
+  --danger: #C42B1C;
+  --danger-bg: #FDF3F2;
+  --shadow: 0 1px 2px rgba(0,0,0,.05);
+
+  --field: #FBFBFC;
+  --line-strong: rgba(0,0,0,.18);
+  --hover: rgba(0,0,0,.055);
+  --acc-bg: #E3ECF6;
+  --scrim: rgba(0,0,0,.66);
+  --on-scrim: #FFFFFF;
+  --menu: #FCFCFC;
+  --shadow-hover: 0 4px 12px rgba(0,0,0,.1);
+  --shadow-menu: 0 8px 16px rgba(0,0,0,.14), 0 0 2px rgba(0,0,0,.1);
+  --backdrop: rgba(0,0,0,.3);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --mica: #202020;
+  --main: #272727;
+  --card: #2D2D2D;
+  --sub: #323232;
+  --tx: #FFFFFF;
+  --mut: #C5C5C5;
+  --dim: #9D9D9D;
+  --acc: #60CDFF;
+  --on-acc: #000000;
+  --line: rgba(255,255,255,.08);
+  --ok: #6CCB5F;
+  --ok-bg: #393D1B;
+  --danger: #FF99A4;
+  --danger-bg: #442726;
+  --shadow: 0 1px 2px rgba(0,0,0,.4);
+
+  --field: #1F1F1F;
+  --line-strong: rgba(255,255,255,.14);
+  --hover: rgba(255,255,255,.06);
+  --acc-bg: #2B3F4A;
+  --scrim: rgba(0,0,0,.66);
+  --on-scrim: #FFFFFF;
+  --menu: #2C2C2C;
+  --shadow-hover: 0 4px 12px rgba(0,0,0,.45);
+  --shadow-menu: 0 8px 16px rgba(0,0,0,.4), 0 0 2px rgba(0,0,0,.4);
+  --backdrop: rgba(0,0,0,.5);
+}
+
+/* Base of both pages. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--mica);
+  color: var(--tx);
+  font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+#app {
+  height: 100%;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 1px;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Shared controls (mockup B): buttons of 32 px, keycaps. */
+
+.btn {
+  height: 32px;
+  padding: 0 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-bottom-color: var(--line-strong);
+  border-radius: 5px;
+}
+
+.btn:hover,
+.btn:focus-visible {
+  background: var(--sub);
+}
+
+.btn:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.btn.pri {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--on-acc);
+}
+
+.btn.pri:hover {
+  filter: brightness(1.08);
+}
+
+.btn.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-acc);
+}
+
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--acc);
+}
+
+.btn.ghost:hover {
+  background: var(--hover);
+}
+
+.kc {
+  display: inline-block;
+  font: 600 11px/1 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  padding: 3px 5px;
+  border-radius: 3px;
+  background: var(--card);
+  color: var(--tx);
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+}
+
+.display {
+  font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  font-weight: 600;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

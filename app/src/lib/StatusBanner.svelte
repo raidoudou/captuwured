@@ -1,0 +1,148 @@
+<script lang="ts">
+  import Icon from './Icon.svelte'
+  import { formatBufferLength, formatBytes, hotkeyKeys } from './format'
+  import type { EngineStatus, HotkeyConfig } from './types'
+
+  // The state banner under the page title (mockup B): green while the
+  // buffer records, neutral while waiting for a game, red when the engine
+  // does not run. The engine's own words (English) only come as detail.
+  let { status, hotkeys }: { status: EngineStatus | null; hotkeys: HotkeyConfig | null } = $props()
+
+  /// What the engine calls the desktop in `BufferStarted.target`
+  /// (`clipper_core::library::DESKTOP_NAME`).
+  const DESKTOP = 'Bureau'
+
+  let tone = $derived(!status ? null : !status.running ? 'danger' : status.buffer ? 'ok' : 'idle')
+  let subject = $derived.by(() => {
+    const buffer = status?.buffer
+    if (!buffer) return ''
+    return buffer.target.startsWith(DESKTOP) || !status?.game ? 'le bureau' : status.game
+  })
+  let memory = $derived(status?.buffer ? (status.buffer.bitrate_bps / 8) * status.buffer.seconds : 0)
+  let keys = $derived(
+    hotkeys
+      ? [
+          { label: 'Clip', keys: hotkeyKeys(hotkeys.clip) },
+          { label: 'Screenshot', keys: hotkeyKeys(hotkeys.screenshot) },
+          { label: 'Buffer', keys: hotkeyKeys(hotkeys.toggle_buffer) },
+        ]
+      : [],
+  )
+</script>
+
+{#if status && tone}
+  <div class="info {tone}" role="status">
+    <span class="dot"><Icon name={tone === 'ok' ? 'check' : tone === 'danger' ? 'x' : 'info'} size={11} weight={2} /></span>
+    <span class="text">
+      {#if tone === 'danger'}
+        <b>Le moteur est arrêté.</b> Les raccourcis ne fonctionnent pas.
+        {#if status.error}<span class="detail">{status.error}</span>{/if}
+      {:else if status.buffer}
+        <b>Le buffer enregistre {subject}.</b>
+        {formatBufferLength(status.buffer.seconds)} en mémoire, {formatBytes(memory)}.
+      {:else if status.game}
+        <b>{status.game} est détecté.</b> Le buffer est coupé.
+      {:else}
+        <b>En attente d'un jeu.</b> Le buffer démarre quand un jeu est détecté.
+      {/if}
+    </span>
+    {#if tone !== 'danger' && keys.length}
+      <span class="keys">
+        {#each keys as hotkey (hotkey.label)}
+          <span
+            >{#each hotkey.keys as key, i (i)}{#if i > 0}<span class="plus">+</span>{/if}<span class="kc">{key}</span>{/each}
+            {hotkey.label}</span
+          >
+        {/each}
+      </span>
+    {/if}
+  </div>
+  {#if status.pending_settings}
+    <div class="info idle" role="status">
+      <span class="dot"><Icon name="info" size={11} weight={2} /></span>
+      <span class="text">Les réglages vidéo et audio seront appliqués au prochain démarrage du buffer.</span>
+    </div>
+  {/if}
+{/if}
+
+<style>
+  .info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 14px 32px 0;
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    font-size: 13.5px;
+  }
+
+  .info + .info {
+    margin-top: 6px;
+  }
+
+  .ok {
+    background: var(--ok-bg);
+  }
+
+  .idle {
+    background: var(--sub);
+  }
+
+  .danger {
+    background: var(--danger-bg);
+  }
+
+  .dot {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+
+  .ok .dot {
+    background: var(--ok);
+    color: var(--ok-bg);
+  }
+
+  .idle .dot {
+    background: var(--mut);
+    color: var(--sub);
+  }
+
+  .danger .dot {
+    background: var(--danger);
+    color: var(--danger-bg);
+  }
+
+  .text {
+    min-width: 0;
+  }
+
+  b {
+    font-weight: 600;
+  }
+
+  .detail {
+    display: block;
+    margin-top: 2px;
+    color: var(--mut);
+    font-size: 12px;
+  }
+
+  .keys {
+    margin-left: auto;
+    display: flex;
+    gap: 14px;
+    color: var(--mut);
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  .plus {
+    opacity: .5;
+    margin: 0 1px;
+  }
+</style>
