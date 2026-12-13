@@ -6,13 +6,15 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::LibraryError;
-use crate::model::{GameCount, LibraryQuery, MediaItem, MediaKind, RescanReport, UploadStatus};
+use crate::model::{
+    GameCount, LibraryQuery, MediaItem, MediaKind, RescanReport, Share, ShareStage, UploadStatus,
+};
 use crate::probe::{Probe, probe};
 use crate::relocate::{Move, rename_no_replace};
 use crate::scan::{self, DiskFile, game_of, path_key};
 
 /// Schema version (`PRAGMA user_version`).
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 /// Schema 1, as the first version created it (frozen: a new index runs it,
 /// then the migrations).
@@ -47,6 +49,40 @@ CREATE TABLE edits (
 );
 PRAGMA user_version = 2;
 ";
+
+/// Schema 2 → 3: the shares (Plan 6), deleted with their media.
+/// `chunk_key` is the key of the chunked upload `chunks_confirmed` counts for.
+const MIGRATE_V3: &str = "
+CREATE TABLE shares (
+    id               INTEGER PRIMARY KEY,
+    media_id         INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    destination      TEXT NOT NULL,
+    settings         TEXT NOT NULL,
+    manual           INTEGER NOT NULL,
+    stage            TEXT NOT NULL,
+    progress         REAL NOT NULL DEFAULT 0,
+    error            TEXT,
+    attempts         INTEGER NOT NULL DEFAULT 0,
+    next_try_ms      INTEGER,
+    chunks_confirmed INTEGER NOT NULL DEFAULT 0,
+    chunk_key        TEXT,
+    copy_path        TEXT,
+    remote_id        TEXT,
+    url              TEXT,
+    note             TEXT,
+    created_ms       INTEGER NOT NULL,
+    updated_ms       INTEGER NOT NULL
+);
+CREATE INDEX shares_media ON shares (media_id, destination);
+PRAGMA user_version = 3;
+";
+
+const SHARE_COLUMNS: &str = "id, media_id, destination, settings, manual, stage, progress, error, \
+                             attempts, next_try_ms, chunks_confirmed, chunk_key, copy_path, \
+                             remote_id, url, note, created_ms, updated_ms";
+
+/// SQL list of the open stages, for `stage IN (…)`.
+const OPEN_STAGES: &str = "'pending', 'copying', 'uploading', 'linking', 'publishing'";
 
 const COLUMNS: &str = "id, path, game, kind, taken_at, duration_ms, bytes, width, height, hdr, \
                        upload_status, share_url, mtime_ms";
@@ -493,6 +529,168 @@ impl Library {
         Ok(())
     }
 
+    /// Sets the upload status and the link of the media `id` (`None`: no
+    /// link). The only write of these columns: renames, moves and rescans
+    /// keep them. Unknown `id`: [`LibraryError::NotFound`].
+    pub fn set_upload_state(
+        &mut self,
+        media_id: i64,
+        status: UploadStatus,
+        url: Option<&str>,
+    ) -> Result<(), LibraryError> {
+        let changed = self.conn.execute(
+            "UPDATE media SET upload_status = ?1, share_url = ?2 WHERE id = ?3",
+            params![status.as_str(), url, media_id],
+        )?;
+        if changed == 0 {
+            return Err(LibraryError::NotFound(media_id));
+        }
+        Ok(())
+    }
+
+    /// Records a new share of the media `media_id` to `destination`, stage
+    /// `pending`. Refused with [`LibraryError::ShareExists`] (the existing
+    /// share) when one is open or done for that media and destination;
+    /// unknown media: [`LibraryError::NotFound`].
+    pub fn add_share(
+        &mut self,
+        media_id: i64,
+        destination: &str,
+        settings: &str,
+        manual: bool,
+    ) -> Result<Share, LibraryError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let known = tx
+            .query_row("SELECT 1 FROM media WHERE id = ?1", [media_id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if !known {
+            return Err(LibraryError::NotFound(media_id));
+        }
+        if let Some(existing) = live_share(&tx, media_id, destination, None)? {
+            return Err(LibraryError::ShareExists(Box::new(existing)));
+        }
+        let now = now_ms();
+        tx.execute(
+            "INSERT INTO shares (media_id, destination, settings, manual, stage, created_ms, \
+             updated_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            params![
+                media_id,
+                destination,
+                settings,
+                manual,
+                ShareStage::Pending.as_str(),
+                now
+            ],
+        )?;
+        let share = share_by_id(&tx, tx.last_insert_rowid())?;
+        tx.commit()?;
+        Ok(share)
+    }
+
+    /// The share `id`; unknown (or deleted with its media):
+    /// [`LibraryError::NotFound`].
+    pub fn share(&self, id: i64) -> Result<Share, LibraryError> {
+        share_by_id(&self.conn, id)
+    }
+
+    /// The open shares (see [`ShareStage::is_open`]), oldest first.
+    pub fn open_shares(&self) -> Result<Vec<Share>, LibraryError> {
+        query_shares(
+            &self.conn,
+            &format!(
+                "SELECT {SHARE_COLUMNS} FROM shares WHERE stage IN ({OPEN_STAGES}) \
+                 ORDER BY created_ms, id"
+            ),
+            [],
+        )
+    }
+
+    /// At most `limit` shares, most recently updated first.
+    pub fn recent_shares(&self, limit: u32) -> Result<Vec<Share>, LibraryError> {
+        query_shares(
+            &self.conn,
+            &format!(
+                "SELECT {SHARE_COLUMNS} FROM shares ORDER BY updated_ms DESC, id DESC LIMIT ?1"
+            ),
+            [i64::from(limit)],
+        )
+    }
+
+    /// Every share of the media `media_id`, oldest first.
+    pub fn shares_of(&self, media_id: i64) -> Result<Vec<Share>, LibraryError> {
+        query_shares(
+            &self.conn,
+            &format!(
+                "SELECT {SHARE_COLUMNS} FROM shares WHERE media_id = ?1 ORDER BY created_ms, id"
+            ),
+            [media_id],
+        )
+    }
+
+    /// Writes every field of `s` but its id, media and creation time, and
+    /// sets `updated_ms` to now. A share gone (deleted with its media):
+    /// [`LibraryError::NotFound`], nothing written.
+    pub fn update_share(&mut self, s: &Share) -> Result<(), LibraryError> {
+        let changed = self.conn.execute(
+            "UPDATE shares SET destination = ?1, settings = ?2, manual = ?3, stage = ?4, \
+             progress = ?5, error = ?6, attempts = ?7, next_try_ms = ?8, chunks_confirmed = ?9, \
+             chunk_key = ?10, copy_path = ?11, remote_id = ?12, url = ?13, note = ?14, \
+             updated_ms = ?15 WHERE id = ?16",
+            params![
+                s.destination,
+                s.settings,
+                s.manual,
+                s.stage.as_str(),
+                f64::from(s.progress),
+                s.error,
+                s.attempts,
+                s.next_try_ms,
+                s.chunks_confirmed,
+                s.chunk_key,
+                s.copy_path.as_deref().map(path_str).transpose()?,
+                s.remote_id,
+                s.url,
+                s.note,
+                now_ms(),
+                s.id,
+            ],
+        )?;
+        if changed == 0 {
+            return Err(LibraryError::NotFound(s.id));
+        }
+        Ok(())
+    }
+
+    /// Starts a failed or cancelled share again: stage `pending`, attempts,
+    /// error, next try and chunk progress (`chunks_confirmed`, `chunk_key`)
+    /// cleared, the copy kept. Another share of that media and destination
+    /// open or done: [`LibraryError::ShareExists`] (that one), nothing
+    /// changed. A share open or done already is returned unchanged.
+    pub fn reopen_share(&mut self, id: i64) -> Result<Share, LibraryError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let share = share_by_id(&tx, id)?;
+        if !matches!(share.stage, ShareStage::Failed | ShareStage::Cancelled) {
+            return Ok(share);
+        }
+        if let Some(existing) = live_share(&tx, share.media_id, &share.destination, Some(id))? {
+            return Err(LibraryError::ShareExists(Box::new(existing)));
+        }
+        tx.execute(
+            "UPDATE shares SET stage = ?1, progress = 0, error = NULL, attempts = 0, \
+             next_try_ms = NULL, chunks_confirmed = 0, chunk_key = NULL, updated_ms = ?2 \
+             WHERE id = ?3",
+            params![ShareStage::Pending.as_str(), now_ms(), id],
+        )?;
+        let share = share_by_id(&tx, id)?;
+        tx.commit()?;
+        Ok(share)
+    }
+
     /// `(id, path)` of every row.
     pub(crate) fn all_paths(&self) -> Result<Vec<(i64, PathBuf)>, LibraryError> {
         let mut stmt = self
@@ -597,6 +795,9 @@ fn open_conn(db: &Path) -> rusqlite::Result<Connection> {
         if version < 2 {
             tx.execute_batch(MIGRATE_V2)?;
         }
+        if version < 3 {
+            tx.execute_batch(MIGRATE_V3)?;
+        }
         tx.commit()?;
     }
     // Detects a damaged file that still has a valid header.
@@ -668,6 +869,74 @@ fn read_row(r: &Row<'_>) -> rusqlite::Result<MediaItem> {
         share_url: r.get(11)?,
         mtime_ms: r.get(12)?,
     }))
+}
+
+fn read_share(r: &Row<'_>) -> rusqlite::Result<Share> {
+    let stage: String = r.get(5)?;
+    Ok(Share {
+        id: r.get(0)?,
+        media_id: r.get(1)?,
+        destination: r.get(2)?,
+        settings: r.get(3)?,
+        manual: r.get(4)?,
+        stage: ShareStage::parse(&stage),
+        progress: r.get::<_, f64>(6)? as f32,
+        error: r.get(7)?,
+        attempts: r.get(8)?,
+        next_try_ms: r.get(9)?,
+        chunks_confirmed: r.get(10)?,
+        chunk_key: r.get(11)?,
+        copy_path: r.get::<_, Option<String>>(12)?.map(PathBuf::from),
+        remote_id: r.get(13)?,
+        url: r.get(14)?,
+        note: r.get(15)?,
+        created_ms: r.get(16)?,
+        updated_ms: r.get(17)?,
+    })
+}
+
+fn share_by_id(conn: &Connection, id: i64) -> Result<Share, LibraryError> {
+    conn.query_row(
+        &format!("SELECT {SHARE_COLUMNS} FROM shares WHERE id = ?1"),
+        [id],
+        read_share,
+    )
+    .optional()?
+    .ok_or(LibraryError::NotFound(id))
+}
+
+fn query_shares<P: rusqlite::Params>(
+    conn: &Connection,
+    sql: &str,
+    args: P,
+) -> Result<Vec<Share>, LibraryError> {
+    let mut stmt = conn.prepare(sql)?;
+    let shares = stmt
+        .query_map(args, read_share)?
+        .collect::<Result<_, _>>()?;
+    Ok(shares)
+}
+
+/// The share of `media_id` to `destination` that is open or done, other than
+/// `except`, if any (at most one, kept so by [`Library::add_share`] and
+/// [`Library::reopen_share`]).
+fn live_share(
+    conn: &Connection,
+    media_id: i64,
+    destination: &str,
+    except: Option<i64>,
+) -> Result<Option<Share>, LibraryError> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {SHARE_COLUMNS} FROM shares WHERE media_id = ?1 AND destination = ?2 \
+                 AND (stage = 'done' OR stage IN ({OPEN_STAGES})) AND id IS NOT ?3 \
+                 ORDER BY id LIMIT 1"
+            ),
+            params![media_id, destination, except],
+            read_share,
+        )
+        .optional()?)
 }
 
 /// `item` with `name` set from its path.
@@ -1024,17 +1293,111 @@ mod tests {
             .conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 2);
+        assert_eq!(v, SCHEMA_VERSION);
+        assert_eq!(v, 3);
         assert_eq!(lib.edit(items[0].id).unwrap(), None);
+        assert!(lib.shares_of(items[0].id).unwrap().is_empty());
         let fk: i32 = lib
             .conn
             .pragma_query_value(None, "foreign_keys", |r| r.get(0))
             .unwrap();
         assert_eq!(fk, 1);
         drop(lib);
-        // Opened again: already at 2, nothing to do.
+        // Opened again: already at 3, nothing to do.
         let lib = Library::open(&db, dir.path().join("Lib")).unwrap();
         assert_eq!(lib.list(&LibraryQuery::default()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_index_of_schema_2_is_migrated_to_3() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        let path = dir.path().join("Lib").join("G1").join("a.mp4");
+        {
+            // A v2 index as Plan 5 left it: a media with its edit settings
+            // and an upload state.
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.execute_batch(MIGRATE_V2).unwrap();
+            conn.execute(
+                "INSERT INTO media (path, game, kind, taken_at, duration_ms, bytes, mtime_ms, \
+                 upload_status, share_url) VALUES (?1, 'G1', 'clip', '2026-12-12 21:14:03', \
+                 2000, 10, 5, 'done', 'https://x/w/1')",
+                [path.to_str().unwrap()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO edits (media_id, data, updated_at) VALUES (1, '{\"a\":1}', 7)",
+                [],
+            )
+            .unwrap();
+            assert_eq!(user_version(&conn).unwrap(), 2);
+            let shares: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE name = 'shares'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(shares, 0);
+        }
+        let mut lib = Library::open(&db, dir.path().join("Lib")).unwrap();
+        assert_eq!(user_version(&lib.conn).unwrap(), 3);
+        let item = lib.get(1).unwrap();
+        assert_eq!(item.path, path);
+        assert_eq!(item.upload_status, UploadStatus::Done);
+        assert_eq!(item.share_url.as_deref(), Some("https://x/w/1"));
+        assert_eq!(lib.edit(1).unwrap().as_deref(), Some("{\"a\":1}"));
+        // Every column of the new table, in order.
+        let columns: Vec<String> = lib
+            .conn
+            .prepare("SELECT name FROM pragma_table_info('shares') ORDER BY cid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            columns,
+            [
+                "id",
+                "media_id",
+                "destination",
+                "settings",
+                "manual",
+                "stage",
+                "progress",
+                "error",
+                "attempts",
+                "next_try_ms",
+                "chunks_confirmed",
+                "chunk_key",
+                "copy_path",
+                "remote_id",
+                "url",
+                "note",
+                "created_ms",
+                "updated_ms",
+            ]
+        );
+        let index: i64 = lib
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'shares_media'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index, 1);
+        // Usable, and tied to the media.
+        let share = lib.add_share(1, "fireshare", "{}", true).unwrap();
+        assert_eq!(lib.share(share.id).unwrap(), share);
+        lib.forget(&[1]).unwrap();
+        assert!(lib.open_shares().unwrap().is_empty());
+        drop(lib);
+        // Opened again: already at 3.
+        let lib = Library::open(&db, dir.path().join("Lib")).unwrap();
+        assert_eq!(user_version(&lib.conn).unwrap(), 3);
     }
 
     #[test]
@@ -1044,7 +1407,8 @@ mod tests {
         {
             let conn = Connection::open(&db).unwrap();
             conn.execute_batch(SCHEMA_V1).unwrap();
-            conn.pragma_update(None, "user_version", 3).unwrap();
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+                .unwrap();
         }
         let err = Library::open(&db, dir.path().join("Lib")).unwrap_err();
         assert!(err.to_string().contains("newer version"), "{err}");

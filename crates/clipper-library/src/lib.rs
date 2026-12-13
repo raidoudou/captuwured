@@ -4,7 +4,10 @@
 //! the deletion to the recycle bin ([`move_to_recycle_bin`]). The index also
 //! keeps the edit settings of each media ([`Library::edit`],
 //! [`Library::set_edit`]), tied to its `id`: kept when the file is renamed
-//! or moved, removed with its row.
+//! or moved, removed with its row. So are its shares ([`Share`],
+//! [`Library::add_share`]): at most one open or done per media and
+//! destination. The upload status and link of a media are written only by
+//! [`Library::set_upload_state`].
 //!
 //! Rescan rules ([`Library::rescan`]):
 //! - missing root (unplugged disk…): `root_missing`, **no** row removed;
@@ -39,7 +42,9 @@ mod thumbs;
 use std::path::PathBuf;
 
 pub use db::{Library, ProbeCache, RescanPlan};
-pub use model::{GameCount, LibraryQuery, MediaItem, MediaKind, RescanReport, UploadStatus};
+pub use model::{
+    GameCount, LibraryQuery, MediaItem, MediaKind, RescanReport, Share, ShareStage, UploadStatus,
+};
 pub use recycle::{RecycleReport, move_to_recycle_bin};
 pub use relocate::{Move, MoveProgress, MoveReport, move_files, rename_no_replace};
 #[doc(hidden)]
@@ -63,6 +68,11 @@ pub enum LibraryError {
     Recycle(String),
     #[error("thumbnail: {0}")]
     Thumbnail(String),
+    /// A share of this media to this destination is open or done already:
+    /// the existing one (boxed: it would make every result of the crate
+    /// large).
+    #[error("already shared there (share {})", .0.id)]
+    ShareExists(Box<Share>),
 }
 
 /// `%LOCALAPPDATA%\Raidtech Clipper\thumbs` (a cache: rebuilt when missing).

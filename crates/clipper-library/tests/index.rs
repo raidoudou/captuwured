@@ -4,7 +4,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use clipper_library::{Library, LibraryError, LibraryQuery, MediaKind, UploadStatus};
+use clipper_library::{Library, LibraryError, LibraryQuery, MediaKind, ShareStage, UploadStatus};
 use common::{write_mp4, write_png};
 
 /// A library root with `Jeu A\a.mp4` (2 s, 320×180), `Jeu A\b.png` and two
@@ -570,4 +570,247 @@ fn a_corrupt_index_is_set_aside_and_recreated() {
         "{aside:?}"
     );
     assert_eq!(std::fs::read(dir.path().join(&aside[0])).unwrap(), noise);
+}
+
+/// Root with two screenshots of `G1`, indexed: `(dir, root, lib, [a, b])`.
+fn two_shots() -> (tempfile::TempDir, PathBuf, Library, [i64; 2]) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Lib");
+    write_png(&root.join("G1").join("a.png"), 8, 8, [1, 2, 3]);
+    write_png(&root.join("G1").join("b.png"), 16, 8, [4, 5, 6]);
+    let mut lib = open(dir.path(), &root);
+    lib.rescan().unwrap();
+    let id = |name: &str| all(&lib).iter().find(|i| i.name == name).unwrap().id;
+    let ids = [id("a.png"), id("b.png")];
+    (dir, root, lib, ids)
+}
+
+#[test]
+fn one_share_per_media_and_destination() {
+    let (_dir, _root, mut lib, [a, b]) = two_shots();
+    let first = lib.add_share(a, "fireshare", "{\"v\":1}", true).unwrap();
+    assert_eq!(first.media_id, a);
+    assert_eq!(first.destination, "fireshare");
+    assert_eq!(first.settings, "{\"v\":1}");
+    assert!(first.manual);
+    assert_eq!(first.stage, ShareStage::Pending);
+    assert_eq!(first.attempts, 0);
+    assert_eq!(first.chunks_confirmed, 0);
+    assert_eq!(first.chunk_key, None);
+    assert!(first.created_ms > 0 && first.updated_ms == first.created_ms);
+    assert_eq!(lib.share(first.id).unwrap(), first);
+
+    // Open: refused, the existing one is given back.
+    match lib.add_share(a, "fireshare", "{}", false) {
+        Err(LibraryError::ShareExists(existing)) => assert_eq!(existing.id, first.id),
+        other => panic!("{other:?}"),
+    }
+    // Another destination, another media: accepted.
+    let discord = lib.add_share(a, "discord", "{}", false).unwrap();
+    let other = lib.add_share(b, "fireshare", "{}", false).unwrap();
+    assert_eq!(lib.shares_of(a).unwrap().len(), 2);
+    assert_eq!(lib.shares_of(b).unwrap(), std::slice::from_ref(&other));
+
+    // Every open stage refuses; done too.
+    let mut share = first.clone();
+    for stage in [
+        ShareStage::Copying,
+        ShareStage::Uploading,
+        ShareStage::Linking,
+        ShareStage::Publishing,
+        ShareStage::Done,
+    ] {
+        share.stage = stage;
+        lib.update_share(&share).unwrap();
+        assert!(
+            matches!(
+                lib.add_share(a, "fireshare", "{}", false),
+                Err(LibraryError::ShareExists(_))
+            ),
+            "{stage:?}"
+        );
+    }
+    assert!(!ShareStage::Done.is_open());
+
+    // Failed: a new share may start, or the failed one is reopened.
+    share.stage = ShareStage::Failed;
+    share.error = Some("HTTP 502".into());
+    share.attempts = 4;
+    share.next_try_ms = Some(123);
+    share.chunks_confirmed = 3;
+    share.chunk_key = Some("0123456789abcdef0123456789abcdef".into());
+    share.copy_path = Some(PathBuf::from(r"C:\cache\1\a.mp4"));
+    lib.update_share(&share).unwrap();
+    let reopened = lib.reopen_share(share.id).unwrap();
+    assert_eq!(reopened.stage, ShareStage::Pending);
+    assert_eq!(reopened.attempts, 0);
+    assert_eq!(reopened.error, None);
+    assert_eq!(reopened.next_try_ms, None);
+    assert_eq!(reopened.chunks_confirmed, 0);
+    assert_eq!(reopened.chunk_key, None);
+    assert_eq!(reopened.copy_path, share.copy_path);
+    assert_eq!(lib.share(share.id).unwrap(), reopened);
+    assert!(matches!(
+        lib.add_share(a, "fireshare", "{}", false),
+        Err(LibraryError::ShareExists(_))
+    ));
+
+    // Cancelled: a new share is accepted; the old one cannot be reopened
+    // beside it.
+    let mut cancelled = reopened;
+    cancelled.stage = ShareStage::Cancelled;
+    lib.update_share(&cancelled).unwrap();
+    let again = lib.add_share(a, "fireshare", "{}", false).unwrap();
+    match lib.reopen_share(cancelled.id) {
+        Err(LibraryError::ShareExists(existing)) => assert_eq!(existing.id, again.id),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        lib.share(cancelled.id).unwrap().stage,
+        ShareStage::Cancelled
+    );
+
+    // An open share reopened: unchanged.
+    assert_eq!(lib.reopen_share(discord.id).unwrap(), discord);
+
+    assert!(matches!(lib.share(9999), Err(LibraryError::NotFound(9999))));
+    assert!(matches!(
+        lib.add_share(9999, "fireshare", "{}", false),
+        Err(LibraryError::NotFound(9999))
+    ));
+}
+
+#[test]
+fn shares_are_deleted_with_their_media() {
+    let (_dir, root, mut lib, [a, b]) = two_shots();
+    let sa = lib.add_share(a, "fireshare", "{}", true).unwrap();
+    let sb = lib.add_share(b, "discord", "{}", true).unwrap();
+    lib.forget(&[a]).unwrap();
+    assert!(matches!(lib.share(sa.id), Err(LibraryError::NotFound(_))));
+    assert!(lib.shares_of(a).unwrap().is_empty());
+    assert_eq!(lib.open_shares().unwrap(), std::slice::from_ref(&sb));
+    // Updating a share deleted with its media: NotFound, nothing created.
+    assert!(matches!(
+        lib.update_share(&sa),
+        Err(LibraryError::NotFound(_))
+    ));
+    assert_eq!(lib.recent_shares(10).unwrap(), std::slice::from_ref(&sb));
+
+    // Removed by a rescan (file deleted): same.
+    std::fs::remove_file(root.join("G1").join("b.png")).unwrap();
+    assert_eq!(lib.rescan().unwrap().removed, [b]);
+    assert!(lib.open_shares().unwrap().is_empty());
+    assert!(lib.recent_shares(10).unwrap().is_empty());
+}
+
+#[test]
+fn upload_state_survives_rescan_and_rename() {
+    let (_dir, root, mut lib, [a, _b]) = two_shots();
+    let url = "https://clips.example/w/abc";
+    lib.set_upload_state(a, UploadStatus::Done, Some(url))
+        .unwrap();
+    let check = |lib: &Library| {
+        let item = lib.get(a).unwrap();
+        assert_eq!(item.upload_status, UploadStatus::Done);
+        assert_eq!(item.share_url.as_deref(), Some(url));
+    };
+    check(&lib);
+
+    // Renamed by the app.
+    lib.rename(a, "renommé").unwrap();
+    check(&lib);
+    // Moved by hand to another folder: found again by the rescan.
+    std::fs::create_dir_all(root.join("G2")).unwrap();
+    std::fs::rename(
+        root.join("G1").join("renommé.png"),
+        root.join("G2").join("x.png"),
+    )
+    .unwrap();
+    let report = lib.rescan().unwrap();
+    assert_eq!(report.updated.len(), 1, "{report:?}");
+    check(&lib);
+    // Changed on disk: read again, state kept.
+    let path = root.join("G2").join("x.png");
+    write_png(&path, 32, 8, [9, 9, 9]);
+    set_mtime(&path, SystemTime::now() + Duration::from_secs(5));
+    lib.rescan().unwrap();
+    assert_eq!(lib.get(a).unwrap().width, Some(32));
+    check(&lib);
+    // Indexed again by add_file (the same path): kept.
+    lib.add_file(&path).unwrap();
+    check(&lib);
+
+    // Cleared.
+    lib.set_upload_state(a, UploadStatus::Failed, None).unwrap();
+    let item = lib.get(a).unwrap();
+    assert_eq!(item.upload_status, UploadStatus::Failed);
+    assert_eq!(item.share_url, None);
+    assert!(matches!(
+        lib.set_upload_state(9999, UploadStatus::Queued, None),
+        Err(LibraryError::NotFound(9999))
+    ));
+}
+
+#[test]
+fn open_shares_round_trip_every_field() {
+    let (dir, root, mut lib, [a, b]) = two_shots();
+    let first = lib
+        .add_share(b, "sxcu:catbox.moe", "{\"x\":1}", false)
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    let mut share = lib
+        .add_share(a, "fireshare", "{\"web\":true}", true)
+        .unwrap();
+    share.stage = ShareStage::Uploading;
+    share.progress = 0.625;
+    share.error = Some("timeout".into());
+    share.attempts = 2;
+    share.next_try_ms = Some(1_800_000_000_000);
+    share.chunks_confirmed = 7;
+    share.chunk_key = Some("ffeeddccbbaa99887766554433221100".into());
+    share.copy_path = Some(PathBuf::from(
+        r"C:\Users\x\AppData\Local\Raidtech Clipper\shares\2\a.mp4",
+    ));
+    share.remote_id = Some("99aa06d3014798d86001c324468d497f".into());
+    share.url = Some("https://clips.example/w/99aa".into());
+    share.note = Some("restée privée".into());
+    let before = share.updated_ms;
+    std::thread::sleep(Duration::from_millis(5));
+    lib.update_share(&share).unwrap();
+    let stored = lib.share(share.id).unwrap();
+    assert!(stored.updated_ms > before, "{stored:?}");
+    assert_eq!(stored.created_ms, share.created_ms);
+    share.updated_ms = stored.updated_ms;
+    assert_eq!(stored, share);
+
+    // Done shares are not open; open ones come by creation time.
+    std::thread::sleep(Duration::from_millis(5));
+    let mut done = lib.add_share(a, "discord", "{}", true).unwrap();
+    done.stage = ShareStage::Done;
+    lib.update_share(&done).unwrap();
+    drop(lib);
+    let lib = open(dir.path(), &root);
+    assert_eq!(lib.open_shares().unwrap(), [first.clone(), share.clone()]);
+    // Most recently updated first, at most `limit`.
+    let recent: Vec<i64> = lib.recent_shares(2).unwrap().iter().map(|s| s.id).collect();
+    assert_eq!(recent, [done.id, share.id]);
+    assert_eq!(lib.recent_shares(10).unwrap().len(), 3);
+}
+
+#[test]
+fn share_stages_are_snake_case() {
+    assert_eq!(ShareStage::Publishing.as_str(), "publishing");
+    assert_eq!(ShareStage::Cancelled.as_str(), "cancelled");
+    for stage in [
+        ShareStage::Pending,
+        ShareStage::Copying,
+        ShareStage::Uploading,
+        ShareStage::Linking,
+        ShareStage::Publishing,
+    ] {
+        assert!(stage.is_open(), "{stage:?}");
+    }
+    for stage in [ShareStage::Done, ShareStage::Failed, ShareStage::Cancelled] {
+        assert!(!stage.is_open(), "{stage:?}");
+    }
 }
