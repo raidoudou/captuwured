@@ -51,7 +51,7 @@ pub fn mix_into(out: &mut [f32], inputs: &[(&[f32], f32)]) {
 /// The AAC encoder of the track `index` of the copy.
 fn encoder(index: usize, track: &OutTrack) -> Result<AacEncoder, EditError> {
     let index = u8::try_from(index).map_err(|_| invalid("too many audio tracks"))?;
-    Ok(AacEncoder::new(index, track.track.bitrate_bps(), 0)?)
+    Ok(AacEncoder::new(index, track.bitrate_bps, 0)?)
 }
 
 /// The audio streams of the copy `plan` writes, in the order of the lists
@@ -65,7 +65,7 @@ pub(crate) fn audio_streams(plan: &ExportPlan) -> Result<Vec<StreamParams>, Edit
 }
 
 /// The sound of the copy `plan` makes of the clip at `path`: for each track
-/// of `plan.audio`, its AAC packets (µs, [`OutTrack::track`]'s bitrate). The
+/// of `plan.audio`, its AAC packets (µs, at [`OutTrack::bitrate_bps`]). The
 /// kept parts (`plan.segments_us`) follow each other without a gap, the
 /// first sample at time 0; where a track of the source has no sound, the
 /// copy is silent. `cancel` is checked at every packet read.

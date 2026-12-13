@@ -18,7 +18,7 @@
 //!   folder Windows refuses to list and that holds no row is ignored instead
 //!   (`System Volume Information` in a library that is the root of a drive);
 //! - `<root>\<folder>\<name> <date>.mp4.part` or `.png.part` (the date maybe
-//!   followed by ` (n)`, ` (édité)`, ` (vertical)`), named as the app names
+//!   followed by ` (n)`, ` (édité)`, ` (vertical)`, ` (Discord)`), named as the app names
 //!   its files and exported copies, older than 10 minutes: deleted (an orphan of a crash);
 //!   more recent: kept (a save in progress). Any other `.part` is another
 //!   program's file (a download in progress…): never deleted;
