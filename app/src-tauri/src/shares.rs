@@ -99,6 +99,10 @@ const BACKOFF: [Duration; 4] = [
 /// How often the rate of an upload is set again while it runs.
 const THROTTLE_EVERY: Duration = Duration::from_secs(1);
 
+/// How often the share being sent is checked to be still there (not
+/// cancelled, not deleted with its media).
+const WATCH_EVERY: Duration = Duration::from_secs(1);
+
 /// Least progress between two [`SHARE_CHANGED`] of an upload.
 const PROGRESS_STEP: f32 = 0.01;
 
@@ -736,7 +740,7 @@ impl ShareQueue {
             Ok(share) => {
                 tracing::info!("share {} of {} to {destination} asked", share.id, item.name);
                 if kind != Destination::Discord {
-                    self.mark_media(env, media_id, UploadStatus::Queued, None);
+                    self.settle_media(env, media_id, UploadStatus::Queued);
                 }
                 send(
                     env.events(),
@@ -870,7 +874,7 @@ impl ShareQueue {
             None => self.remove_cache(share_id),
         }
         if share.destination != "discord" {
-            self.mark_media(&*env, share.media_id, UploadStatus::None, None);
+            self.settle_media(&*env, share.media_id, UploadStatus::None);
         }
         send(env.events(), SHARE_CHANGED, &ShareItem::of(&share, name));
         self.wake();
@@ -897,7 +901,7 @@ impl ShareQueue {
         } else if share.stage == ShareStage::Pending {
             tracing::info!("share {share_id} started again");
             if share.destination != "discord" {
-                self.mark_media(&*env, share.media_id, UploadStatus::Queued, None);
+                self.settle_media(&*env, share.media_id, UploadStatus::Queued);
             }
             send(env.events(), SHARE_CHANGED, &ShareItem::of(&share, name));
         }
@@ -1091,6 +1095,49 @@ impl ShareQueue {
         }
     }
 
+    /// A share of the media `media_id` was closed without a link
+    /// (`closed`: failed, or none when cancelled): its card shows what its
+    /// other shares with a link are at. One that is done keeps its link,
+    /// one that is open keeps the media queued or uploading.
+    fn settle_media(&self, env: &dyn ShareEnv, media_id: i64, closed: UploadStatus) {
+        let sending = lock(&self.state)
+            .sending
+            .as_ref()
+            .map(|sending| sending.share_id);
+        let others = env
+            .app_state()
+            .with_library(|library| library.shares_of(media_id));
+        let Ok(Ok(others)) = others else {
+            return;
+        };
+        let mut linked = others.iter().filter(|share| share.destination != "discord");
+        let status = if linked.clone().any(|share| share.stage == ShareStage::Done) {
+            return;
+        } else if linked.clone().any(|share| share.stage.is_open()) {
+            let uploading = linked.any(|share| share.stage.is_open() && Some(share.id) == sending);
+            if uploading {
+                UploadStatus::Uploading
+            } else {
+                UploadStatus::Queued
+            }
+        } else {
+            closed
+        };
+        self.mark_media(env, media_id, status, None);
+    }
+
+    /// Whether the share `id` is still open. `false`: cancelled, or deleted
+    /// with its media. An index that fails says nothing: `true`.
+    fn alive(&self, env: &dyn ShareEnv, id: i64) -> bool {
+        let open = env
+            .app_state()
+            .with_library(|library| match library.share(id) {
+                Ok(share) => share.stage.is_open(),
+                Err(e) => !matches!(e, LibraryError::NotFound(_)),
+            });
+        open.unwrap_or(true)
+    }
+
     /// `text` without the secrets the share `share` uses.
     fn scrub(&self, env: &dyn ShareEnv, share: &Share, text: &str) -> String {
         let mut secrets: Vec<(String, String)> = [FIRESHARE_TOKEN, FIRESHARE_PASSWORD]
@@ -1129,7 +1176,7 @@ impl ShareQueue {
             return;
         }
         if share.destination != "discord" {
-            self.mark_media(env, share.media_id, UploadStatus::Failed, None);
+            self.settle_media(env, share.media_id, UploadStatus::Failed);
         }
         env.toast(Toast::error(format!(
             "Le partage de {} a échoué : {title}",
@@ -1240,6 +1287,17 @@ impl ShareQueue {
             }
         };
 
+        // The share being sent was cancelled, or deleted with its media:
+        // its upload (or the wait for its link) is cut, for the next one.
+        {
+            let state = lock(&self.state);
+            if let Some(sending) = &state.sending
+                && !open.iter().any(|share| share.id == sending.share_id)
+            {
+                sending.cancel.store(true, Ordering::SeqCst);
+            }
+        }
+
         let now = env.now_ms();
         let game = env.status().game.is_some();
         let next = open
@@ -1299,16 +1357,20 @@ impl ShareQueue {
     /// an automatic share whose profile says `limited`, free otherwise.
     /// Never paused: a server drops a request body that stays idle.
     fn apply_throttle(&self, env: &dyn ShareEnv) {
-        let limited = lock(&self.state)
+        let game = env.status().game.is_some();
+        let mbps = env
+            .config()
+            .map_or(ShareConfig::default().upload_limit_mbps, |config| {
+                config.share.upload_limit_mbps
+            });
+        // Under the lock: the rate set is the one of the upload that runs
+        // now, never the one of the upload before it.
+        let state = lock(&self.state);
+        let limited = state
             .sending
             .as_ref()
             .is_some_and(|sending| !sending.manual && sending.when == UploadWhen::Limited);
-        let rate = if limited && env.status().game.is_some() {
-            let mbps = env
-                .config()
-                .map_or(ShareConfig::default().upload_limit_mbps, |config| {
-                    config.share.upload_limit_mbps
-                });
+        let rate = if limited && game {
             ((f64::from(mbps) * 1_000_000.0) as u64).max(1)
         } else {
             0
@@ -1519,10 +1581,21 @@ impl ShareQueue {
             return;
         };
         match end {
-            // The app exits (a share cancelled by hand is closed before its
-            // copy is): it stays as it is, and is made again at the next
-            // launch.
-            JobEnd::Cancelled => tracing::info!("share {id}: its copy was cut, it will go on"),
+            // The app exits: the share stays as it is, and its copy is made
+            // again at the next launch.
+            JobEnd::Cancelled if self.stopping() => {
+                tracing::info!("share {id}: its copy was cut, it will go on");
+            }
+            // Cut by something else (a share cancelled by hand is closed
+            // before its copy is): its copy is asked again.
+            JobEnd::Cancelled => {
+                tracing::info!("share {id}: its copy was cut, it is asked again");
+                self.remove_cache(id);
+                self.patch(&**env, id, |share| {
+                    share.stage = ShareStage::Pending;
+                    forget_copy(share);
+                });
+            }
             JobEnd::Failed(detail) => {
                 let title = if item.path.is_file() {
                     COPY_FAILED
@@ -1693,14 +1766,17 @@ impl ShareQueue {
         let unreadable = |e: std::io::Error| {
             Failure::with(SOURCE_GONE, format!("{}: {e}", file.display())).permanent()
         };
-        let transport = env.http();
-        self.mark_media(env, share.media_id, UploadStatus::Uploading, None);
-
         let name = match Destination::parse(&share.destination) {
             Some(Destination::Fireshare) => None,
             Some(Destination::Sxcu(name)) => Some(name),
-            Some(Destination::Discord) | None => return Ok(false),
+            // Nothing is ever sent to Discord: a row that says so is wrong.
+            Some(Destination::Discord) | None => {
+                let detail = format!("nothing to upload to {}", share.destination);
+                return Err(Failure::with(BAD_SETTINGS, detail).permanent());
+            }
         };
+        let transport = env.http();
+        self.mark_media(env, share.media_id, UploadStatus::Uploading, None);
         let mut last_rate = Instant::now();
         let mut shown = 0.0f32;
 
@@ -1715,7 +1791,12 @@ impl ShareQueue {
                 let done = fraction(sent, total);
                 if done >= shown + PROGRESS_STEP {
                     shown = done;
-                    self.patch(env, id, |share| share.progress = done);
+                    let written = self.patch(env, id, |share| share.progress = done);
+                    // Cancelled, or deleted with its media: nothing more
+                    // is sent.
+                    if written.is_none() && !self.alive(env, id) {
+                        cancel.store(true, Ordering::SeqCst);
+                    }
                 }
             };
             let mut ctl = Control {
@@ -1822,13 +1903,18 @@ impl ShareQueue {
             }
             if chunks.is_some() || done >= shown + PROGRESS_STEP || done < shown {
                 shown = done;
-                self.patch(env, id, |share| {
+                let written = self.patch(env, id, |share| {
                     share.progress = done;
                     if let Some((n, key)) = chunks {
                         share.chunks_confirmed = n;
                         share.chunk_key = key;
                     }
                 });
+                // Cancelled, or deleted with its media: nothing more is
+                // sent.
+                if written.is_none() && !self.alive(env, id) {
+                    cancel.store(true, Ordering::SeqCst);
+                }
             }
         };
         let mut ctl = Control {
@@ -2059,7 +2145,13 @@ fn schedule(env: Arc<dyn ShareEnv>) {
         }
         state.waiting = true;
         // Woken by a request, the end of a copy or of an upload, a game
-        // change; or when a share that waits is due.
+        // change; or when a share that waits is due. While a share is
+        // sent: every second, to see that it is still there.
+        let next = match (next, state.sending.is_some()) {
+            (Some(wait), true) => Some(wait.min(WATCH_EVERY)),
+            (None, true) => Some(WATCH_EVERY),
+            (next, false) => next,
+        };
         let mut state = match next {
             Some(wait) => {
                 queue
@@ -2093,8 +2185,10 @@ fn send_share(env: Arc<dyn ShareEnv>, id: i64, cancel: Arc<AtomicBool>) {
     let mut state = lock(&queue.state);
     state.sending = None;
     state.woken = true;
-    drop(state);
+    // Under the lock, as every change of the rate: the next upload sets
+    // its own after this.
     queue.throttle.set_rate(0);
+    drop(state);
     queue.wake.notify_all();
 }
 

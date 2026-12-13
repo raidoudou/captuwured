@@ -1210,10 +1210,25 @@ fn a_share_deleted_with_its_media_is_dropped() {
         .unwrap();
     let events = app.events.payloads(SHARE_CHANGED).len();
 
-    app.transport.hold.store(false, Ordering::SeqCst);
+    // The upload is cut, though its body is still held: nothing of it
+    // completes, and the place is free.
+    wait_until("the upload stops", || {
+        !app.transport.sending.load(Ordering::SeqCst)
+    });
+    assert!(app.transport.hold.load(Ordering::SeqCst));
+    wait_until("the place is free", || {
+        lock(&app.queue().state).sending.is_none()
+    });
+    assert_eq!(app.count("upload"), 1);
+    assert_eq!(app.count("link"), 0, "no link is waited for");
+    // The queue goes on with the next one, which starts at once.
     app.hold_copies.store(false, Ordering::SeqCst);
-    // The queue goes on with the next one.
     let next = app.ask("c.mp4", None, false);
+    wait_until("the next upload starts", || {
+        app.transport.sending.load(Ordering::SeqCst)
+    });
+    assert_eq!(app.count("upload c.mp4"), 1);
+    app.transport.hold.store(false, Ordering::SeqCst);
     wait_stage(&app, next, ShareStage::Done);
     wait_until("the caches are deleted", || {
         !app.cache(sent).exists() && !app.cache(copied).exists()
@@ -1639,8 +1654,15 @@ fn a_copy_cut_when_the_app_exits_leaves_the_share_resumable() {
 
         // Nothing failed, nothing was cancelled, nothing was told.
         assert_eq!(app.share(sending).stage, ShareStage::Uploading);
-        assert_eq!(app.share(copying).stage, ShareStage::Copying);
-        assert_eq!(app.share(waiting).stage, ShareStage::Copying);
+        // Cut before the shares were told to stop, a copy is asked again
+        // (pending, or copying once more); cut after, it stays copying.
+        for id in [copying, waiting] {
+            let stage = app.share(id).stage;
+            assert!(
+                matches!(stage, ShareStage::Pending | ShareStage::Copying),
+                "{stage:?}"
+            );
+        }
         for id in [sending, copying, waiting] {
             assert_eq!(app.share(id).error, None);
         }
@@ -1667,6 +1689,128 @@ fn a_copy_cut_when_the_app_exits_leaves_the_share_resumable() {
     wait_until("mix too", || app.count("link") == 4);
     assert_eq!(app.copies.load(Ordering::SeqCst), 3);
     assert_eq!(app.count("upload a.mp4"), 1);
+}
+
+#[test]
+fn a_copy_cut_while_the_shares_stop_stays_copying() {
+    let app = app();
+    start(&app);
+    app.hold_copies.store(true, Ordering::SeqCst);
+    let id = app.ask("a.mp4", None, false);
+    wait_stage(&app, id, ShareStage::Copying);
+    wait_until("the copy starts", || app.copies.load(Ordering::SeqCst) == 1);
+    // The shares are told first here: the end of the copy finds them
+    // stopping.
+    lock(&app.queue().state).stopping = true;
+    app.state.exports.cancel_all();
+    wait_until("the export stops", || !app.state.exports.busy());
+    app.queue().wake();
+    std::thread::sleep(Duration::from_millis(50));
+    let share = app.share(id);
+    assert_eq!((share.stage, share.error), (ShareStage::Copying, None));
+    assert_eq!(app.copies.load(Ordering::SeqCst), 1);
+    assert!(app.toasts().is_empty());
+}
+
+#[test]
+fn a_copy_cut_while_the_app_runs_is_asked_again() {
+    let app = app();
+    start(&app);
+    app.hold_copies.store(true, Ordering::SeqCst);
+    let id = app.ask("a.mp4", None, false);
+    wait_stage(&app, id, ShareStage::Copying);
+    wait_until("the copy starts", || app.copies.load(Ordering::SeqCst) == 1);
+    // Every export is cancelled, and the app goes on: the share is not
+    // left copying for ever.
+    app.state.exports.cancel_all();
+    wait_until("the copy is asked again", || {
+        app.copies.load(Ordering::SeqCst) == 2
+    });
+    app.hold_copies.store(false, Ordering::SeqCst);
+    let done = wait_stage(&app, id, ShareStage::Done);
+    assert_eq!((done.error, done.attempts), (None, 0));
+    assert_eq!(app.copies.load(Ordering::SeqCst), 2);
+    assert_eq!(app.count("upload a.mp4"), 1);
+    let stages = app.stages(id);
+    assert_eq!(stages[..4], ["pending", "copying", "pending", "copying"]);
+    assert_eq!(app.toasts().len(), 1, "only the end is told");
+}
+
+#[test]
+fn a_discord_share_found_uploading_fails() {
+    let app = app();
+    // A row that cannot be: nothing is ever sent to Discord.
+    let id = left_at(&app, "a.mp4", ShareStage::Uploading, |share| {
+        share.destination = "discord".into();
+        let dir = app.cache(share.id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(master(), dir.join("a.mp4")).unwrap();
+        share.copy_path = Some(dir.join("a.mp4"));
+    });
+    assert_eq!(app.share(id).destination, "discord");
+    start(&app);
+    let failed = wait_stage(&app, id, ShareStage::Failed);
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("Les réglages de ce partage sont illisibles (nothing to upload to discord)")
+    );
+    assert!(app.transport.calls().is_empty());
+    assert_eq!(app.toasts().len(), 1, "told once, not in a loop");
+    assert!(!app.cache(id).exists());
+    // The card of the media is not about Discord.
+    assert_eq!(app.media("a.mp4").upload_status, UploadStatus::None);
+    // The place is free for the next one.
+    let next = app.ask("b.mp4", None, false);
+    wait_stage(&app, next, ShareStage::Done);
+}
+
+#[test]
+fn closing_a_share_leaves_the_media_what_its_other_shares_say() {
+    let app = app();
+    start(&app);
+    let status = || app.media("a.mp4").upload_status;
+    app.transport.hold.store(true, Ordering::SeqCst);
+    let sent = app.ask("a.mp4", Some("fireshare"), true);
+    wait_until("the upload starts", || {
+        app.transport.sending.load(Ordering::SeqCst)
+    });
+    let waiting = app.ask("a.mp4", Some("sxcu:catbox.moe"), true);
+    wait_stage(&app, waiting, ShareStage::Uploading);
+    assert_eq!(status(), UploadStatus::Uploading);
+
+    // The one that waits is cancelled: the other is still being sent.
+    app.queue().cancel(waiting);
+    assert_eq!(status(), UploadStatus::Uploading);
+    // Asked again, then the one being sent is cancelled: one still waits.
+    let waiting = app.ask("a.mp4", Some("sxcu:catbox.moe"), true);
+    wait_stage(&app, waiting, ShareStage::Uploading);
+    app.queue().cancel(sent);
+    assert_eq!(status(), UploadStatus::Queued);
+    // A Discord share says nothing of the upload of its media.
+    let discord = app.ask("b.mp4", Some("discord"), true);
+    app.queue().cancel(discord);
+    assert_eq!(app.media("b.mp4").upload_status, UploadStatus::None);
+
+    // The last one fails: failed. Cancelled instead: nothing.
+    lock(&app.transport.uploads).push_back(Err(permanent("Refusé", "HTTP 400")));
+    app.transport.hold.store(false, Ordering::SeqCst);
+    wait_stage(&app, waiting, ShareStage::Failed);
+    assert_eq!(status(), UploadStatus::Failed);
+    app.transport.hold.store(true, Ordering::SeqCst);
+    app.queue().retry(waiting).unwrap();
+    assert_eq!(status(), UploadStatus::Queued);
+    app.queue().cancel(waiting);
+    assert_eq!(status(), UploadStatus::None);
+
+    // One that is done keeps its link, whatever happens to another.
+    app.transport.hold.store(false, Ordering::SeqCst);
+    let done = app.ask("a.mp4", Some("fireshare"), true);
+    let url = wait_stage(&app, done, ShareStage::Done).url;
+    lock(&app.transport.uploads).push_back(Err(permanent("Refusé", "HTTP 400")));
+    let other = app.ask("a.mp4", Some("sxcu:catbox.moe"), true);
+    wait_stage(&app, other, ShareStage::Failed);
+    assert_eq!(status(), UploadStatus::Done);
+    assert_eq!(app.media("a.mp4").share_url, url);
 }
 
 #[test]
