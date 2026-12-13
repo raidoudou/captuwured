@@ -200,8 +200,28 @@ fn name_taken(name: &str) -> String {
     format!("le nom « {name} » est déjà pris")
 }
 
+/// Largest preset file read: a preset is a few hundred bytes; anything
+/// larger is not one (and is not read into memory).
+pub const MAX_PRESET_BYTES: u64 = 64 * 1024;
+
+/// The text of the preset file `path`, refused (its size read first) when
+/// larger than [`MAX_PRESET_BYTES`].
+fn read_preset_file(path: &Path) -> Result<String, String> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| format!("file not readable: {e}"))?
+        .len();
+    if size > MAX_PRESET_BYTES {
+        return Err(format!(
+            "fichier trop gros ({size} octets) : un préréglage fait au plus {} Kio",
+            MAX_PRESET_BYTES / 1024
+        ));
+    }
+    std::fs::read_to_string(path).map_err(|e| format!("file not readable: {e}"))
+}
+
 /// The presets an export may use: the built-in ones, then the user's own
 /// (the `*.toml` of `dir`, `%APPDATA%\Raidtech Clipper\presets`) by name.
+/// A file larger than [`MAX_PRESET_BYTES`] is not read.
 /// A file that cannot be read, is not a valid preset, or gives a name
 /// already taken (case aside; files read in the order of their names) is
 /// left out and listed with the reason; none stops the others. No folder:
@@ -223,9 +243,7 @@ pub fn load_presets(dir: &Path) -> (Vec<Preset>, Vec<(PathBuf, String)>) {
     files.sort();
     let mut own = Vec::new();
     for path in files {
-        let read = std::fs::read_to_string(&path)
-            .map_err(|e| format!("file not readable: {e}"))
-            .and_then(|text| parse_preset(&text));
+        let read = read_preset_file(&path).and_then(|text| parse_preset(&text));
         match read {
             Ok(preset) if taken(&presets, &preset.name) || taken(&own, &preset.name) => {
                 errors.push((path, name_taken(&preset.name)));
@@ -247,10 +265,11 @@ fn is_toml(path: &Path) -> bool {
 /// « Importer un préréglage »: the preset file `file`, checked, copied into
 /// `dir` under its own name, or ` (2)`, ` (3)`… when that one is taken (a
 /// file there is never overwritten). Refused, without copying, when it is
-/// not a valid preset or when its name is already taken. Returns where it
+/// not a valid preset (or larger than [`MAX_PRESET_BYTES`]) or when its name
+/// is already taken. Returns where it
 /// was copied.
 pub fn import_preset(dir: &Path, file: &Path) -> Result<PathBuf, String> {
-    let text = std::fs::read_to_string(file).map_err(|e| format!("file not readable: {e}"))?;
+    let text = read_preset_file(file)?;
     let preset = parse_preset(&text)?;
     if taken(&load_presets(dir).0, &preset.name) {
         return Err(name_taken(&preset.name));
@@ -517,6 +536,43 @@ audio = "mix"              # mix, all
         let (presets, errors) = load_presets(&dir);
         assert_eq!(presets.len(), 5);
         assert!(errors.is_empty());
+    }
+
+    #[test]
+    fn a_file_too_large_is_neither_loaded_nor_imported() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("presets");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A valid preset, padded with a comment past the cap.
+        let padding = "#".repeat(MAX_PRESET_BYTES as usize);
+        let big = format!("name = \"Gros\"\nformat = \"original\"\n{padding}\n");
+        write(&dir, "gros.toml", &big);
+        // At the cap exactly: read.
+        let head = "name = \"Juste\"\nformat = \"original\"\n#";
+        let fits = format!(
+            "{head}{}",
+            "x".repeat(MAX_PRESET_BYTES as usize - head.len())
+        );
+        assert_eq!(fits.len() as u64, MAX_PRESET_BYTES);
+        write(&dir, "juste.toml", &fits);
+
+        let (presets, errors) = load_presets(&dir);
+        assert!(presets.iter().any(|p| p.name == "Juste"));
+        assert!(!presets.iter().any(|p| p.name == "Gros"));
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].0, dir.join("gros.toml"));
+        let size = big.len();
+        assert_eq!(
+            errors[0].1,
+            format!("fichier trop gros ({size} octets) : un préréglage fait au plus 64 Kio")
+        );
+
+        let picked = temp.path().join("picked");
+        std::fs::create_dir_all(&picked).unwrap();
+        write(&picked, "gros.toml", &big);
+        let refused = import_preset(&dir, &picked.join("gros.toml")).unwrap_err();
+        assert!(refused.starts_with("fichier trop gros"), "{refused}");
+        assert!(!dir.join("gros (2).toml").exists(), "nothing copied");
     }
 
     #[test]
