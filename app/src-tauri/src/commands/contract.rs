@@ -27,7 +27,7 @@ use clipper_edit::{
 use super::editor::{EditorView, TrackView};
 use super::library::{DeleteResult, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
-use super::share::{ShareSettingsView, ShareStartResult, UploaderView};
+use super::share::{ShareSettingsView, ShareStartResult, SxcuPreview, UploaderView};
 use crate::exports::{ExportEvent, ExportPhase};
 use crate::shares::{ShareItem, ShareRequest};
 use crate::state::LibraryChange;
@@ -238,7 +238,21 @@ fn share_settings() -> ShareSettingsView {
             name: "Zipline".into(),
             url: "https://zipline.example.com/api/upload".into(),
             secrets: vec!["Authorization".into()],
+            secrets_saved: vec!["Authorization".into()],
         }],
+    }
+}
+
+/// `share_preview_sxcu` of a `.sxcu` with a secret header.
+fn sxcu_preview() -> SxcuPreview {
+    SxcuPreview {
+        name: "Zipline".into(),
+        host: "https://zipline.example.com".into(),
+        method: "POST".into(),
+        body: "multipart",
+        secrets: vec!["Authorization".into()],
+        builtin: false,
+        replaces: false,
     }
 }
 
@@ -372,6 +386,7 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
         ("share_item", json(share_done())),
         ("share_event", json(share_uploading())),
         ("share_settings", json(share_settings())),
+        ("sxcu_preview", json(sxcu_preview())),
         // « Partager » to catbox.moe before its public warning is accepted.
         (
             "share_start",

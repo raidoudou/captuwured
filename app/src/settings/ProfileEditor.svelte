@@ -224,6 +224,7 @@
     {@const value = effective(field, base, draft.overrides)}
     {@const mine = value.from === 'jeu'}
     {@const fieldError = errors[field]}
+    {@const described = description ? `${id(field)}-x ${id(field)}-d` : `${id(field)}-d`}
     {#if field === SHARE_ROWS[0].field}<h4 class="grp">Partage</h4>{/if}
     <div class="line" class:mine class:invalid={!!fieldError}>
       <div class="text">
@@ -341,7 +342,7 @@
                 e.currentTarget.checked = !on
                 void change(field, on)
               }}
-              aria-describedby="{id(field)}-d"
+              aria-describedby={described}
             />
           {:else if field === 'share_destination'}
             {@const current = draft.overrides.share_destination ?? ''}
@@ -354,7 +355,7 @@
                 e.currentTarget.value = current
                 void change('share_destination', next)
               }}
-              aria-describedby="{id(field)}-d"
+              aria-describedby={described}
             >
               {#each destinationOptions(uploaders, current) as option (option.value)}
                 <option value={option.value}>{option.label}</option>
@@ -365,6 +366,7 @@
               id={id(field)}
               bind:value={() => draft.overrides.upload_when ?? 'limited', (v) => set('upload_when', v)}
               options={UPLOAD_WHEN}
+              describedby="{described} {id(field)}-e"
             />
           {:else if field === 'fireshare_public'}
             <Segmented
@@ -379,7 +381,7 @@
           class="btn ghost act"
           id="{id(field)}-b"
           aria-label="{mine ? 'Hériter du profil par défaut' : 'Personnaliser pour ce jeu'} : {label}"
-          aria-describedby="{id(field)}-d"
+          aria-describedby={described}
           onclick={() => (mine ? inherit(field) : customize(field))}
         >
           {mine ? 'Hériter' : 'Personnaliser'}

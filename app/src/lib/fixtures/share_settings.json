@@ -17,6 +17,9 @@
       "secrets": [
         "Authorization"
       ],
+      "secrets_saved": [
+        "Authorization"
+      ],
       "url": "https://zipline.example.com/api/upload"
     }
   ]

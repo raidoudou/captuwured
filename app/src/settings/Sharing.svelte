@@ -7,6 +7,7 @@
     pickSxcu,
     shareAcceptPublic,
     shareImportSxcu,
+    sharePreviewSxcu,
     shareRemoveUploader,
     shareSetSecret,
     shareTestFireshare,
@@ -16,10 +17,13 @@
     destinationOptions,
     discordLimitOptions,
     httpWarning,
+    importSxcu,
+    missingSecrets,
+    previewLines,
     publicWarning,
     type ShareForm,
   } from '../lib/shareForm'
-  import type { FireshareTest, SecretKey, ShareSettingsView, UploaderView } from '../lib/types'
+  import type { FireshareTest, SecretKey, ShareSettingsView, SxcuPreview, UploaderView } from '../lib/types'
   import Row from './Row.svelte'
   import SecretField from './SecretField.svelte'
   import Segmented from './Segmented.svelte'
@@ -34,7 +38,6 @@
     errors,
     view,
     viewError,
-    configured,
     publicOk,
     onchanged,
   }: {
@@ -46,8 +49,6 @@
     /// while read, or when it failed (`viewError`).
     view: ShareSettingsView | null
     viewError: string | null
-    /// Destinations usable now (`share_destinations`), by id.
-    configured: Record<string, boolean>
     /// `[share] public_ok` as saved.
     publicOk: readonly string[]
     /// A secret, an uploader or a warning changed: read them again.
@@ -75,10 +76,22 @@
   let testError = $state<string | null>(null)
   let destinationError = $state<string | null>(null)
 
+  // The saved address or account changed (here or elsewhere): the last test
+  // spoke of the other one.
+  let testedWith = $derived(`${saved.fireshare_url.trim()}\n${saved.fireshare_user.trim()}`)
+  let lastTested = ''
+  $effect(() => {
+    if (testedWith !== lastTested) {
+      lastTested = testedWith
+      test = null
+      testError = null
+    }
+  })
+
   let importError = $state<string | null>(null)
   let importing = $state(false)
-  /// A `.sxcu` picked, waiting for « Importer ».
-  let pending = $state<string | null>(null)
+  /// A `.sxcu` picked and read, waiting for « Importer ».
+  let pending = $state<{ path: string; preview: SxcuPreview; resolve: (ok: boolean) => void } | null>(null)
   /// The uploader just imported.
   let imported = $state<UploaderView | null>(null)
   let removing = $state<UploaderView | null>(null)
@@ -131,23 +144,23 @@
     form.default_destination = next
   }
 
+  /// « Importer un .sxcu… »: the file, what its import would do (read by
+  /// the core, nothing written), then the import once confirmed.
   async function browse() {
     importError = null
     imported = null
-    try {
-      pending = await pickSxcu('Importer un uploader ShareX (.sxcu)')
-    } catch (e) {
-      importError = String(e)
-    }
-  }
-
-  async function confirmImport(path: string) {
-    pending = null
     importing = true
-    importError = null
     try {
-      imported = await shareImportSxcu(path)
-      onchanged()
+      const outcome = await importSxcu({
+        pick: () => pickSxcu('Importer un uploader ShareX (.sxcu)'),
+        preview: sharePreviewSxcu,
+        confirm: (preview, path) => new Promise<boolean>((resolve) => (pending = { path, preview, resolve })),
+        import: shareImportSxcu,
+      })
+      if (outcome.kind === 'imported') {
+        imported = outcome.uploader
+        onchanged()
+      }
     } catch (e) {
       importError = String(e)
     } finally {
@@ -155,6 +168,11 @@
       await tick()
       importButton?.focus()
     }
+  }
+
+  function closeImport(ok: boolean) {
+    pending?.resolve(ok)
+    pending = null
   }
 
   async function remove(uploader: UploaderView) {
@@ -176,8 +194,9 @@
   function secretsText(uploader: UploaderView): string {
     const count = uploader.secrets.length
     if (count === 0) return 'aucun secret'
+    const missing = missingSecrets(uploader)
+    if (missing.length) return `${missing.length > 1 ? 'secrets' : 'secret'} à renseigner (${missing.join(', ')})`
     const names = uploader.secrets.join(', ')
-    if (configured[`sxcu:${uploader.name}`] === false) return `secret à renseigner (${names})`
     return `${count} ${count > 1 ? 'secrets enregistrés' : 'secret enregistré'} (${names})`
   }
 
@@ -239,6 +258,7 @@
 >
   <SecretField
     id="share-token"
+    describedby="share-token-d share-token-e"
     set={view?.fireshare_token_set ?? false}
     onsave={(value) => setSecret('fireshare/token', value)}
     onclear={() => setSecret('fireshare/token', null)}
@@ -263,6 +283,7 @@
   />
   <SecretField
     id="share-password"
+    describedby="share-user-d share-user-e"
     label="Mot de passe Fireshare"
     set={view?.fireshare_password_set ?? false}
     savedLabel="Mot de passe enregistré"
@@ -367,8 +388,8 @@
   </div>
   <span class="note">{publicOk.includes(CATBOX.slice(5)) ? 'Avertissement accepté' : 'Avertissement au premier envoi'}</span>
 </div>
-{#each uploaders as uploader (uploader.name)}
-  {@const missing = configured[`sxcu:${uploader.name}`] === false}
+{#each uploaders as uploader, u (uploader.name)}
+  {@const missing = missingSecrets(uploader).length > 0}
   <div class="line" class:missing>
     <div class="text">
       <span class="title">{uploader.name}</span>
@@ -377,21 +398,25 @@
     <button class="btn sm ghost" aria-label="Supprimer l'uploader {uploader.name}" onclick={() => (removing = uploader)}>
       Supprimer
     </button>
-    {#if missing}
+    {#if uploader.secrets.length}
       <div class="secrets">
-        {#each uploader.secrets as field (field)}
+        {#each uploader.secrets as field, f (field)}
           {@const key = `uploader/${uploader.name}/${field}` as const}
+          {@const fid = `up-${u}-${f}`}
           <div class="secret-line">
-            <span class="field">{field}</span>
+            <span class="field" id="{fid}-n">{field}</span>
             <SecretField
-              id="up-{uploaders.indexOf(uploader)}-{uploader.secrets.indexOf(field)}"
+              id={fid}
               label="{field} de {uploader.name}"
-              set={false}
+              describedby="{fid}-n {fid}-e"
+              set={uploader.secrets_saved.includes(field)}
               onsave={(value) => setSecret(key, value)}
               onerror={(message) => (secretErrors[key] = message)}
             />
           </div>
-          {#if secretErrors[key]}<p class="err"><Icon name="warn" size={13} />{secretErrors[key]}</p>{/if}
+          <p class="err" id="{fid}-e" aria-live="polite">
+            {#if secretErrors[key]}<Icon name="warn" size={13} />{secretErrors[key]}{/if}
+          </p>
         {/each}
       </div>
     {/if}
@@ -414,27 +439,42 @@
 </Row>
 
 {#if pending}
-  {@const path = pending}
+  {@const { path, preview } = pending}
+  {@const lines = previewLines(preview)}
   <dialog
     use:modal
     oncancel={(e) => {
       e.preventDefault()
-      pending = null
+      closeImport(false)
     }}
     aria-labelledby="sxcu-t"
     aria-describedby="sxcu-d"
   >
-    <h2 id="sxcu-t" class="display">Importer {fileName(path)} ?</h2>
+    <h2 id="sxcu-t" class="display">
+      {preview.builtin ? `${fileName(path)} ne peut pas être importé` : `Importer ${preview.name} ?`}
+    </h2>
     <div id="sxcu-d">
       <p class="path">{path}</p>
-      <p>
-        L'hébergeur décrit par ce fichier devient une destination de partage. Ses clés et jetons vont dans le Gestionnaire
-        d'identification de Windows, jamais dans un fichier. Un uploader du même nom est remplacé.
-      </p>
+      <dl>
+        <dt>Envoi</dt>
+        <dd>{lines.where}</dd>
+        <dt>Secrets</dt>
+        <dd>{lines.secrets}</dd>
+      </dl>
+      {#if lines.warning}
+        <p class="dwarn"><Icon name="warn" size={13} />{lines.warning}</p>
+      {/if}
+      {#if !preview.builtin}
+        <p>L'hébergeur devient une destination de partage. Ses fichiers seront publics : l'avertissement sera demandé au premier envoi.</p>
+      {/if}
     </div>
     <div class="actions">
-      <button class="btn pri" onclick={() => confirmImport(path)}>Importer</button>
-      <button class="btn" data-cancel onclick={() => (pending = null)}>Annuler</button>
+      {#if preview.builtin}
+        <button class="btn" data-cancel onclick={() => closeImport(false)}>Fermer</button>
+      {:else}
+        <button class="btn pri" onclick={() => closeImport(true)}>Importer {preview.name}</button>
+        <button class="btn" data-cancel onclick={() => closeImport(false)}>Annuler</button>
+      {/if}
     </div>
   </dialog>
 {/if}
@@ -623,6 +663,35 @@
     flex: 1;
     font-size: 12.5px;
     color: var(--mut);
+  }
+
+  .err:empty {
+    display: none;
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 12px;
+    margin: 0 0 10px;
+    font-size: 13px;
+  }
+
+  dt {
+    color: var(--mut);
+  }
+
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .dwarn {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin-bottom: 8px;
+    color: var(--danger);
   }
 
   .err {

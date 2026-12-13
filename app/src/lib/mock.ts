@@ -45,6 +45,7 @@ import type {
   ShareSettingsView,
   ShareStage,
   ShareStartResult,
+  SxcuPreview,
   TrackView,
   UploaderView,
 } from './types'
@@ -591,7 +592,11 @@ const commands: Record<string, (args: Args) => unknown> = {
       ),
     ]
   },
-  share_settings: (): ShareSettingsView => ({ ...shareSettings, config: shareConfig() }),
+  share_settings: (): ShareSettingsView => ({
+    ...shareSettings,
+    config: shareConfig(),
+    uploaders: shareSettings.uploaders.map(withSaved),
+  }),
   share_set_secret: (args) => {
     const key = String(args.key)
     const set = typeof args.value === 'string' && args.value !== ''
@@ -616,12 +621,30 @@ const commands: Record<string, (args: Args) => unknown> = {
     const login = share.fireshare_url && share.fireshare_user && shareSettings.fireshare_password_set ? 'ok' : 'skipped'
     return { token, login, message: null }
   },
+  share_preview_sxcu: (args): SxcuPreview => {
+    const name = String(args.path).split(/[\\/]/).pop()!.replace(/\.sxcu$/i, '')
+    const builtin = name.toLowerCase() === 'catbox.moe'
+    return {
+      name,
+      host: `https://${name.toLowerCase()}.example.com`,
+      method: 'POST',
+      body: 'multipart',
+      secrets: ['Authorization'],
+      builtin,
+      replaces: !builtin && shareSettings.uploaders.some((u) => u.name === name),
+    }
+  },
   share_import_sxcu: (args): UploaderView => {
     const name = String(args.path).split(/[\\/]/).pop()!.replace(/\.sxcu$/i, '')
     if (name.toLowerCase() === 'catbox.moe') {
       throw "L'uploader n'a pas été importé : catbox.moe est déjà fourni par l'application (changez le champ Name du fichier .sxcu pour l'importer sous un autre nom)"
     }
-    const uploader: UploaderView = { name, url: `https://${name.toLowerCase()}.example.com/api/upload`, secrets: ['Authorization'] }
+    const uploader: UploaderView = {
+      name,
+      url: `https://${name.toLowerCase()}.example.com/api/upload`,
+      secrets: ['Authorization'],
+      secrets_saved: [],
+    }
     shareSettings.uploaders = [...shareSettings.uploaders.filter((u) => u.name !== name), uploader].sort((a, b) =>
       a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
     )
@@ -653,6 +676,12 @@ const commands: Record<string, (args: Args) => unknown> = {
 /// `[share]` of the share fixture (a Fireshare set up) until the settings
 /// are saved: then that of `config.toml`, as the app reads it.
 const shareConfig = (): ShareConfig => shareSettings.config
+
+/// `uploader` with the names of its secrets saved now.
+const withSaved = (uploader: UploaderView): UploaderView => ({
+  ...uploader,
+  secrets_saved: uploader.secrets.filter((field) => uploaderSecrets.has(`uploader/${uploader.name}/${field}`)),
+})
 
 // The shares: those of the fixtures, then those asked, which go through
 // their stages in a few seconds (`share-changed`) and end with a link

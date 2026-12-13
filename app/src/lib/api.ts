@@ -41,6 +41,7 @@ import type {
   ShareItem,
   ShareSettingsView,
   ShareStartResult,
+  SxcuPreview,
   UploaderView,
   WindowKind,
 } from './types'
@@ -267,6 +268,9 @@ export const shareSetSecret = (key: SecretKey, value: string | null) =>
   call<void>('share_set_secret', { key, value })
 /// The connection test of the saved Fireshare settings (token, then account).
 export const shareTestFireshare = () => call<FireshareTest>('share_test_fireshare')
+/// What importing the `.sxcu` `path` would do (name, host, secret field
+/// names), nothing written: shown before « Importer ».
+export const sharePreviewSxcu = (path: string) => call<SxcuPreview>('share_preview_sxcu', { path })
 /// Imports a `.sxcu` (`pickSxcu`); an uploader of the same name is replaced.
 export const shareImportSxcu = (path: string) => call<UploaderView>('share_import_sxcu', { path })
 /// Removes an imported uploader, its file and its secrets.

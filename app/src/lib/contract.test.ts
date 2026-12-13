@@ -26,6 +26,7 @@ import shareEvent from './fixtures/share_event.json'
 import shareItem from './fixtures/share_item.json'
 import shareSettings from './fixtures/share_settings.json'
 import shareStartFixture from './fixtures/share_start.json'
+import sxcuPreviewFixture from './fixtures/sxcu_preview.json'
 import { MOCK_MEDIA_COUNT } from './mock'
 import type {
   AudioMode,
@@ -58,6 +59,7 @@ import type {
   ShareStage,
   Theme,
   Track,
+  SxcuPreview,
   UploaderView,
   UploadStatus,
 } from './types'
@@ -96,6 +98,7 @@ const fixtures = {
   shareEvent: shareEvent satisfies Loose<ShareItem>,
   shareSettings: shareSettings satisfies Loose<ShareSettingsView>,
   shareStart: shareStartFixture satisfies Loose<ShareStartResult>,
+  sxcuPreview: sxcuPreviewFixture satisfies Loose<SxcuPreview>,
 }
 
 /// The fields of the type `T` a fixture must have, no more, no less.
@@ -355,10 +358,27 @@ describe('fixtures of the shares', () => {
     })
     expect(typeof view.fireshare_token_set).toBe('boolean')
     for (const uploader of view.uploaders) {
-      expectKeys<UploaderView>(uploader, { name: true, url: true, secrets: true })
+      expectKeys<UploaderView>(uploader, { name: true, url: true, secrets: true, secrets_saved: true })
       expect(uploader.url).not.toContain('?')
     }
     expect(view.uploaders[0].secrets).toEqual(['Authorization'])
+    expect(view.uploaders[0].secrets_saved).toEqual(['Authorization'])
+  })
+
+  it('the preview of a .sxcu before its import: names, never a value', () => {
+    const preview = fixtures.sxcuPreview
+    expectKeys<SxcuPreview>(preview, {
+      name: true,
+      host: true,
+      method: true,
+      body: true,
+      secrets: true,
+      builtin: true,
+      replaces: true,
+    })
+    expect(preview.host).toMatch(/^https:\/\/[^/?#@]+$/)
+    expect(['multipart', 'binary']).toContain(preview.body)
+    expect(preview.secrets).toEqual(['Authorization'])
   })
 })
 
@@ -543,6 +563,9 @@ describe('outside Tauri, the fake backend answers', () => {
     expect(test.login).toBe('ok')
 
     const path = await api.pickSxcu('Importer un uploader')
+    const preview = await api.sharePreviewSxcu(path!)
+    expect(preview).toMatchObject({ name: 'Zipline', secrets: ['Authorization'], builtin: false, replaces: true })
+    expect((await api.sharePreviewSxcu('C:\\catbox.moe.sxcu')).builtin).toBe(true)
     const imported = await api.shareImportSxcu(path!)
     expect(imported.name).toBe('Zipline')
     await expect(api.shareImportSxcu('C:\\catbox.moe.sxcu')).rejects.toMatch('déjà fourni')

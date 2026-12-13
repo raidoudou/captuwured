@@ -9,14 +9,19 @@ import {
   destinationOptions,
   discordLimitOptions,
   httpWarning,
+  importSxcu,
+  missingSecrets,
+  previewLines,
   isShareDirty,
   publicWarning,
   rebaseShare,
   toShareForm,
   validateShare,
+  type ImportDeps,
   type ShareForm,
 } from './shareForm'
-import type { Config, SettingsView, ShareSettingsView } from './types'
+import sxcuPreviewFixture from './fixtures/sxcu_preview.json'
+import type { Config, SettingsView, ShareSettingsView, SxcuPreview, UploaderView } from './types'
 
 /// `Config::default()`, as `settings_get` sends it (contract fixture).
 const defaults = () => structuredClone((settingsViewFixture as SettingsView).config!)
@@ -253,5 +258,82 @@ describe('publicWarning', () => {
     expect(publicWarning('fireshare', true, [])).toBeNull()
     expect(publicWarning('discord', true, [])).toBeNull()
     expect(publicWarning(undefined, true, [])).toBeNull()
+  })
+})
+
+describe('missingSecrets', () => {
+  it('lists the secret fields not saved, field by field', () => {
+    expect(missingSecrets({ secrets: ['Authorization', 'apikey'], secrets_saved: ['apikey'] })).toEqual(['Authorization'])
+    expect(missingSecrets({ secrets: ['Authorization'], secrets_saved: ['Authorization'] })).toEqual([])
+  })
+})
+
+describe('previewLines', () => {
+  const preview = (): SxcuPreview => structuredClone(sxcuPreviewFixture as SxcuPreview)
+
+  it('say where it sends and which secrets go to Windows, by name', () => {
+    expect(previewLines(preview())).toEqual({
+      where: 'POST https://zipline.example.com · formulaire (multipart)',
+      secrets:
+        "1 secret (Authorization) ira dans le Gestionnaire d'identification de Windows, jamais dans un fichier.",
+      warning: null,
+    })
+  })
+
+  it('warn of a replacement, and refuse the name of catbox.moe', () => {
+    expect(previewLines({ ...preview(), replaces: true }).warning).toBe(
+      "L'uploader Zipline déjà importé sera remplacé, avec ses secrets.",
+    )
+    expect(previewLines({ ...preview(), name: 'catbox.moe', builtin: true }).warning).toMatch(
+      /^catbox\.moe est déjà fourni par l'application/,
+    )
+    expect(previewLines({ ...preview(), secrets: [], body: 'binary', method: 'PUT' })).toMatchObject({
+      where: 'PUT https://zipline.example.com · fichier brut',
+      secrets: 'Aucun secret.',
+    })
+  })
+})
+
+describe('importSxcu', () => {
+  const uploader: UploaderView = {
+    name: 'Zipline',
+    url: 'https://zipline.example.com/api/upload',
+    secrets: ['Authorization'],
+    secrets_saved: ['Authorization'],
+  }
+
+  function deps(answer: boolean, preview: SxcuPreview = structuredClone(sxcuPreviewFixture as SxcuPreview)) {
+    const calls: string[] = []
+    const d: ImportDeps = {
+      pick: async () => (calls.push('pick'), 'D:\\Zipline.sxcu'),
+      preview: async (path: string) => (calls.push(`preview ${path}`), preview),
+      confirm: async (shown: SxcuPreview) => (calls.push(`confirm ${shown.name}`), answer),
+      import: async (path: string) => (calls.push(`import ${path}`), uploader),
+    }
+    return { calls, deps: d }
+  }
+
+  it('shows the preview, then imports once confirmed', async () => {
+    const { calls, deps: d } = deps(true)
+    expect(await importSxcu(d)).toEqual({ kind: 'imported', uploader })
+    expect(calls).toEqual(['pick', 'preview D:\\Zipline.sxcu', 'confirm Zipline', 'import D:\\Zipline.sxcu'])
+  })
+
+  it('imports nothing when cancelled, at the picker or in the dialog', async () => {
+    const declined = deps(false)
+    expect(await importSxcu(declined.deps)).toEqual({ kind: 'cancelled' })
+    expect(declined.calls).not.toContain('import D:\\Zipline.sxcu')
+
+    const none = deps(true)
+    none.deps.pick = async () => null
+    expect(await importSxcu(none.deps)).toEqual({ kind: 'cancelled' })
+    expect(none.calls).toEqual([])
+  })
+
+  it('never imports a file named like catbox.moe', async () => {
+    const preview = { ...(sxcuPreviewFixture as SxcuPreview), name: 'catbox.moe', builtin: true }
+    const { calls, deps: d } = deps(true, preview)
+    expect(await importSxcu(d)).toEqual({ kind: 'refused', preview })
+    expect(calls.some((c) => c.startsWith('import'))).toBe(false)
   })
 })

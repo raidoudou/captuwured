@@ -1,0 +1,11 @@
+{
+  "body": "multipart",
+  "builtin": false,
+  "host": "https://zipline.example.com",
+  "method": "POST",
+  "name": "Zipline",
+  "replaces": false,
+  "secrets": [
+    "Authorization"
+  ]
+}

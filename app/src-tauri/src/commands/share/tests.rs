@@ -138,6 +138,7 @@ fn an_uploader_is_imported_without_its_secrets() {
             name: "Zipline".into(),
             url: "https://zipline.example.com/api/upload".into(),
             secrets: vec!["Authorization".into(), "apikey".into()],
+            secrets_saved: vec!["Authorization".into(), "apikey".into()],
         }
     );
     // The values went to the Credential Manager, as written (the query
@@ -183,6 +184,124 @@ fn an_uploader_is_imported_without_its_secrets() {
             .uploaders
             .len(),
         1
+    );
+}
+
+#[test]
+fn the_preview_is_what_the_import_stores_and_writes_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    let path = file(temp.path(), "zipline.sxcu", ZIPLINE);
+
+    let preview = share_preview_sxcu_impl(&state, &path).unwrap();
+    assert_eq!(
+        preview,
+        SxcuPreview {
+            name: "Zipline".into(),
+            host: "https://zipline.example.com".into(),
+            method: "POST".into(),
+            body: "multipart",
+            secrets: vec!["Authorization".into(), "apikey".into()],
+            builtin: false,
+            replaces: false,
+        }
+    );
+    assert_no_secret(&serde_json::to_string(&preview).unwrap());
+    // Nothing saved nor written.
+    assert!(secrets.keys().is_empty());
+    assert!(!shares::uploaders_dir(&state.paths).exists());
+
+    // The import stores what the preview said.
+    let view = share_import_sxcu_impl(&state, &secrets, &path).unwrap();
+    assert_eq!(view.name, preview.name);
+    assert_eq!(view.secrets, preview.secrets);
+    assert!(view.url.starts_with(&preview.host));
+    let stored: Vec<String> = secrets
+        .keys()
+        .iter()
+        .map(|k| k.rsplit('/').next().unwrap().to_owned())
+        .collect();
+    let mut fields = preview.secrets.clone();
+    fields.sort();
+    assert_eq!(stored, fields);
+
+    // Again: it would replace the one imported.
+    assert!(share_preview_sxcu_impl(&state, &path).unwrap().replaces);
+
+    // Named like catbox.moe: said, not refused (the import refuses it).
+    let catbox = file(
+        temp.path(),
+        "catbox.sxcu",
+        &ZIPLINE.replace("\"Zipline\"", "\"Catbox.moe\""),
+    );
+    let preview = share_preview_sxcu_impl(&state, &catbox).unwrap();
+    assert!(preview.builtin && !preview.replaces);
+
+    // Binary body, PUT, a port, a path and a secret query: the host only.
+    let binary = file(
+        temp.path(),
+        "bin.sxcu",
+        r#"{"Name": "Bin", "RequestMethod": "put", "Body": "Binary",
+            "RequestURL": "https://bin.example.com:8443/up/SECRET?token=SECRET",
+            "URL": "{json:url}"}"#,
+    );
+    let preview = share_preview_sxcu_impl(&state, &binary).unwrap();
+    assert_eq!(preview.host, "https://bin.example.com:8443");
+    assert_eq!((preview.method.as_str(), preview.body), ("PUT", "binary"));
+    assert_no_secret(&serde_json::to_string(&preview).unwrap());
+}
+
+#[test]
+fn a_preview_refused_says_why_without_a_secret() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+
+    let big = file(temp.path(), "big.sxcu", &" ".repeat(64 * 1024 + 1));
+    let error = share_preview_sxcu_impl(&state, &big).unwrap_err();
+    assert!(error.contains("trop gros"), "{error}");
+
+    let broken = file(
+        temp.path(),
+        "broken.sxcu",
+        r#"{"Name": "X", "Headers": {"Authorization": "SECRET-value"}, "RequestURL": 12}"#,
+    );
+    let error = share_preview_sxcu_impl(&state, &broken).unwrap_err();
+    assert!(error.starts_with(NOT_READ), "{error}");
+    assert_no_secret(&error);
+
+    let dots = file(
+        temp.path(),
+        "dots.sxcu",
+        &ZIPLINE.replace("\"Zipline\"", "\"a..b\""),
+    );
+    let error = share_preview_sxcu_impl(&state, &dots).unwrap_err();
+    assert!(error.contains("Nom d'uploader invalide"), "{error}");
+    assert_no_secret(&error);
+
+    let missing = share_preview_sxcu_impl(&state, &temp.path().join("none.sxcu")).unwrap_err();
+    assert!(missing.starts_with(NOT_READ), "{missing}");
+}
+
+#[test]
+fn share_settings_say_which_uploader_secret_is_saved() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    import_zipline(&state, &secrets, temp.path());
+
+    let saved = |secrets: &FakeSecrets| {
+        share_settings_impl(&state, secrets).unwrap().uploaders[0]
+            .secrets_saved
+            .clone()
+    };
+    assert_eq!(saved(&secrets), ["Authorization", "apikey"]);
+    secrets.delete("uploader/Zipline/apikey").unwrap();
+    assert_eq!(saved(&secrets), ["Authorization"]);
+    secrets.set("uploader/Zipline/Authorization", "").unwrap();
+    assert!(saved(&secrets).is_empty());
+    assert_no_secret(
+        &serde_json::to_string(&share_settings_impl(&state, &secrets).unwrap()).unwrap(),
     );
 }
 

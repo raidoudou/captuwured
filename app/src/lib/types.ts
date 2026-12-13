@@ -539,6 +539,25 @@ export interface UploaderView {
   url: string
   /// Names of its secret fields (`shareSetSecret('uploader/<name>/<field>', …)`).
   secrets: string[]
+  /// Those of `secrets` saved in the Credential Manager now (names only).
+  secrets_saved: string[]
+}
+
+/// `SxcuPreview` of `share_preview_sxcu`: what importing a `.sxcu` would
+/// do, read without writing anything. Never a secret value.
+export interface SxcuPreview {
+  name: string
+  /// Scheme and host only (`https://host[:port]`).
+  host: string
+  /// `POST` or `PUT`.
+  method: string
+  body: 'multipart' | 'binary'
+  /// Names of the secret fields its import would save.
+  secrets: string[]
+  /// Named like the built-in catbox.moe: the import is refused.
+  builtin: boolean
+  /// An uploader of that name is imported already: replaced.
+  replaces: boolean
 }
 
 /// `ShareSettingsView` of `share_settings`: whether each secret is saved,

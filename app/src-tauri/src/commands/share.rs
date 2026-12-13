@@ -44,6 +44,7 @@ const READ_FAILED: &str = "Les partages n'ont pas pu être lus";
 const NOT_SAVED: &str = "Le réglage de partage n'a pas été enregistré";
 const NOT_IMPORTED: &str = "L'uploader n'a pas été importé";
 const NOT_REMOVED: &str = "L'uploader n'a pas été retiré";
+const NOT_READ: &str = "Le fichier .sxcu n'est pas utilisable";
 const SXCU_TOO_BIG: &str = "Fichier .sxcu trop gros (plus de 64 Kio)";
 const NO_FIRESHARE_URL: &str = "Renseignez l'adresse du serveur Fireshare";
 const NO_FIRESHARE_TOKEN: &str = "Aucun jeton Fireshare enregistré";
@@ -134,6 +135,27 @@ pub struct UploaderView {
     /// The names of its secret fields (`share_set_secret` with
     /// `uploader/<name>/<field>`), never their values.
     pub secrets: Vec<String>,
+    /// Those of `secrets` saved in the Credential Manager now (names only).
+    pub secrets_saved: Vec<String>,
+}
+
+/// What importing a `.sxcu` would do (`share_preview_sxcu`), read without
+/// writing anything: never a secret value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SxcuPreview {
+    pub name: String,
+    /// Where it sends: scheme and host only (`https://host[:port]`).
+    pub host: String,
+    /// `POST` or `PUT`.
+    pub method: String,
+    /// `multipart` or `binary`.
+    pub body: &'static str,
+    /// The names of the secret fields its import would save.
+    pub secrets: Vec<String>,
+    /// Named like the built-in catbox.moe: the import is refused.
+    pub builtin: bool,
+    /// An uploader of that name is imported already: the import replaces it.
+    pub replaces: bool,
 }
 
 /// What the « Partage » section of the settings shows.
@@ -294,12 +316,33 @@ fn secret_fields(uploader: &Uploader) -> Vec<String> {
     fields.into_inner()
 }
 
-fn uploader_view(name: &str, uploader: &Uploader) -> UploaderView {
+fn uploader_view(name: &str, uploader: &Uploader, secrets: &dyn SecretStore) -> UploaderView {
     let url = uploader.url.split(['?', '#']).next().unwrap_or_default();
+    let fields = secret_fields(uploader);
+    let secrets_saved = fields
+        .iter()
+        .filter(|field| secrets.has(&uploader_key(name, field)))
+        .cloned()
+        .collect();
     UploaderView {
         name: name.to_owned(),
         url: url.to_owned(),
-        secrets: secret_fields(uploader),
+        secrets: fields,
+        secrets_saved,
+    }
+}
+
+/// `https://host[:port]` of `url`: no user info, path, query or fragment.
+fn url_host(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    if scheme.is_empty() {
+        host.to_owned()
+    } else {
+        format!("{}://{host}", scheme.to_ascii_lowercase())
     }
 }
 
@@ -483,7 +526,7 @@ pub(crate) fn share_settings_impl(
         fireshare_password_set: secrets.has(FIRESHARE_PASSWORD),
         uploaders: saved_uploaders(state)
             .iter()
-            .map(|(name, uploader)| uploader_view(name, uploader))
+            .map(|(name, uploader)| uploader_view(name, uploader, secrets))
             .collect(),
     })
 }
@@ -627,7 +670,36 @@ pub(crate) fn share_import_sxcu_impl(
         return Err(titled(NOT_IMPORTED, e));
     }
     tracing::info!("uploader {name} imported ({} secrets)", values.len());
-    Ok(uploader_view(&name, &public))
+    Ok(uploader_view(&name, &public, secrets))
+}
+
+/// What importing the `.sxcu` file `path` would do, read as the import
+/// reads it (size first, then its content, its secrets split off) and
+/// nothing written. Only names leave: never a secret value, not in an
+/// error either. An invalid name is refused as the import refuses it.
+pub(crate) fn share_preview_sxcu_impl(
+    state: &AppState,
+    path: &Path,
+) -> Result<SxcuPreview, String> {
+    let uploader = read_sxcu(path).map_err(|e| titled(NOT_READ, e))?;
+    let name = uploader.name.clone();
+    let builtin = is_builtin(&name);
+    if !builtin {
+        check_uploader_name(&name).map_err(|e| titled(NOT_IMPORTED, e))?;
+    }
+    let (public, _values) = sxcu::split_secrets(&uploader);
+    Ok(SxcuPreview {
+        host: url_host(&public.url),
+        method: public.method.clone(),
+        body: match public.body {
+            sxcu::SxcuBody::Multipart { .. } => "multipart",
+            sxcu::SxcuBody::Binary => "binary",
+        },
+        secrets: secret_fields(&public),
+        builtin,
+        replaces: !builtin && saved_uploader(state, &name).is_some(),
+        name,
+    })
 }
 
 /// Deletes the secrets `keys` (an import that did not go through).
@@ -792,6 +864,14 @@ pub async fn share_import_sxcu(app: AppHandle, path: String) -> Result<UploaderV
             &CredentialManager,
             Path::new(&path),
         )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn share_preview_sxcu(app: AppHandle, path: String) -> Result<SxcuPreview, String> {
+    blocking(app, move |app| {
+        share_preview_sxcu_impl(&app.state::<AppState>(), Path::new(&path))
     })
     .await
 }

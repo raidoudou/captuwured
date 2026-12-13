@@ -288,6 +288,7 @@ pub fn run() {
             commands::share::share_settings,
             commands::share::share_set_secret,
             commands::share::share_test_fireshare,
+            commands::share::share_preview_sxcu,
             commands::share::share_import_sxcu,
             commands::share::share_remove_uploader,
             commands::share::share_accept_public,

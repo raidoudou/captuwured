@@ -13,6 +13,7 @@
     set,
     savedLabel = 'Enregistré',
     label,
+    describedby,
     onsave,
     onclear,
     onerror,
@@ -24,6 +25,8 @@
     savedLabel?: string
     /// The name of the field (`aria-label`), for a row that has others.
     label?: string
+    /// Ids that describe the field (its row's description and error): only ids that exist.
+    describedby?: string
     onsave: (value: string) => Promise<void>
     /// `Effacer`; none: no such button.
     onclear?: () => Promise<void>
@@ -90,7 +93,7 @@
     autocomplete="new-password"
     spellcheck="false"
     aria-label={label}
-    aria-describedby="{id}-d {id}-e"
+    aria-describedby={describedby}
     bind:value
     disabled={busy}
     onkeydown={keydown}
@@ -108,7 +111,7 @@
     class="btn sm"
     disabled={busy}
     aria-label={label ? `${set ? 'Remplacer' : 'Renseigner'} : ${label}` : undefined}
-    aria-describedby="{id}-d {id}-e"
+    aria-describedby={describedby}
     onclick={() => void open()}>{set ? 'Remplacer' : 'Renseigner'}</button
   >
   {#if set && onclear}

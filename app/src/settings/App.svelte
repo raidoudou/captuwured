@@ -18,7 +18,6 @@
     settingsGet,
     settingsReset,
     settingsSave,
-    shareDestinations,
     shareSettings,
     type Unlisten,
   } from '../lib/api'
@@ -92,20 +91,18 @@
   let estimate = $state<number | null>(null)
   let move = $state<{ from: string | null; progress: MoveProgress | null; report: MoveReport | null } | null>(null)
 
-  // Partage: whether each secret is saved, the uploaders, the destinations
-  // usable now. Never a secret value.
+  // Partage: whether each secret is saved (field by field for the
+  // uploaders), the uploaders. Never a secret value.
   let share = $state.raw<ShareSettingsView | null>(null)
   let shareError = $state<string | null>(null)
-  let configured = $state.raw<Record<string, boolean>>({})
   let shareToken = 0
 
   function loadShare() {
     const token = ++shareToken
-    Promise.all([shareSettings(), shareDestinations()])
-      .then(([next, destinations]) => {
+    shareSettings()
+      .then((next) => {
         if (token !== shareToken) return
         share = next
-        configured = Object.fromEntries(destinations.map((d) => [d.id, d.configured]))
         shareError = null
       })
       .catch((e) => token === shareToken && (shareError = String(e)))
@@ -403,7 +400,6 @@
                 {errors}
                 view={share}
                 viewError={shareError}
-                {configured}
                 publicOk={view.config?.share.public_ok ?? []}
                 onchanged={loadShare}
               />

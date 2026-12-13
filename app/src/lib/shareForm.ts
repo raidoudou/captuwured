@@ -4,7 +4,7 @@
 // values of the uploaders go straight to `shareSetSecret`, and the core only
 // says whether each one is saved.
 
-import type { Config, ProfileOverrides } from './types'
+import type { Config, ProfileOverrides, SxcuPreview, UploaderView } from './types'
 
 export interface ShareForm {
   /// `fireshare`, `discord` or `sxcu:<name>`.
@@ -149,4 +149,51 @@ export function publicWarning(destination: string | undefined, auto: boolean, pu
   if (!auto || !destination?.startsWith('sxcu:')) return null
   const name = destination.slice(5)
   return publicOk.includes(name) ? null : name
+}
+
+/// The secret fields of an uploader not saved now (to fill in).
+export const missingSecrets = (uploader: Pick<UploaderView, 'secrets' | 'secrets_saved'>) =>
+  uploader.secrets.filter((field) => !uploader.secrets_saved.includes(field))
+
+/// What the import dialog says of a `.sxcu`, before anything is written.
+export function previewLines(preview: SxcuPreview): { where: string; secrets: string; warning: string | null } {
+  const body = preview.body === 'multipart' ? 'formulaire (multipart)' : 'fichier brut'
+  const count = preview.secrets.length
+  const secrets =
+    count === 0
+      ? 'Aucun secret.'
+      : `${count} ${count > 1 ? 'secrets' : 'secret'} (${preview.secrets.join(', ')}) ${count > 1 ? 'iront' : 'ira'} dans le Gestionnaire d'identification de Windows, jamais dans un fichier.`
+  const warning = preview.builtin
+    ? `${preview.name} est déjà fourni par l'application : changez le champ Name du fichier .sxcu pour l'importer sous un autre nom.`
+    : preview.replaces
+      ? `L'uploader ${preview.name} déjà importé sera remplacé, avec ses secrets.`
+      : null
+  return { where: `${preview.method} ${preview.host} · ${body}`, secrets, warning }
+}
+
+/// What « Importer un .sxcu… » needs: the file picker, the preview of the
+/// core, the dialog (`true`: « Importer ») and the import.
+export interface ImportDeps {
+  pick: () => Promise<string | null>
+  preview: (path: string) => Promise<SxcuPreview>
+  confirm: (preview: SxcuPreview, path: string) => Promise<boolean>
+  import: (path: string) => Promise<UploaderView>
+}
+
+export type ImportOutcome =
+  | { kind: 'cancelled' }
+  | { kind: 'refused'; preview: SxcuPreview }
+  | { kind: 'imported'; uploader: UploaderView }
+
+/// Pick a `.sxcu`, show what its import would do, import it only once
+/// confirmed. Named like catbox.moe: shown, never imported. Errors (a file
+/// the core cannot read) go to the caller.
+export async function importSxcu(deps: ImportDeps): Promise<ImportOutcome> {
+  const path = await deps.pick()
+  if (!path) return { kind: 'cancelled' }
+  const preview = await deps.preview(path)
+  const confirmed = await deps.confirm(preview, path)
+  if (preview.builtin) return { kind: 'refused', preview }
+  if (!confirmed) return { kind: 'cancelled' }
+  return { kind: 'imported', uploader: await deps.import(path) }
 }
