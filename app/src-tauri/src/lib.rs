@@ -31,6 +31,9 @@ use windows::WindowKind;
 /// Argument of the launch at Windows startup: no window is opened.
 pub const AUTOSTART_ARG: &str = "--autostart";
 
+/// How long an export cancelled when the app exits is waited for.
+const EXPORT_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Title of the message box of an app that cannot start.
 const FATAL_TITLE: &str = "Raidtech Clipper ne peut pas démarrer";
 
@@ -133,6 +136,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         editor: Default::default(),
         editor_dir,
         exports: Default::default(),
+        library_select: Default::default(),
     });
     app.manage(protocol::ThumbPool::default());
     app.manage(edit_protocol::EditPool::default());
@@ -239,6 +243,7 @@ pub fn run() {
             commands::editor::editor_export_cancel,
             commands::editor::editor_pause_buffer,
             commands::library::library_show,
+            commands::library::library_pending_select,
         ])
         .on_window_event(windows::on_window_event)
         .setup(|app| {
@@ -261,6 +266,8 @@ pub fn run() {
         // Whatever the way out, the engine finishes its files.
         RunEvent::Exit => {
             if let Some(state) = app.try_state::<AppState>() {
+                // An export cancelled deletes its `.part`.
+                state.exports.stop(EXPORT_STOP_TIMEOUT);
                 state.host.shutdown();
             }
         }

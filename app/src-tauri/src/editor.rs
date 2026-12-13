@@ -55,9 +55,11 @@ pub struct EditorSlot {
     /// `None` once the window is gone.
     pub pending: Option<i64>,
     pub session: Option<EditorSession>,
-    /// Counts the `editor_open` and the sessions installed: a window closed
-    /// before it changed must not close what a window opened after it
-    /// asked for ([`window_closed_since`]).
+    /// Counts the `editor_open`: a window closed before it changed must not
+    /// close what a window opened after it asked for
+    /// ([`window_closed_since`]). A session installed is no new generation:
+    /// a window closed during its load must close it (and a load that ends
+    /// once `pending` is `None` is not installed at all).
     pub generation: u64,
 }
 

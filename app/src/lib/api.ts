@@ -210,6 +210,8 @@ export const editorPauseBuffer = () => call<void>('editor_pause_buffer')
 /// « Afficher dans la bibliothèque »: opens the library window and selects
 /// the media `id` in it (`onLibrarySelect`).
 export const libraryShow = (id: number) => call<void>('library_show', { id })
+/// For the library page when it mounts: the media `libraryShow` asked it to select (once), else `null`.
+export const libraryPendingSelect = () => call<number | null>('library_pending_select')
 
 // Events.
 

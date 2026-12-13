@@ -171,8 +171,7 @@ pub struct ExportJobs {
     poll: Duration,
     /// The cancellation flag of the export that runs.
     current: Mutex<Option<Arc<AtomicBool>>>,
-    /// The thread of the last export, for the tests to wait for it.
-    #[cfg(test)]
+    /// The thread of the last export, waited for when the app exits.
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -203,7 +202,6 @@ impl ExportJobs {
             amf_shared,
             poll,
             current: Mutex::default(),
-            #[cfg(test)]
             thread: Mutex::default(),
         }
     }
@@ -255,15 +253,81 @@ impl ExportJobs {
             thread.join().unwrap();
         }
     }
+
+    /// The app exits: the export that runs is cancelled (its `.part`
+    /// deleted) and waited for, `timeout` at most. `false`: it was still
+    /// running (the process ends anyway).
+    pub fn stop(&self, timeout: Duration) -> bool {
+        self.cancel();
+        let Some(thread) = lock(&self.thread).take() else {
+            return true;
+        };
+        let since = std::time::Instant::now();
+        while !thread.is_finished() {
+            if since.elapsed() >= timeout {
+                tracing::warn!("the export did not stop within {timeout:?}");
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = thread.join();
+        true
+    }
 }
 
-/// Frees the slot of the export when dropped, whatever happens to its
-/// thread.
-struct Slot<'a>(&'a ExportJobs);
+/// The end of an export: its place is freed before its last event is sent
+/// (the window may start another export as soon as it is told this one
+/// ended). Dropped without [`Finish::end`] (a panic outside the export
+/// itself: dating, indexing…), the place is freed all the same and the
+/// window is told `failed`, never left on `running`.
+struct Finish<'a> {
+    env: &'a dyn ExportEnv,
+    media_id: i64,
+    /// `<stem>.mp4`, for the messages.
+    name: String,
+    ended: bool,
+}
 
-impl Drop for Slot<'_> {
+impl Finish<'_> {
+    fn free(&self) {
+        *lock(&self.env.app_state().exports.current) = None;
+    }
+
+    /// Frees the place, then sends `last` and shows `toast`.
+    fn end(mut self, last: &ExportEvent, toast: Option<Toast>) {
+        self.ended = true;
+        self.free();
+        send(self.env.events(), EDITOR_EXPORT, last);
+        if let Some(toast) = toast {
+            self.env.toast(toast);
+        }
+    }
+}
+
+impl Drop for Finish<'_> {
     fn drop(&mut self) {
-        *lock(&self.0.current) = None;
+        if self.ended {
+            return;
+        }
+        self.free();
+        let message = format!(
+            "L'export de {} a échoué : the export stopped unexpectedly",
+            self.name
+        );
+        tracing::error!("{message}");
+        send(
+            self.env.events(),
+            EDITOR_EXPORT,
+            &ExportEvent {
+                media_id: self.media_id,
+                phase: ExportPhase::Failed,
+                progress: 0.0,
+                path: None,
+                copy_id: None,
+                error: Some(message.clone()),
+            },
+        );
+        self.env.toast(Toast::error(message));
     }
 }
 
@@ -289,15 +353,17 @@ pub(crate) fn start(
         .spawn(move || {
             crate::editor::set_priority(THREAD_PRIORITY_LOWEST);
             let env = &*worker_env;
-            let slot = Slot(&env.app_state().exports);
-            run(env, &*exporter, job, &cancel, slot);
+            let finish = Finish {
+                env,
+                media_id: job.media_id,
+                name: format!("{}.mp4", job.plan.file_stem),
+                ended: false,
+            };
+            run(env, &*exporter, job, &cancel, finish);
         });
     match spawned {
-        Ok(_thread) => {
-            #[cfg(test)]
-            {
-                *lock(&jobs.thread) = Some(_thread);
-            }
+        Ok(thread) => {
+            *lock(&jobs.thread) = Some(thread);
             Ok(())
         }
         Err(e) => {
@@ -314,15 +380,14 @@ enum Outcome {
     Cancelled,
 }
 
-/// The export `job`, on its thread: `slot` is freed before the last event
-/// is sent, so that the window may start another export as soon as it is
-/// told this one ended.
+/// The export `job`, on its thread; `finish` frees its place and sends its
+/// last event.
 fn run(
     env: &dyn ExportEnv,
     exporter: &dyn Exporter,
     job: ExportJob,
     cancel: &AtomicBool,
-    slot: Slot,
+    finish: Finish,
 ) {
     let jobs = &env.app_state().exports;
     let events = env.events();
@@ -415,11 +480,7 @@ fn run(
             None
         }
     };
-    drop(slot);
-    send(events, EDITOR_EXPORT, &last);
-    if let Some(toast) = toast {
-        env.toast(toast);
-    }
+    finish.end(&last, toast);
 }
 
 /// The copy at `path` dated as the original (`created`), then indexed and
@@ -457,7 +518,10 @@ fn index(env: &dyn ExportEnv, path: &Path, created: Option<SystemTime>) -> Optio
 }
 
 /// « Mettre le buffer en pause » of the editor: the buffer is stopped if it
-/// runs (`toggle`, as its hotkey would), never started.
+/// runs (`toggle`, as its hotkey would), never started. The engine only
+/// offers a toggle (`EngineAction::ToggleBuffer`, no « stop »): a buffer
+/// stopped by its hotkey between the check and the toggle would be started
+/// again. A window of a few milliseconds, left as is.
 pub(crate) fn pause_buffer(
     buffer: &dyn BufferWatch,
     toggle: impl FnOnce() -> Result<(), String>,
@@ -896,6 +960,98 @@ mod tests {
         export_with(&env, quick, clip.id, &edit, "a (édité)").unwrap();
         env.state.exports.join();
         assert_eq!(env.phases().last().unwrap(), "done");
+    }
+
+    #[test]
+    fn quitting_cancels_the_export_and_waits_for_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        // Nothing runs: nothing to wait for.
+        assert!(env.state.exports.stop(Duration::from_secs(3)));
+
+        // An export writing its `.part`, deleted when it is cancelled.
+        let started = Arc::new(AtomicBool::new(false));
+        let writing = {
+            let started = Arc::clone(&started);
+            move |_: &Path,
+                  _: &SourceInfo,
+                  plan: &ExportPlan,
+                  out_dir: &Path,
+                  cancel: &AtomicBool,
+                  _: &mut dyn FnMut(f32)|
+                  -> Result<PathBuf, EditError> {
+                let part = out_dir.join(format!("{}.mp4.part", plan.file_stem));
+                std::fs::write(&part, b"half a copy")?;
+                started.store(true, Ordering::SeqCst);
+                while !cancel.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                std::fs::remove_file(&part)?;
+                Err(EditError::Cancelled)
+            }
+        };
+        export_with(&env, writing, clip.id, &edit, "a (édité)").unwrap();
+        while !started.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(env.state.exports.stop(Duration::from_secs(3)));
+        assert_eq!(env.phases(), ["running", "cancelled"]);
+        assert_eq!(files_of(clip.path.parent().unwrap()), ["a.mp4"]);
+        assert!(!env.state.exports.busy());
+
+        // An export that does not stop in time: not waited for longer.
+        let gate = Arc::new(Gate::default());
+        let deaf = {
+            let gate = Arc::clone(&gate);
+            move |_: &Path,
+                  _: &SourceInfo,
+                  _: &ExportPlan,
+                  _: &Path,
+                  _: &AtomicBool,
+                  _: &mut dyn FnMut(f32)|
+                  -> Result<PathBuf, EditError> {
+                gate.started.store(true, Ordering::SeqCst);
+                while !gate.open.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(EditError::Cancelled)
+            }
+        };
+        export_with(&env, deaf, clip.id, &edit, "a (édité)").unwrap();
+        gate.wait_started();
+        let since = Instant::now();
+        assert!(!env.state.exports.stop(Duration::from_millis(50)));
+        assert!(since.elapsed() < Duration::from_secs(2));
+        gate.open.store(true, Ordering::SeqCst);
+        let since = Instant::now();
+        while env.state.exports.busy() {
+            assert!(since.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn an_export_that_ends_without_a_word_is_told_failed() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, _) = setup(temp.path(), AMF_SHARED);
+        *lock(&env.state.exports.current) = Some(Arc::new(AtomicBool::new(false)));
+        // Its thread unwinds after the export (indexing panicked…).
+        drop(Finish {
+            env: &*env,
+            media_id: clip.id,
+            name: "a (édité).mp4".into(),
+            ended: false,
+        });
+        assert!(!env.state.exports.busy());
+        let message = "L'export de a (édité).mp4 a échoué : the export stopped unexpectedly";
+        assert_eq!(
+            env.exports(),
+            [
+                serde_json::json!({ "media_id": clip.id, "phase": "failed", "progress": 0.0,
+                "path": null, "copy_id": null, "error": message })
+            ]
+        );
+        assert_eq!(env.toasts(), [Toast::error(message)]);
     }
 
     #[test]

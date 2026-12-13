@@ -69,6 +69,10 @@ pub struct AppState {
     pub editor_dir: PathBuf,
     /// The export of the editor that runs, if any: see [`crate::exports`].
     pub exports: ExportJobs,
+    /// The media `library_show` last asked the library window to select,
+    /// for a window it had to create (its page takes it once mounted,
+    /// `library_pending_select`); forgotten when the window closes.
+    pub library_select: Mutex<Option<i64>>,
 }
 
 /// Held while the library moves to another folder; dropped, the move is
@@ -236,6 +240,7 @@ impl AppState {
             editor: Mutex::default(),
             editor_dir: dir.join("editor"),
             exports: ExportJobs::default(),
+            library_select: Mutex::default(),
         }
     }
 }
@@ -258,6 +263,7 @@ mod tests {
             saving: Mutex::default(),
             editor: Mutex::default(),
             exports: ExportJobs::default(),
+            library_select: Mutex::default(),
         }
     }
 

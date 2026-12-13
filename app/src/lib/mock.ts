@@ -472,6 +472,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     if (!item) throw "Ce média n'est plus dans la bibliothèque"
     emit('library-select', { id: item.id })
   },
+  library_pending_select: () => null,
 }
 
 /// The fake export that runs, if any.

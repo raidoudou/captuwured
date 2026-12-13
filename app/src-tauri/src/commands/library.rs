@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use super::{Events, blocking, send, titled};
-use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange};
+use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
 
 /// Sends files to the recycle bin ([`move_to_recycle_bin`], or a fake in
 /// the tests).
@@ -268,8 +268,9 @@ pub struct LibrarySelect {
 }
 
 /// « Afficher dans la bibliothèque » (a copy just exported): the media `id`
-/// must be indexed; the window is told to select it. The caller opens the
-/// window first.
+/// must be indexed; the window is told to select it, and a window whose
+/// page is not listening yet (just created) finds it with
+/// [`library_pending_select_impl`]. The caller opens the window first.
 pub(crate) fn library_show_impl(
     state: &AppState,
     events: &dyn Events,
@@ -281,8 +282,26 @@ pub(crate) fn library_show_impl(
             LibraryError::NotFound(_) => "Ce média n'est plus dans la bibliothèque".into(),
             other => read_failed(other),
         })?;
+    *lock(&state.library_select) = Some(id);
     send(events, LIBRARY_SELECT, &LibrarySelect { id });
     Ok(())
+}
+
+/// For the library page when it mounts: the media `library_show` asked it
+/// to select, once.
+pub(crate) fn library_pending_select_impl(state: &AppState) -> Option<i64> {
+    lock(&state.library_select).take()
+}
+
+/// The library window is gone: what it was to select is forgotten (a
+/// window opened later shows the library as it is).
+pub(crate) fn library_window_closed(state: &AppState) {
+    lock(&state.library_select).take();
+}
+
+#[tauri::command]
+pub async fn library_pending_select(app: AppHandle) -> Result<Option<i64>, String> {
+    Ok(library_pending_select_impl(&app.state::<AppState>()))
 }
 
 /// Opens (or shows) the library window and selects the media `id` in it.
@@ -518,6 +537,14 @@ mod tests {
             "Ce média n'est plus dans la bibliothèque"
         );
         assert_eq!(events.payloads(LIBRARY_SELECT).len(), 1);
+
+        // A window just created takes it once mounted, once.
+        assert_eq!(library_pending_select_impl(&state), Some(a.id));
+        assert_eq!(library_pending_select_impl(&state), None);
+        // Forgotten when the window closes.
+        library_show_impl(&state, &events, a.id).unwrap();
+        library_window_closed(&state);
+        assert_eq!(library_pending_select_impl(&state), None);
     }
 
     #[test]

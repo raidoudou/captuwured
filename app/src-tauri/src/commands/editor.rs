@@ -178,13 +178,16 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
     };
     let replaced = {
         let mut slot = lock(&state.editor);
-        // « Éditer » on another clip while this one loaded: the window
-        // shows that one.
-        if slot.pending.is_some_and(|pending| pending != id) {
-            Err(session)
-        } else {
-            slot.generation += 1;
-            Ok(slot.session.replace(session))
+        // Not a new generation: a window destroyed while this clip loaded
+        // has already closed what there was (`window_closed_since`).
+        match slot.pending {
+            Some(pending) if pending == id => Ok(slot.session.replace(session)),
+            // « Éditer » on another clip while this one loaded: the window
+            // shows that one.
+            Some(_) => Err((session, ANOTHER_CLIP)),
+            // The window is gone (closed while the clip loaded): nobody
+            // would close this session.
+            None => Err((session, EDITOR_CLOSED)),
         }
     };
     match replaced {
@@ -195,9 +198,9 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
             }
             Ok(view)
         }
-        Err(session) => {
+        Err((session, why)) => {
             session.close();
-            Err(ANOTHER_CLIP.into())
+            Err(why.into())
         }
     }
 }
@@ -687,6 +690,13 @@ pub(crate) mod tests {
         (state, clips, shots.into_iter().next().unwrap())
     }
 
+    /// « Éditer » on the media `id` (refused for some: the load says why),
+    /// then its load, as the window does.
+    fn load(state: &AppState, id: i64) -> Result<EditorView, String> {
+        let _ = editor_open_impl(state, id);
+        editor_load_impl(state, id)
+    }
+
     fn session_dir(state: &AppState) -> PathBuf {
         lock(&state.editor).session.as_ref().unwrap().dir.clone()
     }
@@ -700,7 +710,7 @@ pub(crate) mod tests {
     fn a_clip_is_loaded_with_its_tracks_and_its_files() {
         let temp = tempfile::tempdir().unwrap();
         let (state, clips, _) = library(temp.path(), &["a.mp4"]);
-        let view = editor_load_impl(&state, clips[0].id).unwrap();
+        let view = load(&state, clips[0].id).unwrap();
 
         assert_eq!(view.item, clips[0]);
         assert_eq!((view.width, view.height), (320, 180));
@@ -775,11 +785,11 @@ pub(crate) mod tests {
     fn a_new_session_replaces_and_deletes_the_old_one() {
         let temp = tempfile::tempdir().unwrap();
         let (state, clips, _) = library(temp.path(), &["a.mp4", "b.mp4"]);
-        let first = editor_load_impl(&state, clips[0].id).unwrap();
+        let first = load(&state, clips[0].id).unwrap();
         let first_dir = session_dir(&state);
         assert!(first_dir.is_dir());
 
-        let second = editor_load_impl(&state, clips[1].id).unwrap();
+        let second = load(&state, clips[1].id).unwrap();
         let second_dir = session_dir(&state);
         assert_ne!(first_dir, second_dir);
         assert!(!first_dir.exists(), "the folder of the first session");
@@ -802,7 +812,9 @@ pub(crate) mod tests {
             );
         }
 
-        // A load that fails leaves no session and no folder.
+        // A load that fails leaves no session and no folder (999 was
+        // indexed when « Éditer » was clicked, and is gone since).
+        lock(&state.editor).pending = Some(999);
         let gone = editor_load_impl(&state, 999).unwrap_err();
         assert_eq!(gone, "Ce média n'est plus dans la bibliothèque");
         assert!(lock(&state.editor).session.is_none());
@@ -816,7 +828,7 @@ pub(crate) mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (state, clips, shot) = library(temp.path(), &["a.mp4"]);
         assert_eq!(
-            editor_load_impl(&state, shot.id).unwrap_err(),
+            load(&state, shot.id).unwrap_err(),
             "Seuls les clips s'éditent"
         );
         assert!(lock(&state.editor).session.is_none());
@@ -842,7 +854,7 @@ pub(crate) mod tests {
         let (state, clips, _) = library(temp.path(), &["a.mp4"]);
         // Replaced since it was indexed.
         std::fs::write(&clips[0].path, b"not an mp4").unwrap();
-        let error = editor_load_impl(&state, clips[0].id).unwrap_err();
+        let error = load(&state, clips[0].id).unwrap_err();
         assert!(
             error.starts_with("Le clip n'a pas pu être ouvert : "),
             "{error}"
@@ -856,7 +868,7 @@ pub(crate) mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (state, clips, _) = library(temp.path(), &["a.mp4"]);
         let id = clips[0].id;
-        let view = editor_load_impl(&state, id).unwrap();
+        let view = load(&state, id).unwrap();
         let mut edit = view.state.clone();
         edit.start_ms = 200;
         edit.end_ms = 1_800;
@@ -870,14 +882,14 @@ pub(crate) mod tests {
         edit.preset = Some("Vertical · rognage".into());
         editor_save_impl(&state, id, edit.clone()).unwrap();
 
-        let again = editor_load_impl(&state, id).unwrap();
+        let again = load(&state, id).unwrap();
         assert_eq!(again.state, edit);
         assert_eq!(again.warning, None);
 
         // « Tout réinitialiser »: the raw clip, now and at the next load.
         let reset = editor_reset_impl(&state, id).unwrap();
         assert_eq!(reset, view.state);
-        assert_eq!(editor_load_impl(&state, id).unwrap().state, view.state);
+        assert_eq!(load(&state, id).unwrap().state, view.state);
 
         assert_eq!(editor_save_impl(&state, 999, edit).unwrap_err(), NOT_OPEN);
     }
@@ -887,7 +899,7 @@ pub(crate) mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (state, clips, _) = library(temp.path(), &["a.mp4"]);
         let id = clips[0].id;
-        let view = editor_load_impl(&state, id).unwrap();
+        let view = load(&state, id).unwrap();
         let saved = || {
             state
                 .with_library(|library| library.edit(id))
@@ -926,7 +938,7 @@ pub(crate) mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (state, clips, _) = library(temp.path(), &["a.mp4"]);
         let id = clips[0].id;
-        let view = editor_load_impl(&state, id).unwrap();
+        let view = load(&state, id).unwrap();
         let save_raw = |edit: &EditState| {
             let json = serde_json::to_string(edit).unwrap();
             state
@@ -942,7 +954,7 @@ pub(crate) mod tests {
         longer.splits_ms = vec![1_000, 30_000];
         longer.removed_ms = vec![30_000];
         save_raw(&longer);
-        let fitted = editor_load_impl(&state, id).unwrap();
+        let fitted = load(&state, id).unwrap();
         assert_eq!(fitted.state.end_ms, view.duration_ms);
         assert_eq!(fitted.state.splits_ms, [1_000]);
         assert_eq!(fitted.state.removed_ms, [0u64; 0]);
@@ -956,7 +968,7 @@ pub(crate) mod tests {
         nothing.splits_ms = vec![50];
         nothing.removed_ms = vec![50];
         save_raw(&nothing);
-        let reset = editor_load_impl(&state, id).unwrap();
+        let reset = load(&state, id).unwrap();
         assert_eq!(reset.state, view.state);
         assert_eq!(reset.warning.as_deref(), Some(SETTINGS_RESET));
 
@@ -965,7 +977,7 @@ pub(crate) mod tests {
             .with_library(|library| library.set_edit(id, Some("{\"version\": 99}")))
             .unwrap()
             .unwrap();
-        let unreadable = editor_load_impl(&state, id).unwrap();
+        let unreadable = load(&state, id).unwrap();
         assert_eq!(unreadable.state, view.state);
         assert_eq!(unreadable.warning.as_deref(), Some(SETTINGS_RESET));
     }
@@ -975,7 +987,7 @@ pub(crate) mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (state, clips, _) = library(temp.path(), &["a.mp4"]);
         let id = clips[0].id;
-        let view = editor_load_impl(&state, id).unwrap();
+        let view = load(&state, id).unwrap();
 
         let mut edit = view.state.clone();
         edit.start_ms = 1_500;
@@ -1035,7 +1047,7 @@ pub(crate) mod tests {
             editor_proxy_impl(&state, &events, &NO_BUFFER, id, &quick_proxy).unwrap_err(),
             NOT_OPEN
         );
-        editor_load_impl(&state, id).unwrap();
+        load(&state, id).unwrap();
         let token = session_dir(&state)
             .file_name()
             .unwrap()
@@ -1063,7 +1075,7 @@ pub(crate) mod tests {
         assert_eq!(events.payloads(EDITOR_PROXY_PROGRESS).len(), 3);
 
         // A proxy that fails says why, in French then in English.
-        editor_load_impl(&state, id).unwrap();
+        load(&state, id).unwrap();
         let failing: MakeProxy<'_> =
             &|_, _, _, _, _| Err(EditError::Ffmpeg("no h264_amf encoder".into()));
         assert_eq!(
@@ -1078,7 +1090,7 @@ pub(crate) mod tests {
         let (mut state, clips, _) = library(temp.path(), &["a.mp4"]);
         state.exports = crate::exports::ExportJobs::new(false, Duration::from_millis(5));
         let id = clips[0].id;
-        editor_load_impl(&state, id).unwrap();
+        load(&state, id).unwrap();
         let buffer = FakeBuffer(AtomicBool::new(true));
         let made = AtomicBool::new(false);
         let watch = |_: &Path,
@@ -1102,7 +1114,7 @@ pub(crate) mod tests {
         assert!(made.load(Ordering::SeqCst));
 
         // The editor closes while it waits: cancelled, nothing made.
-        editor_load_impl(&state, id).unwrap();
+        load(&state, id).unwrap();
         buffer.0.store(true, Ordering::SeqCst);
         made.store(false, Ordering::SeqCst);
         std::thread::scope(|scope| {
@@ -1231,10 +1243,58 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_window_closed_while_its_clip_loads_leaves_no_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4", "b.mp4"]);
+        let id = clips[0].id;
+        load(&state, clips[1].id).unwrap();
+        let old = session_dir(&state);
+        editor_open_impl(&state, id).unwrap();
+
+        // The page asks for the clip; the window is destroyed meanwhile:
+        // its closing thread runs (generation read at `Destroyed`) while
+        // the clip is being loaded, which then ends.
+        let destroyed = editor::generation(&state);
+        let loaded = std::thread::scope(|scope| {
+            let loading = scope.spawn(|| editor_load_impl(&state, id));
+            editor::window_closed_since(&state, destroyed);
+            loading.join().unwrap()
+        });
+        // Whichever ran first, nothing stays open.
+        if let Err(why) = &loaded {
+            assert_eq!(why, EDITOR_CLOSED);
+        }
+        // A load that won the race was closed by the closing thread (same
+        // generation); one that lost was not installed.
+        assert_eq!(editor_pending_impl(&state), None);
+        assert!(lock(&state.editor).session.is_none());
+        assert!(!old.exists());
+        assert!(
+            !state.editor_dir.exists() || state.editor_dir.read_dir().unwrap().count() == 0,
+            "every folder deleted"
+        );
+
+        // The same, in a fixed order: the load ends first, then the thread
+        // of the window destroyed during it runs.
+        editor_open_impl(&state, id).unwrap();
+        let destroyed = editor::generation(&state);
+        editor_load_impl(&state, id).unwrap();
+        let dir = session_dir(&state);
+        editor::window_closed_since(&state, destroyed);
+        assert!(lock(&state.editor).session.is_none());
+        assert!(!dir.exists());
+
+        // A load that ends once the window is gone is not installed.
+        assert_eq!(editor_load_impl(&state, id).unwrap_err(), EDITOR_CLOSED);
+        assert!(lock(&state.editor).session.is_none());
+        assert_eq!(state.editor_dir.read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
     fn only_the_clip_loaded_has_its_settings_saved() {
         let temp = tempfile::tempdir().unwrap();
         let (state, clips, shot) = library(temp.path(), &["a.mp4", "b.mp4"]);
-        let view = editor_load_impl(&state, clips[0].id).unwrap();
+        let view = load(&state, clips[0].id).unwrap();
         let saved = |id: i64| {
             state
                 .with_library(|library| library.edit(id))

@@ -183,6 +183,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         if let Some(pool) = window.try_state::<ThumbPool>() {
             pool.cancel_pending();
         }
+        if let Some(state) = window.try_state::<AppState>() {
+            crate::commands::library::library_window_closed(&state);
+        }
         return;
     }
     if window.label() == WindowKind::Editor.spec().label {
