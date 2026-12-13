@@ -266,6 +266,13 @@
       bottom: true,
       onclick: () => void openWindow('library').catch((e) => (actionError = String(e))),
     },
+    {
+      label: 'Éditeur',
+      icon: 'scissors',
+      bottom: true,
+      // No selection here: the editor as it is, empty when it was closed.
+      onclick: () => void openWindow('editor').catch((e) => (actionError = String(e))),
+    },
   ])
 
   let notices = $derived.by(() => {

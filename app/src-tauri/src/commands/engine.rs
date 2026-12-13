@@ -36,6 +36,9 @@ impl From<EngineRequest> for EngineAction {
 pub enum WindowName {
     Library,
     Settings,
+    /// Shown as it is (its clip kept), else opened empty; `editor_open`
+    /// opens it on a clip.
+    Editor,
 }
 
 impl From<WindowName> for WindowKind {
@@ -43,6 +46,7 @@ impl From<WindowName> for WindowKind {
         match name {
             WindowName::Library => WindowKind::Library,
             WindowName::Settings => WindowKind::Settings,
+            WindowName::Editor => WindowKind::Editor,
         }
     }
 }
@@ -102,8 +106,16 @@ mod tests {
             ]
         );
         assert!(serde_json::from_str::<EngineRequest>(r#""SaveClip""#).is_err());
-        let windows: Vec<WindowName> = serde_json::from_str(r#"["library", "settings"]"#).unwrap();
+        let windows: Vec<WindowName> =
+            serde_json::from_str(r#"["library", "settings", "editor"]"#).unwrap();
         let windows: Vec<WindowKind> = windows.into_iter().map(Into::into).collect();
-        assert_eq!(windows, [WindowKind::Library, WindowKind::Settings]);
+        assert_eq!(
+            windows,
+            [
+                WindowKind::Library,
+                WindowKind::Settings,
+                WindowKind::Editor
+            ]
+        );
     }
 }

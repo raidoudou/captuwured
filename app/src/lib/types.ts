@@ -235,8 +235,9 @@ export interface EngineStatus {
 /// What `engine_request` asks, as the hotkeys would.
 export type EngineRequest = 'clip' | 'screenshot' | 'toggle_buffer'
 
-/// A window of the app.
-export type WindowKind = 'library' | 'settings'
+/// A window of the app. `editor` opened this way shows its clip, if any;
+/// `editorOpen` opens it on a clip.
+export type WindowKind = 'library' | 'settings' | 'editor'
 
 // The editor (crate `clipper-edit`, commands `editor_*`).
 

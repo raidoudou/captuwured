@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest'
+
+import { actionsFor, editShortcut, editTarget } from './actions'
+
+const clip = (id: number) => ({ id, kind: 'clip' as const })
+const shot = (id: number) => ({ id, kind: 'screenshot' as const })
+
+describe('actions of the selection', () => {
+  it('a clip alone can be opened, edited, renamed, revealed and deleted', () => {
+    expect(actionsFor([clip(1)])).toEqual(['open', 'edit', 'rename', 'reveal', 'delete'])
+  })
+
+  it('a screenshot is never edited', () => {
+    expect(actionsFor([shot(2)])).toEqual(['open', 'rename', 'reveal', 'delete'])
+  })
+
+  it('two media, clips or not, are only revealed or deleted', () => {
+    expect(actionsFor([clip(1), clip(3)])).toEqual(['reveal', 'delete'])
+    expect(actionsFor([clip(1), shot(2)])).toEqual(['reveal', 'delete'])
+  })
+
+  it('nothing selected: nothing to do', () => {
+    expect(actionsFor([])).toEqual([])
+  })
+
+  it('the clip to edit is the clip selected alone', () => {
+    expect(editTarget([clip(7)])).toBe(7)
+    expect(editTarget([shot(7)])).toBeNull()
+    expect(editTarget([clip(7), clip(8)])).toBeNull()
+    expect(editTarget([])).toBeNull()
+  })
+})
+
+describe('E', () => {
+  const key = (k: string, mods: Partial<Record<'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey', boolean>> = {}) => ({
+    key: k,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    shiftKey: false,
+    ...mods,
+  })
+
+  it('on a focused clip, edits it (editor_open with its id)', () => {
+    expect(editShortcut(key('e'), [clip(4)])).toBe(4)
+    expect(editShortcut(key('E', { shiftKey: true }), [clip(4)])).toBe(4)
+  })
+
+  it('does nothing on a screenshot, on two clips or with nothing selected', () => {
+    expect(editShortcut(key('e'), [shot(4)])).toBeNull()
+    expect(editShortcut(key('e'), [clip(4), clip(5)])).toBeNull()
+    expect(editShortcut(key('e'), [])).toBeNull()
+  })
+
+  it('leaves Ctrl+E, Alt+E and the other keys alone', () => {
+    expect(editShortcut(key('e', { ctrlKey: true }), [clip(4)])).toBeNull()
+    expect(editShortcut(key('e', { altKey: true }), [clip(4)])).toBeNull()
+    expect(editShortcut(key('e', { metaKey: true }), [clip(4)])).toBeNull()
+    expect(editShortcut(key('r'), [clip(4)])).toBeNull()
+  })
+})

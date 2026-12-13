@@ -364,4 +364,27 @@ mod tests {
             ])
         );
     }
+
+    /// The editor closes itself (« Fermer »); the other windows may not.
+    #[test]
+    fn only_the_editor_may_close_itself() {
+        let shared: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        assert!(
+            !shared["permissions"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("core:window:allow-close"))
+        );
+        let editor: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/editor.json")).unwrap();
+        assert_eq!(
+            editor["windows"],
+            serde_json::json!([WindowKind::Editor.spec().label])
+        );
+        assert_eq!(
+            editor["permissions"],
+            serde_json::json!(["core:window:allow-close"])
+        );
+    }
 }

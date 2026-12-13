@@ -1,0 +1,31 @@
+// What the selection allows, without the page: the entries of the context
+// menu, the clip « Éditer » acts on, and its key.
+
+import type { MediaItem } from '../lib/types'
+
+type Media = Pick<MediaItem, 'id' | 'kind'>
+
+export type Action = 'open' | 'edit' | 'rename' | 'reveal' | 'delete'
+
+/// The clip selected alone, the only media the editor takes; else `null`.
+export function editTarget(selection: readonly Media[]): number | null {
+  return selection.length === 1 && selection[0].kind === 'clip' ? selection[0].id : null
+}
+
+/// The actions of the selection, in the order of the menu: one media is
+/// opened, edited (a clip only) and renamed; any are revealed and deleted.
+export function actionsFor(selection: readonly Media[]): Action[] {
+  if (!selection.length) return []
+  if (selection.length > 1) return ['reveal', 'delete']
+  const edit: Action[] = editTarget(selection) !== null ? ['edit'] : []
+  return ['open', ...edit, 'rename', 'reveal', 'delete']
+}
+
+/// `E` (Shift or not, no other modifier): the clip to edit, if any.
+export function editShortcut(
+  event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey'>,
+  selection: readonly Media[],
+): number | null {
+  if (event.key.toLowerCase() !== 'e' || event.ctrlKey || event.altKey || event.metaKey) return null
+  return editTarget(selection)
+}

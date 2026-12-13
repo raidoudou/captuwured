@@ -5,17 +5,20 @@
   import Icon from '../lib/Icon.svelte'
   import StatusBanner from '../lib/StatusBanner.svelte'
   import {
+    editorOpen,
     engineStatus,
     libraryDelete,
     libraryGames,
     libraryList,
     libraryOpen,
+    libraryPendingSelect,
     libraryRename,
     libraryRescan,
     libraryReveal,
     onConfigChanged,
     onEngineStatus,
     onLibraryChanged,
+    onLibrarySelect,
     onMoveDone,
     onMoveProgress,
     openWindow,
@@ -36,6 +39,7 @@
   } from '../lib/filters'
   import { formatCount, hotkeyKeys, stem } from '../lib/format'
   import type { EngineStatus, GameCount, HotkeyConfig, LibraryChange, MediaItem, MoveProgress } from '../lib/types'
+  import { actionsFor, editShortcut, editTarget, type Action } from './actions'
   import ConfirmDelete from './ConfirmDelete.svelte'
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte'
   import Filters from './Filters.svelte'
@@ -116,8 +120,22 @@
   /// Changes pushed while a list is being read: applied to it once read.
   let pending: LibraryChange[] | null = null
 
+  /// The last list being read (`load`).
+  let reading: Promise<void> = Promise.resolve()
+
   /// Reads the list again for the current filters; the last call wins.
-  async function load() {
+  function load(): Promise<void> {
+    reading = read()
+    return reading
+  }
+
+  /// Once the filters changed are applied and the list read for them.
+  async function settled() {
+    await tick()
+    while (loading) await reading
+  }
+
+  async function read() {
     const token = ++loadCount
     pending = []
     loading = true
@@ -208,6 +226,16 @@
       onMoveProgress((progress) => (moving = progress)),
       onMoveDone(() => (moving = null)),
     ]
+    // « Afficher dans la bibliothèque »: listened to before asking what was
+    // sent before (a window created by it was not listening yet).
+    const selecting = onLibrarySelect(({ id }) => void showMedia(id))
+    subscriptions.push(selecting)
+    void selecting
+      .then(() => libraryPendingSelect())
+      .then((id) => {
+        if (id !== null) void showMedia(id)
+      })
+      .catch(() => {})
     started = true
     void readSettings()
     engineStatus()
@@ -240,6 +268,37 @@
     if (id === null) return
     focused = id
     void grid?.focusCard(id)
+  }
+
+  let showing = 0
+
+  /// `library-select`: the media `id` alone selected, scrolled to and
+  /// focused; the filters are cleared when they hide it, its game unfolded.
+  /// The last call wins.
+  async function showMedia(id: number) {
+    const call = ++showing
+    await settled()
+    if (call !== showing) return
+    // A search typed but not applied yet would hide it a moment later.
+    const hidden = !byId.has(id) || searchText !== filters.search
+    if (hidden && (isFiltered(filters) || searchText)) {
+      clearFilters()
+      await settled()
+      if (call !== showing) return
+    }
+    const item = byId.get(id)
+    if (!item) return
+    if (folded.has(item.game)) {
+      const next = new Set(folded)
+      next.delete(item.game)
+      folded = next
+      await tick()
+    }
+    sel = { ids: new Set([id]), anchor: id }
+    menu = null
+    // A dialog open keeps the focus; it gives it to this card when it closes.
+    if (renaming || deleting) focused = id
+    else focusOn(id)
   }
 
   /// After a dialog or the menu: back to the card, unless the focus went
@@ -290,6 +349,7 @@
   }
 
   const open = (item: MediaItem) => attempt(() => libraryOpen(item.id))
+  const edit = (id: number) => attempt(() => editorOpen(id))
   const reveal = (item: MediaItem | null) => attempt(() => libraryReveal(item?.id ?? null))
 
   async function rename(item: MediaItem, name: string) {
@@ -325,22 +385,18 @@
     if (!sel.ids.has(item.id)) sel = { ids: new Set([item.id]), anchor: item.id }
     focused = item.id
     const targets = selectedIn(sel, order)
-    const one = targets.length === 1
-    menu = {
-      x,
-      y,
-      entries: [
-        ...(one
-          ? [
-              { label: 'Ouvrir', icon: 'open', shortcut: 'Entrée', run: () => open(item) } as const,
-              { label: 'Renommer', icon: 'rename', shortcut: 'F2', run: () => (renaming = item) } as const,
-            ]
-          : []),
-        { label: 'Ouvrir le dossier', icon: 'folder', run: () => reveal(item) },
+    const entry: Record<Action, MenuEntry[]> = {
+      open: [{ label: 'Ouvrir', icon: 'open', shortcut: 'Entrée', run: () => open(item) }],
+      edit: [{ label: 'Éditer', icon: 'scissors', shortcut: 'E', run: () => edit(item.id) }],
+      rename: [{ label: 'Renommer', icon: 'rename', shortcut: 'F2', run: () => (renaming = item) }],
+      reveal: [{ label: 'Ouvrir le dossier', icon: 'folder', run: () => reveal(item) }],
+      delete: [
         null,
         { label: 'Mettre à la corbeille', icon: 'trash', shortcut: 'Suppr', danger: true, run: () => askDelete(targets) },
       ],
     }
+    const media = targets.flatMap((id) => byId.get(id) ?? [])
+    menu = { x, y, entries: actionsFor(media).flatMap((action) => entry[action]) }
   }
 
   async function closeMenu() {
@@ -360,7 +416,12 @@
     if (menu || renaming || deleting) return
     const target = event.target as HTMLElement
     if (target.closest('input, select, textarea')) return
-    if (event.key === 'F2' && selection.length === 1) {
+    const toEdit = editShortcut(event, selection)
+    if (toEdit !== null) {
+      event.preventDefault()
+      focused = toEdit
+      void edit(toEdit)
+    } else if (event.key === 'F2' && selection.length === 1) {
       event.preventDefault()
       focused = selection[0].id
       renaming = selection[0]
@@ -376,6 +437,13 @@
   }
 
   const goToSettings = () => attempt(() => openWindow('settings'))
+
+  /// « Éditeur »: on the clip selected alone, else the editor as it is
+  /// (empty when it was closed).
+  function goToEditor() {
+    const id = editTarget(selection)
+    void (id !== null ? edit(id) : attempt(() => openWindow('editor')))
+  }
 
   let notices = $derived.by(() => {
     const list: Notice[] = []
@@ -411,6 +479,7 @@
 
   const nav = [
     { label: 'Bibliothèque', icon: 'lib', active: true },
+    { label: 'Éditeur', icon: 'scissors', onclick: goToEditor },
     { label: 'Réglages', icon: 'gear', bottom: true, onclick: () => void goToSettings() },
   ] as const
 </script>
@@ -450,7 +519,15 @@
     <Filters bind:filters bind:sort {games}>
       {#snippet end()}
         {#if selection.length}
+          {@const toEdit = editTarget(selection)}
           <span class="picked">{formatCount(selection.length, 'sélectionné', 'sélectionnés')}</span>
+          <button
+            class="btn icon"
+            title="Éditer (E)"
+            aria-label="Éditer"
+            disabled={toEdit === null}
+            onclick={() => toEdit !== null && void edit(toEdit)}><Icon name="scissors" size={14} /></button
+          >
           <button
             class="btn icon"
             title="Renommer (F2)"
