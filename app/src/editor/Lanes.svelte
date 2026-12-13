@@ -1,0 +1,385 @@
+<script lang="ts">
+  import Icon from '../lib/Icon.svelte'
+  import type { AudioMode, EditState, TrackView } from '../lib/types'
+  import { activeMode, SEPARATE_TRACKS, setAudioMode, setGain, setMuted, type GainTrack } from './edit'
+  import { type Ranges } from './timeline'
+
+  // The sound (mockup B): « Son d'origine | Pistes séparées », then one line
+  // per track of the clip: name, mute, volume from 0 to 200 %, waveform
+  // aligned on the timeline above (same column). While a volume slider
+  // moves, only the gains of the player change (`onlive`); the change is
+  // given when it is let go (`oncommit`), as a click on mute or on the mode.
+  // Without Jeu, Voix nor Micro, no picker (« Son d'origine » only); without
+  // Mix, « Pistes séparées » only. The page leaves this out for a clip
+  // without sound.
+  let {
+    tracks,
+    edit,
+    ranges,
+    duration,
+    oncommit,
+    onlive,
+  }: {
+    tracks: TrackView[]
+    edit: EditState
+    ranges: Ranges
+    duration: number
+    oncommit: (next: EditState) => void
+    onlive: (track: GainTrack, gain: number) => void
+  } = $props()
+
+  const NAMES: Record<GainTrack, string> = { mix: 'Mix', game: 'Jeu', voice: 'Voix (Discord)', mic: 'Micro' }
+  const MODES: { value: AudioMode; label: string }[] = [
+    { value: 'original', label: 'Son d’origine' },
+    { value: 'separate', label: 'Pistes séparées' },
+  ]
+
+  /// The editable tracks of the clip, in order (never « Jeu + Voix + Micro »).
+  let lanes = $derived(
+    tracks.filter((t): t is TrackView & { track: GainTrack } => t.track !== 'gvm'),
+  )
+  let present = $derived(lanes.map((t) => t.track))
+  let hasMix = $derived(present.includes('mix'))
+  let hasSeparate = $derived(SEPARATE_TRACKS.some((t) => present.includes(t)))
+  let mode = $derived(activeMode(edit.audio.mode, present))
+  /// In « Pistes séparées » the Mix is not heard: its line goes. In « Son
+  /// d'origine » the separate tracks stay, dimmed: touching one switches.
+  let shown = $derived(lanes.filter((t) => mode === 'original' || t.track !== 'mix'))
+  /// The value of a slider being moved, in %.
+  let sliding = $state<{ track: GainTrack; percent: number } | null>(null)
+
+  const heard = (track: GainTrack) => (mode === 'original' ? track === 'mix' : track !== 'mix')
+
+  function percentOf(track: GainTrack): number {
+    return sliding?.track === track ? sliding.percent : Math.round(edit.audio[track].gain * 100)
+  }
+
+  function slide(track: GainTrack, percent: number): void {
+    sliding = { track, percent }
+    onlive(track, percent / 100)
+  }
+
+  function letGo(track: GainTrack, percent: number): void {
+    sliding = null
+    oncommit(setGain(edit, track, percent / 100))
+  }
+
+  /// Draws `levels` (0..255 over the whole clip) as bars, in the color of the
+  /// canvas (`color` of its CSS); what the copy leaves out is fainter.
+  function draw(canvas: HTMLCanvasElement, levels: number[], kept: Ranges): void {
+    const ratio = window.devicePixelRatio || 1
+    const width = canvas.clientWidth
+    const height = canvas.clientHeight
+    canvas.width = Math.round(width * ratio)
+    canvas.height = Math.round(height * ratio)
+    const g = canvas.getContext('2d')
+    if (!g || width === 0 || levels.length === 0) return
+    g.scale(ratio, ratio)
+    g.fillStyle = getComputedStyle(canvas).color
+    const BAR = 2
+    const PITCH = 3
+    for (let x = 0; x < width; x += PITCH) {
+      const from = Math.floor((x / width) * levels.length)
+      const to = Math.max(from + 1, Math.floor(((x + PITCH) / width) * levels.length))
+      let level = 0
+      for (let i = from; i < to && i < levels.length; i++) level = Math.max(level, levels[i])
+      const ms = ((x + BAR / 2) / width) * duration
+      const inside = kept.some(([a, b]) => ms >= a && ms < b)
+      const h = Math.max(1, (level / 255) * (height - 6))
+      g.globalAlpha = inside ? 1 : 0.3
+      g.fillRect(x, (height - h) / 2, BAR, h)
+    }
+  }
+
+  /// Keeps the waveform drawn: at its size, in the colors of the theme.
+  function wave(canvas: HTMLCanvasElement, args: { levels: number[]; kept: Ranges }) {
+    let current = args
+    const redraw = () => draw(canvas, current.levels, current.kept)
+    const sized = new ResizeObserver(redraw)
+    sized.observe(canvas)
+    const themed = new MutationObserver(redraw)
+    themed.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    redraw()
+    return {
+      update(next: { levels: number[]; kept: Ranges }) {
+        current = next
+        redraw()
+      },
+      destroy() {
+        sized.disconnect()
+        themed.disconnect()
+      },
+    }
+  }
+</script>
+
+<section class="lanes" aria-labelledby="son-t">
+  <div class="head">
+    <div class="side">
+      <span class="lbl" id="son-t">SON</span>
+    </div>
+    <div class="modes">
+      {#if hasMix && hasSeparate}
+        <div class="seg" role="radiogroup" aria-labelledby="son-t">
+          {#each MODES as option (option.value)}
+            <label class:on={mode === option.value}>
+              <input
+                class="visually-hidden"
+                type="radio"
+                name="audio-mode"
+                value={option.value}
+                checked={mode === option.value}
+                onchange={() => oncommit(setAudioMode(edit, option.value))}
+              />{option.label}
+            </label>
+          {/each}
+        </div>
+      {:else}
+        <span class="only">{hasMix ? 'Son d’origine' : 'Pistes séparées'}</span>
+      {/if}
+      {#if mode === 'separate' && hasMix}
+        <span class="note">Les autres sons du PC ne sont pas dans les pistes séparées.</span>
+      {/if}
+    </div>
+  </div>
+
+  {#each shown as lane (lane.track)}
+    {@const track = lane.track}
+    {@const muted = edit.audio[track].muted}
+    {@const percent = percentOf(track)}
+    <div class="lane {track}" class:idle={!heard(track)} class:muted>
+      <div class="side">
+        <span class="nm"><span class="dot"></span>{NAMES[track]}</span>
+        <button
+          class="mute"
+          class:on={muted}
+          aria-pressed={muted}
+          aria-label="{muted ? 'Rétablir' : 'Couper'} le son : {NAMES[track]}"
+          title={muted ? 'Rétablir le son' : 'Couper le son'}
+          onclick={() => oncommit(setMuted(edit, track, !muted))}
+        >
+          <Icon name={muted ? 'muted' : 'speaker'} size={14} />
+        </button>
+        <div class="v">
+          <input
+            class="vol"
+            type="range"
+            min="0"
+            max="200"
+            step="1"
+            value={percent}
+            style:--fill="{percent / 2}%"
+            aria-label="Volume : {NAMES[track]}"
+            aria-valuetext="{percent} %"
+            oninput={(e) => slide(track, Number(e.currentTarget.value))}
+            onchange={(e) => letGo(track, Number(e.currentTarget.value))}
+          />
+          <span class="pct">{muted ? 'coupé' : `${percent} %`}</span>
+        </div>
+      </div>
+      <canvas class="wave" use:wave={{ levels: lane.waveform, kept: ranges }} aria-hidden="true"></canvas>
+    </div>
+  {/each}
+</section>
+
+<style>
+  .lanes {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+  }
+
+  .head,
+  .lane {
+    display: grid;
+    grid-template-columns: 170px 1fr;
+    gap: 10px;
+    align-items: center;
+  }
+
+  .lbl {
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--dim);
+  }
+
+  .modes {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .seg {
+    display: inline-flex;
+    background: var(--sub);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 2px;
+  }
+
+  .seg label {
+    padding: 2px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    color: var(--mut);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .seg label:hover,
+  .seg label:has(input:focus-visible) {
+    color: var(--tx);
+  }
+
+  .seg label.on {
+    background: var(--card);
+    color: var(--tx);
+    box-shadow: var(--shadow);
+    font-weight: 600;
+  }
+
+  .seg label:has(input:focus-visible) {
+    outline: 2px solid var(--acc);
+    outline-offset: 1px;
+  }
+
+  .only,
+  .note {
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  .lane .side {
+    display: grid;
+    grid-template-columns: 1fr 26px;
+    gap: 4px 6px;
+    align-items: center;
+  }
+
+  .lane.idle .side,
+  .lane.idle .wave {
+    opacity: 0.55;
+  }
+
+  .nm {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    flex: none;
+    background: var(--c);
+  }
+
+  .lane.mix {
+    --c: var(--trk-mix);
+  }
+
+  .lane.game {
+    --c: var(--trk-game);
+  }
+
+  .lane.voice {
+    --c: var(--trk-voice);
+  }
+
+  .lane.mic {
+    --c: var(--trk-mic);
+  }
+
+  .mute {
+    width: 26px;
+    height: 24px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    background: var(--field);
+    color: var(--mut);
+    display: grid;
+    place-items: center;
+  }
+
+  .mute:hover,
+  .mute:focus-visible {
+    color: var(--tx);
+  }
+
+  .mute.on {
+    background: var(--danger-bg);
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+
+  .v {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr 40px;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .pct {
+    font-size: 11.5px;
+    color: var(--mut);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .vol {
+    appearance: none;
+    width: 100%;
+    height: 16px;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .vol::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--acc) var(--fill), var(--line-strong) var(--fill));
+  }
+
+  .lane.muted .vol::-webkit-slider-runnable-track {
+    background: linear-gradient(to right, var(--dim) var(--fill), var(--line-strong) var(--fill));
+  }
+
+  .vol::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+    border-radius: 50%;
+    background: var(--acc);
+    border: 4px solid var(--card);
+    box-shadow: 0 0 0 1px var(--line-strong);
+  }
+
+  .vol:focus-visible {
+    outline-offset: 2px;
+  }
+
+  .wave {
+    display: block;
+    width: 100%;
+    height: 32px;
+    border-radius: 4px;
+    background: var(--field);
+    color: var(--c);
+  }
+
+  .lane.muted .wave {
+    opacity: 0.3;
+  }
+</style>

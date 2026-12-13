@@ -1,0 +1,88 @@
+// The maths of the timeline: positions on screen, positions after the cuts,
+// the ruler. Times in ms unless said otherwise.
+
+import type { EditState } from '../lib/types'
+import { keptRanges } from './edit'
+
+/// Kept parts of the clip, `[from, to]` in ms, sorted.
+export type Ranges = readonly (readonly [number, number])[]
+
+/// The x of `ms` on a timeline `width` px wide for a clip of `duration` ms.
+export function msToX(ms: number, width: number, duration: number): number {
+  return duration > 0 ? (ms / duration) * width : 0
+}
+
+/// The position under `x`, in whole ms, inside the clip.
+export function xToMs(x: number, width: number, duration: number): number {
+  if (width <= 0) return 0
+  return Math.round(Math.min(duration, Math.max(0, (x / width) * duration)))
+}
+
+/// Where `sourceMs` falls in the copy: what is kept before it.
+export function outputMsIn(ranges: Ranges, sourceMs: number): number {
+  let out = 0
+  for (const [from, to] of ranges) {
+    if (sourceMs >= to) out += to - from
+    else if (sourceMs > from) out += sourceMs - from
+  }
+  return out
+}
+
+/// The next kept position from `ms` (itself when kept), `null` after the
+/// last kept part.
+export function nextKeptIn(ranges: Ranges, ms: number): number | null {
+  for (const [from, to] of ranges) {
+    if (ms < from) return from
+    if (ms < to) return ms
+  }
+  return null
+}
+
+/// Length of the copy.
+export function totalMs(ranges: Ranges): number {
+  return ranges.reduce((sum, [from, to]) => sum + (to - from), 0)
+}
+
+export const outputMs = (s: EditState, sourceMs: number) => outputMsIn(keptRanges(s), sourceMs)
+export const nextKept = (s: EditState, ms: number) => nextKeptIn(keptRanges(s), ms)
+
+/// The `segments_us` of an export plan, in ms.
+export function planRanges(segments_us: readonly [number, number][]): [number, number][] {
+  return segments_us.map(([from, to]) => [from / 1000, to / 1000])
+}
+
+/// The parts of `[0, duration]` that are not in `ranges` (what the copy
+/// leaves out).
+export function gaps(ranges: Ranges, duration: number): [number, number][] {
+  const out: [number, number][] = []
+  let at = 0
+  for (const [from, to] of ranges) {
+    if (from > at) out.push([at, Math.min(from, duration)])
+    at = Math.max(at, to)
+  }
+  if (at < duration) out.push([at, duration])
+  return out
+}
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/// `0:31.4`, `1:02:06.0`: a position to the tenth of a second.
+export function formatClock(ms: number): string {
+  const tenths = Math.max(0, Math.round(ms / 100))
+  const total = Math.floor(tenths / 10)
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = `${pad(total % 60)}.${tenths % 10}`
+  return hours > 0 ? `${hours}:${pad(minutes)}:${seconds}` : `${minutes}:${seconds}`
+}
+
+const STEPS = [1_000, 2_000, 5_000, 10_000, 15_000, 20_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000]
+
+/// Round positions for the ruler, at most `max` of them, 0 first.
+export function rulerTicks(duration: number, max: number): number[] {
+  if (duration <= 0 || max < 2) return [0]
+  const step = STEPS.find((s) => duration / s <= max - 1) ?? STEPS[STEPS.length - 1]
+  const ticks: number[] = []
+  for (let t = 0; t <= duration; t += step) ticks.push(t)
+  return ticks
+}

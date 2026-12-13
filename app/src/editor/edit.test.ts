@@ -1,0 +1,264 @@
+import { describe, expect, it } from 'vitest'
+
+import keptRangesCases from '../lib/fixtures/kept-ranges.json'
+import type { EditState } from '../lib/types'
+import {
+  History,
+  activeMode,
+  aspectName,
+  effectiveGains,
+  formatTag,
+  keptMs,
+  keptRanges,
+  pieceAt,
+  pieces,
+  setAudioMode,
+  setEnd,
+  setFormat,
+  setGain,
+  setMuted,
+  setQuality,
+  setStart,
+  splitAt,
+  toggleRemoved,
+} from './edit'
+
+const cases = keptRangesCases as unknown as { state: EditState; kept: [number, number][] }[]
+
+/// The raw clip of 2 min.
+function raw(): EditState {
+  return structuredClone(cases[1].state)
+}
+
+/// The state of the mockup: start at 12 s, 48 s to 65 s removed.
+function mockup(): EditState {
+  return structuredClone(cases[0].state)
+}
+
+describe('keptRanges', () => {
+  it('gives the kept parts of the cases of the core', () => {
+    expect(cases.length).toBeGreaterThan(5)
+    for (const { state, kept } of cases) expect(keptRanges(state)).toEqual(kept)
+  })
+
+  it('totals the kept length', () => {
+    expect(keptMs(mockup())).toBe(36_000 + 55_000)
+    expect(keptMs(raw())).toBe(120_000)
+  })
+})
+
+describe('cuts', () => {
+  it('splitAt outside (start, end) changes nothing', () => {
+    const s = mockup()
+    for (const ms of [0, 5_000, 12_000, 120_000, 130_000, 48_000]) expect(splitAt(s, ms)).toBe(s)
+  })
+
+  it('splitAt adds a point, sorted', () => {
+    const s = splitAt(mockup(), 30_000)
+    expect(s.splits_ms).toEqual([30_000, 48_000, 65_000])
+    expect(keptRanges(s)).toEqual(keptRanges(mockup()))
+  })
+
+  it('splitting a removed piece keeps both halves removed', () => {
+    const s = splitAt(mockup(), 50_000)
+    expect(s.removed_ms).toEqual([48_000, 50_000])
+    expect(keptRanges(s)).toEqual(keptRanges(mockup()))
+  })
+
+  it('pieceAt finds the piece under a position', () => {
+    const s = mockup()
+    expect(pieces(s)).toEqual([
+      { from: 12_000, to: 48_000, removed: false },
+      { from: 48_000, to: 65_000, removed: true },
+      { from: 65_000, to: 120_000, removed: false },
+    ])
+    expect(pieceAt(s, 12_000)).toBe(0)
+    expect(pieceAt(s, 50_000)).toBe(1)
+    expect(pieceAt(s, 65_000)).toBe(2)
+    expect(pieceAt(s, 120_000)).toBe(2)
+    expect(pieceAt(s, 5_000)).toBeNull()
+    expect(pieceAt(s, 121_000)).toBeNull()
+  })
+
+  it('toggleRemoved twice comes back to the state', () => {
+    const s = mockup()
+    const once = toggleRemoved(s, 2)
+    expect(once.removed_ms).toEqual([48_000, 65_000])
+    expect(toggleRemoved(once, 2)).toEqual(s)
+    expect(toggleRemoved(toggleRemoved(s, 1), 1)).toEqual(s)
+  })
+
+  it('removing everything is refused', () => {
+    const s = toggleRemoved(mockup(), 0)
+    expect(toggleRemoved(s, 2)).toBe(s)
+    const whole = raw()
+    expect(toggleRemoved(whole, 0)).toBe(whole)
+  })
+
+  it('a piece that does not exist changes nothing', () => {
+    const s = mockup()
+    expect(toggleRemoved(s, 7)).toBe(s)
+    expect(toggleRemoved(s, -1)).toBe(s)
+  })
+
+  it('setStart moves the start and drops the points before it', () => {
+    const s = setStart(mockup(), 50_000)
+    expect(s.start_ms).toBe(50_000)
+    expect(s.splits_ms).toEqual([65_000])
+    // The piece the start lands in was removed: it stays removed.
+    expect(s.removed_ms).toEqual([50_000])
+    expect(keptRanges(s)).toEqual([[65_000, 120_000]])
+  })
+
+  it('setStart before a removed first piece keeps it removed', () => {
+    const s = toggleRemoved(mockup(), 0)
+    const earlier = setStart(s, 2_000)
+    expect(earlier.removed_ms).toEqual([2_000, 48_000])
+    expect(keptRanges(earlier)).toEqual([[65_000, 120_000]])
+  })
+
+  it('setStart and setEnd keep at least 100 ms and stay in the clip', () => {
+    const s = raw()
+    expect(setStart(s, -5).start_ms).toBe(0)
+    expect(setStart(s, 200_000).start_ms).toBe(119_900)
+    expect(setEnd(s, 200_000).end_ms).toBe(120_000)
+    expect(setEnd(setStart(s, 10_000), 0).end_ms).toBe(10_100)
+  })
+
+  it('setEnd drops the points after it', () => {
+    const s = setEnd(mockup(), 60_000)
+    expect(s.end_ms).toBe(60_000)
+    expect(s.splits_ms).toEqual([48_000])
+    expect(keptRanges(s)).toEqual([[12_000, 48_000]])
+  })
+
+  it('a move that would keep less than 100 ms is refused', () => {
+    // Only 59 900 → 60 000 kept: the start cannot cut into it.
+    const s = structuredClone(cases[6].state)
+    expect(setEnd(s, 59_950)).toBe(s)
+  })
+})
+
+describe('sound', () => {
+  it('touching a separate track goes to separate tracks', () => {
+    const s = raw()
+    expect(s.audio.mode).toBe('original')
+    const voice = setGain(s, 'voice', 0.5)
+    expect(voice.audio.mode).toBe('separate')
+    expect(voice.audio.voice.gain).toBe(0.5)
+    expect(setMuted(s, 'mic', true).audio.mode).toBe('separate')
+  })
+
+  it('touching the mix keeps the mode', () => {
+    const s = raw()
+    const mix = setGain(s, 'mix', 0.5)
+    expect(mix.audio.mode).toBe('original')
+    expect(mix.audio.mix.gain).toBe(0.5)
+    expect(setMuted(setAudioMode(s, 'separate'), 'mix', true).audio.mode).toBe('separate')
+  })
+
+  it('bounds the gains to 0..2', () => {
+    const s = raw()
+    expect(setGain(s, 'mix', 3).audio.mix.gain).toBe(2)
+    expect(setGain(s, 'mix', -1).audio.mix.gain).toBe(0)
+    expect(setGain(s, 'mix', Number.NaN)).toBe(s)
+  })
+
+  it('the mode in use follows the tracks of the clip', () => {
+    expect(activeMode('separate', ['mix'])).toBe('original')
+    expect(activeMode('original', ['game', 'voice'])).toBe('separate')
+    expect(activeMode('original', ['mix', 'game'])).toBe('original')
+    expect(activeMode('separate', ['mix', 'game'])).toBe('separate')
+  })
+
+  it('the gains heard are those of the mode, muted at 0', () => {
+    const s = setMuted(setGain(raw(), 'game', 1.5), 'voice', true)
+    expect(effectiveGains(s.audio, ['mix', 'game', 'voice'])).toEqual({ mix: 0, game: 1.5, voice: 0 })
+    const back = setGain(setAudioMode(s, 'original'), 'mix', 0.8)
+    expect(effectiveGains(back.audio, ['mix', 'game', 'voice'])).toEqual({ mix: 0.8, game: 0, voice: 0 })
+  })
+})
+
+describe('format and quality', () => {
+  it('sets them', () => {
+    const s = setFormat(raw(), { kind: 'vertical_crop', center_x: 0.5 })
+    expect(s.format).toEqual({ kind: 'vertical_crop', center_x: 0.5 })
+    expect(setQuality(s, 'precise').quality).toBe('precise')
+  })
+})
+
+describe('format names', () => {
+  it('names the usual proportions', () => {
+    expect(aspectName(3440, 1440)).toBe('21:9')
+    expect(aspectName(2560, 1080)).toBe('21:9')
+    expect(aspectName(1920, 1080)).toBe('16:9')
+    expect(aspectName(1280, 720)).toBe('16:9')
+    expect(aspectName(1920, 1200)).toBe('16:10')
+    expect(aspectName(1024, 768)).toBe('4:3')
+    expect(aspectName(5120, 1440)).toBe('32:9')
+    expect(aspectName(1080, 1080)).toBe('1:1')
+    expect(aspectName(1000, 700)).toBe('1000×700')
+    expect(aspectName(0, 0)).toBe('')
+  })
+
+  it('labels the format of the preview', () => {
+    expect(formatTag({ kind: 'original', crop: null }, 3440, 1440)).toBe('Original 21:9')
+    expect(formatTag({ kind: 'original', crop: { x: 0, y: 0, w: 1920, h: 1080 } }, 3440, 1440)).toBe(
+      'Original · rogné 16:9',
+    )
+    expect(formatTag({ kind: 'vertical_crop', center_x: 0.5 }, 3440, 1440)).toBe('Vertical 9:16 · rognage')
+    expect(formatTag({ kind: 'vertical_blur' }, 3440, 1440)).toBe('Vertical 9:16 · fond flou')
+  })
+})
+
+describe('History', () => {
+  it('undoes and redoes', () => {
+    const h = new History(0)
+    h.push(1)
+    h.push(2)
+    h.push(3)
+    expect(h.undo()).toBe(2)
+    expect(h.undo()).toBe(1)
+    expect(h.redo()).toBe(2)
+    expect(h.present).toBe(2)
+  })
+
+  it('a new change empties the redo', () => {
+    const h = new History('a')
+    h.push('b')
+    h.push('c')
+    h.undo()
+    expect(h.canRedo).toBe(true)
+    h.push('d')
+    expect(h.canRedo).toBe(false)
+    expect(h.redo()).toBe('d')
+    expect(h.undo()).toBe('b')
+  })
+
+  it('stops at both ends', () => {
+    const h = new History('a')
+    expect(h.canUndo).toBe(false)
+    expect(h.undo()).toBe('a')
+    expect(h.redo()).toBe('a')
+  })
+
+  it('keeps 100 states', () => {
+    const h = new History(0)
+    for (let i = 1; i <= 150; i++) h.push(i)
+    let undone = 0
+    while (h.canUndo) {
+      h.undo()
+      undone++
+    }
+    expect(undone).toBe(99)
+    expect(h.present).toBe(51)
+  })
+
+  it('reset forgets everything', () => {
+    const h = new History(0)
+    h.push(1)
+    h.reset(9)
+    expect(h.present).toBe(9)
+    expect(h.canUndo).toBe(false)
+  })
+})

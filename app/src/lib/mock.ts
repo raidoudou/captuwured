@@ -6,6 +6,7 @@
 // Development data, not style: the colors of the fake thumbnails are the
 // only colors of the front outside `theme.css`.
 
+import { keptMs, keptRanges } from '../editor/edit'
 import type { Backend, Unlisten } from './api'
 import editorViewFixture from './fixtures/editor_view.json'
 import engineStatusFixture from './fixtures/engine_status.json'
@@ -32,6 +33,7 @@ import type {
   ProfileOverrides,
   ProfilesView,
   SettingsView,
+  TrackView,
 } from './types'
 
 /// Number of media of the fake library.
@@ -122,7 +124,10 @@ const clone = <T>(value: T): T => structuredClone(value)
 // `?save=refused` a save the engine refuses (hotkey taken by another
 // program), `?delete=refused` a profile the recycle bin does not take.
 // The editor page: `?id=N` the clip it was opened for (the URLs of its
-// files are those of the app: nothing plays in a browser).
+// video and tracks are those of the app: nothing plays in a browser, the
+// preview falls back to the fake preview copy, which fails too),
+// `?edit=mockup` the edit of the mockup, `?tracks=mix|separate|none` a clip
+// with the Mix only, without Mix, without sound.
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
 const theme = params.get('theme')
 const mediaCount = Number(params.get('media') ?? MOCK_MEDIA_COUNT)
@@ -132,6 +137,8 @@ const staleConfig = params.get('config') === 'stale'
 const refuseSave = params.get('save') === 'refused'
 const refuseDelete = params.get('delete') === 'refused'
 const editorId = Number(params.get('id'))
+const editorEdit = params.get('edit')
+const editorTracks = params.get('tracks')
 
 const media = generateMedia(Number.isInteger(mediaCount) && mediaCount >= 0 ? mediaCount : MOCK_MEDIA_COUNT)
 let settings = clone(settingsViewFixture as SettingsView)
@@ -200,13 +207,83 @@ function editedClip(id: unknown): MediaItem {
   return item
 }
 
-/// The raw clip `item`: the state of the fixture, on its length.
+/// The raw clip `item`: the state of the fixture, on its length. With
+/// `?edit=mockup`, the edit of the mockup instead (start at 12 s, 48 s to
+/// 65 s removed, Voix at 55 %, Micro muted).
 function rawEdit(item: MediaItem): EditState {
   const duration_ms = item.duration_ms ?? 0
-  return {
+  const raw: EditState = {
     ...clone(editorViewFixture.state as EditState),
     source: { bytes: item.bytes, mtime_ms: item.mtime_ms, duration_ms },
     end_ms: duration_ms,
+  }
+  if (editorEdit !== 'mockup' || duration_ms < 70_000) return raw
+  return {
+    ...raw,
+    start_ms: 12_000,
+    splits_ms: [48_000, 65_000],
+    removed_ms: [48_000],
+    audio: {
+      ...raw.audio,
+      mode: 'separate',
+      voice: { gain: 0.55, muted: false },
+      mic: { gain: 1, muted: true },
+    },
+  }
+}
+
+/// 1 000 levels of a fake waveform: bursts of sound, different per track.
+function fakeWaveform(seed: number): number[] {
+  const levels: number[] = []
+  for (let i = 0; i < 1000; i++) {
+    const burst = Math.max(0, Math.sin(i / (23 + seed * 7) + seed)) ** 2
+    const grain = (Math.sin(i * 12.9898 + seed * 78.233) * 43758.5453) % 1
+    levels.push(Math.round(Math.min(255, 30 + burst * 180 + Math.abs(grain) * 45)))
+  }
+  return levels
+}
+
+/// The filmstrip of a fake clip: 12 plain-colored pictures side by side.
+function fakeFilmstrip(): string {
+  const colors = ['#0b1630', '#13234a', '#1a2b4d', '#3b2a3a', '#7a4129', '#a5683f', '#c98552', '#7a4129', '#1a2b4d', '#0b1630', '#13234a', '#3b2a3a']
+  const tiles = colors.map((c, i) => `<rect x="${i * 128}" width="128" height="72" fill="${c}"/>`).join('')
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="72">${tiles}</svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+
+/// The tracks of the fixture, as `?tracks=` asks: `mix` (Mix only),
+/// `separate` (no Mix), `none` (no sound); all three otherwise.
+function fakeTracks(): TrackView[] {
+  const all = (editorViewFixture.tracks as TrackView[]).map((t, i) => ({ ...t, waveform: fakeWaveform(i + 1) }))
+  if (editorTracks === 'none') return []
+  if (editorTracks === 'mix') return all.filter((t) => t.track === 'mix')
+  if (editorTracks === 'separate') return all.filter((t) => t.track !== 'mix')
+  return all
+}
+
+/// The plan of a fake export: in fast mode, each kept part starts on the
+/// whole second before it (one keyframe per second, as the clips have).
+function fakePlan(state: EditState, presetName: string): ExportPlan {
+  const preset = editorViewFixture.presets.find((p) => p.name === presetName)
+  if (!preset) throw `Préréglage inconnu : ${presetName}`
+  const fast = state.quality === 'fast' && state.format.kind === 'original' && state.format.crop === null
+  const kept = keptRanges(state).map(([from, to]): [number, number] => [fast ? Math.floor(from / 1000) * 1000 : from, to])
+  const merged: [number, number][] = []
+  for (const [from, to] of kept) {
+    const last = merged[merged.length - 1]
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to)
+    else merged.push([from, to])
+  }
+  const start_extra_ms = merged.length > 0 ? state.start_ms - merged[0][0] : 0
+  return {
+    ...clone(exportPlanFixture as unknown as ExportPlan),
+    quality: fast ? 'fast' : 'precise',
+    fast_allowed: fast,
+    segments_us: merged.map(([from, to]) => [from * 1000, to * 1000]),
+    start_extra_ms: Math.max(0, start_extra_ms),
+    removals_dropped: 0,
+    duration_ms: merged.reduce((sum, [from, to]) => sum + to - from, 0),
+    warnings: [],
   }
 }
 
@@ -350,12 +427,14 @@ const commands: Record<string, (args: Args) => unknown> = {
       duration_ms: item.duration_ms ?? 0,
       width: item.width ?? 0,
       height: item.height ?? 0,
+      filmstrip_url: fakeFilmstrip(),
+      tracks: fakeTracks(),
       state: edits.get(item.id) ?? rawEdit(item),
     }
   },
   editor_save: (args) => {
     const state = args.state as EditState
-    if (state.end_ms - state.start_ms < 100) throw 'Il faut garder au moins 100 ms du clip'
+    if (keptMs(state) < 100) throw 'Il faut garder au moins 100 ms du clip'
     edits.set(editedClip(args.id).id, clone(state))
   },
   editor_reset: (args): EditState => {
@@ -363,21 +442,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     edits.delete(item.id)
     return rawEdit(item)
   },
-  editor_plan: (args): ExportPlan => {
-    const state = args.state as EditState
-    const preset = editorViewFixture.presets.find((p) => p.name === args.preset)
-    if (!preset) throw `Préréglage inconnu : ${String(args.preset)}`
-    // Not the plan of the core: the cuts as asked, nothing moved to keyframes.
-    return {
-      ...clone(exportPlanFixture as unknown as ExportPlan),
-      quality: state.quality,
-      segments_us: [[state.start_ms * 1000, state.end_ms * 1000]],
-      start_extra_ms: 0,
-      removals_dropped: 0,
-      duration_ms: state.end_ms - state.start_ms,
-      warnings: [],
-    }
-  },
+  editor_plan: (args): ExportPlan => fakePlan(args.state as EditState, String(args.preset)),
   editor_proxy: async (args): Promise<string> => {
     editedClip(args.id)
     for (let step = 0; step <= 10; step++) {

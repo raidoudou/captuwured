@@ -36,6 +36,16 @@
   --shadow-hover: 0 4px 12px rgba(0,0,0,.1);
   --shadow-menu: 0 8px 16px rgba(0,0,0,.14), 0 0 2px rgba(0,0,0,.1);
   --backdrop: rgba(0,0,0,.3);
+
+  /* The editor (mockup of plan 5, option B): the stage under the video,
+     dark in both themes (a video is looked at on dark), and one color per
+     audio track, for its dot and its waveform. */
+  --stage: #1A1A1A;
+  --on-stage: #FFFFFF;
+  --trk-mix: #6B7580;
+  --trk-game: #A8692C;
+  --trk-voice: #3F67A8;
+  --trk-mic: #1F8A63;
 }
 
 :root[data-theme="dark"] {
@@ -66,6 +76,13 @@
   --shadow-hover: 0 4px 12px rgba(0,0,0,.45);
   --shadow-menu: 0 8px 16px rgba(0,0,0,.4), 0 0 2px rgba(0,0,0,.4);
   --backdrop: rgba(0,0,0,.5);
+
+  --stage: #141414;
+  --on-stage: #FFFFFF;
+  --trk-mix: #8C96A1;
+  --trk-game: #D09A5C;
+  --trk-voice: #7C9CD0;
+  --trk-mic: #4FB892;
 }
 
 /* Base of both pages. */

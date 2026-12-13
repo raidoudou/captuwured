@@ -23,6 +23,15 @@
     vid: '<rect x="1.5" y="3.5" width="9.5" height="9" rx="1.2"/><path d="M11 7l3.5-2v6L11 9"/>',
     game: '<path d="M4.5 4.5h7a3 3 0 0 1 3 3.2l-.4 3.2a1.6 1.6 0 0 1-2.8.8L9.8 10H6.2l-1.5 1.7a1.6 1.6 0 0 1-2.8-.8l-.4-3.2a3 3 0 0 1 3-3.2z"/><path d="M5 6.6v2M4 7.6h2M10.6 7.6h.1M12 7.6h.1"/>',
     plus: '<path d="M8 3v10M3 8h10"/>',
+    speaker: '<path d="M2 6h3l4-3v10l-4-3H2z"/><path d="M11.5 5.5a3.5 3.5 0 0 1 0 5"/>',
+    muted: '<path d="M2 6h3l4-3v10l-4-3H2z"/><path d="M11 6l4 4M15 6l-4 4"/>',
+    scissors: '<circle cx="4" cy="4.5" r="2"/><circle cx="4" cy="11.5" r="2"/><path d="M5.7 5.6L14 12M5.7 10.4L14 4"/>',
+    play: '<path d="M5 3.2v9.6L12.8 8z" fill="currentColor"/>',
+    pause: '<path d="M5 3.5v9M11 3.5v9" stroke-width="2.2"/>',
+    undo: '<path d="M5.5 3.5L2.5 6.5l3 3"/><path d="M2.5 6.5h7a4 4 0 0 1 0 8H7"/>',
+    redo: '<path d="M10.5 3.5l3 3-3 3"/><path d="M13.5 6.5h-7a4 4 0 0 0 0 8H9"/>',
+    'mark-in': '<path d="M6 2.5H3.5v11H6"/><path d="M8 8h5.5M11 5.5L13.5 8 11 10.5"/>',
+    'mark-out': '<path d="M10 2.5h2.5v11H10"/><path d="M2.5 8H8M5.5 5.5L8 8l-2.5 2.5"/>',
   } as const
 
   export type IconName = keyof typeof PATHS
