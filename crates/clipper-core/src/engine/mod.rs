@@ -25,7 +25,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -758,7 +758,7 @@ impl Core {
     fn retry_hotkeys(&self, now: Instant) {
         // `try_lock`: never waits for the handle, which holds the lock
         // while it registers or releases them. Next poll then.
-        if let Ok(mut hotkeys) = self.hotkeys.try_lock()
+        if let Some(mut hotkeys) = try_lock(&self.hotkeys)
             && hotkeys.retry_due(now)
         {
             let _ = hotkeys.register(&self.requests);
@@ -1246,9 +1246,41 @@ fn beep(enabled: bool, success: bool) {
     let _ = unsafe { MessageBeep(style) };
 }
 
+/// Locks `mutex` if it is free, poisoned or not (what it holds is whole
+/// between two statements); `None` while another thread holds it.
+fn try_lock<T>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match mutex.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_poisoned_lock_is_still_taken_and_a_held_one_is_not_waited_for() {
+        let mutex = Arc::new(Mutex::new(1));
+        let poisoner = Arc::clone(&mutex);
+        let panicked = std::thread::spawn(move || {
+            let _guard = poisoner.lock().unwrap();
+            // Unwinds with the lock held, without a panic message in the
+            // test output.
+            std::panic::resume_unwind(Box::new("poison"));
+        })
+        .join();
+        assert!(panicked.is_err());
+        assert!(mutex.is_poisoned());
+        // The hotkeys lost are still registered again.
+        *try_lock(&mutex).expect("poisoned, but free") += 1;
+        assert_eq!(*try_lock(&mutex).unwrap(), 2);
+
+        let held = try_lock(&mutex).unwrap();
+        assert!(try_lock(&mutex).is_none(), "never waits");
+        drop(held);
+    }
 
     #[test]
     fn a_profile_rewritten_in_place_changes_the_stamp() {
