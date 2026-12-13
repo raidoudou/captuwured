@@ -20,6 +20,10 @@ use crate::source::{failed, invalid};
 /// `FILE_SHARE_READ | FILE_SHARE_WRITE`, without `FILE_SHARE_DELETE`.
 const SHARE_READ_WRITE: u32 = 0x1 | 0x2;
 
+/// How many other names [`Writer::finish`] tries when the name of the copy
+/// is taken while it is written, before it gives up.
+const RENAME_TRIES: u32 = 100;
+
 /// The MP4 of a copy being written.
 ///
 /// Dropped without [`Writer::finish`] (error, cancellation), it deletes its
@@ -142,9 +146,11 @@ impl Writer {
     fn rename(&mut self) -> Result<(), EditError> {
         // The empty `.part` that reserves the new name while it is taken.
         let mut reserved: Option<PathBuf> = None;
+        let mut tries = 0;
         let renamed = loop {
             match rename_no_replace(&self.part_path, &self.final_path) {
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists && tries < RENAME_TRIES => {
+                    tries += 1;
                     if let Some(old) = reserved.take() {
                         let _ = std::fs::remove_file(old);
                     }
@@ -157,6 +163,15 @@ impl Writer {
                     }
                 }
                 Ok(()) => break Ok(()),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    break Err(EditError::Io(std::io::Error::new(
+                        ErrorKind::AlreadyExists,
+                        format!(
+                            "no free name for {}: every name tried was taken meanwhile",
+                            self.asked_path.display()
+                        ),
+                    )));
+                }
                 Err(e) => break Err(e.into()),
             }
         };

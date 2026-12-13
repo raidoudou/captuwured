@@ -1,17 +1,20 @@
 //! Re-encoded pictures: the precise export and the preview proxy.
 //!
-//! The pictures of the kept parts are decoded in software (two threads), go
-//! through an FFmpeg filter graph that ends in NV12, BT.709, limited range
+//! The pictures of the kept parts are decoded in software, on a thread of
+//! their own at the lowest priority (the decoder starts none), go through
+//! an FFmpeg filter graph that ends in NV12, BT.709, limited range
 //! (what [`AmfSoftEncoder`] says its pictures are), and are encoded by AMF.
 //! Each kept part is read from the keyframe before its start; the pictures
 //! outside the part are decoded and thrown away. In the copy the pictures
 //! follow each other on a grid of `1/fps`.
 //!
-//! The caller chooses the thread (and its priority); the filters run on it.
+//! The caller chooses the thread (and its priority) of the filters, the
+//! encoder and the writing; FFmpeg starts no thread of its own.
 
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use clipper_core::mux::StreamParams;
 use clipper_core::replay::StreamKind;
@@ -32,9 +35,11 @@ use crate::source::{
 };
 use crate::{EditError, ExportPlan, SourceInfo};
 
-/// Threads of the video decoder: enough to decode faster than the encoder
-/// takes the pictures, few enough to leave a running game alone.
-const DECODER_THREADS: usize = 2;
+/// Threads of the video decoder. One: libavcodec starts no thread of its
+/// own (they would run at the normal priority, against a running game); the
+/// pictures are decoded on the thread that asks for them, which is one of
+/// ours, at the lowest priority (`decode_parts`).
+const DECODER_THREADS: usize = 1;
 
 /// Threads of the filter graph. One: the filters run on the caller's thread,
 /// at its priority.
@@ -101,7 +106,7 @@ impl Reader {
     fn seek(&mut self, at_us: i64) -> Result<(), EditError> {
         let stream =
             c_int::try_from(self.video.index).map_err(|_| invalid("stream index out of range"))?;
-        let timestamp = at_us.rescale(MICROS, self.video.time_base);
+        let timestamp = seek_timestamp(at_us, self.video.time_base);
         // SAFETY: the context is valid while `input` lives.
         let sought = unsafe {
             ffi::av_seek_frame(
@@ -122,27 +127,148 @@ impl Reader {
     /// Decodes the next picture into `picture` and returns its time on the
     /// clock of the clip, in µs; `None` at the end of the clip. A packet the
     /// decoder refuses (damaged) is skipped, and so is a picture without a
-    /// timestamp.
+    /// timestamp. Once the file is read to its end, an error of the decoder
+    /// is returned: the pictures it still held are not silently left out.
     fn read(&mut self, picture: &mut frame::Video) -> Result<Option<i64>, EditError> {
         loop {
-            if self.decoder.receive_frame(picture).is_ok() {
-                if let Some(pts) = picture.timestamp().or(picture.pts()) {
-                    return Ok(Some(pts.rescale(self.video.time_base, MICROS).max(0)));
+            match self.decoder.receive_frame(picture) {
+                Ok(()) => {
+                    if let Some(pts) = picture.timestamp().or(picture.pts()) {
+                        return Ok(Some(pts.rescale(self.video.time_base, MICROS).max(0)));
+                    }
+                    continue;
                 }
-                continue;
+                // Everything was given.
+                Err(ff::Error::Eof) => return Ok(None),
+                // The decoder wants more.
+                Err(ff::Error::Other { errno }) if errno == ff::util::error::EAGAIN => {
+                    if self.drained {
+                        return Ok(None);
+                    }
+                }
+                Err(e) if self.drained => {
+                    return Err(failed("cannot decode the end of the clip")(e));
+                }
+                // A damaged picture in the middle of the clip: skipped.
+                Err(_) => {}
             }
-            // Nothing ready: the decoder wants more, or has given everything.
-            if self.drained {
-                return Ok(None);
-            }
+            // The decoder has just said it takes a packet: none is lost.
             match next_packet(&mut self.input, self.video.index, &mut self.packet)? {
                 Some(()) => {
                     let _ = self.decoder.send_packet(&self.packet);
                 }
                 None => {
-                    let _ = self.decoder.send_eof();
+                    match self.decoder.send_eof() {
+                        Ok(()) | Err(ff::Error::Eof) => {}
+                        Err(e) => return Err(failed("cannot decode the end of the clip")(e)),
+                    }
                     self.drained = true;
                 }
+            }
+        }
+    }
+}
+
+/// The timestamp to seek, in `time_base`, to land on the keyframe the
+/// analysis saw at `at_us`. In a time base finer than the µs, that time is
+/// the timestamp of the keyframe rounded: half a µs of ticks is added, so
+/// that the seek (to the keyframe at or before) does not stop one keyframe
+/// early. No other keyframe is that near.
+fn seek_timestamp(at_us: i64, time_base: Rational) -> i64 {
+    let timestamp = at_us.rescale(MICROS, time_base);
+    let ticks_per_s = i64::from(time_base.denominator());
+    let us_per_s = i64::from(time_base.numerator()).saturating_mul(1_000_000);
+    if us_per_s <= 0 || ticks_per_s <= us_per_s {
+        return timestamp;
+    }
+    // Half a µs, in ticks, rounded up.
+    timestamp.saturating_add((ticks_per_s + 2 * us_per_s - 1) / (2 * us_per_s))
+}
+
+/// Pictures decoded ahead of the filters: enough for the two threads never
+/// to wait for each other for long, few enough to hold little memory (a
+/// 3440 × 1440 picture is 7 MB).
+const QUEUE: usize = 4;
+
+/// What the decoding thread gives: a picture and its slot in the copy.
+type Decoded = Result<(frame::Video, i64), EditError>;
+
+/// The decoding must not take CPU time from a game, on whatever thread the
+/// export was asked.
+fn lower_thread_priority() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST,
+    };
+    // SAFETY: the pseudo-handle of the current thread is always valid. A
+    // refusal leaves the thread as it is: the export still works.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
+}
+
+/// The decoding thread: decodes the pictures of the parts `job` keeps of the
+/// clip of `reader` and sends each with its slot to `pictures`, then an
+/// error if there is one. Ends when the clip does, at the cancellation, or
+/// when nobody listens any more.
+fn decode_parts(
+    mut reader: Reader,
+    job: &Job,
+    fps: Rational,
+    cancel: &AtomicBool,
+    pictures: &SyncSender<Decoded>,
+) -> Result<(), EditError> {
+    let info = job.info;
+    // The last keyframe the reading is known to have reached: a part is
+    // sought only when a later keyframe starts it.
+    let mut reached_us = info.keyframes_us.first().copied().unwrap_or(0);
+    let keyframe_to_seek = |reached_us: i64, from_us: i64| {
+        info.keyframes_us
+            .iter()
+            .rev()
+            .copied()
+            .find(|&keyframe| keyframe <= from_us)
+            .filter(|&keyframe| keyframe > reached_us)
+    };
+    let mut pacer = Pacer::new(fps);
+    let mut picture = frame::Video::empty();
+    // The part being read, and where it starts in the copy.
+    let mut part = 0;
+    let mut offset_us = 0i64;
+    if let Some(&(from_us, _)) = job.segments.first()
+        && let Some(keyframe) = keyframe_to_seek(reached_us, from_us)
+    {
+        reader.seek(keyframe)?;
+        reached_us = keyframe;
+    }
+    loop {
+        cancelled(cancel)?;
+        let Some(pts_us) = reader.read(&mut picture)? else {
+            return Ok(());
+        };
+        reached_us = reached_us.max(pts_us);
+        let mut moved = false;
+        while let Some(&(from_us, to_us)) = job.segments.get(part)
+            && pts_us >= to_us
+        {
+            offset_us += to_us - from_us;
+            part += 1;
+            moved = true;
+        }
+        let Some(&(from_us, _)) = job.segments.get(part) else {
+            return Ok(());
+        };
+        if moved && let Some(keyframe) = keyframe_to_seek(reached_us, from_us) {
+            reader.seek(keyframe)?;
+            reached_us = keyframe;
+            continue;
+        }
+        if pts_us < from_us {
+            continue;
+        }
+        if let Some(slot) = pacer.slot(offset_us + (pts_us - from_us)) {
+            // A new picture each time: this one leaves for the other thread.
+            let decoded = std::mem::replace(&mut picture, frame::Video::empty());
+            if pictures.send(Ok((decoded, slot))).is_err() {
+                // The other thread has stopped (an error of its own).
+                return Ok(());
             }
         }
     }
@@ -497,7 +623,7 @@ impl Pipeline<'_> {
 /// filters them, encodes them and writes them to the stream 0 of the file
 /// `create` starts. Returns the file, to be finished.
 fn encode_video(
-    mut reader: Reader,
+    reader: Reader,
     job: &Job,
     cancel: &AtomicBool,
     create: &mut dyn FnMut(StreamParams) -> Result<Writer, EditError>,
@@ -514,7 +640,7 @@ fn encode_video(
         .iter()
         .map(|&(from, to)| (to.min(info.duration_us.max(from)) - from).max(0))
         .sum();
-    let mut pipeline = Pipeline {
+    let pipeline = Pipeline {
         job,
         cancel,
         fps,
@@ -527,56 +653,35 @@ fn encode_video(
         done: 0.0,
     };
 
-    // The last keyframe the reading is known to have reached: a part is
-    // sought only when a later keyframe starts it.
-    let mut reached_us = info.keyframes_us.first().copied().unwrap_or(0);
-    let keyframe_to_seek = |reached_us: i64, from_us: i64| {
-        info.keyframes_us
-            .iter()
-            .rev()
-            .copied()
-            .find(|&keyframe| keyframe <= from_us)
-            .filter(|&keyframe| keyframe > reached_us)
-    };
-    let mut pacer = Pacer::new(fps);
-    let mut picture = frame::Video::empty();
-    // The part being read, and where it starts in the copy.
-    let mut part = 0;
-    let mut offset_us = 0i64;
-    if let Some(&(from_us, _)) = job.segments.first()
-        && let Some(keyframe) = keyframe_to_seek(reached_us, from_us)
-    {
-        reader.seek(keyframe)?;
-        reached_us = keyframe;
-    }
-    loop {
+    // Two threads: one of ours, at the lowest priority, decodes (the decoder
+    // starts none of its own); this one filters, encodes and writes.
+    std::thread::scope(|scope| {
+        let (sender, pictures) = sync_channel::<Decoded>(QUEUE);
+        std::thread::Builder::new()
+            .name("clipper-edit-decode".into())
+            .spawn_scoped(scope, move || {
+                lower_thread_priority();
+                if let Err(e) = decode_parts(reader, job, fps, cancel, &sender) {
+                    let _ = sender.send(Err(e));
+                }
+            })?;
+        // `pictures` is dropped when this returns, whatever it returns: the
+        // decoding thread, if it still runs, then stops at its next picture.
+        encode_pictures(pictures, pipeline, cancel)
+    })
+}
+
+/// Filters, encodes and writes the pictures the decoding thread gives, to
+/// its last one or its error. Returns the file, to be finished.
+fn encode_pictures(
+    pictures: Receiver<Decoded>,
+    mut pipeline: Pipeline,
+    cancel: &AtomicBool,
+) -> Result<Writer, EditError> {
+    for decoded in pictures {
         cancelled(cancel)?;
-        let Some(pts_us) = reader.read(&mut picture)? else {
-            break;
-        };
-        reached_us = reached_us.max(pts_us);
-        let mut moved = false;
-        while let Some(&(from_us, to_us)) = job.segments.get(part)
-            && pts_us >= to_us
-        {
-            offset_us += to_us - from_us;
-            part += 1;
-            moved = true;
-        }
-        let Some(&(from_us, _)) = job.segments.get(part) else {
-            break;
-        };
-        if moved && let Some(keyframe) = keyframe_to_seek(reached_us, from_us) {
-            reader.seek(keyframe)?;
-            reached_us = keyframe;
-            continue;
-        }
-        if pts_us < from_us {
-            continue;
-        }
-        if let Some(slot) = pacer.slot(offset_us + (pts_us - from_us)) {
-            pipeline.picture(&mut picture, slot)?;
-        }
+        let (mut picture, slot) = decoded?;
+        pipeline.picture(&mut picture, slot)?;
     }
     cancelled(cancel)?;
     pipeline.finish()
@@ -923,6 +1028,22 @@ mod tests {
         // A graph FFmpeg cannot read is an error, not a panic.
         let bad = Filter::new(&first, Rational(30, 1), "avgblur=sizeX=ten,format=nv12");
         assert!(matches!(bad, Err(EditError::Ffmpeg(_))));
+    }
+
+    #[test]
+    fn a_seek_in_a_fine_time_base_reaches_its_keyframe() {
+        // A keyframe at 2/3 s, 6 666 667 ticks of 100 ns: the analysis says
+        // 666 667 µs, which is 6 666 670 ticks, and 333 333 µs for the one
+        // at 3 333 333 ticks (3 333 330). Both are reached.
+        let fine = Rational(1, 10_000_000);
+        assert!(seek_timestamp(666_667, fine) >= 6_666_667);
+        assert!(seek_timestamp(333_333, fine) >= 3_333_333);
+        // And never a whole µs later.
+        assert!(seek_timestamp(333_333, fine) < 3_333_340);
+        // A tick of 1 µs or more: the time of the keyframe is its timestamp.
+        assert_eq!(seek_timestamp(1_000_000, Rational(1, 90_000)), 90_000);
+        assert_eq!(seek_timestamp(666_667, Rational(1, 1_000_000)), 666_667);
+        assert_eq!(seek_timestamp(2_000_000, Rational(1001, 30_000)), 60);
     }
 
     #[test]

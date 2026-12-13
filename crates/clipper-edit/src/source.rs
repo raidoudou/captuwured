@@ -180,10 +180,7 @@ pub fn analyze(path: &Path) -> Result<SourceInfo, EditError> {
     let stream = input
         .stream(video.index)
         .ok_or_else(|| invalid("the clip has no video stream"))?;
-    let rate = match stream.rate() {
-        Rational(num, den) if num > 0 && den > 0 => stream.rate(),
-        _ => stream.avg_frame_rate(),
-    };
+    let rate = frame_rate(stream.rate(), stream.avg_frame_rate());
     let codec = match video.parameters.id() {
         codec::Id::H264 => Some(Codec::H264),
         codec::Id::HEVC => Some(Codec::Hevc),
@@ -228,6 +225,25 @@ pub fn analyze(path: &Path) -> Result<SourceInfo, EditError> {
         keyframes_us,
         tracks,
     })
+}
+
+/// Highest frame rate taken from `r_frame_rate`: past it, it is the grid of
+/// the timestamps of a clip of variable rate (1000, 90 000…), not a rate.
+const MAX_FRAME_RATE: i32 = 240;
+
+/// The frame rate of a video stream: its `r_frame_rate` (`rate`), or its
+/// average rate when it has none, or one that is not a rate (more than
+/// [`MAX_FRAME_RATE`]) while the average is known.
+fn frame_rate(rate: Rational, average: Rational) -> Rational {
+    let known = |r: Rational| r.numerator() > 0 && r.denominator() > 0;
+    let too_high = |r: Rational| {
+        i64::from(r.numerator()) > i64::from(MAX_FRAME_RATE) * i64::from(r.denominator())
+    };
+    if known(rate) && !(too_high(rate) && known(average)) {
+        rate
+    } else {
+        average
+    }
 }
 
 /// Bitrate of the whole file: `size × 8 / duration`; 0 without a duration.
@@ -664,6 +680,25 @@ fn paste(picture: &frame::Video, strip: &mut frame::Video, x: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_frame_rate_of_a_variable_clip_is_its_average() {
+        let (none, average) = (Rational(0, 0), Rational(359, 6));
+        assert_eq!(frame_rate(Rational(60, 1), average), Rational(60, 1));
+        assert_eq!(frame_rate(Rational(240, 1), average), Rational(240, 1));
+        assert_eq!(
+            frame_rate(Rational(30_000, 1001), none),
+            Rational(30_000, 1001)
+        );
+        // The grid of the timestamps, not a rate.
+        assert_eq!(frame_rate(Rational(1000, 1), average), average);
+        assert_eq!(frame_rate(Rational(90_000, 1), average), average);
+        assert_eq!(frame_rate(Rational(241, 1), average), average);
+        // Nothing better known.
+        assert_eq!(frame_rate(Rational(1000, 1), none), Rational(1000, 1));
+        assert_eq!(frame_rate(none, average), average);
+        assert_eq!(frame_rate(Rational(0, 1), average), average);
+    }
 
     #[test]
     fn nearest_takes_the_closest_and_the_smaller_of_two() {
