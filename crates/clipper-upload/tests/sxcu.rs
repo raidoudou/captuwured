@@ -576,3 +576,45 @@ fn no_secret_appears_in_an_upload_error() {
     let error = with_ctl(|ctl| upload(&u, &http(), &path, ctl)).unwrap_err();
     check(&error);
 }
+
+#[test]
+fn a_refused_request_url_never_shows_its_secrets() {
+    let cases = [
+        // Bad scheme, no host, no scheme: refused, query secret hidden.
+        (
+            "htps://host.example/api?apikey=URLSECRET1",
+            "htps://host.example/api",
+        ),
+        ("https:///api?token=URLSECRET1#URLSECRET1", "https:///api"),
+        ("host.example/api?key=URLSECRET1", "host.example/api"),
+        // Credentials in the address: refused, never echoed.
+        (
+            "https://user:URLSECRET1@host.example/api",
+            "https://host.example/api",
+        ),
+        (
+            "https://URLSECRET1@host.example/api?k=URLSECRET1",
+            "https://host.example/api",
+        ),
+        ("ftp://user:URLSECRET1@host.example/", "ftp://host.example/"),
+    ];
+    for (url, shown) in cases {
+        let text = format!(r#"{{"RequestURL": "{url}", "FileFormName": "file"}}"#);
+        let error = parse_sxcu(&text).expect_err(url);
+        assert!(!error.contains("URLSECRET1"), "{url}: {error}");
+        assert!(error.contains("RequestURL invalide"), "{url}: {error}");
+        assert!(error.contains(shown), "{url}: {error}");
+    }
+    let error = parse_sxcu(
+        r#"{"RequestURL": "https://user:pass1234@host.example/api", "FileFormName": "file"}"#,
+    )
+    .unwrap_err();
+    assert!(error.contains("identifiants"), "{error}");
+
+    // An `@` in the query is not userinfo.
+    let u = parse_sxcu(
+        r#"{"RequestURL": "https://host.example/api?mail=a@b.example", "FileFormName": "file"}"#,
+    )
+    .unwrap();
+    assert_eq!(u.name, "host.example");
+}

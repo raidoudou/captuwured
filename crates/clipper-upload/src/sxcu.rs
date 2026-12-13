@@ -216,9 +216,19 @@ pub fn parse_sxcu(text: &str) -> Result<Uploader, String> {
         .map(|u| u.trim().to_owned())
         .filter(|u| !u.is_empty())
         .ok_or("Il manque RequestURL (l'adresse d'envoi)")?;
+    // The refusals name the address without its query nor its userinfo:
+    // both may hold a secret.
+    if authority(&url).contains('@') {
+        return Err(format!(
+            "RequestURL invalide : {} (identifiants dans l'adresse non gérés, \
+             les mettre dans un en-tête)",
+            shown_url(&url)
+        ));
+    }
     if !(url.starts_with("https://") || url.starts_with("http://")) || host(&url).is_empty() {
         return Err(format!(
-            "RequestURL invalide : {url} (http ou https attendu)"
+            "RequestURL invalide : {} (http ou https attendu)",
+            shown_url(&url)
         ));
     }
     refuse_syntax("RequestURL", &url, false)?;
@@ -759,12 +769,29 @@ fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The authority of an address (`user:pass@host:port`), scheme or not.
+fn authority(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or_default()
+}
+
 /// The host of an `http(s)://` address.
 fn host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let authority = authority.rsplit('@').next().unwrap_or_default();
+    let authority = authority(url).rsplit('@').next().unwrap_or_default();
     authority.split(':').next().unwrap_or_default()
+}
+
+/// `url` safe to show: without its query, fragment and userinfo.
+fn shown_url(url: &str) -> String {
+    let url = url.split(['?', '#']).next().unwrap_or_default();
+    let (scheme, rest) = match url.split_once("://") {
+        Some((scheme, rest)) => (format!("{scheme}://"), rest),
+        None => (String::new(), url),
+    };
+    let end = rest.find('/').unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    let authority = authority.rsplit('@').next().unwrap_or_default();
+    format!("{scheme}{authority}{path}")
 }
 
 fn is_secret_name(name: &str) -> bool {
