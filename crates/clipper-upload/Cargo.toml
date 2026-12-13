@@ -1,0 +1,17 @@
+[package]
+name = "clipper-upload"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+ureq.workspace = true
+# Used by the Fireshare client (media id).
+xxhash-rust.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
