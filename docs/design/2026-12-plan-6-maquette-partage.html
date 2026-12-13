@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Raidtech Clipper · maquette du partage (Plan 6)</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#141414;color:#fff;font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;padding:24px 28px 60px}
+h1{font:600 22px/1.2 "Segoe UI Variable Display","Segoe UI",sans-serif}
+.lead{color:#C5C5C5;margin:6px 0 22px;max-width:100ch}
+h2{font:600 16px/1.2 "Segoe UI Variable Display","Segoe UI",sans-serif;margin:30px 0 4px}
+h2 b{color:#60CDFF;margin-right:8px}
+.d{color:#C5C5C5;font-size:13px;margin-bottom:12px;max-width:110ch}
+
+/* jetons sombres de theme.css */
+.win{--mica:#202020;--main:#272727;--card:#2D2D2D;--sub:#323232;--tx:#FFFFFF;--mut:#C5C5C5;--dim:#9D9D9D;--acc:#60CDFF;--on-acc:#000;
+ --line:rgba(255,255,255,.08);--line-strong:rgba(255,255,255,.14);--ok:#6CCB5F;--ok-bg:#393D1B;--danger:#FF99A4;--danger-bg:#442726;
+ --field:#1F1F1F;--hover:rgba(255,255,255,.06);--acc-bg:#2B3F4A;--menu:#2C2C2C;--shadow-menu:0 8px 16px rgba(0,0,0,.4),0 0 2px rgba(0,0,0,.4);--backdrop:rgba(0,0,0,.5);
+ width:1280px;height:780px;background:var(--mica);border-radius:8px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.5);
+ font-size:13px;color:var(--tx);position:relative;font-variant-numeric:tabular-nums}
+.tb{height:40px;display:flex;align-items:center;gap:10px;padding:0 0 0 14px;flex:none;font-size:12px;color:var(--mut)}
+.tb .logo{width:16px;height:16px;border-radius:4px;background:var(--acc)}
+.tb .grow{flex:1}
+.tb .wc{display:flex;height:100%}.tb .wc i{width:46px;display:grid;place-items:center;font-style:normal}
+.btn{height:32px;padding:0 13px;display:inline-flex;align-items:center;gap:8px;font-size:13px;white-space:nowrap;background:var(--card);border:1px solid var(--line);border-bottom-color:var(--line-strong);border-radius:5px;color:var(--tx)}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--on-acc);font-weight:600}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--acc)}
+.btn.sm{height:26px;padding:0 9px;font-size:12px}
+.fld{height:32px;padding:0 11px;background:var(--field);border:1px solid var(--line);border-bottom-color:var(--line-strong);border-radius:5px;display:flex;align-items:center;color:var(--tx);font-size:13px}
+.kc{display:inline-block;font:600 11px/1 "Segoe UI",sans-serif;padding:3px 5px;border-radius:3px;background:var(--card);border:1px solid var(--line-strong);border-bottom-width:2px;color:var(--tx)}
+.seg{display:inline-flex;background:var(--field);border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.seg span{padding:6px 11px;color:var(--mut);font-size:12.5px;border-right:1px solid var(--line)}
+.seg span:last-child{border:0}
+.seg span.on{background:var(--sub);color:var(--tx);box-shadow:inset 0 -2px 0 var(--acc)}
+.tg{width:40px;height:20px;border-radius:10px;border:1px solid var(--mut);position:relative;flex:none}
+.tg::after{content:"";position:absolute;top:3px;left:4px;width:12px;height:12px;border-radius:50%;background:var(--mut)}
+.tg.on{background:var(--acc);border-color:var(--acc)}.tg.on::after{left:22px;background:var(--on-acc)}
+.ic{width:16px;height:16px;display:inline-grid;place-items:center;flex:none;font-style:normal;font-size:13px}
+
+/* bibliothèque */
+.body{flex:1;display:grid;grid-template-columns:220px 1fr;min-height:0}
+.side{padding:6px 8px;display:flex;flex-direction:column;gap:2px}
+.nav{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:5px;color:var(--mut)}
+.nav.on{background:var(--hover);color:var(--tx);box-shadow:inset 3px 0 0 var(--acc)}
+.nav em{margin-left:auto;font-style:normal;color:var(--dim);font-size:12px}
+.side .h4{font-size:12px;color:var(--dim);font-weight:600;margin:14px 10px 4px}
+.main{background:var(--main);border-top-left-radius:8px;border:1px solid var(--line);display:flex;flex-direction:column;min-width:0;position:relative}
+.tool{height:56px;display:flex;align-items:center;gap:8px;padding:0 16px;flex:none}
+.search{width:260px}
+.tool .grow{flex:1}
+.pill{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--acc);color:var(--on-acc);font-size:11px;font-weight:700;display:inline-grid;place-items:center}
+.grid{padding:4px 16px;display:grid;grid-template-columns:repeat(4,1fr);gap:16px 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.card.sel{outline:2px solid var(--acc);outline-offset:1px}
+.th{aspect-ratio:16/9;position:relative;background:linear-gradient(168deg,#04070f,#1a2b4d)}
+.th.a{background:radial-gradient(circle at 60% 130%,#c98552 0 30%,#7a4129 42%,transparent 44%),linear-gradient(168deg,#04070f,#1a2b4d)}
+.th.b{background:linear-gradient(180deg,#b57a48,#e2b47e 48%,#7b6650)}
+.th.c{background:radial-gradient(circle at 40% 58%,#ffc640 0 4%,rgba(255,112,32,.6) 12%,transparent 30%),linear-gradient(180deg,#22302f,#243020)}
+.th.d{background:linear-gradient(135deg,#355578,#7c9cc0)}
+.dur{position:absolute;right:6px;bottom:6px;background:rgba(0,0,0,.75);padding:1px 6px;border-radius:3px;font-size:11px;font-weight:600}
+.badge{position:absolute;left:6px;top:6px;display:flex;align-items:center;gap:5px;padding:2px 7px;border-radius:10px;font-size:11px;font-weight:600}
+.badge.ok{background:var(--ok-bg);color:var(--ok)}
+.badge.up{background:rgba(0,0,0,.72);color:#fff}
+.badge.up i{display:block;width:34px;height:4px;border-radius:2px;background:rgba(255,255,255,.25);overflow:hidden}
+.badge.up i::after{content:"";display:block;width:42%;height:100%;background:var(--acc)}
+.badge.ko{background:var(--danger-bg);color:var(--danger)}
+.meta{padding:7px 9px 9px}
+.meta b{display:block;font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta span{color:var(--dim);font-size:11.5px}
+
+/* menu contextuel */
+.menu{position:absolute;background:var(--menu);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow-menu);padding:4px;min-width:232px;z-index:5}
+.mi{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:5px;color:var(--tx)}
+.mi.hov{background:var(--hover)}
+.mi .r{margin-left:auto;color:var(--dim);font-size:12px}
+.mi .chk{color:var(--ok);font-weight:700}
+.mi.off{color:var(--dim)}
+.sep{height:1px;background:var(--line);margin:4px 6px}
+
+/* panneau des partages */
+.panel{position:absolute;top:0;right:0;bottom:0;width:372px;background:var(--card);border-left:1px solid var(--line-strong);box-shadow:-8px 0 24px rgba(0,0,0,.35);display:flex;flex-direction:column;z-index:4}
+.ph{display:flex;align-items:center;gap:10px;padding:14px 14px 10px}
+.ph b{font:600 15px/1 "Segoe UI Variable Display","Segoe UI",sans-serif}
+.ph .x{margin-left:auto;color:var(--mut)}
+.pl{flex:1;overflow:hidden;padding:0 8px}
+.ps{font-size:11.5px;color:var(--dim);font-weight:600;margin:10px 8px 4px}
+.it{display:grid;grid-template-columns:44px 1fr auto;gap:4px 10px;padding:9px 8px;border-radius:6px;align-items:center}
+.it:hover,.it:focus-visible{background:var(--hover)}
+.it .mini{grid-row:span 2;width:44px;height:25px;border-radius:3px}
+.it b{font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .st{font-size:11.5px;color:var(--mut);display:flex;gap:6px;align-items:center}
+.it .st.ok{color:var(--ok)}.it .st.ko{color:var(--danger)}
+.it .act{grid-row:span 2;display:flex;gap:2px}
+.it .act i{width:28px;height:28px;display:grid;place-items:center;border-radius:5px;color:var(--mut);font-style:normal}
+.bar{grid-column:2;height:4px;border-radius:2px;background:var(--line-strong);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--acc)}
+.dest{display:inline-flex;align-items:center;gap:4px;padding:0 6px;height:18px;border-radius:9px;background:var(--sub);font-size:11px;color:var(--mut)}
+.pf{padding:10px 14px;border-top:1px solid var(--line);color:var(--dim);font-size:12px;display:flex;align-items:center;gap:8px}
+
+/* toast */
+.toast{position:absolute;right:16px;bottom:16px;width:360px;background:#2B2B2B;border:1px solid var(--line-strong);border-radius:8px;box-shadow:var(--shadow-menu);padding:12px 14px;display:grid;grid-template-columns:20px 1fr;gap:2px 10px;z-index:6}
+.toast .l{width:20px;height:20px;border-radius:5px;background:var(--acc);grid-row:span 2}
+.toast b{font-size:12.5px}
+.toast span{color:var(--mut);font-size:12.5px}
+
+/* réglages */
+.set{flex:1;display:grid;grid-template-columns:260px 1fr;min-height:0}
+.content{background:var(--main);border-top-left-radius:8px;border:1px solid var(--line);overflow:hidden;padding:20px 28px}
+.content .h3{font:600 24px/1.2 "Segoe UI Variable Display","Segoe UI",sans-serif;margin-bottom:14px}
+.grp{font-weight:600;font-size:13.5px;margin:16px 0 6px}
+.row{background:var(--card);border:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:11px 16px;min-height:58px}
+.row+.row{border-top:0}
+.row:first-of-type{border-radius:6px 6px 0 0}
+.rows .row:last-child{border-radius:0 0 6px 6px}
+.row .t{flex:1}
+.row .t b{display:block;font-weight:400;font-size:13.5px}
+.row .t span{color:var(--mut);font-size:12px}
+.saved{display:inline-flex;align-items:center;gap:6px;color:var(--ok);font-size:12.5px}
+.warn{display:flex;gap:8px;align-items:flex-start;background:var(--danger-bg);color:var(--danger);border-radius:5px;padding:7px 10px;font-size:12px;margin-top:6px}
+.test{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--mut)}
+.test .ok{color:var(--ok)}
+
+/* dialogue */
+.scrim{position:absolute;inset:0;background:var(--backdrop);display:grid;place-items:center;z-index:9}
+.dlg{width:460px;background:var(--card);border:1px solid var(--line-strong);border-radius:8px;box-shadow:var(--shadow-menu);overflow:hidden}
+.dlg .c{padding:22px 24px 18px}
+.dlg .h4{font:600 19px/1.25 "Segoe UI Variable Display","Segoe UI",sans-serif;margin-bottom:10px}
+.dlg p{color:var(--mut);font-size:13px;margin-bottom:8px}
+.dlg .f{background:var(--sub);padding:16px 24px;display:flex;justify-content:flex-end;gap:8px}
+.note{font-size:12px;color:var(--dim);margin-top:8px}
+</style>
+</head>
+<body>
+<h1>Maquette du partage (Plan 6)</h1>
+<p class="lead">Trois écrans, en thème sombre ; le thème clair suit les mêmes jetons (<code>theme.css</code>). Rien ne bouge : c'est une image fixe des états importants.</p>
+
+<!-- ================= 1. Bibliothèque ================= -->
+<h2><b>1</b>Bibliothèque : menu « Partager », badges, panneau « Partages »</h2>
+<p class="d">Clic droit sur un clip : « Partager » (destination par défaut, touche <b>P</b>) et « Partager vers… » ; les destinations déjà faites sont cochées. Les cartes montrent l'état (Partagé, envoi en cours, échec). Le bouton « Partages » de la barre ouvre un panneau à droite, par-dessus la grille, avec les partages en cours puis récents. La notification de fin s'affiche en bas à droite de Windows (ici simulée).</p>
+<div class="win">
+ <div class="tb"><span class="logo"></span>Raidtech Clipper · Bibliothèque<span class="grow"></span><span class="wc"><i>—</i><i>▢</i><i>✕</i></span></div>
+ <div class="body">
+  <div class="side">
+   <div class="nav on"><span class="ic">▦</span>Tout<em>148</em></div>
+   <div class="nav"><span class="ic">▶</span>Clips<em>96</em></div>
+   <div class="nav"><span class="ic">◩</span>Captures<em>52</em></div>
+   <div class="h4">Jeux</div>
+   <div class="nav">Star Citizen<em>61</em></div>
+   <div class="nav">ARC Raiders<em>44</em></div>
+   <div class="nav">Helldivers 2<em>30</em></div>
+   <div class="nav">Bureau<em>13</em></div>
+  </div>
+  <div class="main">
+   <div class="tool">
+    <div class="fld search">⌕&nbsp; Rechercher</div>
+    <div class="seg"><span class="on">Tout</span><span>Clips</span><span>Captures</span></div>
+    <span class="grow"></span>
+    <button class="btn"><span class="ic">⇪</span>Partages <span class="pill">2</span></button>
+   </div>
+   <div class="grid">
+    <div class="card"><div class="th a"><span class="badge ok">✓ Partagé</span><span class="dur">2:00</span></div><div class="meta"><b>Star Citizen 2026-12-13 21-04-12</b><span>Aujourd'hui 21:04 · 612 Mo</span></div></div>
+    <div class="card sel"><div class="th b"><span class="badge up">Envoi <i></i></span><span class="dur">1:12</span></div><div class="meta"><b>ARC Raiders 2026-12-13 20-41-55</b><span>Aujourd'hui 20:41 · 371 Mo</span></div></div>
+    <div class="card"><div class="th c"><span class="dur">0:45</span></div><div class="meta"><b>Helldivers 2 2026-12-13 19-02-07</b><span>Aujourd'hui 19:02 · 230 Mo</span></div></div>
+    <div class="card"><div class="th d"><span class="badge ko">! Échec</span></div><div class="meta"><b>Bureau 2026-12-13 18-30-41</b><span>Aujourd'hui 18:30 · PNG 4,1 Mo</span></div></div>
+    <div class="card"><div class="th c"><span class="dur">2:00</span></div><div class="meta"><b>Helldivers 2 2026-12-12 23-12-50</b><span>Hier 23:12 · 598 Mo</span></div></div>
+    <div class="card"><div class="th a"><span class="dur">0:58</span></div><div class="meta"><b>Star Citizen 2026-12-12 22-48-03</b><span>Hier 22:48 · 290 Mo</span></div></div>
+    <div class="card"><div class="th b"><span class="badge ok">✓ Partagé</span><span class="dur">1:30</span></div><div class="meta"><b>ARC Raiders 2026-12-12 21-15-19 (Discord)</b><span>Hier 21:15 · 9,4 Mo</span></div></div>
+    <div class="card"><div class="th d"></div><div class="meta"><b>Bureau 2026-12-12 17-03-22</b><span>Hier 17:03 · PNG 3,8 Mo</span></div></div>
+   </div>
+
+   <!-- menu contextuel ouvert sur la carte 3 -->
+   <div class="menu" style="left:520px;top:150px">
+    <div class="mi"><span class="ic">▶</span>Ouvrir<span class="r">Entrée</span></div>
+    <div class="mi"><span class="ic">✂</span>Éditer<span class="r"><span class="kc">E</span></span></div>
+    <div class="sep"></div>
+    <div class="mi"><span class="ic">⇪</span>Partager<span class="r">Fireshare · <span class="kc">P</span></span></div>
+    <div class="mi hov"><span class="ic">⇪</span>Partager vers…<span class="r">›</span></div>
+    <div class="sep"></div>
+    <div class="mi"><span class="ic">✎</span>Renommer<span class="r"><span class="kc">F2</span></span></div>
+    <div class="mi"><span class="ic">▭</span>Afficher dans le dossier</div>
+    <div class="sep"></div>
+    <div class="mi" style="color:var(--danger)"><span class="ic">✕</span>Supprimer<span class="r"><span class="kc">Suppr</span></span></div>
+   </div>
+   <div class="menu" style="left:756px;top:226px;min-width:250px">
+    <div class="mi"><span class="ic">☁</span>Fireshare<span class="r">par défaut</span></div>
+    <div class="mi"><span class="ic">◆</span>Copier pour Discord</div>
+    <div class="mi"><span class="ic">⇧</span>catbox.moe<span class="r">public</span></div>
+    <div class="sep"></div>
+    <div class="mi off"><span class="ic">＋</span>Ajouter un uploader… (Réglages)</div>
+   </div>
+  </div>
+ </div>
+ <div class="toast"><span class="l"></span><b>Raidtech Clipper</b><span>Lien copié : https://clips.exemple.fr/w/8f3a9c…</span></div>
+</div>
+
+<h2><b>1 bis</b>Le panneau « Partages » ouvert</h2>
+<p class="d">En cours d'abord (étape, progression, destination, débit limité en jeu), puis les récents. Actions au survol : Annuler, Réessayer, Copier le lien, Afficher le média. Une note dit quand une vidéo est restée privée ou quand le prochain essai aura lieu.</p>
+<div class="win" style="height:640px">
+ <div class="tb"><span class="logo"></span>Raidtech Clipper · Bibliothèque<span class="grow"></span><span class="wc"><i>—</i><i>▢</i><i>✕</i></span></div>
+ <div class="body">
+  <div class="side">
+   <div class="nav on"><span class="ic">▦</span>Tout<em>148</em></div>
+   <div class="nav"><span class="ic">▶</span>Clips<em>96</em></div>
+   <div class="nav"><span class="ic">◩</span>Captures<em>52</em></div>
+  </div>
+  <div class="main">
+   <div class="tool"><div class="fld search">⌕&nbsp; Rechercher</div><span class="grow"></span><button class="btn" style="background:var(--sub)"><span class="ic">⇪</span>Partages <span class="pill">2</span></button></div>
+   <div class="grid" style="opacity:.55">
+    <div class="card"><div class="th a"></div><div class="meta"><b>Star Citizen</b><span>…</span></div></div>
+    <div class="card"><div class="th b"></div><div class="meta"><b>ARC Raiders</b><span>…</span></div></div>
+    <div class="card"><div class="th c"></div><div class="meta"><b>Helldivers 2</b><span>…</span></div></div>
+    <div class="card"><div class="th d"></div><div class="meta"><b>Bureau</b><span>…</span></div></div>
+   </div>
+   <div class="panel">
+    <div class="ph"><b>Partages</b><span class="x">✕</span></div>
+    <div class="pl">
+     <div class="ps">En cours</div>
+     <div class="it"><span class="mini th b"></span><b>ARC Raiders 2026-12-13 20-41-55</b><span class="act"><i title="Annuler">✕</i></span>
+      <span class="st"><span class="dest">☁ Fireshare</span>Envoi 42 % · 1,8 Mo/s (limité en jeu)</span></div>
+     <div class="it" style="padding-top:0"><span></span><div class="bar"><i style="width:42%"></i></div></div>
+     <div class="it"><span class="mini th c"></span><b>Helldivers 2 2026-12-13 19-02-07</b><span class="act"><i title="Annuler">✕</i></span>
+      <span class="st"><span class="dest">☁ Fireshare</span>En attente de la fin de la partie</span></div>
+     <div class="ps">Récents</div>
+     <div class="it"><span class="mini th a"></span><b>Star Citizen 2026-12-13 21-04-12</b><span class="act"><i title="Copier le lien">⧉</i><i title="Afficher">▭</i></span>
+      <span class="st ok"><span class="dest">☁ Fireshare</span>Partagé · publique · 21:07</span></div>
+     <div class="it"><span class="mini th b"></span><b>ARC Raiders 2026-12-12 21-15-19</b><span class="act"><i title="Copier à nouveau">◆</i></span>
+      <span class="st ok"><span class="dest">◆ Discord</span>Prêt à coller · 9,4 Mo</span></div>
+     <div class="it"><span class="mini th a"></span><b>Star Citizen 2026-12-12 22-48-03</b><span class="act"><i title="Copier le lien">⧉</i></span>
+      <span class="st ok"><span class="dest">☁ Fireshare</span>Partagé · restée privée (double authentification)</span></div>
+     <div class="it"><span class="mini th d"></span><b>Bureau 2026-12-13 18-30-41</b><span class="act"><i title="Réessayer">↻</i></span>
+      <span class="st ko"><span class="dest">☁ Fireshare</span>Échec : votre Fireshare n'accepte pas les images</span></div>
+     <div class="it"><span class="mini th c"></span><b>Helldivers 2 2026-12-12 23-12-50</b><span class="act"><i title="Réessayer maintenant">↻</i><i title="Annuler">✕</i></span>
+      <span class="st">Serveur injoignable · nouvel essai à 21:42 (3/8)</span></div>
+    </div>
+    <div class="pf">Les envois reprennent tout seuls après une coupure ou un redémarrage.</div>
+   </div>
+  </div>
+ </div>
+</div>
+
+<!-- ================= 2. Réglages ================= -->
+<h2><b>2</b>Réglages › Partage</h2>
+<p class="d">Nouvelle section de la fenêtre Réglages. Les secrets ne sont jamais réaffichés : « Enregistré », avec Remplacer et Effacer. « Tester » vérifie le jeton puis la connexion du compte. Une adresse en <code>http://</code> affiche l'avertissement rouge.</p>
+<div class="win" style="height:900px">
+ <div class="tb"><span class="logo"></span>Raidtech Clipper · Réglages<span class="grow"></span><span class="wc"><i>—</i><i>▢</i><i>✕</i></span></div>
+ <div class="set">
+  <div class="side">
+   <div class="nav"><span class="ic">⚙</span>Général</div>
+   <div class="nav"><span class="ic">⌨</span>Raccourcis</div>
+   <div class="nav"><span class="ic">●</span>Enregistrement</div>
+   <div class="nav"><span class="ic">◈</span>Jeux</div>
+   <div class="nav"><span class="ic">⌖</span>Détection</div>
+   <div class="nav on"><span class="ic">⇪</span>Partage</div>
+  </div>
+  <div class="content">
+   <div class="h3">Partage</div>
+   <div class="rows">
+    <div class="row"><div class="t"><b>Destination par défaut</b><span>Utilisée par « Partager » et l'envoi automatique ; chaque jeu peut la changer.</span></div>
+     <div class="fld" style="width:220px;justify-content:space-between">Fireshare <span>⌄</span></div></div>
+   </div>
+
+   <div class="grp">Fireshare</div>
+   <div class="rows">
+    <div class="row"><div class="t"><b>Adresse du serveur</b><span>Exemple : https://clips.exemple.fr</span></div>
+     <div class="fld" style="width:320px">https://clips.exemple.fr</div></div>
+    <div class="row"><div class="t"><b>Jeton d'envoi</b><span>Dans Fireshare : Settings › Security › Upload Tokens.</span></div>
+     <span class="saved">✓ Enregistré</span><button class="btn sm">Remplacer</button><button class="btn sm ghost">Effacer</button></div>
+    <div class="row"><div class="t"><b>Compte (pour rendre les vidéos publiques)</b><span>Facultatif. Sans compte, les vidéos restent privées : le lien marche quand même.</span></div>
+     <div class="fld" style="width:150px">raid</div><span class="saved">✓ Mot de passe enregistré</span><button class="btn sm">Remplacer</button></div>
+    <div class="row"><div class="t"><b>Visibilité par défaut</b><span>Privée : absente de la page d'accueil de votre Fireshare, visible avec le lien.</span></div>
+     <div class="seg"><span class="on">Privée</span><span>Publique</span></div></div>
+    <div class="row"><div class="t"><b>Tester la connexion</b>
+      <div class="test"><span class="ok">✓ Jeton accepté (utilisateur raid) · images acceptées</span><span class="ok">✓ Connexion du compte réussie</span></div></div>
+     <button class="btn">Tester</button></div>
+   </div>
+   <div class="warn" style="width:620px">⚠ Exemple d'avertissement pour une adresse en http:// : le jeton et le mot de passe passeront en clair sur le réseau. À réserver à un réseau local.</div>
+
+   <div class="grp">Copier pour Discord</div>
+   <div class="rows">
+    <div class="row"><div class="t"><b>Taille maximale d'un fichier</b><span>Suivant votre compte Discord ou le boost du serveur.</span></div>
+     <div class="fld" style="width:260px;justify-content:space-between">Gratuit (20 Mio) <span>⌄</span></div></div>
+   </div>
+
+   <div class="grp">Pendant que vous jouez</div>
+   <div class="rows">
+    <div class="row"><div class="t"><b>Débit maximal des envois</b><span>Pour les jeux réglés sur « Débit limité ». Hors jeu, l'envoi va à pleine vitesse.</span></div>
+     <div class="fld" style="width:90px">5</div><span style="color:var(--mut)">Mo/s</span></div>
+   </div>
+
+   <div class="grp">Autres hébergeurs (format ShareX)</div>
+   <div class="rows">
+    <div class="row"><div class="t"><b>catbox.moe</b><span>Intégré · envoi anonyme, fichier public · 200 Mo au plus</span></div><span style="color:var(--dim);font-size:12px">Avertissement accepté</span></div>
+    <div class="row"><div class="t"><b>Zipline (maison)</b><span>https://z.exemple.fr/api/upload · 1 secret enregistré (Authorization)</span></div><button class="btn sm ghost">Supprimer</button></div>
+    <div class="row"><div class="t"><span>Importer un fichier .sxcu exporté de ShareX ou fourni par l'hébergeur.</span></div><button class="btn">Importer un .sxcu…</button></div>
+   </div>
+  </div>
+ </div>
+</div>
+
+<!-- ================= 3. Profil + dialogue ================= -->
+<h2><b>3</b>Profil de jeu : réglages de partage, et l'avertissement « fichier public »</h2>
+<p class="d">Dans Réglages › Jeux › (un jeu), un groupe « Partage » s'ajoute. Les valeurs héritées du profil par défaut s'affichent comme pour les autres réglages. Choisir catbox.moe (ou un autre hébergeur public) pour l'envoi automatique demande d'abord d'accepter l'avertissement ; le même dialogue apparaît au premier partage manuel vers cet hébergeur.</p>
+<div class="win" style="height:700px">
+ <div class="tb"><span class="logo"></span>Raidtech Clipper · Réglages<span class="grow"></span><span class="wc"><i>—</i><i>▢</i><i>✕</i></span></div>
+ <div class="set">
+  <div class="side">
+   <div class="nav"><span class="ic">⚙</span>Général</div>
+   <div class="nav"><span class="ic">⌨</span>Raccourcis</div>
+   <div class="nav"><span class="ic">●</span>Enregistrement</div>
+   <div class="nav on"><span class="ic">◈</span>Jeux</div>
+   <div class="nav"><span class="ic">⌖</span>Détection</div>
+   <div class="nav"><span class="ic">⇪</span>Partage</div>
+  </div>
+  <div class="content">
+   <div class="h3">Star Citizen</div>
+   <div class="grp">Partage</div>
+   <div class="rows">
+    <div class="row"><div class="t"><b>Envoyer chaque clip automatiquement</b><span>Le lien arrive dans le presse-papier sans autre geste.</span></div><span class="tg on"></span></div>
+    <div class="row"><div class="t"><b>Envoyer chaque capture automatiquement</b><span>Hérité : non</span></div><span class="tg"></span></div>
+    <div class="row"><div class="t"><b>Destination</b><span>Hérité : Fireshare</span></div><div class="fld" style="width:220px;justify-content:space-between">catbox.moe <span>⌄</span></div></div>
+    <div class="row"><div class="t"><b>Moment de l'envoi pendant la partie</b><span>« Débit limité » protège votre ping.</span></div>
+     <div class="seg"><span class="on">Débit limité</span><span>Après la partie</span><span>Tout de suite</span></div></div>
+    <div class="row"><div class="t"><b>Visibilité sur Fireshare</b><span>Hérité : privée</span></div><div class="seg"><span class="on">Privée</span><span>Publique</span></div></div>
+    <div class="row"><div class="t"><b>Retirer ma voix et mon micro</b><span>La copie envoyée garde seulement le son du jeu.</span></div><span class="tg"></span></div>
+   </div>
+  </div>
+ </div>
+ <div class="scrim">
+  <div class="dlg">
+   <div class="c">
+    <div class="h4">Envoyer vers catbox.moe ?</div>
+    <p>Les fichiers envoyés à catbox.moe sont publics : toute personne qui a le lien peut les voir, et ils restent en ligne. Raidtech Clipper ne peut pas les supprimer ensuite.</p>
+    <p>Avec l'envoi automatique, chaque clip de Star Citizen partira là-bas dès qu'il est sauvegardé.</p>
+   </div>
+   <div class="f"><button class="btn">Annuler</button><button class="btn pri">J'ai compris, utiliser catbox.moe</button></div>
+  </div>
+ </div>
+</div>
+
+<h2><b>4</b>Éditeur : « Partager » après un export</h2>
+<p class="d">Le bandeau de fin d'export de l'éditeur gagne un bouton « Partager » (destination par défaut), à côté de « Afficher dans la bibliothèque ». La copie part telle que vous l'avez réglée.</p>
+<div class="win" style="height:auto;padding:14px">
+ <div style="display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 14px">
+  <span style="color:var(--ok);font-weight:700">✓</span><span>Copie exportée : <b>Star Citizen 2026-12-13 21-04-12 (vertical).mp4</b></span><span style="flex:1"></span>
+  <button class="btn ghost">Afficher dans la bibliothèque</button><button class="btn pri"><span class="ic">⇪</span>Partager</button>
+ </div>
+ <div style="display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 14px;margin-top:10px">
+  <span style="color:var(--acc)">⇪</span><span>Partage vers Fireshare : envoi 63 %</span><span style="flex:1;max-width:280px;height:4px;border-radius:2px;background:var(--line-strong);overflow:hidden"><i style="display:block;width:63%;height:100%;background:var(--acc)"></i></span><span style="flex:1"></span><button class="btn ghost">Annuler</button>
+ </div>
+</div>
+</body>
+</html>
