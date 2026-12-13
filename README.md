@@ -15,8 +15,9 @@ L'app vit dans la zone de notification. L'option « Démarrer avec Windows » (r
 session, sans fenêtre.
 
 Désinstaller : Paramètres Windows → Applications → Raidtech Clipper. Les réglages, les profils et l'index de la
-bibliothèque restent, sauf si la case de suppression des données est cochée ; les clips et screenshots ne sont jamais
-supprimés.
+bibliothèque restent, sauf si la case de suppression des données est cochée : seuls les fichiers de l'app sont alors
+supprimés (réglages, profils, index, miniatures, journaux), jamais les clips et screenshots. Les réglages refusent pour
+la bibliothèque un dossier situé dans `%APPDATA%\Raidtech Clipper` ou `%LOCALAPPDATA%\Raidtech Clipper`.
 
 ### Emplacement des fichiers
 
@@ -84,18 +85,23 @@ Autres commandes, depuis `app/` : `npm run dev` (front seul dans un navigateur, 
 ## Compiler l'installeur
 
 ```powershell
+.\scripts\setup-ffmpeg.ps1
 . .\scripts\dev-env.ps1
 cd app
 npm ci
 npm run tauri build
 ```
 
+`setup-ffmpeg.ps1` vient d'abord : il vérifie que `third_party\ffmpeg\` est bien le build épinglé (fichier `PIN`) et
+s'arrête sinon (`-Force` le remplace). La compilation le signale aussi par un avertissement cargo (« FFmpeg in … »)
+quand `PIN` manque ou ne correspond à aucun build épinglé : n'en livrer aucun installeur.
+
 Résultat : `target\release\bundle\nsis\Raidtech Clipper_0.1.0_x64-setup.exe` (installeur NSIS, français et anglais).
 Au premier build, le CLI Tauri télécharge NSIS et ses greffons depuis les dépôts officiels de Tauri
 (`github.com/tauri-apps/binary-releases`) dans `%LOCALAPPDATA%\tauri\NSIS`. L'installeur embarque l'exe, les DLL de
 `third_party\ffmpeg\bin` (à côté de l'exe) et `app\src-tauri\licenses\` (dans `licenses\`) ; la configuration est
-dans `app\src-tauri\tauri.conf.json` (section `bundle`) et `app\src-tauri\installer-hooks.nsh` (suppression des
-données à la désinstallation).
+dans `app\src-tauri\tauri.conf.json` (section `bundle`) et `app\src-tauri\installer-hooks.nsh` (DLL FFmpeg d'une
+ancienne version retirées avant la copie ; fichiers de l'app supprimés à la désinstallation si demandé).
 
 Après un changement de dépendances (crates Rust ou paquets npm inclus dans le front), régénérer la liste des licences
 tierces, puis la commiter :
@@ -110,8 +116,11 @@ fichier puis lancer, depuis `app\` : `npm run tauri icon src-tauri/icons/source.
 ## FFmpeg épinglé
 
 `scripts\setup-ffmpeg.ps1` télécharge une version **datée** du build BtbN (`autobuild-2026-12-11-12-45`, FFmpeg
-`n9.1-34-g0cad0744d7`, variante `win64-lgpl-shared-9.1`), jamais `latest`, et vérifie son SHA-256 inscrit dans le
-script. Le détail (URL, empreinte, commit des sources) est dans `app\src-tauri\licenses\FFMPEG.md`.
+`n9.1-34-g0cad0744d7`, variante `win64-lgpl-shared-9.1`), jamais `latest`, et vérifie son SHA-256 inscrit dans
+`scripts\ffmpeg-pins.txt`. L'installation remplace `third_party\ffmpeg\` d'un bloc (un échec laisse l'ancienne en
+place) et y écrit `PIN` (le SHA-256 de l'archive) ; sans `-Force`, un `third_party\ffmpeg\` dont le `PIN` correspond
+est gardé, sinon le script s'arrête. Le détail (URL, empreinte, commit des sources) est dans
+`app\src-tauri\licenses\FFMPEG.md`.
 
 **Risque connu :** BtbN supprime ses versions datées au bout de quelques semaines. L'URL épinglée finira donc par
 répondre 404 et le script échouera au téléchargement sur une machine qui n'a pas encore `third_party\ffmpeg\`. Dans ce
@@ -121,12 +130,21 @@ cas :
    release `autobuild-…` la plus récente qui propose `ffmpeg-n9.1-…-win64-lgpl-shared-9.1.zip` (même version majeure,
    sinon `ffmpeg-next` ne compile plus).
 2. Relever son SHA-256 dans le fichier `checksums.sha256` de cette release (ou le champ « sha256 » de l'asset).
-3. Mettre à jour `Release`, `Name` et `Sha256` dans `$pins` de `scripts\setup-ffmpeg.ps1`, puis la version, l'URL,
-   l'empreinte et le commit dans `app\src-tauri\licenses\FFMPEG.md` (le commit est dans le nom :
-   `n9.1-34-g0cad0744d7` → `0cad0744d7`) ; si le texte de la licence change, recopier `third_party\ffmpeg\LICENSE.txt`.
+3. Remplacer la ligne de la version dans `scripts\ffmpeg-pins.txt` (release, nom de l'archive sans `.zip`, SHA-256),
+   puis mettre à jour `app\src-tauri\licenses\FFMPEG.md` : version, URL, empreinte, commit des sources et commit des
+   « Scripts de build ». Les hachages complets :
+   - commit des sources : le nom en donne le début (`n9.1-34-g0cad0744d7` → `0cad0744d7`) ; le hachage complet est
+     celui de <https://github.com/FFmpeg/FFmpeg/commit/0cad0744d7> (ou
+     `https://api.github.com/repos/FFmpeg/FFmpeg/commits/0cad0744d7`, champ `sha`) ;
+   - commit des scripts de build : celui du tag de la release,
+     `https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/git/ref/tags/<release>` (champ `object.sha`).
+
+   Si le texte de la licence change, recopier `third_party\ffmpeg\LICENSE.txt` dans
+   `app\src-tauri\licenses\FFmpeg-LGPL-3.0.txt`.
 4. `.\scripts\setup-ffmpeg.ps1 -Force`, puis `cargo test` et un nouvel installeur.
 
-Une machine qui a déjà `third_party\ffmpeg\` n'est pas touchée (le script ne télécharge rien sans `-Force`).
+Une machine qui a déjà le build épinglé dans `third_party\ffmpeg\` n'est pas touchée (rien n'est téléchargé sans
+`-Force`).
 
 ## Licences
 
@@ -135,6 +153,9 @@ Une machine qui a déjà `third_party\ffmpeg\` n'est pas touchée (le script ne 
   livrées en DLL non modifiées, remplaçables par l'utilisateur. Version exacte, sources et conditions dans
   `app\src-tauri\licenses\FFMPEG.md`. Les encodeurs AMD AMF sont ceux de FFmpeg (en-têtes AMF, licence MIT, compilés
   dans les DLL par BtbN) ; le projet ne distribue aucun en-tête ni SDK AMD.
+  **Bloquant pour la première publication publique :** les notices des bibliothèques tierces compilées dans les DLL
+  BtbN ne sont pas encore jointes (les rassembler, ou construire un FFmpeg plus réduit), et la release doit joindre
+  les sources de FFmpeg et les scripts de build BtbN ; voir `FFMPEG.md`, « Avant une publication ».
 - Crates Rust et paquets npm inclus dans l'app : `app\src-tauri\licenses\THIRD-PARTY.txt`, généré par
   `scripts\third-party-licenses.ps1`.
 

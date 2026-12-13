@@ -32,8 +32,16 @@ ultérieure** (`libavutil license: LGPL version 3 or later`). Le texte de la lic
   AMD AMF (licence MIT) y servent à compiler les encodeurs `*_amf` ; Raidtech Clipper n'en distribue aucun lui-même.
 - Le code source de Raidtech Clipper (GPL-3.0-or-later) est publié avec le projet.
 
-Si ces liens ne répondent plus, une copie des sources correspondantes peut être demandée aux auteurs de Raidtech
-Clipper.
+## Avant une publication
+
+**Bloquant pour la première publication publique :** les DLL contiennent, compilées par BtbN, de nombreuses
+bibliothèques tierces (voir les scripts de build) dont les notices de licence ne sont pas encore jointes à
+l'installeur. Avant de publier, il faut soit rassembler ces notices, soit construire un FFmpeg plus réduit (seulement
+ce que Raidtech Clipper utilise) dont les notices sont connues.
+
+Une publication publique joint aussi à la même release l'archive des sources de FFmpeg au commit ci-dessus et une
+copie des scripts de build BtbN à leur commit : les liens de ce fichier peuvent disparaître (les releases datées de
+BtbN sont supprimées au bout de quelques semaines).
 
 ## Remplacer les DLL
 

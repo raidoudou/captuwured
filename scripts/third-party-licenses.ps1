@@ -5,16 +5,33 @@
 # Nothing is downloaded: cargo runs with --locked --offline and npm packages come from app/node_modules.
 # Run from a session prepared with scripts/dev-env.ps1, after `npm ci` in app/.
 
+#
+# A crate that ships no licence file takes scripts/licenses-overrides/<crate>.txt, copied from its
+# official repository (Cargo metadata `repository`):
+#   alloc-stdlib       https://github.com/dropbox/rust-alloc-no-stdlib/blob/master/LICENSE
+#   webview2-com*      https://github.com/wravery/webview2-rs/blob/main/LICENSE
+# An npm package without one takes scripts/licenses-overrides/npm/<package>.txt:
+#   @tauri-apps/plugin-dialog  LICENSE_MIT of the tauri-plugin-dialog crate, same version and
+#                              repository (https://github.com/tauri-apps/plugins-workspace)
+# A crate or package with neither stops the script, unless listed in $noNoticeNeeded below.
+
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $root "app"
 $out = Join-Path $app "src-tauri\licenses\THIRD-PARTY.txt"
+$overrides = Join-Path $PSScriptRoot "licenses-overrides"
 $licenseFile = '^(licen[cs]e|copying|notice|unlicense)([-._].*)?$'
+
+# Crates without a licence file whose licence needs no copy of a notice here.
+$noNoticeNeeded = @{
+    "ffmpeg-sys-next" = "WTFPL : aucune notice exigée"
+    "selectors"       = "MPL-2.0 : texte de la licence plus bas (cssparser), sources dans le dépôt indiqué"
+}
 
 function Get-LicenseTexts([string]$dir) {
     Get-ChildItem -LiteralPath $dir -File |
-        Where-Object { $_.Name -match $licenseFile } |
+        Where-Object { $_.Name -match $licenseFile -and $_.Extension -ne ".spdx" } |
         Sort-Object Name |
         ForEach-Object {
             [pscustomobject]@{
@@ -56,14 +73,50 @@ $components = @()
 foreach ($id in $seen) {
     if ($members.Contains($id)) { continue }
     $p = $packages[$id]
+    $texts = @(Get-LicenseTexts (Split-Path -Parent $p.manifest_path))
+    if ($texts.Count -eq 0) {
+        $override = Join-Path $overrides "$($p.name).txt"
+        if (Test-Path -LiteralPath $override) {
+            $texts = @([pscustomobject]@{
+                    File = "licence du dépôt, scripts/licenses-overrides/$($p.name).txt"
+                    Text = ((Get-Content -LiteralPath $override -Raw) -replace "`r`n", "`n").Trim()
+                })
+        }
+        elseif (-not $noNoticeNeeded.ContainsKey($p.name)) {
+            throw "$($p.name) $($p.version) ships no licence file: add scripts/licenses-overrides/$($p.name).txt from its repository ($($p.repository))."
+        }
+    }
     $components += [pscustomobject]@{
         Kind    = "crate"
         Name    = $p.name
         Version = $p.version
         License = if ($p.license) { $p.license } else { "voir le fichier de licence" }
         Url     = if ($p.repository) { $p.repository } else { "https://crates.io/crates/$($p.name)" }
-        Texts   = @(Get-LicenseTexts (Split-Path -Parent $p.manifest_path))
+        Texts   = $texts
     }
+}
+
+# The Rust standard library, compiled into every Rust executable.
+$sysroot = (rustc --print sysroot).Trim()
+$rustLicenses = Join-Path $sysroot "share\doc\rust\licenses"
+$rustVersion = ((rustc --version) -split ' ')[1]
+$stdTexts = @([pscustomobject]@{
+        File = "notice"
+        Text = "Copyright (c) The Rust Project Contributors`n`nThe Rust standard library is dual-licensed under the MIT license and the Apache License, Version 2.0 (texts below); some of its dependencies carry their own notices, listed in COPYRIGHT-library.html of the Rust documentation (https://github.com/rust-lang/rust/blob/master/COPYRIGHT-library)."
+    })
+foreach ($f in "MIT.txt", "Apache-2.0.txt") {
+    $stdTexts += [pscustomobject]@{
+        File = $f
+        Text = ((Get-Content -LiteralPath (Join-Path $rustLicenses $f) -Raw) -replace "`r`n", "`n").Trim()
+    }
+}
+$components += [pscustomobject]@{
+    Kind    = "crate"
+    Name    = "std (bibliothèque standard de Rust)"
+    Version = $rustVersion
+    License = "MIT OR Apache-2.0"
+    Url     = "https://github.com/rust-lang/rust"
+    Texts   = $stdTexts
 }
 
 # --- npm packages ----------------------------------------------------------------------------
@@ -85,13 +138,24 @@ foreach ($name in $npmNames) {
     $dir = Join-Path $app "node_modules\$name"
     $pkg = Get-Content -LiteralPath (Join-Path $dir "package.json") -Raw | ConvertFrom-Json
     $repo = if ($pkg.repository.url) { $pkg.repository.url } elseif ($pkg.repository) { $pkg.repository } else { "https://www.npmjs.com/package/$name" }
+    $texts = @(Get-LicenseTexts $dir)
+    if ($texts.Count -eq 0) {
+        $override = Join-Path $overrides "npm\$name.txt"
+        if (-not (Test-Path -LiteralPath $override)) {
+            throw "npm package $name $($pkg.version) ships no licence file: add scripts/licenses-overrides/npm/$name.txt from its repository ($repo)."
+        }
+        $texts = @([pscustomobject]@{
+                File = "licence du dépôt, scripts/licenses-overrides/npm/$name.txt"
+                Text = ((Get-Content -LiteralPath $override -Raw) -replace "`r`n", "`n").Trim()
+            })
+    }
     $components += [pscustomobject]@{
         Kind    = "npm"
         Name    = $name
         Version = $pkg.version
         License = $pkg.license
         Url     = $repo
-        Texts   = @(Get-LicenseTexts $dir)
+        Texts   = $texts
     }
 }
 
@@ -119,7 +183,7 @@ foreach ($kind in @(@("crate", "Crates Rust"), @("npm", "Paquets npm"))) {
 $groups = [ordered]@{}
 foreach ($c in $components) {
     if ($c.Texts.Count -eq 0) {
-        $key = "(aucun fichier de licence dans le paquet ; licence déclarée : $($c.License))"
+        $key = "(aucun fichier de licence dans le paquet ; $($noNoticeNeeded[$c.Name]))"
         if (-not $groups.Contains($key)) { $groups[$key] = [System.Collections.Generic.List[string]]::new() }
         $groups[$key].Add("$($c.Name) $($c.Version)")
         continue

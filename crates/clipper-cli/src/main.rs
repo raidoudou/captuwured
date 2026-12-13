@@ -957,6 +957,36 @@ mod build_helper {
             );
             assert_eq!(artifact_dir(Path::new(r"X:\out")), None);
         }
+
+        const PINS: &str = "# version release archive sha256\n\
+                            9.1  rel  ffmpeg-9.1  ABCDEF0123\n";
+
+        #[test]
+        fn a_pinned_build_passes_the_pin_check() {
+            assert_eq!(pin_problem(Some("abcdef0123\r\n"), PINS), None);
+        }
+
+        #[test]
+        fn a_missing_or_unknown_pin_is_reported() {
+            let missing = pin_problem(None, PINS).unwrap();
+            assert!(missing.contains("no PIN file"), "{missing}");
+            let unknown = pin_problem(Some("0000"), PINS).unwrap();
+            assert!(unknown.contains("-Force"), "{unknown}");
+            // A comment line is not a pin.
+            assert!(pin_problem(Some("sha256"), PINS).is_some());
+        }
+
+        #[test]
+        fn the_pins_file_has_a_sha256_per_line() {
+            for line in FFMPEG_PINS
+                .lines()
+                .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+            {
+                let sha256 = line.split_whitespace().nth(3).unwrap_or_default();
+                assert_eq!(sha256.len(), 64, "{line}");
+                assert!(sha256.chars().all(|c| c.is_ascii_hexdigit()), "{line}");
+            }
+        }
     }
 }
 

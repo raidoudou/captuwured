@@ -25,14 +25,48 @@ fn artifact_dir(out_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Copies every DLL of `$FFMPEG_DIR/bin` into the artifact directory. Failures are
-/// reported as cargo warnings and never fail the build.
+/// The pinned FFmpeg builds: one line per version, `version release archive sha256`.
+const FFMPEG_PINS: &str = include_str!("../ffmpeg-pins.txt");
+
+/// What is wrong with an FFmpeg install whose `PIN` file (written by
+/// `scripts/setup-ffmpeg.ps1`: the SHA-256 of the archive) holds `pin`, given the pinned
+/// builds `pins`; `None` when it is one of them.
+fn pin_problem(pin: Option<&str>, pins: &str) -> Option<String> {
+    let Some(pin) = pin.map(str::trim) else {
+        return Some(
+            "no PIN file: not installed by scripts/setup-ffmpeg.ps1, the build is not verified"
+                .into(),
+        );
+    };
+    let pinned = pins
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| line.split_whitespace().nth(3))
+        .any(|sha256| sha256.eq_ignore_ascii_case(pin));
+    (!pinned).then(|| {
+        format!("PIN {pin} is not a pinned build; run scripts/setup-ffmpeg.ps1 -Force")
+    })
+}
+
+/// Copies every DLL of `$FFMPEG_DIR/bin` into the artifact directory, after a warning if
+/// `$FFMPEG_DIR` is not a pinned build. Failures are reported as cargo warnings and never
+/// fail the build.
 fn copy_ffmpeg_dlls() {
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
     let Some(ffmpeg_dir) = env::var_os("FFMPEG_DIR") else {
         println!("cargo:warning=FFMPEG_DIR not set; FFmpeg DLLs not copied");
         return;
     };
+    let pin_file = Path::new(&ffmpeg_dir).join("PIN");
+    println!("cargo:rerun-if-changed={}", pin_file.display());
+    let pin = fs::read_to_string(&pin_file).ok();
+    if let Some(problem) = pin_problem(pin.as_deref(), FFMPEG_PINS) {
+        println!(
+            "cargo:warning=FFmpeg in {}: {problem}",
+            Path::new(&ffmpeg_dir).display()
+        );
+    }
     let dll_dir = Path::new(&ffmpeg_dir).join("bin");
     println!("cargo:rerun-if-changed={}", dll_dir.display());
     println!("cargo:rerun-if-env-changed=CARGO_BUILD_BUILD_DIR");

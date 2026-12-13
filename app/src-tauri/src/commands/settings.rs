@@ -139,9 +139,63 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 pub(crate) const CONFIG_UNREADABLE: &str =
     "config.toml n'est pas lisible : réinitialisez-le ou ouvrez le fichier";
 
+/// Refusal of a library folder inside the app's own folders.
+pub(crate) const RESERVED_ROOT: &str = "Ce dossier est réservé à l'application : choisissez un autre emplacement pour la bibliothèque.";
+
+/// The app's own folders: `%APPDATA%\Raidtech Clipper` (settings, profiles,
+/// index) and `%LOCALAPPDATA%\Raidtech Clipper` (program, thumbnails, logs).
+/// The uninstaller clears them when asked to delete the app's data, so the
+/// library never goes there.
+fn app_dirs(state: &AppState) -> Vec<PathBuf> {
+    let mut dirs = vec![state.paths.dir.clone()];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push(PathBuf::from(local).join("Raidtech Clipper"));
+    }
+    dirs
+}
+
+/// `path` canonicalised as far as it exists (the missing end appended as
+/// is), without the `\\?\` prefix, in lower case: two spellings of one
+/// folder compare equal.
+fn comparable(path: &Path) -> PathBuf {
+    let mut existing = path;
+    let mut missing = Vec::new();
+    let mut full = loop {
+        if let Ok(canonical) = std::fs::canonicalize(existing) {
+            break canonical;
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name.to_owned());
+                existing = parent;
+            }
+            _ => {
+                missing.clear();
+                break path.to_path_buf();
+            }
+        }
+    };
+    for name in missing.iter().rev() {
+        full.push(name);
+    }
+    let text = full.to_string_lossy().to_lowercase();
+    let text = match text.strip_prefix(r"\\?\unc\") {
+        Some(share) => format!(r"\\{share}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned(),
+    };
+    PathBuf::from(text)
+}
+
+/// Whether `root` is one of `dirs` or inside one of them.
+fn is_reserved(root: &Path, dirs: &[PathBuf]) -> bool {
+    let root = comparable(root);
+    dirs.iter().any(|dir| root.starts_with(comparable(dir)))
+}
+
 /// The library folder of `new` when it is not that of the settings in use,
 /// marked as moving (refused while it already moves). Not created yet: see
-/// [`create_root`].
+/// [`create_root`]. A folder inside the app's own folders is refused
+/// ([`RESERVED_ROOT`]), even when it is the one in use.
 fn relocation_for(
     state: &AppState,
     new: &Config,
@@ -149,6 +203,9 @@ fn relocation_for(
 ) -> Result<Option<Relocation>, String> {
     let old = library_root(lock(&state.config).as_ref().ok()).map_err(|e| titled(NOT_SAVED, e))?;
     let root = library_root(Some(new)).map_err(|e| titled(NOT_SAVED, e))?;
+    if is_reserved(&root, &app_dirs(state)) {
+        return Err(RESERVED_ROOT.into());
+    }
     if same_dir(&old, &root) {
         return Ok(None);
     }
@@ -908,6 +965,65 @@ mod tests {
             assert!(host.log().is_empty(), "{:?}", host.log());
             assert!(events.names().is_empty());
         }
+    }
+
+    #[test]
+    fn a_library_inside_the_app_folders_is_refused() {
+        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        let config_dir = state.paths.dir.clone();
+        let upper = PathBuf::from(config_dir.to_string_lossy().to_uppercase());
+        for root in [
+            config_dir.join("Clips"),
+            // Another spelling of the folder itself.
+            PathBuf::from(format!("{}\\", upper.display())),
+            config_dir.join("profiles").join("..").join("Clips"),
+            local.join("RAIDTECH CLIPPER").join("Clips"),
+        ] {
+            let host = FakeHost::running();
+            let events = Recorder::default();
+            let config = Config {
+                library_dir: Some(root.clone()),
+                ..Config::default()
+            };
+            let error =
+                settings_save_impl(&state, &host, &events, config, false, false).unwrap_err();
+            assert_eq!(error, RESERVED_ROOT, "{}", root.display());
+            assert_eq!(config_text(&state), MINE);
+            assert!(host.log().is_empty(), "nothing applied: {:?}", host.log());
+            if root.ends_with("Clips") {
+                assert!(!root.exists(), "not created: {}", root.display());
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_next_to_the_app_folders_is_not_reserved() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = [temp.path().join("config")];
+        assert!(!is_reserved(&temp.path().join("config2"), &dirs));
+        assert!(!is_reserved(&temp.path().join("Clips"), &dirs));
+        assert!(is_reserved(&temp.path().join("CONFIG").join("x"), &dirs));
+    }
+
+    #[test]
+    fn a_reloaded_config_with_a_library_inside_the_app_folders_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        let inside = state.paths.dir.join("Clips");
+        fs::write(
+            state.paths.config_file(),
+            format!("library_dir = '{}'\n", inside.display()),
+        )
+        .unwrap();
+        let host = FakeHost::default();
+        let events = Recorder::default();
+        let error = settings_reload_impl(&state, &host, &events).unwrap_err();
+        assert_eq!(error, RESERVED_ROOT);
+        assert!(!inside.exists());
+        assert!(host.log().is_empty(), "{:?}", host.log());
+        assert_eq!(*lock(&state.config), Ok(Config::default()));
     }
 
     #[test]
