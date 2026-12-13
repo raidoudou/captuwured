@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::LibraryError;
 use crate::model::{GameCount, LibraryQuery, MediaItem, MediaKind, RescanReport, UploadStatus};
@@ -12,9 +12,11 @@ use crate::relocate::{Move, rename_no_replace};
 use crate::scan::{self, DiskFile, game_of, path_key};
 
 /// Schema version (`PRAGMA user_version`).
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
-const SCHEMA: &str = "
+/// Schema 1, as the first version created it (frozen: a new index runs it,
+/// then the migrations).
+const SCHEMA_V1: &str = "
 CREATE TABLE media (
     id            INTEGER PRIMARY KEY,
     path          TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -33,6 +35,17 @@ CREATE TABLE media (
 CREATE INDEX media_taken_at ON media (taken_at);
 CREATE INDEX media_game ON media (game);
 PRAGMA user_version = 1;
+";
+
+/// Schema 1 → 2: the edit settings of a media (JSON opaque to the library),
+/// deleted with its row.
+const MIGRATE_V2: &str = "
+CREATE TABLE edits (
+    media_id   INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+    data       TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+PRAGMA user_version = 2;
 ";
 
 const COLUMNS: &str = "id, path, game, kind, taken_at, duration_ms, bytes, width, height, hdr, \
@@ -433,7 +446,44 @@ impl Library {
         Ok(item)
     }
 
-    /// Removes rows from the index (the files are not touched).
+    /// The edit settings saved for the media `id` (JSON, opaque here), if
+    /// any. An unknown `id` has none.
+    pub fn edit(&self, id: i64) -> Result<Option<String>, LibraryError> {
+        Ok(self
+            .conn
+            .query_row("SELECT data FROM edits WHERE media_id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Saves (`Some`) or clears (`None`) the edit settings of the media `id`;
+    /// they stay with it when its file is renamed or moved and go when its
+    /// row is removed. Unknown `id`: [`LibraryError::NotFound`].
+    pub fn set_edit(&mut self, id: i64, data: Option<&str>) -> Result<(), LibraryError> {
+        let tx = self.conn.transaction()?;
+        let known = tx
+            .query_row("SELECT 1 FROM media WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if !known {
+            return Err(LibraryError::NotFound(id));
+        }
+        match data {
+            Some(data) => tx.execute(
+                "INSERT INTO edits (media_id, data, updated_at) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT (media_id) DO UPDATE SET data = excluded.data, \
+                 updated_at = excluded.updated_at",
+                params![id, data, now_ms()],
+            )?,
+            None => tx.execute("DELETE FROM edits WHERE media_id = ?1", [id])?,
+        };
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Removes rows from the index (the files are not touched), and their
+    /// edit settings.
     pub fn forget(&mut self, ids: &[i64]) -> Result<(), LibraryError> {
         let tx = self.conn.transaction()?;
         for id in ids {
@@ -521,20 +571,33 @@ pub struct ProbeCache {
 }
 
 fn open_conn(db: &Path) -> rusqlite::Result<Connection> {
-    let conn = Connection::open(db)?;
+    let mut conn = Connection::open(db)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     // FULL: a committed move or rename survives a power loss.
     conn.pragma_update(None, "synchronous", "FULL")?;
-    let version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    match version {
-        0 => conn.execute_batch(SCHEMA)?,
-        SCHEMA_VERSION => {}
-        v => {
+    // Per connection, off by default: without it, the edits of a removed
+    // media would stay (and go to the next media given its id).
+    conn.pragma_update(None, "foreign_keys", true)?;
+    if user_version(&conn)? != SCHEMA_VERSION {
+        // Immediate: another process opening the same index waits, then
+        // sees the version this one wrote.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version = user_version(&tx)?;
+        if !(0..=SCHEMA_VERSION).contains(&version) {
             return Err(rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_MISMATCH),
-                Some(format!("library index from a newer version (schema {v})")),
+                Some(format!(
+                    "library index from a newer version (schema {version})"
+                )),
             ));
         }
+        if version < 1 {
+            tx.execute_batch(SCHEMA_V1)?;
+        }
+        if version < 2 {
+            tx.execute_batch(MIGRATE_V2)?;
+        }
+        tx.commit()?;
     }
     // Detects a damaged file that still has a valid header.
     let check: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
@@ -545,6 +608,17 @@ fn open_conn(db: &Path) -> rusqlite::Result<Connection> {
         ));
     }
     Ok(conn)
+}
+
+fn user_version(conn: &Connection) -> rusqlite::Result<i32> {
+    conn.pragma_query_value(None, "user_version", |r| r.get(0))
+}
+
+/// Now in milliseconds since the Unix epoch.
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 /// Whether the file is not a usable database (as opposed to locked, denied…).
@@ -911,5 +985,134 @@ mod tests {
         );
         assert_eq!(report.added.len(), 1);
         assert_eq!(lib.get(id).unwrap().path, root.join("G1").join("a.png"));
+    }
+
+    fn edit_rows(lib: &Library) -> i64 {
+        lib.conn
+            .query_row("SELECT COUNT(*) FROM edits", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn an_index_of_schema_1_is_migrated() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        let path = dir
+            .path()
+            .join("Lib")
+            .join("G1")
+            .join("Jeu 2026-12-12 21-14-03.png");
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.execute(
+                "INSERT INTO media (path, game, kind, taken_at, bytes, mtime_ms) \
+                 VALUES (?1, 'G1', 'screenshot', '2026-12-12 21:14:03', 10, 5)",
+                [path.to_str().unwrap()],
+            )
+            .unwrap();
+            let v: i32 = conn
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .unwrap();
+            assert_eq!(v, 1);
+        }
+        let lib = Library::open(&db, dir.path().join("Lib")).unwrap();
+        let items = lib.list(&LibraryQuery::default()).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].path, path);
+        let v: i32 = lib
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, 2);
+        assert_eq!(lib.edit(items[0].id).unwrap(), None);
+        let fk: i32 = lib
+            .conn
+            .pragma_query_value(None, "foreign_keys", |r| r.get(0))
+            .unwrap();
+        assert_eq!(fk, 1);
+        drop(lib);
+        // Opened again: already at 2, nothing to do.
+        let lib = Library::open(&db, dir.path().join("Lib")).unwrap();
+        assert_eq!(lib.list(&LibraryQuery::default()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_index_of_a_newer_schema_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.pragma_update(None, "user_version", 3).unwrap();
+        }
+        let err = Library::open(&db, dir.path().join("Lib")).unwrap_err();
+        assert!(err.to_string().contains("newer version"), "{err}");
+        // Not taken for a damaged file: left in place.
+        assert!(db.is_file());
+    }
+
+    #[test]
+    fn edits_round_trip_and_follow_the_media() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Lib");
+        write_png(&root.join("G1").join("a.png"), 4);
+        let mut lib = Library::open(&dir.path().join("library.db"), root.clone()).unwrap();
+        let id = lib.rescan().unwrap().added[0].id;
+        assert_eq!(lib.edit(id).unwrap(), None);
+
+        lib.set_edit(id, Some("{\"a\":1}")).unwrap();
+        assert_eq!(lib.edit(id).unwrap().as_deref(), Some("{\"a\":1}"));
+        lib.set_edit(id, Some("{\"a\":2}")).unwrap();
+        assert_eq!(lib.edit(id).unwrap().as_deref(), Some("{\"a\":2}"));
+        assert_eq!(edit_rows(&lib), 1);
+
+        // Renamed by the app: kept.
+        lib.rename(id, "b").unwrap();
+        assert_eq!(lib.edit(id).unwrap().as_deref(), Some("{\"a\":2}"));
+
+        // Moved in the Explorer (same size and time, new name): found
+        // again by the rescan with the same id, edit kept.
+        std::fs::create_dir_all(root.join("G2")).unwrap();
+        std::fs::rename(root.join("G1").join("b.png"), root.join("G2").join("c.png")).unwrap();
+        let report = lib.rescan().unwrap();
+        assert!(
+            report.removed.is_empty() && report.added.is_empty(),
+            "{report:?}"
+        );
+        assert_eq!(report.updated.len(), 1, "{report:?}");
+        assert_eq!(report.updated[0].id, id);
+        assert_eq!(lib.edit(id).unwrap().as_deref(), Some("{\"a\":2}"));
+
+        // Forgotten: its edit goes with it.
+        lib.forget(&[id]).unwrap();
+        assert_eq!(edit_rows(&lib), 0);
+        assert!(matches!(lib.edit(id), Ok(None)));
+
+        // Indexed again (new row), then deleted on disk: the rescan
+        // removes the row and its edit.
+        let id = lib.rescan().unwrap().added[0].id;
+        lib.set_edit(id, Some("{}")).unwrap();
+        assert_eq!(edit_rows(&lib), 1);
+        std::fs::remove_file(root.join("G2").join("c.png")).unwrap();
+        assert_eq!(lib.rescan().unwrap().removed, [id]);
+        assert_eq!(edit_rows(&lib), 0);
+
+        // Cleared with None.
+        write_png(&root.join("G1").join("d.png"), 6);
+        let id = lib.rescan().unwrap().added[0].id;
+        lib.set_edit(id, Some("{}")).unwrap();
+        lib.set_edit(id, None).unwrap();
+        assert_eq!(lib.edit(id).unwrap(), None);
+        assert_eq!(edit_rows(&lib), 0);
+
+        assert!(matches!(
+            lib.set_edit(9999, Some("{}")),
+            Err(LibraryError::NotFound(9999))
+        ));
+        assert!(matches!(
+            lib.set_edit(9999, None),
+            Err(LibraryError::NotFound(9999))
+        ));
     }
 }

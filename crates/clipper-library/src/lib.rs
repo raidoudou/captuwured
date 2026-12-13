@@ -1,7 +1,10 @@
 //! Raidtech Clipper media library: SQLite index of the clips and screenshots
 //! of `<root>\<game>\`, kept in line with the disk by a rescan, plus renaming
 //! and moving the library to another folder, the thumbnails ([`Thumbnailer`]) and
-//! the deletion to the recycle bin ([`move_to_recycle_bin`]).
+//! the deletion to the recycle bin ([`move_to_recycle_bin`]). The index also
+//! keeps the edit settings of each media ([`Library::edit`],
+//! [`Library::set_edit`]), tied to its `id`: kept when the file is renamed
+//! or moved, removed with its row.
 //!
 //! Rescan rules ([`Library::rescan`]):
 //! - missing root (unplugged disk…): `root_missing`, **no** row removed;
@@ -14,8 +17,9 @@
 //!   stay untouched, and no missing row is removed during that rescan. A
 //!   folder Windows refuses to list and that holds no row is ignored instead
 //!   (`System Volume Information` in a library that is the root of a drive);
-//! - `<root>\<folder>\<name> <date>.mp4.part` or `.png.part`, named as the app
-//!   names its files, older than 10 minutes: deleted (an orphan of a crash);
+//! - `<root>\<folder>\<name> <date>.mp4.part` or `.png.part` (the date maybe
+//!   followed by ` (n)`, ` (édité)`, ` (vertical)`), named as the app names
+//!   its files and exported copies, older than 10 minutes: deleted (an orphan of a crash);
 //!   more recent: kept (a save in progress). Any other `.part` is another
 //!   program's file (a download in progress…): never deleted;
 //! - known path, same `(bytes, mtime_ms)`: nothing; changed: metadata read again;

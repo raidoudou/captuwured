@@ -148,7 +148,8 @@ fn is_part(path: &Path) -> bool {
 
 /// Whether the `.part` file `path` is one the app wrote: `<name>.mp4.part`
 /// or `<name>.png.part` where `<name>` ends with the date the app puts in
-/// its file names. The library folder is any folder the user chose, so any
+/// its file names, possibly followed by ` (n)`, ` (édité)`, ` (vertical)`
+/// (see [`taken_at_from_name`]: exported copies too). The library folder is any folder the user chose, so any
 /// other `.part` there (a download of a browser, of yt-dlp…) is someone
 /// else's file. A leftover of a file the user renamed is not recognized
 /// either: it stays.
@@ -241,10 +242,11 @@ pub(crate) fn path_key(path: &Path) -> String {
 }
 
 /// `"YYYY-MM-DD HH:MM:SS"` from a name ending with ` YYYY-MM-DD HH-MM-SS`,
-/// optionally followed by ` (n)` (the stem of a library file). `None` if
-/// there is no such date or it does not exist.
+/// optionally followed by any sequence of ` (n)`, ` (édité)` and
+/// ` (vertical)` (exact case: the names the app gives to files and exported
+/// copies). `None` if there is no such date or it does not exist.
 pub(crate) fn taken_at_from_name(stem: &str) -> Option<String> {
-    let stem = strip_number(stem);
+    let stem = strip_suffixes(stem);
     // " YYYY-MM-DD HH-MM-SS" is 20 ASCII bytes.
     let start = stem.len().checked_sub(20)?;
     let tail = stem.get(start..)?;
@@ -271,14 +273,15 @@ pub(crate) fn taken_at_from_name(stem: &str) -> Option<String> {
     Some(format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}"))
 }
 
-/// `stem` without a trailing ` (n)`.
-fn strip_number(stem: &str) -> &str {
-    if let Some(open) = stem.rfind(" (")
+/// `stem` without its trailing ` (n)`, ` (édité)` and ` (vertical)`, in
+/// any number and order.
+fn strip_suffixes(mut stem: &str) -> &str {
+    while let Some(open) = stem.rfind(" (")
         && let Some(inner) = stem[open + 2..].strip_suffix(')')
-        && !inner.is_empty()
-        && inner.bytes().all(|c| c.is_ascii_digit())
+        && (matches!(inner, "édité" | "vertical")
+            || (!inner.is_empty() && inner.bytes().all(|c| c.is_ascii_digit())))
     {
-        return &stem[..open];
+        stem = &stem[..open];
     }
     stem
 }
@@ -348,6 +351,46 @@ mod tests {
             taken_at_from_name("Jeu 2024-02-29 23-59-59").as_deref(),
             Some("2024-02-29 23:59:59")
         );
+    }
+
+    #[test]
+    fn copy_names_keep_the_date() {
+        for name in [
+            "Star Citizen 2026-12-12 21-14-03 (édité)",
+            "Star Citizen 2026-12-12 21-14-03 (vertical) (2)",
+            "Star Citizen 2026-12-12 21-14-03 (2) (édité) (3)",
+            "Star Citizen 2026-12-12 21-14-03 (vertical)",
+        ] {
+            assert_eq!(
+                taken_at_from_name(name).as_deref(),
+                Some("2026-12-12 21:14:03"),
+                "{name}"
+            );
+        }
+        for name in [
+            "Star Citizen 2026-12-12 21-14-03 (Édité)",
+            "Star Citizen 2026-12-12 21-14-03 (édité",
+            "Star Citizen 2026-12-12 21-14-03 (Vertical)",
+            "Star Citizen 2026-12-12 21-14-03 (édité)(2)",
+            "Star Citizen 2026-12-12 21-14-03  (édité)",
+            "Star Citizen 2026-12-12 21-14-03 ()",
+        ] {
+            assert_eq!(taken_at_from_name(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_orphan_copy_part_is_the_apps() {
+        assert!(is_own_part(Path::new(
+            "Jeu 2026-12-12 21-14-03 (vertical).mp4.part"
+        )));
+        assert!(is_own_part(Path::new(
+            r"C:\Lib\Jeu\Jeu 2026-12-12 21-14-03 (édité) (2).mp4.part"
+        )));
+        assert!(!is_own_part(Path::new(
+            "Jeu 2026-12-12 21-14-03 (Vertical).mp4.part"
+        )));
+        assert!(!is_own_part(Path::new("video.mp4.part")));
     }
 
     #[test]
