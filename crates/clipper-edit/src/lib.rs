@@ -22,3 +22,31 @@ pub enum EditError {
     #[error(transparent)]
     Core(#[from] clipper_core::CoreError),
 }
+
+#[cfg(test)]
+mod tests {
+    /// The project's slim FFmpeg must contain every filter the editor uses
+    /// (preview proxy, precise export, blurred-background vertical layout).
+    #[test]
+    fn the_ffmpeg_build_has_the_editor_filters() {
+        clipper_core::init().unwrap();
+        let missing: Vec<&str> = [
+            "buffer",
+            "buffersink",
+            "abuffer",
+            "abuffersink",
+            "format",
+            "null",
+            "scale",
+            "crop",
+            "split",
+            "avgblur",
+            "overlay",
+            "setsar",
+        ]
+        .into_iter()
+        .filter(|name| ffmpeg_next::filter::find(name).is_none())
+        .collect();
+        assert!(missing.is_empty(), "missing FFmpeg filters: {missing:?}");
+    }
+}

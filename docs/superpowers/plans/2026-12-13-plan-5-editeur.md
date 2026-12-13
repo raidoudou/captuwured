@@ -119,8 +119,8 @@ GIF et « Discord < 10 Mo », partage (Plan 6), montage de plusieurs clips.
   débit), une image clé par seconde.
 - **Débits** : Vertical 16 Mbit/s au-delà de 30 fps, 10 Mbit/s sinon ; Original précis = débit vidéo de la source ×
   (surface gardée / surface source), au moins 4 Mbit/s, codec de la source ; copie d'aperçu 8 Mbit/s.
-- **Fond flou** : arrière-plan réduit à 270×480 (remplissage puis recadrage), `boxblur=10:2`, agrandi à 1080×1920 ;
-  premier plan à 1080 px de large, centré verticalement. Filtres ajoutés à FFmpeg : `split`, `boxblur`, `overlay`,
+- **Fond flou** : arrière-plan réduit à 270×480 (remplissage puis recadrage), `avgblur=sizeX=10` appliqué deux fois (équivalent LGPL de `boxblur=10:2`, qui est sous GPL), agrandi à 1080×1920 ;
+  premier plan à 1080 px de large, centré verticalement. Filtres ajoutés à FFmpeg : `split`, `avgblur`, `overlay`,
   `setsar`.
 - **Fin d'export** : toast `Copie exportée : <nom>` (les toasts de l'app n'ont pas de bouton) ; si l'éditeur est ouvert,
   il affiche « Afficher dans la bibliothèque », qui ouvre la bibliothèque sur la copie sélectionnée.
@@ -181,23 +181,25 @@ GIF et « Discord < 10 Mo », partage (Plan 6), montage de plusieurs clips.
 
 ### Task 2: Filtres FFmpeg du fond flou (Opus)
 
+> Amendement (exécution) : `boxblur` dépend de `--enable-gpl` dans FFmpeg ; remplacé par `avgblur` (MIT), appliqué deux fois.
+
 **Files:**
-- Modify: `scripts/ffmpeg/build.sh` (`--enable-filter` : ajouter `split,boxblur,overlay,setsar`),
+- Modify: `scripts/ffmpeg/build.sh` (`--enable-filter` : ajouter `split,avgblur,overlay,setsar`),
   `scripts/ffmpeg-pins.txt`, `app/src-tauri/licenses/FFMPEG.md` (SHA, liste des filtres), `README.md` si la liste y
   figure, `docs/benchmarks/2026-12-plan-4.md` (tailles des DLL si elles changent)
 - Test: `crates/clipper-edit/src/lib.rs` (test `the_ffmpeg_build_has_the_editor_filters`)
 
 **Interfaces:**
-- Produces: un FFmpeg réduit qui contient les filtres `split`, `boxblur`, `overlay`, `setsar` en plus des précédents.
+- Produces: un FFmpeg réduit qui contient les filtres `split`, `avgblur`, `overlay`, `setsar` en plus des précédents.
 
 - [ ] **Step 1: test** `the_ffmpeg_build_has_the_editor_filters` : pour chaque nom de `["buffer", "buffersink",
-  "abuffer", "abuffersink", "format", "null", "scale", "crop", "split", "boxblur", "overlay", "setsar"]`,
+  "abuffer", "abuffersink", "format", "null", "scale", "crop", "split", "avgblur", "overlay", "setsar"]`,
   `ffmpeg_next::filter::find(name).is_some()`.
 - [ ] **Step 2: échec attendu** (`cargo test -p clipper-edit the_ffmpeg_build`).
 - [ ] **Step 3: recette** : ajouter les quatre filtres, `.\scripts\build-ffmpeg.ps1` (Docker), deux constructions →
   même SHA-256 ; nouvelle ligne d'épinglage ; `.\scripts\setup-ffmpeg.ps1 -Archive <zip>` ; `FFMPEG.md` à jour.
 - [ ] **Step 4: tests verts** : `cargo test --workspace --no-fail-fast` (miniatures comprises).
-- [ ] **Step 5: commit** `build(ffmpeg): filtres split, boxblur, overlay et setsar pour l'éditeur`.
+- [ ] **Step 5: commit** `build(ffmpeg): filtres split, avgblur, overlay et setsar pour l'éditeur`.
 
 ### Task 3: Modèle d'édition, préréglages intégrés, plan d'export (Opus)
 
@@ -294,7 +296,7 @@ GIF et « Discord < 10 Mo », partage (Plan 6), montage de plusieurs clips.
   - VerticalCrop 0.5 sur 3440×1440 → `"crop=810:1440:1314:0,scale=1080:1920,setsar=1,format=nv12"` ; sur 1920×1080 →
     `"crop=606:1080:656:0,scale=1080:1920,setsar=1,format=nv12"` ; `center_x` 0 → `x = 0` ; 1 → `x = 1314` sur 1920
     (le cadre reste dans l'image) ; 2560×1080 et 1280×720 → largeur `even(h × 9 / 16)` ;
-  - VerticalBlur → `"split=2[bg][fg];[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=10:2,scale=1080:1920,setsar=1[b];[fg]scale=1080:-2,setsar=1[f];[b][f]overlay=0:(H-h)/2,format=nv12"` ;
+  - VerticalBlur → `"split=2[bg][fg];[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,avgblur=sizeX=10,avgblur=sizeX=10,scale=1080:1920,setsar=1[b];[fg]scale=1080:-2,setsar=1[f];[b][f]overlay=0:(H-h)/2,format=nv12"` ;
   - `proxy_filter(3440) == "scale=1280:-2,setsar=1,format=nv12"`, `proxy_filter(1280) == "setsar=1,format=nv12"`.
 - [ ] **Step 4: échec attendu, implémenter, tests verts** (`cargo test -p clipper-edit`).
 - [ ] **Step 5: commit** `feat(edit): modèle d'édition, préréglages intégrés et plan d'export`.

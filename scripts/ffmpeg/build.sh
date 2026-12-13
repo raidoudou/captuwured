@@ -15,7 +15,9 @@
 #   decoder (the thumbnail tests read the JPEG thumbnails back);
 # - mov demuxer and mp4 muxer, file protocol, the parsers of these codecs, all bitstream
 #   filters (no external library);
-# - a few filters for the editor (Plan 5): cut, crop, scale, volume, mix.
+# - a few filters for the editor (Plan 5): cut, crop, scale, volume, mix, and the blurred
+#   background of the vertical format (split, avgblur, overlay, setsar). avgblur (MIT),
+#   applied twice, stands in for boxblur, which needs --enable-gpl.
 # Nothing else is autodetected (--disable-autodetect): the DLLs depend only on Windows
 # system DLLs, which the end of this script checks.
 set -euo pipefail
@@ -96,7 +98,7 @@ export PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig"
     --enable-parser=h264,hevc,av1,aac,mpeg4video,png,mjpeg \
     --enable-bsfs \
     --enable-protocol=file \
-    --enable-filter=buffer,buffersink,abuffer,abuffersink,format,aformat,null,anull,scale,crop,trim,atrim,setpts,asetpts,volume,amix,aresample,concat
+    --enable-filter=buffer,buffersink,abuffer,abuffersink,format,aformat,null,anull,scale,crop,trim,atrim,setpts,asetpts,volume,amix,aresample,concat,split,avgblur,overlay,setsar
 make -j"$JOBS"
 make install
 CONFIGURE_LINE=$(sed -n 's/^FFMPEG_CONFIGURATION=//p' ffbuild/config.mak)

@@ -122,7 +122,8 @@ fichier puis lancer, depuis `app\` : `npm run tauri icon src-tauri/icons/source.
 ## FFmpeg épinglé
 
 Le projet compile son propre FFmpeg, **réduit** à ce que l'app utilise : encodeurs AMF et AAC, décodage H.264, HEVC
-et AV1 (dav1d), PNG (zlib), mux MP4 et quelques filtres pour l'éditeur. Les DLL font environ 13 Mo, contre 160 Mo
+et AV1 (dav1d), PNG (zlib), mux MP4 et quelques filtres pour l'éditeur (dont `avgblur`, sous licence MIT, pour le fond
+flou : `boxblur` exigerait une build GPL). Les DLL font environ 13 Mo, contre 160 Mo
 pour un build complet. La recette est dans `scripts\ffmpeg\` :
 
 - `Dockerfile` : la chaîne de compilation (Ubuntu, MinGW-w64), dans un conteneur Linux ;

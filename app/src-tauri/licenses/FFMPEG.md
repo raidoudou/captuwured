@@ -6,9 +6,11 @@ installées à côté de `raidtech-clipper.exe` (`avcodec-63.dll`, `avfilter-12.
 
 Le projet les compile lui-même, sans modifier les sources de FFmpeg, en version **réduite** : elles ne contiennent que
 ce que l'app utilise. Elles comprennent les encodeurs AMD AMF, l'encodeur AAC, et le décodage H.264, HEVC et AV1 pour
-les miniatures et l'éditeur. La recette complète est dans le dossier `scripts/ffmpeg/` des sources de Raidtech Clipper :
-`Dockerfile`, `build.sh`, et `sources.txt` qui donne les archives et leurs empreintes. La compilation est
-reproductible : la même recette redonne des fichiers identiques au bit près.
+les miniatures et l'éditeur, et les quelques filtres de l'éditeur (coupe, rognage, mise à l'échelle, volume et mixage
+du son, fond flou du format vertical : `split`, `avgblur`, `overlay`, `setsar`). Le flou utilise `avgblur` (licence
+MIT, appliqué deux fois) et non `boxblur`, qui exige une build GPL. La recette complète est dans le dossier
+`scripts/ffmpeg/` des sources de Raidtech Clipper : `Dockerfile`, `build.sh`, et `sources.txt` qui donne les archives
+et leurs empreintes. La compilation est reproductible : la même recette redonne des fichiers identiques au bit près.
 
 ## Licences
 
@@ -18,6 +20,30 @@ reproductible : la même recette redonne des fichiers identiques au bit près.
 - **zlib** (décodage PNG des miniatures, compilé dans `avcodec-63.dll`) : licence zlib (`zlib-LICENSE.txt`).
 - **En-têtes AMD AMF** (interfaces des encodeurs `*_amf`, compilées dans `avcodec-63.dll`) : licence MIT
   (`AMF-LICENSE.txt`). Le pilote AMD fournit le moteur AMF ; l'app n'en distribue aucun.
+- **Filtre `avgblur`** de FFmpeg (`libavfilter/vf_avgblur.c`, compilé dans `avfilter-12.dll`) : licence MIT, avis
+  ci-dessous.
+
+```
+Copyright (c) 2016 Paul B Mahol
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 La LGPL complète la GNU GPL ; le texte de la GPL v3, licence de Raidtech Clipper, est dans `LICENSE`.
 
@@ -30,7 +56,7 @@ La LGPL complète la GNU GPL ; le texte de la GPL v3, licence de Raidtech Clippe
 | zlib | 1.3.2 |
 | En-têtes AMF | v1.5.3 |
 | Archive du build | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim.zip` |
-| SHA-256 de l'archive | `582ec63d0f021342b299238931ab676acc0a23d9c3faf37a4b4565f1036f08a4` |
+| SHA-256 de l'archive | `fc3843a4c470bd01d9f010c6762a64c1e5facf978ef7f79de05146403f622ac3` |
 
 La ligne `configure` exacte et l'empreinte de chaque source sont dans le fichier `BUILDINFO.txt` de l'archive.
 
