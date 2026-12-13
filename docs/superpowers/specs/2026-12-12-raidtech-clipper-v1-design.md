@@ -19,14 +19,16 @@ sur une base technique prête à accueillir les fonctionnalités différenciante
 3. **Audio multipiste** : pistes séparées (mix, jeu, voix/Discord, micro).
 4. **Détection du jeu + profils par jeu** : démarrage auto du buffer, réglages propres à chaque jeu.
 5. **Bibliothèque** simple : clips + screenshots classés par jeu, miniatures, filtres, recherche par nom.
-6. **Éditeur basique** : couper début/fin, retirer des segments, rogner (crop), volume/mute par piste, export.
+6. **Éditeur basique** : couper début/fin, retirer des segments, rogner (crop), volume/mute par piste, export ; et,
+   avancé de la V2 par le Plan 5, une copie **verticale** 9:16 (rognage ou fond flou). Design détaillé :
+   `docs/superpowers/specs/2026-12-13-plan-5-editeur-design.md`.
 7. **Upload Fireshare** en un geste : clip → upload → lien copié dans le presse-papier → notification.
 8. **Qualité ≥ Adrenalin** à débit égal, réglages exposés (résolution, fps, débit, codec).
 
 ## Non-objectifs V1 (prévus plus tard)
 
 - V2 : clips automatiques (API officielles LoL/CS2/Dota + pics audio), repères en jeu, exports prêts à partager
-  (Discord < 10 Mo, vertical, GIF), bibliothèque intelligente (tags, nettoyage auto), **NVIDIA NVENC et Intel QSV**,
+  (Discord < 10 Mo, GIF ; le vertical est dans la V1 depuis le Plan 5), bibliothèque intelligente (tags, nettoyage auto), **NVIDIA NVENC et Intel QSV**,
   **HDR** (l'utilisateur ne joue pas en HDR ; V2 : clips HDR 10 bits + copie SDR au partage, screenshots JXR + PNG tone-mappé).
   En V1, un écran HDR actif est détecté et signalé (« HDR non pris en charge en V1 »).
 - V3 : session longue avec timeline, webhook Discord et autres serveurs (S3, etc.), pilotage externe (Stream Deck / CLI).
@@ -145,6 +147,13 @@ la partie riche en fonctionnalités.
 - Opérations : couper début/fin, retirer des segments, crop, volume/mute par piste.
 - Export : « rapide sans perte » (coupe aux keyframes, copie de flux) ou « précis » (réencodage AMF). Original conservé,
   l'export crée un nouveau fichier.
+- Format **vertical** (Plan 5) : H.264 1080×1920, une seule piste (le mix), MP4 faststart ; cadre 9:16 fixe (rognage) ou
+  image entière sur fond flou.
+- Le détail (fenêtre, son en Son d'origine ou Pistes séparées, mémoire des réglages par clip, nommage des copies,
+  préréglages, cohabitation de l'export avec le replay buffer) est dans le design de l'éditeur :
+  `docs/superpowers/specs/2026-12-13-plan-5-editeur-design.md`. Choix d'implémentation et écarts au design (vidéo de
+  l'aperçu = l'original, audio de l'export toujours réencodé…) : `docs/superpowers/plans/2026-12-13-plan-5-editeur.md`,
+  « Décisions de ce plan ».
 
 ### Upload (Fireshare)
 - Trait `UploadProvider { upload(file, meta) -> Result<ShareLink> }`, implémentations futures (webhook Discord, S3…).

@@ -26,8 +26,10 @@ la bibliothèque un dossier situé dans `%APPDATA%\Raidtech Clipper` ou `%LOCALA
 | Programme, DLL FFmpeg, licences | `%LOCALAPPDATA%\Raidtech Clipper\` (`licenses\`) |
 | Réglages | `%APPDATA%\Raidtech Clipper\config.toml` |
 | Profils par jeu | `%APPDATA%\Raidtech Clipper\profiles\<exe>.toml` |
-| Index de la bibliothèque (SQLite) | `%APPDATA%\Raidtech Clipper\library.db` |
+| Index de la bibliothèque (SQLite), réglages de l'éditeur par clip | `%APPDATA%\Raidtech Clipper\library.db` |
+| Préréglages d'export de l'utilisateur | `%APPDATA%\Raidtech Clipper\presets\*.toml` |
 | Miniatures (cache, reconstructible) | `%LOCALAPPDATA%\Raidtech Clipper\thumbs\` |
+| Fichiers temporaires de l'éditeur | `%LOCALAPPDATA%\Raidtech Clipper\editor\` (vidés à la fermeture de l'éditeur) |
 | Journal de l'app (7 jours) | `%LOCALAPPDATA%\Raidtech Clipper\logs\` |
 | Clips et screenshots | `%USERPROFILE%\Videos\Raidtech Clipper\<Jeu>\` (modifiable dans les réglages) |
 
@@ -341,6 +343,79 @@ hotsampling_factor = 2   # 2 à 4
 
 Clés d'un profil : `auto_buffer`, `buffer_seconds`, `resolution`, `fps`, `bitrate_mbps` (`"auto"` ou un nombre),
 `codec`, `tracks`, `mic`, `voice`, `hotsampling`, `hotsampling_factor` (voir les commentaires de `config.toml`).
+
+## Éditeur
+
+L'éditeur coupe un clip, le rogne, en règle le son piste par piste et en exporte une copie. **L'original n'est jamais
+modifié** : ni réécrit, ni renommé, ni déplacé.
+
+### Ouvrir
+
+« Éditer » dans la bibliothèque : menu d'une carte, barre d'outils de la sélection ou touche `E` sur un clip
+sélectionné. Seuls les clips s'éditent, pas les screenshots. Il n'y a qu'une fenêtre d'éditeur : « Éditer » sur un
+autre clip la réutilise. Elle est détruite à la fermeture, avec ses fichiers temporaires.
+
+La vidéo est lue telle quelle par la fenêtre. Si WebView2 ne sait pas lire le HEVC (extension HEVC de Windows
+absente), l'app fabrique une copie d'aperçu H.264 (1280 px de large au plus), avec une progression ; elle ne sert qu'à
+l'aperçu, l'export part toujours de l'original. Chaque piste audio est lue à part, avec son volume, et calée sur
+l'image.
+
+### Couper, rogner, régler le son
+
+- **Frise** : poignées de début et de fin ; « Couper ici » découpe à la tête de lecture ; un morceau peut être retiré
+  (hachuré) puis rétabli. La durée affichée est celle après coupes, et la lecture saute les passages retirés.
+- **Format** :
+  - **Original** : l'image telle quelle, ou rognée avec « Rogner… » (proportions libres, 16:9, 4:3 ou 1:1) ;
+  - **Vertical · rognage** : un cadre 9:16 sur toute la hauteur, qu'on déplace horizontalement, fixe sur tout le clip ;
+  - **Vertical · fond flou** : l'image entière, centrée, sur un fond fait de la même image agrandie et floutée.
+- **Son** :
+  - **Son d'origine** : le Mix tel quel, un volume et un bouton muet ;
+  - **Pistes séparées** : Jeu, Voix et Micro (celles présentes dans le clip), chacune avec son volume (0 à 200 %) et
+    son muet ; le son exporté est leur somme, sans les autres sons du PC. Toucher une piste passe dans ce mode.
+  - Tout s'entend en direct pendant la lecture. La piste Jeu + Voix + Micro n'est pas proposée.
+
+Les réglages sont **enregistrés au fil de l'eau** dans `library.db`, liés au clip : ils survivent au renommage et au
+déplacement du fichier, et disparaissent avec lui. « Tout réinitialiser » revient au clip brut. Si le fichier a changé
+de durée, les coupes sont ramenées dans le clip, avec un avertissement.
+
+### Raccourcis
+
+| Touche | Action |
+|---|---|
+| `Espace` | lire / pause (partout sauf dans un champ de texte) |
+| `I` / `O` | début / fin à la tête de lecture |
+| `S` | couper ici |
+| `Suppr` | retirer ou rétablir le passage choisi |
+| `Ctrl+Z` | annuler |
+| `Ctrl+Y` ou `Ctrl+Maj+Z` | rétablir |
+| Flèches (`Maj` : grand pas) | déplacer la poignée ou le cadre qui a le focus |
+
+### Exporter
+
+« Exporter… » ouvre le panneau : format, préréglage, qualité (**Rapide** ou **Précis**, pas de débit à régler) et nom
+du fichier.
+
+- **Rapide** : l'image est copiée sans réencodage. Les coupes tombent sur les images clés (une par seconde dans les
+  clips de l'app) : un début de morceau recule à l'image clé précédente, on ne perd donc jamais ce qu'on voulait
+  garder. La frise montre les coupes ajustées et le panneau l'écart. Le son est toujours réencodé (AAC). Possible
+  seulement en format Original, sans rognage, et pour une vidéo sans B-frames (c'est le cas des clips de l'app).
+- **Précis** : l'image est réencodée par l'encodeur AMF, coupée à l'image près. En format Original : codec de
+  l'original (H.264 s'il est inconnu), débit de l'original ramené à la surface gardée (4 Mbit/s au moins).
+- **Original** garde en tête un Mix (d'origine, ou recalculé en Pistes séparées), puis Jeu, Voix et Micro avec leurs
+  volumes : la copie reste éditable.
+- **Vertical** (les deux) : toujours précis, H.264 1080×1920 (16 Mbit/s au-delà de 30 fps, 10 Mbit/s sinon), une
+  seule piste audio (le mix), MP4 faststart (lecture immédiate sur le web). Le fond flou coûte environ le temps réel
+  sur un clip 1440p à 60 fps.
+
+La copie va dans le même dossier de jeu que l'original : `<nom de l'original> (édité).mp4` (Original) ou
+`<nom de l'original> (vertical).mp4`, avec ` (2)`, ` (3)`… si le nom est pris. Elle est écrite via un `.part` puis
+renommée, et apparaît aussitôt dans la bibliothèque, au même jeu et à la date de l'original. Un export annulé ou raté
+ne laisse aucun fichier.
+
+L'export tourne en arrière-plan, en priorité minimale, et ne gêne pas le replay buffer : sur une RX 7900 XT, un export
+AMF et l'enregistrement tournent ensemble sans perte d'image (`docs/benchmarks/2026-12-plan-5.md`). Fermer l'éditeur ne
+l'arrête pas ; un toast « Copie exportée : <nom> » annonce la fin, et l'éditeur, s'il est ouvert, propose « Afficher
+dans la bibliothèque ». Un seul export à la fois.
 
 ### Préréglages d'export
 
