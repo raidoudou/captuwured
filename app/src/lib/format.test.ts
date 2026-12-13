@@ -7,8 +7,10 @@ import {
   formatDuration,
   formatResolution,
   formatTakenAt,
+  hasForbiddenCharacter,
   hotkeyKeys,
   stem,
+  stripExtension,
 } from './format'
 
 describe('formatDuration', () => {
@@ -102,6 +104,26 @@ describe('hotkeyKeys', () => {
   it('splits a combination into its keys', () => {
     expect(hotkeyKeys('Alt+F10')).toEqual(['Alt', 'F10'])
     expect(hotkeyKeys('Ctrl + Shift+F10')).toEqual(['Ctrl', 'Shift', 'F10'])
+  })
+})
+
+describe('stripExtension', () => {
+  it('takes off the extension the file already has, case ignored', () => {
+    expect(stripExtension('Atterrissage.mp4', '.mp4')).toBe('Atterrissage')
+    expect(stripExtension('Atterrissage.MP4 ', '.mp4')).toBe('Atterrissage')
+  })
+
+  it('leaves any other name alone', () => {
+    expect(stripExtension('Atterrissage.png', '.mp4')).toBe('Atterrissage.png')
+    expect(stripExtension('mp4', '.mp4')).toBe('mp4')
+    expect(stripExtension('Atterrissage', '')).toBe('Atterrissage')
+  })
+})
+
+describe('hasForbiddenCharacter', () => {
+  it('sees the characters Windows refuses in a file name', () => {
+    for (const c of ['<', '>', ':', '"', '/', '\\', '|', '?', '*']) expect(hasForbiddenCharacter(`a${c}b`)).toBe(true)
+    expect(hasForbiddenCharacter('Remise 50% — été')).toBe(false)
   })
 })
 

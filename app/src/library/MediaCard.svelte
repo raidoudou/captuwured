@@ -1,6 +1,9 @@
 <script lang="ts" module>
   /// The year left out of the dates of the cards.
   const THIS_YEAR = new Date().getFullYear()
+  /// Waits before asking a thumbnail again: the core answers `503` while
+  /// its queue is full, which an `<img>` cannot tell from a real failure.
+  const RETRY_MS = [2000, 6000]
 </script>
 
 <script lang="ts">
@@ -12,17 +15,22 @@
 
   // A card of the grid (mockup B): thumbnail with the duration (or PNG)
   // and the « Partagé » badge, name, date and size. On hover: the box to
-  // select it and the « … » button of its menu.
+  // select it and the « … » button of its menu (mouse only: the keyboard
+  // has Space and the menu key). The whole card is one button, the one
+  // focus stop of the grid when `tabbable` (roving tabindex).
   let {
     item,
     selected,
+    tabbable,
     onpick,
     ontoggle,
     onopen,
     onmenu,
+    onkey,
   }: {
     item: MediaItem
     selected: boolean
+    tabbable: boolean
     /// A click on the card, with its modifiers (Ctrl, Maj).
     onpick: (event: MouseEvent) => void
     /// The box: adds or takes it out of the selection.
@@ -30,22 +38,52 @@
     onopen: () => void
     /// Its menu, at a point of the window.
     onmenu: (x: number, y: number) => void
+    /// A key on the card (moves, Space, Enter, menu key…).
+    onkey: (event: KeyboardEvent) => void
   } = $props()
 
-  /// The thumbnail could not be made: the icon of the type instead.
-  let failed = $state(false)
-  /// The card has come near the screen: its thumbnail is asked for.
+  /// The card has come near the screen once: its thumbnail is asked for.
   let near = $state(false)
+  /// Version of the URL: a retry asks again under a new one.
+  let attempt = $state(0)
+  /// Failures since the last time the card came near the screen.
+  let tries = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  /// The thumbnail of this `mtime_ms` could not be had: the icon of the
+  /// type instead (a new file, a new try).
+  let failedFor = $state<number | null>(null)
+  let failed = $derived(failedFor === item.mtime_ms)
+
   let shared = $derived(item.upload_status === 'done')
+  let date = $derived(formatTakenAt(item.taken_at))
   let tooltip = $derived(
-    [
-      item.name,
-      formatTakenAt(item.taken_at),
-      item.width && item.height ? formatResolution(item.width, item.height) : null,
-    ]
+    [item.name, date, item.width && item.height ? formatResolution(item.width, item.height) : null]
       .filter(Boolean)
       .join(' · '),
   )
+  let source = $derived(thumbUrl(item) + (attempt ? `?r=${attempt}` : ''))
+
+  function nearChanged(isNear: boolean) {
+    if (!isNear) return
+    near = true
+    if (failed) {
+      // Back near the screen after a failure: one more round.
+      failedFor = null
+      tries = 0
+      attempt++
+    }
+  }
+
+  function thumbFailed() {
+    clearTimeout(timer)
+    if (tries < RETRY_MS.length) {
+      timer = setTimeout(() => attempt++, RETRY_MS[tries++])
+    } else {
+      failedFor = item.mtime_ms
+    }
+  }
+
+  $effect(() => () => clearTimeout(timer))
 
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Enter') {
@@ -58,37 +96,36 @@
       event.preventDefault()
       const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
       onmenu(box.left + box.width / 2, box.top + 30)
+    } else {
+      onkey(event)
     }
   }
 
   function more(event: MouseEvent) {
-    event.stopPropagation()
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
     onmenu(box.left, box.bottom + 4)
   }
 </script>
 
-<div
-  class="card"
-  class:sel={selected}
-  role="option"
-  aria-selected={selected}
-  tabindex="0"
-  title={tooltip}
-  onclick={onpick}
-  ondblclick={onopen}
-  oncontextmenu={(e) => {
-    e.preventDefault()
-    onmenu(e.clientX, e.clientY)
-  }}
-  onkeydown={keydown}
-  use:nearScreen={() => (near = true)}
->
+<div class="card" class:sel={selected} data-id={item.id} title={tooltip} use:nearScreen={nearChanged}>
+  <button
+    class="hit"
+    tabindex={tabbable ? 0 : -1}
+    aria-pressed={selected}
+    aria-label="{stem(item.name)}, {date}"
+    onclick={onpick}
+    ondblclick={onopen}
+    oncontextmenu={(e) => {
+      e.preventDefault()
+      onmenu(e.clientX, e.clientY)
+    }}
+    onkeydown={keydown}
+  ></button>
   <div class="th">
     {#if failed}
       <span class="fallback"><Icon name={item.kind === 'clip' ? 'clip' : 'cam'} size={28} weight={1.2} /></span>
     {:else if near}
-      <img src={thumbUrl(item)} alt="" loading="lazy" decoding="async" draggable="false" onerror={() => (failed = true)} />
+      <img src={source} alt="" loading="lazy" decoding="async" draggable="false" onerror={thumbFailed} />
     {/if}
     {#if shared}<span class="up"><Icon name="check" size={12} weight={1.8} />Partagé</span>{/if}
     <span class="pill">{item.kind === 'clip' && item.duration_ms !== null ? formatDuration(item.duration_ms) : item.kind === 'clip' ? 'MP4' : 'PNG'}</span>
@@ -96,10 +133,7 @@
       class="ck"
       tabindex="-1"
       aria-label={selected ? 'Retirer de la sélection' : 'Ajouter à la sélection'}
-      onclick={(e) => {
-        e.stopPropagation()
-        ontoggle()
-      }}
+      onclick={ontoggle}
       ondblclick={(e) => e.stopPropagation()}>{#if selected}<Icon name="check" size={14} weight={2} />{/if}</button
     >
     <button class="more" tabindex="-1" aria-label="Actions" onclick={more} ondblclick={(e) => e.stopPropagation()}><Icon name="more" /></button>
@@ -125,7 +159,7 @@
   }
 
   .card:hover,
-  .card:focus-visible {
+  .card:has(.hit:focus-visible) {
     background: var(--sub);
     box-shadow: var(--shadow-hover);
   }
@@ -134,6 +168,20 @@
     background: var(--acc-bg);
     border-color: var(--acc);
     box-shadow: 0 0 0 1px var(--acc);
+  }
+
+  /* The whole card is the button; the box and « … » sit above it. */
+  .hit {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: 8px;
+    cursor: default;
+  }
+
+  .hit:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: 2px;
   }
 
   .th {
@@ -189,6 +237,7 @@
   .ck,
   .more {
     position: absolute;
+    z-index: 2;
     top: 6px;
     display: none;
     place-items: center;
@@ -213,10 +262,10 @@
   }
 
   .card:hover .ck,
-  .card:focus-visible .ck,
+  .card:has(.hit:focus-visible) .ck,
   .card.sel .ck,
   .card:hover .more,
-  .card:focus-visible .more {
+  .card:has(.hit:focus-visible) .more {
     display: grid;
   }
 
@@ -227,7 +276,7 @@
   }
 
   .card:hover .up,
-  .card:focus-visible .up,
+  .card:has(.hit:focus-visible) .up,
   .card.sel .up {
     display: none;
   }

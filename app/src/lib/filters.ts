@@ -63,16 +63,20 @@ export function toQuery(state: FilterState, today: string): LibraryQuery {
   return query
 }
 
+/// Lower case of the ASCII letters only, as `COLLATE NOCASE` of SQLite.
+const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase())
+
 /// Whether `item` is in the answer of `library_list(query)`. Mirror of
 /// `Library::list` (crate `clipper-library`), kept to the same cases by
-/// `filters.test.ts`: game equal with case ignored, same kind, `from` / `to`
+/// `filters.test.ts`: game equal with the case of ASCII ignored (NOCASE),
+/// same kind, `from` / `to`
 /// included on the day of `taken_at` (its first 10 characters), search
 /// contained in the name with case ignored (no wildcard).
 export function matchesQuery(item: MediaItem, query: LibraryQuery): boolean {
   const day = item.taken_at.slice(0, 10)
   const search = query.search?.toLowerCase()
   return (
-    (!query.game || item.game.toLowerCase() === query.game.toLowerCase()) &&
+    (!query.game || asciiLower(item.game) === asciiLower(query.game)) &&
     (!query.kind || item.kind === query.kind) &&
     (!query.from || day >= query.from) &&
     (!query.to || day <= query.to) &&

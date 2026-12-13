@@ -119,6 +119,12 @@ describe('matchesQuery', () => {
     expect(ids({ game: 'elite' })).toEqual([3, 4])
   })
 
+  it('folds the case of ASCII letters only in the game, as NOCASE of SQLite', () => {
+    const accented = media(9, { game: 'Élite' })
+    expect(matchesQuery(accented, { game: 'ÉLITE' })).toBe(true)
+    expect(matchesQuery(accented, { game: 'élite' })).toBe(false)
+  })
+
   it('filters by kind', () => {
     expect(ids({ kind: 'clip' })).toEqual([1])
   })

@@ -5,45 +5,51 @@
 // for nothing. The card itself is watched instead (it has its size even
 // while `content-visibility` skips its content), by one observer per
 // scrolling area (the one marked `data-near-root`): a margin only widens
-// the root, not the clip of a scrolling area inside it.
+// the root, not the clip of a scrolling area inside it. The observer is
+// disconnected when the last card of its area goes.
 
 /// How far from the visible area a thumbnail is already asked for.
 const MARGIN = '600px 0px'
 
-const observers = new WeakMap<Element, IntersectionObserver>()
-const callbacks = new WeakMap<Element, () => void>()
+type Watcher = { observer: IntersectionObserver; count: number }
 
-function observerOf(root: Element | null): IntersectionObserver {
+const watchers = new Map<Element, Watcher>()
+const callbacks = new WeakMap<Element, (near: boolean) => void>()
+
+function watcherOf(root: Element | null): [Element, Watcher] {
   const key = root ?? document.documentElement
-  let observer = observers.get(key)
-  if (!observer) {
-    const created = new IntersectionObserver(
+  let watcher = watchers.get(key)
+  if (!watcher) {
+    const observer = new IntersectionObserver(
       (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue
-          created.unobserve(entry.target)
-          callbacks.get(entry.target)?.()
-          callbacks.delete(entry.target)
-        }
+        for (const entry of entries) callbacks.get(entry.target)?.(entry.isIntersecting)
       },
       { root, rootMargin: MARGIN },
     )
-    observers.set(key, created)
-    observer = created
+    watcher = { observer, count: 0 }
+    watchers.set(key, watcher)
   }
-  return observer
+  return [key, watcher]
 }
 
-/// Svelte action: calls `onnear` once, the first time `node` comes near
-/// the visible part of its scrolling area.
-export function nearScreen(node: Element, onnear: () => void) {
-  const observer = observerOf(node.closest('[data-near-root]'))
-  callbacks.set(node, onnear)
-  observer.observe(node)
+/// Svelte action: `onchange(true)` each time `node` comes near the visible
+/// part of its scrolling area, `onchange(false)` each time it goes away.
+export function nearScreen(node: Element, onchange: (near: boolean) => void) {
+  const [key, watcher] = watcherOf(node.closest('[data-near-root]'))
+  callbacks.set(node, onchange)
+  watcher.observer.observe(node)
+  watcher.count++
   return {
+    update(next: (near: boolean) => void) {
+      callbacks.set(node, next)
+    },
     destroy() {
       callbacks.delete(node)
-      observer.unobserve(node)
+      watcher.observer.unobserve(node)
+      if (--watcher.count === 0) {
+        watcher.observer.disconnect()
+        watchers.delete(key)
+      }
     },
   }
 }

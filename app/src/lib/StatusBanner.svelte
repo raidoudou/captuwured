@@ -12,7 +12,9 @@
   /// (`clipper_core::library::DESKTOP_NAME`).
   const DESKTOP = 'Bureau'
 
-  let tone = $derived(!status ? null : !status.running ? 'danger' : status.buffer ? 'ok' : 'idle')
+  /// The engine is starting: not running yet, no error.
+  let starting = $derived(!!status && !status.running && !status.error)
+  let tone = $derived(!status ? null : starting ? 'idle' : !status.running ? 'danger' : status.buffer ? 'ok' : 'idle')
   let subject = $derived.by(() => {
     const buffer = status?.buffer
     if (!buffer) return ''
@@ -34,7 +36,9 @@
   <div class="info {tone}" role="status">
     <span class="dot"><Icon name={tone === 'ok' ? 'check' : tone === 'danger' ? 'x' : 'info'} size={11} weight={2} /></span>
     <span class="text">
-      {#if tone === 'danger'}
+      {#if starting}
+        <b>Le moteur démarre…</b> Les raccourcis seront actifs dans un instant.
+      {:else if tone === 'danger'}
         <b>Le moteur est arrêté.</b> Les raccourcis ne fonctionnent pas.
         {#if status.error}<span class="detail">{status.error}</span>{/if}
       {:else if status.buffer}
@@ -46,7 +50,7 @@
         <b>En attente d'un jeu.</b> Le buffer démarre quand un jeu est détecté.
       {/if}
     </span>
-    {#if tone !== 'danger' && keys.length}
+    {#if status.running && keys.length}
       <span class="keys">
         {#each keys as hotkey (hotkey.label)}
           <span

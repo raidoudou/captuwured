@@ -74,6 +74,21 @@ export function hotkeyKeys(combination: string): string[] {
     .filter(Boolean)
 }
 
+/// A new name typed with the extension the file already has (`x.mp4` for
+/// a `.mp4`): the core adds it, so it is taken off (no `x.mp4.mp4`).
+export function stripExtension(name: string, extension: string): string {
+  const trimmed = name.trim()
+  if (!extension) return trimmed
+  const cut = trimmed.length - extension.length
+  return cut > 0 && trimmed.slice(cut).toLowerCase() === extension.toLowerCase() ? trimmed.slice(0, cut) : trimmed
+}
+
+/// Whether `name` has a character Windows refuses in a file name (the core
+/// takes them out; the page only warns).
+export function hasForbiddenCharacter(name: string): boolean {
+  return /[<>:"/\\|?*]/.test(name)
+}
+
 /// A file name without its extension.
 export function stem(name: string): string {
   const dot = name.lastIndexOf('.')

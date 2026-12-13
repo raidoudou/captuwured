@@ -39,10 +39,27 @@
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte'
   import Filters from './Filters.svelte'
   import Grid from './Grid.svelte'
+  import Notices, { type Notice } from './Notices.svelte'
   import RenameDialog from './RenameDialog.svelte'
+  import {
+    MOVE_KEYS,
+    NONE,
+    extendTo,
+    keepPresent,
+    move,
+    nextAfterRemoval,
+    pick,
+    selectAll,
+    selectedIn,
+    toggle,
+    type MoveKey,
+    type Selection,
+  } from './selection'
 
   /// Wait after the last key of the search before asking the core.
   const SEARCH_DELAY_MS = 200
+  /// How often the day of the date filters is checked (past midnight).
+  const DAY_CHECK_MS = 60_000
 
   // The list, as `library_list` answers it (most recent first), and how it
   // is shown.
@@ -51,9 +68,16 @@
   let filters = $state<FilterState>({ ...NO_FILTERS })
   let sort = $state<SortKey>('newest')
   let searchText = $state('')
-  let query = $derived(toQuery(filters, localDay()))
+  let today = $state(localDay())
+  let query = $derived(toQuery(filters, today))
   let groups = $derived(groupByGame(sortItems(items, sort)))
-  let shown = $derived(groups.flatMap((group) => group.items))
+  /// Games folded by their header: out of the keyboard moves, the Shift
+  /// ranges and the actions.
+  let folded = $state.raw<ReadonlySet<string>>(new Set())
+  /// The ids shown, by group, then in one list.
+  let layout = $derived(groups.filter((g) => !folded.has(g.game)).map((g) => g.items.map((item) => item.id)))
+  let order = $derived(layout.flat())
+  let byId = $derived(new Map(items.map((item) => [item.id, item])))
 
   // States of the page.
   let loading = $state(true)
@@ -62,7 +86,7 @@
   let rootMissing = $state(false)
   /// The library moves to another folder (rescan skipped meanwhile).
   let moving = $state<MoveProgress | 'started' | null>(null)
-  /// What the last action could not do.
+  /// What the last action (or the rescan) could not do.
   let actionError = $state<string | null>(null)
   /// Media the recycle bin did not take, with the reason.
   let kept = $state<{ name: string; reason: string }[]>([])
@@ -72,35 +96,43 @@
   let hotkeys = $state<HotkeyConfig | null>(null)
   let libraryDir = $state('')
 
-  // Selection, menu, dialogs.
-  let selected = $state.raw<ReadonlySet<number>>(new Set())
-  let anchor: number | null = null
+  // Selection, keyboard focus, menu, dialogs.
+  let sel = $state.raw<Selection>(NONE)
+  /// The card that has (or last had) the keyboard focus.
+  let focused = $state<number | null>(null)
+  let tabStop = $derived(focused !== null && order.includes(focused) ? focused : (order[0] ?? null))
+  /// What the actions act on: the selected media shown.
+  let selection = $derived(selectedIn(sel, order).flatMap((id) => byId.get(id) ?? []))
   let menu = $state<{ x: number; y: number; entries: MenuEntry[] } | null>(null)
-  let menuReturn: HTMLElement | null = null
   let renaming = $state<MediaItem | null>(null)
   let deleting = $state<number[] | null>(null)
-
-  let selection = $derived(items.filter((item) => selected.has(item.id)))
+  let grid = $state<ReturnType<typeof Grid>>()
 
   // Loading.
 
   let loadCount = 0
   let started = false
+  /// Changes pushed while a list is being read: applied to it once read.
+  let pending: LibraryChange[] | null = null
 
   /// Reads the list again for the current filters; the last call wins.
   async function load() {
     const token = ++loadCount
+    pending = []
     loading = true
     try {
       const list = await libraryList(query)
       if (token !== loadCount) return
-      items = list
+      items = pending.reduce((acc, change) => applyChange(acc, change, query), list)
       failure = null
-      keepSelected(new Set(list.map((item) => item.id)))
+      pruneSelection()
     } catch (e) {
       if (token === loadCount) failure = String(e)
     } finally {
-      if (token === loadCount) loading = false
+      if (token === loadCount) {
+        loading = false
+        pending = null
+      }
     }
   }
 
@@ -114,14 +146,14 @@
 
   /// Catches up what the index missed (a `ClipSaved` lost while the queue
   /// of the engine was full, files changed by hand). Its changes come back
-  /// as `library-changed`.
+  /// as `library-changed`. A failure does not hide a list already shown.
   async function rescan() {
     try {
       const report = await libraryRescan()
       if (report.skipped) moving ??= 'started'
       else rootMissing = report.root_missing
     } catch (e) {
-      failure = String(e)
+      if (!failure) actionError = String(e)
     }
   }
 
@@ -135,13 +167,20 @@
     }
   }
 
+  /// A change of the index: on the list shown, and on the one being read.
+  function absorb(change: LibraryChange) {
+    items = applyChange(items, change, query)
+    pending?.push(change)
+    if (change.removed.length) pruneSelection()
+  }
+
   function changed(change: LibraryChange) {
     if (change.reset) {
+      // The core has rescanned already.
       moving = null
-      void load().then(rescan)
+      void load()
     } else {
-      items = applyChange(items, change, query)
-      if (change.removed.length) keepSelected(new Set(items.map((item) => item.id)))
+      absorb(change)
     }
     void loadGames()
   }
@@ -175,37 +214,65 @@
     // The list first (shown at once), then the rescan, whose changes apply
     // to it.
     void load().then(rescan)
-    return () => subscriptions.forEach((s) => s.then((unlisten) => unlisten()))
+    // "Aujourd'hui", "7 derniers jours"… move on at midnight.
+    const checkDay = () => (today = localDay())
+    const dayTimer = setInterval(checkDay, DAY_CHECK_MS)
+    addEventListener('focus', checkDay)
+    document.addEventListener('visibilitychange', checkDay)
+    return () => {
+      subscriptions.forEach((s) => s.then((unlisten) => unlisten()))
+      clearInterval(dayTimer)
+      removeEventListener('focus', checkDay)
+      document.removeEventListener('visibilitychange', checkDay)
+    }
   })
 
-  // Selection.
+  // Selection and focus.
 
-  function keepSelected(present: Set<number>) {
-    if ([...selected].some((id) => !present.has(id))) selected = new Set([...selected].filter((id) => present.has(id)))
+  function pruneSelection() {
+    sel = keepPresent(sel, new Set(items.map((item) => item.id)))
   }
 
-  function pick(item: MediaItem, event: MouseEvent) {
-    const next = new Set(event.ctrlKey ? selected : [])
-    if (event.shiftKey && anchor !== null) {
-      const from = shown.findIndex((i) => i.id === anchor)
-      const to = shown.findIndex((i) => i.id === item.id)
-      if (from >= 0 && to >= 0) {
-        for (const i of shown.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(i.id)
-        selected = next
-        return
-      }
-    }
-    if (event.ctrlKey && next.has(item.id)) next.delete(item.id)
-    else next.add(item.id)
-    selected = next
-    anchor = item.id
+  function focusOn(id: number | null) {
+    if (id === null) return
+    focused = id
+    void grid?.focusCard(id)
   }
 
-  function toggle(item: MediaItem) {
-    const next = new Set(selected)
-    if (!next.delete(item.id)) next.add(item.id)
-    selected = next
-    anchor = item.id
+  /// After a dialog or the menu: back to the card, unless the focus went
+  /// somewhere on purpose.
+  async function restoreFocus() {
+    await tick()
+    const active = document.activeElement
+    if (!active || active === document.body || active.closest('.scroll')) focusOn(tabStop)
+  }
+
+  function cardPicked(item: MediaItem, event: MouseEvent) {
+    sel = pick(sel, order, item.id, { ctrl: event.ctrlKey, shift: event.shiftKey })
+    focused = item.id
+  }
+
+  function cardToggled(item: MediaItem) {
+    sel = toggle(sel, item.id)
+    focused = item.id
+  }
+
+  /// Arrows, Home, End: the focus moves; alone it selects the card, with
+  /// Shift it extends from the anchor, with Ctrl it only moves.
+  function cardKey(item: MediaItem, event: KeyboardEvent) {
+    if (!MOVE_KEYS.includes(event.key)) return
+    event.preventDefault()
+    const to = move(layout, item.id, event.key as MoveKey, grid?.columns() ?? 1)
+    if (to === null) return
+    if (event.shiftKey) sel = extendTo(sel, order, item.id, to)
+    else if (!event.ctrlKey) sel = { ids: new Set([to]), anchor: to }
+    focusOn(to)
+  }
+
+  function fold(game: string) {
+    const next = new Set(folded)
+    if (!next.delete(game)) next.add(game)
+    folded = next
   }
 
   // Actions.
@@ -225,7 +292,7 @@
   async function rename(item: MediaItem, name: string) {
     const renamed = await libraryRename(item.id, name)
     // No event for a rename: the answer is the change.
-    items = applyChange(items, { added: [], updated: [renamed], removed: [], reset: false }, query)
+    absorb({ added: [], updated: [renamed], removed: [], reset: false })
   }
 
   function askDelete(ids: number[]) {
@@ -234,24 +301,28 @@
 
   async function remove(ids: number[]) {
     const names = new Map(items.map((item) => [item.id, stem(item.name)]))
+    const shown = order
     await attempt(async () => {
       const result = await libraryDelete(ids)
       // No event for a delete: only what went to the recycle bin leaves.
       const gone = new Set(result.deleted)
-      items = items.filter((item) => !gone.has(item.id))
-      selected = new Set([...selected].filter((id) => !gone.has(id)))
+      const next = nextAfterRemoval(shown, gone, focused)
+      const lostFocus = focused !== null && gone.has(focused)
+      absorb({ added: [], updated: [], removed: result.deleted, reset: false })
       kept = result.kept.map((k) => ({ name: names.get(k.id) ?? `#${k.id}`, reason: k.reason }))
+      if (lostFocus) {
+        focused = next
+        await restoreFocus()
+      }
       void loadGames()
     })
   }
 
   function showMenu(item: MediaItem, x: number, y: number) {
-    if (!selected.has(item.id)) {
-      selected = new Set([item.id])
-      anchor = item.id
-    }
-    menuReturn = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const one = selected.size === 1
+    if (!sel.ids.has(item.id)) sel = { ids: new Set([item.id]), anchor: item.id }
+    focused = item.id
+    const targets = selectedIn(sel, order)
+    const one = targets.length === 1
     menu = {
       x,
       y,
@@ -264,7 +335,7 @@
           : []),
         { label: 'Ouvrir le dossier', icon: 'folder', run: () => reveal(item) },
         null,
-        { label: 'Mettre à la corbeille', icon: 'trash', shortcut: 'Suppr', danger: true, run: () => askDelete([...selected]) },
+        { label: 'Mettre à la corbeille', icon: 'trash', shortcut: 'Suppr', danger: true, run: () => askDelete(targets) },
       ],
     }
   }
@@ -272,7 +343,9 @@
   async function closeMenu() {
     menu = null
     await tick()
-    if (document.activeElement === document.body) menuReturn?.focus()
+    // An entry that opens a dialog: the dialog takes the focus, then gives
+    // it back to the card when it closes.
+    if (!renaming && !deleting) await restoreFocus()
   }
 
   function clearFilters() {
@@ -286,18 +359,56 @@
     if (target.closest('input, select, textarea')) return
     if (event.key === 'F2' && selection.length === 1) {
       event.preventDefault()
+      focused = selection[0].id
       renaming = selection[0]
     } else if (event.key === 'Delete' && selection.length) {
       event.preventDefault()
       askDelete(selection.map((item) => item.id))
-    } else if (event.key === 'Escape' && selected.size) {
-      selected = new Set()
+    } else if (event.key === 'Escape' && sel.ids.size) {
+      sel = NONE
+    } else if ((event.key === 'a' || event.key === 'A') && event.ctrlKey && order.length) {
+      event.preventDefault()
+      sel = selectAll(order)
     }
   }
 
+  const goToSettings = () => attempt(() => openWindow('settings'))
+
+  let notices = $derived.by(() => {
+    const list: Notice[] = []
+    if (rootMissing)
+      list.push({
+        key: 'root',
+        tone: 'danger',
+        title: 'Le dossier de la bibliothèque est introuvable.',
+        text: "Disque débranché, dossier renommé ou supprimé ? Rien n'a été retiré de la liste.",
+        detail: libraryDir,
+        action: { label: 'Ouvrir les réglages', run: goToSettings },
+      })
+    if (moving) {
+      const progress = moving !== 'started' && moving.total ? ` (${moving.done} / ${moving.total})` : ''
+      list.push({
+        key: 'moving',
+        tone: 'info',
+        text: `Déplacement des fichiers en cours — la liste sera mise à jour à la fin${progress}.`,
+      })
+    }
+    if (kept.length)
+      list.push({
+        key: 'kept',
+        tone: 'danger',
+        title: "Certains fichiers n'ont pas été supprimés.",
+        text: 'Ils sont restés dans la bibliothèque.',
+        lines: kept,
+        dismiss: () => (kept = []),
+      })
+    if (actionError) list.push({ key: 'error', tone: 'danger', text: actionError, dismiss: () => (actionError = null) })
+    return list
+  })
+
   const nav = [
     { label: 'Bibliothèque', icon: 'lib', active: true },
-    { label: 'Réglages', icon: 'gear', bottom: true, onclick: () => void attempt(() => openWindow('settings')) },
+    { label: 'Réglages', icon: 'gear', bottom: true, onclick: () => void goToSettings() },
   ] as const
 </script>
 
@@ -323,46 +434,7 @@
   </div>
 
   <StatusBanner {status} {hotkeys} />
-
-  {#if rootMissing}
-    <div class="notice danger" role="alert">
-      <Icon name="warn" />
-      <div>
-        <b>Le dossier de la bibliothèque est introuvable.</b> Disque débranché, dossier renommé ou supprimé ? Rien n'a été
-        retiré de la liste.
-        <span class="detail">{libraryDir}</span>
-      </div>
-      <button class="btn" onclick={() => attempt(() => openWindow('settings'))}>Ouvrir les réglages</button>
-    </div>
-  {/if}
-  {#if moving}
-    <div class="notice" role="status">
-      <Icon name="info" />
-      <div>
-        Déplacement des fichiers en cours — la liste sera mise à jour à la fin{#if moving !== 'started' && moving.total}
-          &nbsp;({moving.done} / {moving.total}){/if}.
-      </div>
-    </div>
-  {/if}
-  {#if kept.length}
-    <div class="notice danger" role="alert">
-      <Icon name="warn" />
-      <div>
-        <b>Certains fichiers n'ont pas été supprimés.</b> Ils sont restés dans la bibliothèque.
-        <ul>
-          {#each kept as k, i (i)}<li><span class="name">{k.name}</span> : <span class="detail-inline">{k.reason}</span></li>{/each}
-        </ul>
-      </div>
-      <button class="btn ghost close" aria-label="Fermer" onclick={() => (kept = [])}><Icon name="x" size={14} /></button>
-    </div>
-  {/if}
-  {#if actionError}
-    <div class="notice danger" role="alert">
-      <Icon name="warn" />
-      <div>{actionError}</div>
-      <button class="btn ghost close" aria-label="Fermer" onclick={() => (actionError = null)}><Icon name="x" size={14} /></button>
-    </div>
-  {/if}
+  <Notices {notices} />
 
   {#if failure}
     <div class="state">
@@ -381,7 +453,10 @@
             title="Renommer (F2)"
             aria-label="Renommer"
             disabled={selection.length !== 1}
-            onclick={() => (renaming = selection[0])}><Icon name="rename" size={14} /></button
+            onclick={() => {
+              focused = selection[0].id
+              renaming = selection[0]
+            }}><Icon name="rename" size={14} /></button
           >
           <button class="btn icon" title="Ouvrir le dossier" aria-label="Ouvrir le dossier" onclick={() => reveal(selection[0])}
             ><Icon name="folder" size={14} /></button
@@ -392,7 +467,7 @@
             aria-label="Mettre à la corbeille"
             onclick={() => askDelete(selection.map((item) => item.id))}><Icon name="trash" size={14} /></button
           >
-          <button class="btn ghost icon" title="Désélectionner (Échap)" aria-label="Désélectionner" onclick={() => (selected = new Set())}
+          <button class="btn ghost icon" title="Désélectionner (Échap)" aria-label="Désélectionner" onclick={() => (sel = NONE)}
             ><Icon name="x" size={14} /></button
           >
         {:else}
@@ -403,13 +478,18 @@
 
     {#if items.length}
       <Grid
+        bind:this={grid}
         {groups}
-        {selected}
-        onpick={pick}
-        ontoggle={toggle}
+        {folded}
+        selected={sel.ids}
+        {tabStop}
+        onfold={fold}
+        onpick={cardPicked}
+        ontoggle={cardToggled}
         onopen={open}
         onmenu={showMenu}
-        onclear={() => (selected = new Set())}
+        onkey={cardKey}
+        onclear={() => (sel = NONE)}
       />
     {:else if loading}
       <div class="state quiet" role="status">Chargement de la bibliothèque…</div>
@@ -439,11 +519,25 @@
 {/if}
 {#if renaming}
   {@const item = renaming}
-  <RenameDialog {item} onrename={(name) => rename(item, name)} onclose={() => (renaming = null)} />
+  <RenameDialog
+    {item}
+    onrename={(name) => rename(item, name)}
+    onclose={() => {
+      renaming = null
+      void restoreFocus()
+    }}
+  />
 {/if}
 {#if deleting}
   {@const ids = deleting}
-  <ConfirmDelete count={ids.length} onconfirm={() => void remove(ids)} onclose={() => (deleting = null)} />
+  <ConfirmDelete
+    count={ids.length}
+    onconfirm={() => void remove(ids)}
+    onclose={() => {
+      deleting = null
+      void restoreFocus()
+    }}
+  />
 {/if}
 
 <style>
@@ -494,67 +588,6 @@
     font-size: 28px;
     line-height: 36px;
     flex: 1;
-  }
-
-  .notice {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    margin: 8px 32px 0;
-    padding: 10px 14px;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    font-size: 13.5px;
-  }
-
-  .notice > :global(.ic) {
-    margin-top: 2px;
-    color: var(--mut);
-  }
-
-  .notice > div {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .notice.danger {
-    background: var(--danger-bg);
-  }
-
-  .notice.danger > :global(.ic) {
-    color: var(--danger);
-  }
-
-  .notice b {
-    font-weight: 600;
-  }
-
-  .notice ul {
-    margin: 6px 0 0;
-    padding-left: 18px;
-  }
-
-  .name {
-    font-weight: 600;
-  }
-
-  .detail,
-  .detail-inline {
-    color: var(--mut);
-    font-size: 12.5px;
-  }
-
-  .detail {
-    display: block;
-    margin-top: 2px;
-    word-break: break-all;
-  }
-
-  .close {
-    height: 24px;
-    padding: 0 6px;
-    color: var(--mut);
   }
 
   .icon {
