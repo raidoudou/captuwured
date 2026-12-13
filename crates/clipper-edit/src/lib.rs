@@ -1,13 +1,15 @@
 //! Raidtech Clipper editor engine: everything the clip editor needs that does
 //! not depend on Tauri: the edit model ([`EditState`]), the built-in presets,
-//! the export plan ([`plan_export`]), the FFmpeg filters and the export
-//! encoder ([`AmfSoftEncoder`]).
+//! the export plan ([`plan_export`]), the FFmpeg filters, the export encoder
+//! ([`AmfSoftEncoder`]) and the analysis of a clip ([`analyze`],
+//! [`extract_track`], [`waveform`], [`filmstrip`]).
 
 mod encode;
 pub mod filters;
 mod model;
 mod plan;
 mod presets;
+mod source;
 
 pub use encode::AmfSoftEncoder;
 pub use filters::{even, proxy_filter, video_filter};
@@ -17,6 +19,7 @@ pub use model::{
 };
 pub use plan::{ExportPlan, OutTrack, SourceInfo, SourceTrack, export_stem, plan_export};
 pub use presets::{Preset, PresetAudio, PresetCodec, builtin_preset, builtin_presets};
+pub use source::{analyze, extract_track, filmstrip, waveform};
 
 /// Errors produced by the editor engine.
 #[derive(Debug, thiserror::Error)]

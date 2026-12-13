@@ -44,7 +44,7 @@ pub use recycle::{RecycleReport, move_to_recycle_bin};
 pub use relocate::{Move, MoveProgress, MoveReport, move_files};
 #[doc(hidden)]
 pub use thumbs::ThumbStats;
-pub use thumbs::{THUMB_WIDTH, Thumbnailer, frame_time_us};
+pub use thumbs::{THUMB_WIDTH, Thumbnailer, encode_jpeg, frame_time_us, scale_for_jpeg};
 
 /// Errors of the library.
 #[derive(Debug, thiserror::Error)]

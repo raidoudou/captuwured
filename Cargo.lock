@@ -630,6 +630,7 @@ name = "clipper-edit"
 version = "0.1.0"
 dependencies = [
  "clipper-core",
+ "clipper-library",
  "ffmpeg-next",
  "serde",
  "serde_json",

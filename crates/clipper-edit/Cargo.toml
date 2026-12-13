@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 clipper-core = { path = "../clipper-core" }
+clipper-library = { path = "../clipper-library" }
 ffmpeg-next.workspace = true
 serde.workspace = true
 thiserror.workspace = true

@@ -309,7 +309,25 @@ fn lower_thread_priority() {
 fn render(path: &Path, kind: MediaKind, deadline: Instant) -> Result<Vec<u8>, String> {
     clipper_core::init().map_err(|e| e.to_string())?;
     let picture = decode_frame(path, kind, deadline)?;
-    encode_jpeg(scale(&picture)?)
+    let (width, height) = (picture.width(), picture.height());
+    jpeg_of(scale(&picture, THUMB_WIDTH, thumb_height(width, height))?)
+}
+
+/// `picture` scaled to `width`×`height` in the pixel format [`encode_jpeg`]
+/// takes (full-range 4:2:0), its colours converted to those of a JPEG.
+pub fn scale_for_jpeg(
+    picture: &frame::Video,
+    width: u32,
+    height: u32,
+) -> Result<frame::Video, LibraryError> {
+    scale(picture, width, height).map_err(LibraryError::Thumbnail)
+}
+
+/// The JPEG file of `picture`, which must be in a pixel format of FFmpeg's
+/// MJPEG encoder (`YUVJ420P`, as [`scale_for_jpeg`] gives): the encoder of
+/// the thumbnails, with their quality.
+pub fn encode_jpeg(picture: frame::Video) -> Result<Vec<u8>, LibraryError> {
+    jpeg_of(picture).map_err(LibraryError::Thumbnail)
 }
 
 /// Decodes the thumbnail frame: for a clip, the first frame decoded at or
@@ -424,11 +442,15 @@ fn thumb_height(width: u32, height: u32) -> u32 {
     (half * 2).clamp(2, MAX_HEIGHT) as u32
 }
 
-/// Scales a decoded picture to the thumbnail size, full-range 4:2:0 (JPEG).
-fn scale(picture: &frame::Video) -> Result<frame::Video, String> {
+/// Scales a decoded picture to `to_width`×`to_height`, full-range 4:2:0
+/// (JPEG).
+fn scale(picture: &frame::Video, to_width: u32, to_height: u32) -> Result<frame::Video, String> {
     let (width, height) = (picture.width(), picture.height());
     if width == 0 || height == 0 || picture.format() == Pixel::None {
         return Err("the decoded picture is empty".into());
+    }
+    if to_width == 0 || to_height == 0 {
+        return Err(format!("cannot scale to {to_width}x{to_height}"));
     }
     let mut scaler = scaling::Context::get(
         picture.format(),
@@ -437,8 +459,8 @@ fn scale(picture: &frame::Video) -> Result<frame::Video, String> {
         // Not YUVJ420P: swscale warns about that deprecated name. The full
         // range is asked for below instead.
         Pixel::YUV420P,
-        THUMB_WIDTH,
-        thumb_height(width, height),
+        to_width,
+        to_height,
         scaling::Flags::BILINEAR,
     )
     .map_err(|e| format!("cannot scale a {width}x{height} picture: {e}"))?;
@@ -482,7 +504,7 @@ fn scale(picture: &frame::Video) -> Result<frame::Video, String> {
 }
 
 /// Encodes a scaled picture as a JPEG file.
-fn encode_jpeg(mut picture: frame::Video) -> Result<Vec<u8>, String> {
+fn jpeg_of(mut picture: frame::Video) -> Result<Vec<u8>, String> {
     let failed = |e: ff::Error| format!("cannot encode the JPEG: {e}");
     let mjpeg = ff::encoder::find(codec::Id::MJPEG).ok_or("no MJPEG encoder in FFmpeg")?;
     let mut encoder = codec::Context::new_with_codec(mjpeg)
