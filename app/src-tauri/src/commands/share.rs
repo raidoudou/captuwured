@@ -1,0 +1,801 @@
+//! Commands of the shares: « Partager » (library, editor), the « Partages »
+//! panel, the destinations of the share menu, the « Partage » section of
+//! the settings (Fireshare, its secrets and its connection test, the ShareX
+//! uploaders).
+//!
+//! Secrets (the Fireshare token and password, the secret fields of the
+//! uploaders) are only ever written to the Windows Credential Manager
+//! ([`SecretStore`]): what goes back to a window says whether one is saved,
+//! never its value, and no error holds one.
+//!
+//! The uploaders imported are kept, their secrets replaced by placeholders
+//! ([`sxcu::split_secrets`]), in `%APPDATA%\Raidtech Clipper\uploaders\
+//! <name>.sxcu` ([`shares::uploaders_dir`]); catbox.moe is built in and never
+//! written there.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use clipper_core::config::edit::save_config;
+use clipper_core::config::{Config, ShareConfig, load_config};
+use clipper_library::{LibraryError, ShareStage};
+use clipper_upload::fireshare::{Fireshare, PublicError, ServerInfo};
+use clipper_upload::sxcu::{self, Uploader};
+use clipper_upload::{Http, UploadError, redact};
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+
+use super::settings::{CONFIG_STALE, CONFIG_UNREADABLE};
+use super::{CONFIG_CHANGED, Events, blocking, send, titled};
+use crate::shares::{
+    self, Destination, FIRESHARE_PASSWORD, FIRESHARE_TOKEN, ShareEnv, ShareItem, ShareRequest,
+};
+use crate::state::{AppState, lock};
+
+/// Most shares `shares_list` answers.
+const MAX_LIST: u32 = 500;
+
+/// How long the connection test waits for the server to answer.
+const TEST_TIMEOUT: Duration = Duration::from_secs(15);
+
+const NO_LINK: &str = "Ce média n'a pas encore de lien";
+const READ_FAILED: &str = "Les partages n'ont pas pu être lus";
+const NOT_SAVED: &str = "Le réglage de partage n'a pas été enregistré";
+const NOT_IMPORTED: &str = "L'uploader n'a pas été importé";
+const NOT_REMOVED: &str = "L'uploader n'a pas été retiré";
+const SXCU_TOO_BIG: &str = "Fichier .sxcu trop gros (plus de 64 Kio)";
+const NO_FIRESHARE_URL: &str = "Renseignez l'adresse du serveur Fireshare";
+const NO_FIRESHARE_TOKEN: &str = "Aucun jeton Fireshare enregistré";
+
+/// What `share_start` (and `editor_share`) did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartKind {
+    /// A share was recorded: it goes on in the queue (`share-changed`).
+    Queued,
+    /// Already shared there: nothing is sent, the link (Discord: the copy)
+    /// is on the clipboard again.
+    AlreadyDone,
+    /// This share is in progress.
+    InProgress,
+}
+
+/// Answer of `share_start` and `editor_share`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShareStartResult {
+    pub kind: StartKind,
+    /// The share queued or in progress; `null` when already done.
+    pub share_id: Option<i64>,
+    /// The link put on the clipboard again (`already_done`, not Discord).
+    pub url: Option<String>,
+}
+
+impl From<ShareRequest> for ShareStartResult {
+    fn from(request: ShareRequest) -> ShareStartResult {
+        match request {
+            ShareRequest::Queued(id) => ShareStartResult {
+                kind: StartKind::Queued,
+                share_id: Some(id),
+                url: None,
+            },
+            ShareRequest::AlreadyDone { url } => ShareStartResult {
+                kind: StartKind::AlreadyDone,
+                share_id: None,
+                url,
+            },
+            ShareRequest::InProgress(id) => ShareStartResult {
+                kind: StartKind::InProgress,
+                share_id: Some(id),
+                url: None,
+            },
+        }
+    }
+}
+
+/// A destination of the share menu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DestinationView {
+    /// `fireshare`, `discord` or `sxcu:<name>`.
+    pub id: String,
+    pub label: String,
+    /// Usable now: Fireshare has its address and token, an uploader its
+    /// secrets.
+    pub configured: bool,
+    /// The media asked about is already shared there (the menu offers its
+    /// link again).
+    pub done: bool,
+    /// A ShareX uploader whose « fichier public » warning is to be accepted
+    /// first (`share_accept_public`).
+    pub needs_public_ok: bool,
+}
+
+/// An uploader imported, as the settings show it: never a secret value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UploaderView {
+    pub name: String,
+    /// Where it sends, without its query.
+    pub url: String,
+    /// The names of its secret fields (`share_set_secret` with
+    /// `uploader/<name>/<field>`), never their values.
+    pub secrets: Vec<String>,
+}
+
+/// What the « Partage » section of the settings shows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShareSettingsView {
+    pub config: ShareConfig,
+    /// Saved, yes or no: the values never leave the Credential Manager.
+    pub fireshare_token_set: bool,
+    pub fireshare_password_set: bool,
+    /// The uploaders imported, by name (catbox.moe, built in, is not one).
+    pub uploaders: Vec<UploaderView>,
+}
+
+/// What the check of the Fireshare token found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum TokenCheck {
+    Ok {
+        /// Owner of the token.
+        username: String,
+        /// The server takes screenshots.
+        images_enabled: bool,
+    },
+    /// French, an English detail may follow.
+    Error { message: String },
+}
+
+/// What the check of the Fireshare account found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginCheck {
+    Ok,
+    /// The account asks for two-factor authentication: videos stay private.
+    Mfa,
+    /// Account or password refused.
+    Bad,
+    /// No account, password or address: not checked.
+    Skipped,
+    Error,
+}
+
+/// Answer of `share_test_fireshare`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FireshareTest {
+    pub token: TokenCheck,
+    pub login: LoginCheck,
+    /// Why the login is not `ok` (French), when it was checked.
+    pub message: Option<String>,
+}
+
+/// Where the secrets are kept: the Windows Credential Manager
+/// ([`CredentialManager`]), or a fake in the tests. Errors name the key,
+/// never the value.
+pub(crate) trait SecretStore {
+    fn get(&self, key: &str) -> Option<String>;
+    fn set(&self, key: &str, value: &str) -> Result<(), String>;
+    fn delete(&self, key: &str) -> Result<(), String>;
+
+    fn has(&self, key: &str) -> bool {
+        self.get(key).is_some_and(|value| !value.is_empty())
+    }
+}
+
+/// [`clipper_upload::secrets`].
+pub(crate) struct CredentialManager;
+
+impl SecretStore for CredentialManager {
+    fn get(&self, key: &str) -> Option<String> {
+        match clipper_upload::secrets::get(key) {
+            Ok(value) => value,
+            Err(e) => {
+                tracing::warn!("secret {key} not read: {e}");
+                None
+            }
+        }
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        clipper_upload::secrets::set(key, value)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), String> {
+        clipper_upload::secrets::delete(key)
+    }
+}
+
+/// The requests of the connection test: Fireshare over HTTP
+/// ([`HttpProbe`]), or a fake in the tests.
+pub(crate) trait FireshareProbe {
+    fn check(&self, url: &str, token: &str) -> Result<ServerInfo, UploadError>;
+    fn login(&self, url: &str, user: &str, password: &str) -> Result<(), PublicError>;
+}
+
+/// The real requests.
+pub(crate) struct HttpProbe;
+
+impl FireshareProbe for HttpProbe {
+    fn check(&self, url: &str, token: &str) -> Result<ServerInfo, UploadError> {
+        Fireshare::new(url, token.to_owned())?.check(&Http::new(TEST_TIMEOUT))
+    }
+
+    fn login(&self, url: &str, user: &str, password: &str) -> Result<(), PublicError> {
+        // A client of its own: the session ends with this call.
+        Fireshare::new(url, String::new())
+            .map_err(PublicError::Other)?
+            .login(&Http::new(TEST_TIMEOUT), user, password)
+    }
+}
+
+/// The key of the secret `field` of the uploader `name`.
+fn uploader_key(name: &str, field: &str) -> String {
+    format!("uploader/{name}/{field}")
+}
+
+/// Whether `name` is the built-in catbox.moe (case ignored: a file
+/// `Catbox.moe.sxcu` would be taken for it).
+fn is_builtin(name: &str) -> bool {
+    name.eq_ignore_ascii_case(&sxcu::catbox().name)
+}
+
+/// `name` is a valid name of an uploader: one `sxcu:<name>` reads.
+fn check_uploader_name(name: &str) -> Result<(), String> {
+    match Destination::parse(&format!("sxcu:{name}")) {
+        Some(Destination::Sxcu(_)) => Ok(()),
+        _ => Err(format!("Nom d'uploader invalide : {name}")),
+    }
+}
+
+/// The file of the uploader `name`.
+fn uploader_file(state: &AppState, name: &str) -> PathBuf {
+    shares::uploaders_dir(&state.paths).join(format!("{name}.sxcu"))
+}
+
+/// Reads the `.sxcu` file `file`: its size first (never more than
+/// [`sxcu::MAX_SXCU_BYTES`] read into memory), then its content. The
+/// error, in French, holds no secret.
+fn read_sxcu(file: &Path) -> Result<Uploader, String> {
+    let unreadable = |e: std::io::Error| titled("Le fichier .sxcu n'a pas pu être lu", e);
+    let size = std::fs::metadata(file).map_err(unreadable)?.len();
+    if size > sxcu::MAX_SXCU_BYTES as u64 {
+        return Err(SXCU_TOO_BIG.into());
+    }
+    let text = std::fs::read_to_string(file).map_err(unreadable)?;
+    sxcu::parse_sxcu(&text)
+}
+
+/// The names of the secret fields of `uploader` (its `{secret:<field>}`
+/// placeholders), in order, each once.
+fn secret_fields(uploader: &Uploader) -> Vec<String> {
+    let fields = RefCell::new(Vec::<String>::new());
+    let _ = sxcu::fill_secrets(uploader, &|field| {
+        let mut fields = fields.borrow_mut();
+        if !fields.iter().any(|known| known == field) {
+            fields.push(field.to_owned());
+        }
+        Some(String::new())
+    });
+    fields.into_inner()
+}
+
+fn uploader_view(name: &str, uploader: &Uploader) -> UploaderView {
+    let url = uploader.url.split(['?', '#']).next().unwrap_or_default();
+    UploaderView {
+        name: name.to_owned(),
+        url: url.to_owned(),
+        secrets: secret_fields(uploader),
+    }
+}
+
+/// The uploaders imported, by name (that of their file); a file that
+/// cannot be read is left out (logged).
+fn saved_uploaders(state: &AppState) -> Vec<(String, Uploader)> {
+    let dir = shares::uploaders_dir(&state.paths);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, Uploader)> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("sxcu"))
+        })
+        .filter_map(|path| {
+            let name = path.file_stem()?.to_string_lossy().into_owned();
+            if check_uploader_name(&name).is_err() || is_builtin(&name) {
+                return None;
+            }
+            match read_sxcu(&path) {
+                Ok(uploader) => Some((name, uploader)),
+                Err(e) => {
+                    tracing::warn!("{} left out: {e}", path.display());
+                    None
+                }
+            }
+        })
+        .collect();
+    found.sort_by_key(|(name, _)| name.to_lowercase());
+    found
+}
+
+/// The uploader imported as `name`, if any.
+fn saved_uploader(state: &AppState, name: &str) -> Option<Uploader> {
+    if check_uploader_name(name).is_err() || is_builtin(name) {
+        return None;
+    }
+    read_sxcu(&uploader_file(state, name)).ok()
+}
+
+fn config_of(state: &AppState) -> Result<Config, String> {
+    lock(&state.config)
+        .clone()
+        .map_err(|_| CONFIG_UNREADABLE.to_owned())
+}
+
+/// « Partager » of the library: the media `id` to `destination` (`None`:
+/// that of its profile), by hand.
+pub(crate) fn share_start_impl(
+    env: &dyn ShareEnv,
+    id: i64,
+    destination: Option<&str>,
+) -> Result<ShareStartResult, String> {
+    env.app_state()
+        .shares
+        .request(env, id, destination, true, false)
+        .map(ShareStartResult::from)
+}
+
+/// « Partager » of the editor: its export `copy_id`, as it is when it
+/// fits, to the destination of its profile.
+pub(crate) fn editor_share_impl(
+    env: &dyn ShareEnv,
+    copy_id: i64,
+) -> Result<ShareStartResult, String> {
+    env.app_state()
+        .shares
+        .request(env, copy_id, None, true, true)
+        .map(ShareStartResult::from)
+}
+
+/// The `limit` shares last changed, most recent first.
+pub(crate) fn shares_list_impl(state: &AppState, limit: u32) -> Result<Vec<ShareItem>, String> {
+    state
+        .with_library(|library| -> Result<_, LibraryError> {
+            let mut items = Vec::new();
+            for share in library.recent_shares(limit.min(MAX_LIST))? {
+                match library.get(share.media_id) {
+                    Ok(media) => items.push(ShareItem::of(&share, media.name)),
+                    // Deleted with its media meanwhile.
+                    Err(LibraryError::NotFound(_)) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(items)
+        })?
+        .map_err(|e| titled(READ_FAILED, e))
+}
+
+/// « Copier le lien »: the link of the media `id` (its last share done
+/// with a link), put on the clipboard and returned.
+pub(crate) fn share_copy_link_impl(env: &dyn ShareEnv, id: i64) -> Result<String, String> {
+    let found = env
+        .app_state()
+        .with_library(|library| -> Result<_, LibraryError> {
+            let item = library.get(id)?;
+            let shared = library
+                .shares_of(id)?
+                .into_iter()
+                .filter(|share| share.stage == ShareStage::Done)
+                .max_by_key(|share| share.updated_ms)
+                .and_then(|share| share.url);
+            Ok(shared.or(item.share_url))
+        })?;
+    let url = match found {
+        Ok(Some(url)) => url,
+        Ok(None) => return Err(NO_LINK.into()),
+        Err(LibraryError::NotFound(_)) => {
+            return Err("Ce média n'est plus dans la bibliothèque".into());
+        }
+        Err(e) => return Err(titled(READ_FAILED, e)),
+    };
+    env.clipboard_text(&url)
+        .map_err(|e| titled("Le presse-papier n'est pas disponible", e))?;
+    Ok(url)
+}
+
+/// The destinations of the share menu: Fireshare, Discord, catbox.moe,
+/// then the uploaders imported. With `id`: whether that media is already
+/// shared to each.
+pub(crate) fn share_destinations_impl(
+    state: &AppState,
+    secrets: &dyn SecretStore,
+    id: Option<i64>,
+) -> Result<Vec<DestinationView>, String> {
+    let config = config_of(state)?;
+    let done: Vec<String> = match id {
+        Some(id) => state
+            .with_library(|library| library.shares_of(id))?
+            .map_err(|e| titled(READ_FAILED, e))?
+            .into_iter()
+            .filter(|share| share.stage == ShareStage::Done)
+            .map(|share| share.destination)
+            .collect(),
+        None => Vec::new(),
+    };
+    let view = |id: String, configured: bool| {
+        let needs_public_ok = match Destination::parse(&id) {
+            Some(Destination::Sxcu(name)) => !config.share.public_ok.contains(&name),
+            _ => false,
+        };
+        DestinationView {
+            label: shares::destination_label(&id),
+            configured,
+            done: done.contains(&id),
+            needs_public_ok,
+            id,
+        }
+    };
+    let fireshare = config
+        .share
+        .fireshare_url
+        .as_deref()
+        .is_some_and(|url| !url.trim().is_empty())
+        && secrets.has(FIRESHARE_TOKEN);
+    let mut list = vec![
+        view("fireshare".into(), fireshare),
+        view("discord".into(), true),
+        view(format!("sxcu:{}", sxcu::catbox().name), true),
+    ];
+    for (name, uploader) in saved_uploaders(state) {
+        let configured = secret_fields(&uploader)
+            .iter()
+            .all(|field| secrets.has(&uploader_key(&name, field)));
+        list.push(view(format!("sxcu:{name}"), configured));
+    }
+    Ok(list)
+}
+
+/// The « Partage » section of the settings.
+pub(crate) fn share_settings_impl(
+    state: &AppState,
+    secrets: &dyn SecretStore,
+) -> Result<ShareSettingsView, String> {
+    Ok(ShareSettingsView {
+        config: config_of(state)?.share,
+        fireshare_token_set: secrets.has(FIRESHARE_TOKEN),
+        fireshare_password_set: secrets.has(FIRESHARE_PASSWORD),
+        uploaders: saved_uploaders(state)
+            .iter()
+            .map(|(name, uploader)| uploader_view(name, uploader))
+            .collect(),
+    })
+}
+
+/// Saves (`Some`, not empty) or forgets (`None` or empty) the secret `key`:
+/// `fireshare/token`, `fireshare/password`, or `uploader/<name>/<field>` of
+/// an uploader imported and one of its secret fields. Any other key is
+/// refused. Written to the Credential Manager only.
+pub(crate) fn share_set_secret_impl(
+    state: &AppState,
+    secrets: &dyn SecretStore,
+    key: &str,
+    value: Option<&str>,
+) -> Result<(), String> {
+    let known = match key {
+        FIRESHARE_TOKEN | FIRESHARE_PASSWORD => true,
+        other => other
+            .strip_prefix("uploader/")
+            .and_then(|rest| rest.split_once('/'))
+            .and_then(|(name, field)| {
+                let uploader = saved_uploader(state, name)?;
+                Some(secret_fields(&uploader).iter().any(|known| known == field))
+            })
+            .unwrap_or(false),
+    };
+    if !known {
+        return Err(format!("Secret inconnu : {key}"));
+    }
+    match value.filter(|value| !value.is_empty()) {
+        Some(value) => secrets.set(key, value),
+        None => secrets.delete(key),
+    }
+    .map_err(|e| titled(NOT_SAVED, e))
+}
+
+/// The connection test of the settings: the token (`GET
+/// /api/upload/token`), then the account, when there is one with its
+/// password. A token that shows the server takes images lets the
+/// screenshots go there on their own again.
+pub(crate) fn share_test_fireshare_impl(
+    state: &AppState,
+    secrets: &dyn SecretStore,
+    probe: &dyn FireshareProbe,
+) -> Result<FireshareTest, String> {
+    let share = config_of(state)?.share;
+    let url = share.fireshare_url.filter(|url| !url.trim().is_empty());
+    let token = secrets.get(FIRESHARE_TOKEN).filter(|t| !t.is_empty());
+    let password = secrets.get(FIRESHARE_PASSWORD).filter(|p| !p.is_empty());
+    let mut known = Vec::new();
+    for value in [&token, &password].into_iter().flatten() {
+        known.push(("secret".to_owned(), value.clone()));
+    }
+    let scrub = |text: String| redact(&text, &known);
+
+    let token_check = match (&url, &token) {
+        (None, _) => TokenCheck::Error {
+            message: NO_FIRESHARE_URL.into(),
+        },
+        (Some(_), None) => TokenCheck::Error {
+            message: NO_FIRESHARE_TOKEN.into(),
+        },
+        (Some(url), Some(token)) => match probe.check(url, token) {
+            Ok(info) => {
+                if info.images_enabled {
+                    state.shares.set_images_refused(false);
+                }
+                TokenCheck::Ok {
+                    username: info.username,
+                    images_enabled: info.images_enabled,
+                }
+            }
+            Err(e) => TokenCheck::Error {
+                message: scrub(e.to_string()),
+            },
+        },
+    };
+    let user = share.fireshare_user.filter(|user| !user.trim().is_empty());
+    let (login, message) = match (&url, user, &password) {
+        (Some(url), Some(user), Some(password)) => match probe.login(url, &user, password) {
+            Ok(()) => (LoginCheck::Ok, None),
+            Err(e) => {
+                let check = match e {
+                    PublicError::Mfa => LoginCheck::Mfa,
+                    PublicError::BadLogin => LoginCheck::Bad,
+                    PublicError::Other(_) => LoginCheck::Error,
+                };
+                (check, Some(scrub(e.to_string())))
+            }
+        },
+        _ => (LoginCheck::Skipped, None),
+    };
+    Ok(FireshareTest {
+        token: token_check,
+        login,
+        message,
+    })
+}
+
+/// Imports the ShareX uploader of the `.sxcu` file `path`: read (64 KiB
+/// at most, checked before it is read), its secrets saved in the
+/// Credential Manager, the file kept without them. An uploader imported
+/// under the same name is replaced. catbox.moe is built in: its name is
+/// refused.
+pub(crate) fn share_import_sxcu_impl(
+    state: &AppState,
+    secrets: &dyn SecretStore,
+    path: &Path,
+) -> Result<UploaderView, String> {
+    let uploader = read_sxcu(path).map_err(|e| titled(NOT_IMPORTED, e))?;
+    let name = uploader.name.clone();
+    if is_builtin(&name) {
+        return Err(format!(
+            "{NOT_IMPORTED} : {name} est déjà fourni par l'application \
+             (changez le champ Name du fichier .sxcu pour l'importer sous un autre nom)"
+        ));
+    }
+    check_uploader_name(&name).map_err(|e| titled(NOT_IMPORTED, e))?;
+    let (public, values) = sxcu::split_secrets(&uploader);
+    let file = uploader_file(state, &name);
+    // The uploader it replaces: its secrets go with it.
+    if let Some(old) = saved_uploader(state, &name) {
+        for field in secret_fields(&old) {
+            if let Err(e) = secrets.delete(&uploader_key(&name, &field)) {
+                tracing::warn!("old secret of {name} not deleted: {e}");
+            }
+        }
+    }
+    let mut saved = Vec::new();
+    for (field, value) in &values {
+        let key = uploader_key(&name, field);
+        if let Err(e) = secrets.set(&key, value) {
+            forget(secrets, &saved);
+            return Err(titled(NOT_IMPORTED, e));
+        }
+        saved.push(key);
+    }
+    let written = std::fs::create_dir_all(shares::uploaders_dir(&state.paths))
+        .and_then(|()| std::fs::write(&file, sxcu::to_sxcu(&public)));
+    if let Err(e) = written {
+        forget(secrets, &saved);
+        return Err(titled(NOT_IMPORTED, e));
+    }
+    tracing::info!("uploader {name} imported ({} secrets)", values.len());
+    Ok(uploader_view(&name, &public))
+}
+
+/// Deletes the secrets `keys` (an import that did not go through).
+fn forget(secrets: &dyn SecretStore, keys: &[String]) {
+    for key in keys {
+        if let Err(e) = secrets.delete(key) {
+            tracing::warn!("secret {key} not deleted: {e}");
+        }
+    }
+}
+
+/// Removes the uploader imported as `name`: its secrets, then its file.
+pub(crate) fn share_remove_uploader_impl(
+    state: &AppState,
+    secrets: &dyn SecretStore,
+    name: &str,
+) -> Result<(), String> {
+    if is_builtin(name) {
+        return Err(format!(
+            "{NOT_REMOVED} : {name} est fourni par l'application"
+        ));
+    }
+    let uploader = saved_uploader(state, name)
+        .ok_or_else(|| format!("{NOT_REMOVED} : {name} n'est pas importé"))?;
+    for field in secret_fields(&uploader) {
+        secrets
+            .delete(&uploader_key(name, &field))
+            .map_err(|e| titled(NOT_REMOVED, e))?;
+    }
+    std::fs::remove_file(uploader_file(state, name)).map_err(|e| titled(NOT_REMOVED, e))?;
+    tracing::info!("uploader {name} removed");
+    Ok(())
+}
+
+/// The « fichier public » warning of the uploader `name` is accepted:
+/// added to `[share] public_ok` and written to `config.toml`
+/// (`config-changed`). Holds `saving`, as a save of the settings.
+pub(crate) fn share_accept_public_impl(
+    state: &AppState,
+    events: &dyn Events,
+    name: &str,
+) -> Result<(), String> {
+    if !is_builtin(name) && saved_uploader(state, name).is_none() {
+        return Err(format!("L'uploader {name} n'est pas configuré"));
+    }
+    let name = if is_builtin(name) {
+        sxcu::catbox().name
+    } else {
+        name.to_owned()
+    };
+    let _saving = lock(&state.saving);
+    let mut config = config_of(state)?;
+    if config.share.public_ok.contains(&name) {
+        return Ok(());
+    }
+    if load_config(&state.paths).ok().as_ref() != Some(&config) {
+        return Err(CONFIG_STALE.into());
+    }
+    config.share.public_ok.push(name);
+    save_config(&state.paths, &config).map_err(|e| titled(NOT_SAVED, e))?;
+    *lock(&state.config) = Ok(config.clone());
+    send(events, CONFIG_CHANGED, &config);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn share_start(
+    app: AppHandle,
+    id: i64,
+    destination: Option<String>,
+) -> Result<ShareStartResult, String> {
+    blocking(app, move |app| {
+        share_start_impl(app, id, destination.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn editor_share(app: AppHandle, copy_id: i64) -> Result<ShareStartResult, String> {
+    blocking(app, move |app| editor_share_impl(app, copy_id)).await
+}
+
+#[tauri::command]
+pub async fn share_cancel(app: AppHandle, share_id: i64) -> Result<(), String> {
+    blocking(app, move |app| {
+        app.state::<AppState>().shares.cancel(share_id);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn share_retry(app: AppHandle, share_id: i64) -> Result<(), String> {
+    blocking(app, move |app| {
+        app.state::<AppState>().shares.retry(share_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shares_list(app: AppHandle, limit: u32) -> Result<Vec<ShareItem>, String> {
+    blocking(app, move |app| {
+        shares_list_impl(&app.state::<AppState>(), limit)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn share_copy_link(app: AppHandle, id: i64) -> Result<String, String> {
+    blocking(app, move |app| share_copy_link_impl(app, id)).await
+}
+
+#[tauri::command]
+pub async fn share_destinations(
+    app: AppHandle,
+    id: Option<i64>,
+) -> Result<Vec<DestinationView>, String> {
+    blocking(app, move |app| {
+        share_destinations_impl(&app.state::<AppState>(), &CredentialManager, id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn share_settings(app: AppHandle) -> Result<ShareSettingsView, String> {
+    blocking(app, |app| {
+        share_settings_impl(&app.state::<AppState>(), &CredentialManager)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn share_set_secret(
+    app: AppHandle,
+    key: String,
+    value: Option<String>,
+) -> Result<(), String> {
+    blocking(app, move |app| {
+        share_set_secret_impl(
+            &app.state::<AppState>(),
+            &CredentialManager,
+            &key,
+            value.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn share_test_fireshare(app: AppHandle) -> Result<FireshareTest, String> {
+    blocking(app, |app| {
+        share_test_fireshare_impl(&app.state::<AppState>(), &CredentialManager, &HttpProbe)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn share_import_sxcu(app: AppHandle, path: String) -> Result<UploaderView, String> {
+    blocking(app, move |app| {
+        share_import_sxcu_impl(
+            &app.state::<AppState>(),
+            &CredentialManager,
+            Path::new(&path),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn share_remove_uploader(app: AppHandle, name: String) -> Result<(), String> {
+    blocking(app, move |app| {
+        share_remove_uploader_impl(&app.state::<AppState>(), &CredentialManager, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn share_accept_public(app: AppHandle, name: String) -> Result<(), String> {
+    blocking(app, move |app| {
+        share_accept_public_impl(&app.state::<AppState>(), app, &name)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests;

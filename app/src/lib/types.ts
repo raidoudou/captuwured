@@ -459,3 +459,109 @@ export interface ExportEvent {
 export interface LibrarySelect {
   id: number
 }
+
+// The shares (commands `share_*`, `shares_list`, `editor_share`).
+
+/// `ShareStage`: `pending` (asked), `copying` (its share copy waits or is
+/// written), `uploading`, `linking` (Fireshare: waiting for the server to
+/// publish it), `publishing` (Fireshare: made public), then `done`, `failed`
+/// or `cancelled`.
+export type ShareStage =
+  | 'pending'
+  | 'copying'
+  | 'uploading'
+  | 'linking'
+  | 'publishing'
+  | 'done'
+  | 'failed'
+  | 'cancelled'
+
+/// `ShareItem`: a line of the « Partages » panel; payload of `share-changed`.
+export interface ShareItem {
+  id: number
+  media_id: number
+  /// File name of the media, extension included.
+  media_name: string
+  /// `fireshare`, `discord` or `sxcu:<name>`.
+  destination: string
+  /// As shown: `Fireshare`, `Discord` or the name of the uploader.
+  destination_label: string
+  stage: ShareStage
+  /// From 0 to 1, within the stage.
+  progress: number
+  /// Why it failed, or why it waits for another try (French).
+  error: string | null
+  /// What to tell beside the link (the video stayed private…).
+  note: string | null
+  url: string | null
+  attempts: number
+  /// When it is tried again, ms since the Unix epoch.
+  next_try_ms: number | null
+  updated_ms: number
+}
+
+/// `StartKind` of a `ShareStartResult`.
+export type ShareStartKind = 'queued' | 'already_done' | 'in_progress'
+
+/// `ShareStartResult` of `share_start` and `editor_share`. `already_done`:
+/// nothing was sent, the link (Discord: the copy) is on the clipboard again.
+export interface ShareStartResult {
+  kind: ShareStartKind
+  /// The share queued or in progress; `null` when already done.
+  share_id: number | null
+  /// The link copied again (`already_done`, not Discord).
+  url: string | null
+}
+
+/// `DestinationView`: a destination of the share menu.
+export interface ShareDestination {
+  /// `fireshare`, `discord` or `sxcu:<name>`.
+  id: string
+  label: string
+  /// Usable now (Fireshare: address and token saved; uploader: its secrets).
+  configured: boolean
+  /// The media asked about is already shared there.
+  done: boolean
+  /// A ShareX uploader whose « fichier public » warning is to be accepted
+  /// first (`shareAcceptPublic`).
+  needs_public_ok: boolean
+}
+
+/// `UploaderView`: a ShareX uploader imported. Never a secret value.
+export interface UploaderView {
+  name: string
+  /// Where it sends, without its query.
+  url: string
+  /// Names of its secret fields (`shareSetSecret('uploader/<name>/<field>', …)`).
+  secrets: string[]
+}
+
+/// `ShareSettingsView` of `share_settings`: whether each secret is saved,
+/// never its value.
+export interface ShareSettingsView {
+  config: ShareConfig
+  fireshare_token_set: boolean
+  fireshare_password_set: boolean
+  /// Imported, by name (catbox.moe is built in and not listed).
+  uploaders: UploaderView[]
+}
+
+/// `TokenCheck`: what the check of the Fireshare token found.
+export type TokenCheck =
+  | { status: 'ok'; username: string; images_enabled: boolean }
+  | { status: 'error'; message: string }
+
+/// `LoginCheck`: the Fireshare account (`skipped`: no account, password or address).
+export type LoginCheck = 'ok' | 'mfa' | 'bad' | 'skipped' | 'error'
+
+/// `FireshareTest` of `share_test_fireshare`.
+export interface FireshareTest {
+  token: TokenCheck
+  login: LoginCheck
+  /// Why the login is not `ok` (French), when it was checked.
+  message: string | null
+}
+
+/// Keys `shareSetSecret` takes: the Fireshare token and password, and the
+/// secret fields of an imported uploader.
+export type SecretKey = 'fireshare/token' | 'fireshare/password' | `uploader/${string}/${string}`

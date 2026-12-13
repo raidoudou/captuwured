@@ -1648,21 +1648,16 @@ fn a_copy_cut_when_the_app_exits_leaves_the_share_resumable() {
         wait_until("the copy starts", || app.copies.load(Ordering::SeqCst) == 2);
 
         // The exit of the app, in its order.
-        app.state.exports.cancel_all();
-        assert!(app.queue().stop(Duration::from_secs(3)));
-        assert!(app.state.exports.stop(Duration::from_secs(3)));
+        assert!(crate::stop_work(&app.state));
 
         // Nothing failed, nothing was cancelled, nothing was told.
         assert_eq!(app.share(sending).stage, ShareStage::Uploading);
-        // Cut before the shares were told to stop, a copy is asked again
-        // (pending, or copying once more); cut after, it stays copying.
+        // The shares were told before the copies were cut: neither copy
+        // is asked again, both stay copying.
         for id in [copying, waiting] {
-            let stage = app.share(id).stage;
-            assert!(
-                matches!(stage, ShareStage::Pending | ShareStage::Copying),
-                "{stage:?}"
-            );
+            assert_eq!(app.share(id).stage, ShareStage::Copying);
         }
+        assert_eq!(app.copies.load(Ordering::SeqCst), 2);
         for id in [sending, copying, waiting] {
             assert_eq!(app.share(id).error, None);
         }
@@ -1692,6 +1687,61 @@ fn a_copy_cut_when_the_app_exits_leaves_the_share_resumable() {
 }
 
 #[test]
+fn a_saved_media_is_shared_on_its_own_when_its_profile_asks() {
+    let app = app();
+    let shares_of = |name: &str| {
+        let id = app.media(name).id;
+        app.state
+            .with_library(|library| library.shares_of(id))
+            .unwrap()
+            .unwrap()
+    };
+    let saved = |name: &str| crate::host::auto_share(&**app, &app.media(name));
+
+    // The default profile asks for nothing.
+    saved("a.mp4");
+    assert!(shares_of("a.mp4").is_empty());
+
+    // The profile of the game that runs asks for its clips.
+    *lock(&app.profiles) = vec![GameProfile {
+        exe: "Jeu.exe".into(),
+        name: Some("Jeu".into()),
+        overrides: ProfileOverrides {
+            upload_auto: Some(true),
+            share_destination: Some("sxcu:catbox.moe".into()),
+            ..ProfileOverrides::default()
+        },
+        file: PathBuf::from(r"C:\profiles\Jeu.toml"),
+    }];
+    lock(&app.status).game = Some("Jeu".into());
+    lock(&app.status).game_exe = Some("Jeu.exe".into());
+    // catbox.moe without its « fichier public » warning accepted: never.
+    saved("a.mp4");
+    assert!(shares_of("a.mp4").is_empty());
+    lock(&app.config).share.public_ok = vec!["catbox.moe".into()];
+    saved("a.mp4");
+    let shares = shares_of("a.mp4");
+    assert_eq!(shares.len(), 1);
+    assert_eq!(shares[0].destination, "sxcu:catbox.moe");
+    assert!(!shares[0].manual, "an automatic share");
+    // Its screenshots stay.
+    saved("shot.png");
+    assert!(shares_of("shot.png").is_empty());
+
+    // A share that cannot be asked is told.
+    lock(&app.profiles)[0].overrides.share_destination = Some("fireshare".into());
+    lock(&app.secrets).clear();
+    saved("b.mp4");
+    assert!(shares_of("b.mp4").is_empty());
+    assert_eq!(
+        app.toasts(),
+        [Toast::error(format!(
+            "Envoi automatique impossible : {FIRESHARE_UNSET}"
+        ))]
+    );
+}
+
+#[test]
 fn a_copy_cut_while_the_shares_stop_stays_copying() {
     let app = app();
     start(&app);
@@ -1699,9 +1749,9 @@ fn a_copy_cut_while_the_shares_stop_stays_copying() {
     let id = app.ask("a.mp4", None, false);
     wait_stage(&app, id, ShareStage::Copying);
     wait_until("the copy starts", || app.copies.load(Ordering::SeqCst) == 1);
-    // The shares are told first here: the end of the copy finds them
-    // stopping.
-    lock(&app.queue().state).stopping = true;
+    // The shares are told first, as when the app exits (`stop_work`): the
+    // end of the copy finds them stopping.
+    app.queue().closing();
     app.state.exports.cancel_all();
     wait_until("the export stops", || !app.state.exports.busy());
     app.queue().wake();

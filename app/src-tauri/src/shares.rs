@@ -63,7 +63,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use clipper_core::config::profile::{
     GameProfile, UploadWhen, find_profile, find_profile_by_game, load_game_profiles, resolve,
 };
-use clipper_core::config::{Config, ShareConfig};
+use clipper_core::config::{Config, ConfigPaths, ShareConfig};
 use clipper_core::library::sanitize_name;
 use clipper_core::screenshot::BgraImage;
 use clipper_edit::{ExportPlan, ShareAudio, ShareCopy, SourceInfo};
@@ -540,6 +540,12 @@ pub fn default_shares_dir() -> Result<PathBuf, String> {
     Ok(PathBuf::from(local).join("Raidtech Clipper").join("shares"))
 }
 
+/// `<settings>\uploaders`: the ShareX uploaders imported, one
+/// `<name>.sxcu` each, their secrets left out.
+pub(crate) fn uploaders_dir(paths: &ConfigPaths) -> PathBuf {
+    paths.dir.join("uploaders")
+}
+
 /// The uploader `name` (`catbox.moe`: built in; another one: read from
 /// `<settings>\uploaders\<name>.sxcu`), its secrets filled. The error, in
 /// French, holds no secret.
@@ -548,12 +554,7 @@ pub(crate) fn load_uploader(env: &dyn ShareEnv, name: &str) -> Result<Uploader, 
     if name == catbox.name {
         return Ok(catbox);
     }
-    let file = env
-        .app_state()
-        .paths
-        .dir
-        .join("uploaders")
-        .join(format!("{name}.sxcu"));
+    let file = uploaders_dir(&env.app_state().paths).join(format!("{name}.sxcu"));
     let unknown = || format!("L'uploader {name} n'est pas configuré");
     let size = std::fs::metadata(&file).map_err(|_| unknown())?.len();
     if size > sxcu::MAX_SXCU_BYTES as u64 {
@@ -691,10 +692,6 @@ impl ShareQueue {
     ///
     /// Already shared there: nothing is sent, the link (for Discord, the
     /// copy) is put on the clipboard again. `Err`: a French message.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the share commands and the engine sink")
-    )]
     pub(crate) fn request(
         &self,
         env: &dyn ShareEnv,
@@ -907,6 +904,18 @@ impl ShareQueue {
         }
         self.wake();
         Ok(())
+    }
+
+    /// The app is about to exit: from now on nothing is started, and a copy
+    /// cut by the exports stays where it was (it goes on at the next
+    /// launch). Returns at once; [`ShareQueue::stop`] does the rest. Called
+    /// before the copies are cancelled, so that none is asked again.
+    pub fn closing(&self) {
+        let mut state = lock(&self.state);
+        state.stopping = true;
+        state.woken = true;
+        drop(state);
+        self.wake.notify_all();
     }
 
     /// The app exits: nothing is started any more, the upload that runs is

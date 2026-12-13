@@ -20,6 +20,7 @@ import type {
   EngineStatus,
   ExportEvent,
   ExportPlan,
+  FireshareTest,
   GameCount,
   GameProfile,
   HotkeyConfig,
@@ -34,7 +35,13 @@ import type {
   ProfileOverrides,
   ProfilesView,
   ProxyProgress,
+  SecretKey,
   SettingsView,
+  ShareDestination,
+  ShareItem,
+  ShareSettingsView,
+  ShareStartResult,
+  UploaderView,
   WindowKind,
 } from './types'
 
@@ -50,6 +57,8 @@ export interface Backend {
   pickFolder(title: string, start: string | null): Promise<string | null>
   /// The file picker of Windows, `.exe` only; `null` when cancelled.
   pickExe(title: string): Promise<string | null>
+  /// The file picker of Windows, `.sxcu` only; `null` when cancelled.
+  pickSxcu(title: string): Promise<string | null>
 }
 
 /// Whether the page runs in a Tauri window.
@@ -79,6 +88,15 @@ const tauriBackend: Backend = {
       multiple: false,
       title,
       filters: [{ name: 'Programmes', extensions: ['exe'] }],
+    })
+    return typeof picked === 'string' ? picked : null
+  },
+  async pickSxcu(title: string): Promise<string | null> {
+    const picked = await open({
+      directory: false,
+      multiple: false,
+      title,
+      filters: [{ name: 'Uploaders ShareX', extensions: ['sxcu'] }],
     })
     return typeof picked === 'string' ? picked : null
   },
@@ -220,6 +238,43 @@ export const libraryShow = (id: number) => call<void>('library_show', { id })
 /// For the library page when it mounts: the media `libraryShow` asked it to select (once), else `null`.
 export const libraryPendingSelect = () => call<number | null>('library_pending_select')
 
+// Shares.
+
+/// « Partager »: the media `id` to `destination` (`null`: that of its
+/// profile), by hand. `already_done`: nothing sent, the link (Discord: the
+/// copy) is on the clipboard again. The rest comes as `onShareChanged`.
+export const shareStart = (id: number, destination: string | null = null) =>
+  call<ShareStartResult>('share_start', { id, destination })
+/// « Partager » of the editor: its export `copyId` (`ExportEvent.copy_id`),
+/// as it is when it fits, to the destination of its profile.
+export const editorShare = (copyId: number) => call<ShareStartResult>('editor_share', { copyId })
+/// Stops an open share (nothing when it is over).
+export const shareCancel = (shareId: number) => call<void>('share_cancel', { shareId })
+/// Starts a failed or cancelled share again; one that waits is tried now.
+export const shareRetry = (shareId: number) => call<void>('share_retry', { shareId })
+/// The `limit` shares last changed (500 at most), most recent first.
+export const sharesList = (limit = 100) => call<ShareItem[]>('shares_list', { limit })
+/// « Copier le lien » of the media `id`: put on the clipboard and returned.
+export const shareCopyLink = (id: number) => call<string>('share_copy_link', { id })
+/// The destinations of the share menu; with `id`, whether that media is
+/// already shared to each.
+export const shareDestinations = (id: number | null = null) =>
+  call<ShareDestination[]>('share_destinations', { id })
+export const shareSettings = () => call<ShareSettingsView>('share_settings')
+/// Saves a secret in the Windows Credential Manager (`null` or `''`: forgets
+/// it). Any key but those of `SecretKey` with a known uploader and field is refused.
+export const shareSetSecret = (key: SecretKey, value: string | null) =>
+  call<void>('share_set_secret', { key, value })
+/// The connection test of the saved Fireshare settings (token, then account).
+export const shareTestFireshare = () => call<FireshareTest>('share_test_fireshare')
+/// Imports a `.sxcu` (`pickSxcu`); an uploader of the same name is replaced.
+export const shareImportSxcu = (path: string) => call<UploaderView>('share_import_sxcu', { path })
+/// Removes an imported uploader, its file and its secrets.
+export const shareRemoveUploader = (name: string) => call<void>('share_remove_uploader', { name })
+/// The « fichier public » warning of the uploader `name` is accepted (saved
+/// in `share.public_ok`, `config-changed`).
+export const shareAcceptPublic = (name: string) => call<void>('share_accept_public', { name })
+
 // Events.
 
 export const onEditorLoad = (callback: (load: EditorLoad) => void) => on<EditorLoad>('editor-load', callback)
@@ -229,6 +284,8 @@ export const onEditorExport = (callback: (event: ExportEvent) => void) =>
   on<ExportEvent>('editor-export', callback)
 export const onLibrarySelect = (callback: (select: LibrarySelect) => void) =>
   on<LibrarySelect>('library-select', callback)
+/// A share changed (asked, progress, stage, done…).
+export const onShareChanged = (callback: (item: ShareItem) => void) => on<ShareItem>('share-changed', callback)
 
 export const onEngineStatus = (callback: (status: EngineStatus) => void) =>
   on<EngineStatus>('engine-status', callback)
@@ -249,6 +306,11 @@ export async function pickFolder(title: string, start: string | null = null): Pr
 /// The file picker of Windows for a game's `.exe`; `null` when cancelled.
 export async function pickExe(title: string): Promise<string | null> {
   return (await backend()).pickExe(title)
+}
+
+/// The file picker of Windows for a ShareX uploader (`.sxcu`); `null` when cancelled.
+export async function pickSxcu(title: string): Promise<string | null> {
+  return (await backend()).pickSxcu(title)
 }
 
 /// URL of the thumbnail of `item` (`thumb` protocol). The items come from

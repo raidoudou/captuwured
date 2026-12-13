@@ -1,0 +1,23 @@
+{
+  "config": {
+    "default_destination": "fireshare",
+    "discord_limit_mib": 20,
+    "fireshare_url": "https://clips.example.com",
+    "fireshare_user": "admin",
+    "public_ok": [
+      "catbox.moe"
+    ],
+    "upload_limit_mbps": 5.0
+  },
+  "fireshare_password_set": false,
+  "fireshare_token_set": true,
+  "uploaders": [
+    {
+      "name": "Zipline",
+      "secrets": [
+        "Authorization"
+      ],
+      "url": "https://zipline.example.com/api/upload"
+    }
+  ]
+}

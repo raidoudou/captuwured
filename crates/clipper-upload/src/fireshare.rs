@@ -466,6 +466,39 @@ impl Fireshare {
         password: &str,
         id: &str,
     ) -> Result<(), PublicError> {
+        let (cookie, secrets) = self.open_session(http_login, user, password)?;
+        // The session goes by hand into the PUT: ureq keeps no cookie.
+        let other = |error: UploadError| PublicError::Other(scrub(error, &secrets));
+        let headers = [("Cookie".to_owned(), cookie)];
+        let put = http_login
+            .json(
+                "PUT",
+                &self.url(&format!("/api/video/details/{id}")),
+                &headers,
+                &serde_json::json!({ "private": false }),
+            )
+            .map_err(other)?;
+        match error_of(&put) {
+            Some(error) => Err(other(error)),
+            None => Ok(()),
+        }
+    }
+
+    /// Checks the account `user` (`POST /api/login`) and drops the session:
+    /// the connection test of the settings. Same errors as
+    /// [`Fireshare::make_public`].
+    pub fn login(&self, http_login: &Http, user: &str, password: &str) -> Result<(), PublicError> {
+        self.open_session(http_login, user, password).map(drop)
+    }
+
+    /// Opens a session with the account: its `Cookie` header, and the
+    /// secrets every later error is masked with (the password, the cookies).
+    fn open_session(
+        &self,
+        http_login: &Http,
+        user: &str,
+        password: &str,
+    ) -> Result<(String, Vec<(String, String)>), PublicError> {
         let mut secrets = vec![("password".to_owned(), password.to_owned())];
         let other = |error: UploadError, secrets: &[(String, String)]| {
             PublicError::Other(scrub(error, secrets))
@@ -486,7 +519,6 @@ impl Fireshare {
             return Err(PublicError::Mfa);
         }
 
-        // ureq keeps no cookie: the session goes by hand into the PUT.
         let pairs: Vec<&str> = login
             .headers
             .iter()
@@ -511,20 +543,7 @@ impl Fireshare {
             }
         }
         secrets.push(("cookie".to_owned(), cookie.clone()));
-
-        let headers = [("Cookie".to_owned(), cookie)];
-        let put = http_login
-            .json(
-                "PUT",
-                &self.url(&format!("/api/video/details/{id}")),
-                &headers,
-                &serde_json::json!({ "private": false }),
-            )
-            .map_err(|e| other(e, &secrets))?;
-        match error_of(&put) {
-            Some(error) => Err(other(error, &secrets)),
-            None => Ok(()),
-        }
+        Ok((cookie, secrets))
     }
 
     fn url(&self, path: &str) -> String {

@@ -22,6 +22,9 @@ import presets from './fixtures/presets.json'
 import profilesView from './fixtures/profiles_view.json'
 import libraryRescan from './fixtures/library_rescan.json'
 import settingsView from './fixtures/settings_view.json'
+import shareEvent from './fixtures/share_event.json'
+import shareItem from './fixtures/share_item.json'
+import shareSettings from './fixtures/share_settings.json'
 import { MOCK_MEDIA_COUNT } from './mock'
 import type {
   AudioMode,
@@ -48,8 +51,12 @@ import type {
   LibraryRescan,
   SettingsView,
   ShareConfig,
+  ShareItem,
+  ShareSettingsView,
+  ShareStage,
   Theme,
   Track,
+  UploaderView,
   UploadStatus,
 } from './types'
 
@@ -83,6 +90,9 @@ const fixtures = {
   profilesView: profilesView satisfies Loose<ProfilesView>,
   libraryRescan: libraryRescan satisfies Loose<LibraryRescan>,
   settingsView: settingsView satisfies Loose<SettingsView>,
+  shareItem: shareItem satisfies Loose<ShareItem>,
+  shareEvent: shareEvent satisfies Loose<ShareItem>,
+  shareSettings: shareSettings satisfies Loose<ShareSettingsView>,
 }
 
 /// The fields of the type `T` a fixture must have, no more, no less.
@@ -103,6 +113,38 @@ const AUDIO_MODES: AudioMode[] = ['original', 'separate']
 const QUALITIES: Quality[] = ['fast', 'precise']
 const PRESET_CODECS: PresetCodec[] = ['same', 'h264', 'hevc']
 const PRESET_AUDIOS: PresetAudio[] = ['all_tracks', 'mix_only']
+const SHARE_STAGES: ShareStage[] = [
+  'pending',
+  'copying',
+  'uploading',
+  'linking',
+  'publishing',
+  'done',
+  'failed',
+  'cancelled',
+]
+
+function expectShareItem(item: Loose<ShareItem>): void {
+  expectKeys<ShareItem>(item, {
+    id: true,
+    media_id: true,
+    media_name: true,
+    destination: true,
+    destination_label: true,
+    stage: true,
+    progress: true,
+    error: true,
+    note: true,
+    url: true,
+    attempts: true,
+    next_try_ms: true,
+    updated_ms: true,
+  })
+  expect(SHARE_STAGES).toContain(item.stage)
+  expect(item.destination).toMatch(/^(fireshare|discord|sxcu:.+)$/)
+  expect(item.progress).toBeGreaterThanOrEqual(0)
+  expect(item.progress).toBeLessThanOrEqual(1)
+}
 
 function expectEditState(state: Loose<EditState>): void {
   expectKeys<EditState>(state, {
@@ -277,6 +319,41 @@ describe('fixtures of the core', () => {
   })
 })
 
+describe('fixtures of the shares', () => {
+  it('a line of the « Partages » panel, and the payload of share-changed', () => {
+    expectShareItem(fixtures.shareItem)
+    expect(fixtures.shareItem.stage).toBe('done')
+    expect(fixtures.shareItem.url).toMatch(/^https:\/\//)
+    expectShareItem(fixtures.shareEvent)
+    expect(fixtures.shareEvent.stage).toBe('uploading')
+    expect(fixtures.shareEvent.destination_label).toBe('catbox.moe')
+  })
+
+  it('the « Partage » section of the settings, without a secret value', () => {
+    const view = fixtures.shareSettings
+    expectKeys<ShareSettingsView>(view, {
+      config: true,
+      fireshare_token_set: true,
+      fireshare_password_set: true,
+      uploaders: true,
+    })
+    expectKeys<ShareConfig>(view.config, {
+      default_destination: true,
+      fireshare_url: true,
+      fireshare_user: true,
+      discord_limit_mib: true,
+      upload_limit_mbps: true,
+      public_ok: true,
+    })
+    expect(typeof view.fireshare_token_set).toBe('boolean')
+    for (const uploader of view.uploaders) {
+      expectKeys<UploaderView>(uploader, { name: true, url: true, secrets: true })
+      expect(uploader.url).not.toContain('?')
+    }
+    expect(view.uploaders[0].secrets).toEqual(['Authorization'])
+  })
+})
+
 describe('fixtures of the editor', () => {
   it('the edit settings of a clip', () => {
     expectEditState(fixtures.editState)
@@ -414,6 +491,61 @@ describe('outside Tauri, the fake backend answers', () => {
     unlisten()
     expect(seen[0]).toBe(0)
     expect(seen.at(-1)).toBe(1)
+  })
+
+  it('to every share command', async () => {
+    const listed = await api.sharesList()
+    expect(listed.map((s) => s.id)).toEqual([shareEvent.id, shareItem.id])
+    expect(await api.sharesList(1)).toHaveLength(1)
+
+    const items = await api.libraryList()
+    const clip = items.find((i) => i.kind === 'clip' && i.upload_status === 'none')!
+    const seen: ShareItem[] = []
+    const unlisten = await api.onShareChanged((item) => seen.push(item))
+    const started = await api.shareStart(clip.id, 'sxcu:catbox.moe')
+    expect(started.kind).toBe('queued')
+    expect(seen[0]).toMatchObject({ id: started.share_id, stage: 'pending', destination_label: 'catbox.moe' })
+    expect((await api.shareStart(clip.id, 'sxcu:catbox.moe')).kind).toBe('in_progress')
+    await api.shareCancel(started.share_id!)
+    expect(seen.at(-1)?.stage).toBe('cancelled')
+    await api.shareRetry(started.share_id!)
+    expect(seen.at(-1)?.stage).toBe('pending')
+    unlisten()
+    await expect(api.shareRetry(-1)).rejects.toBe("Ce partage n'existe plus")
+    expect((await api.editorShare(clip.id)).kind).toBe('queued')
+    await expect(api.shareStart(-1)).rejects.toBe("Ce média n'est plus dans la bibliothèque")
+
+    const shared = items.find((i) => i.share_url !== null)!
+    expect(await api.shareCopyLink(shared.id)).toBe(shared.share_url)
+    await expect(api.shareCopyLink(clip.id)).rejects.toBe("Ce média n'a pas encore de lien")
+
+    const destinations = await api.shareDestinations(null)
+    expect(destinations.map((d) => d.id)).toEqual(['fireshare', 'discord', 'sxcu:catbox.moe', 'sxcu:Zipline'])
+    expect(destinations.every((d) => !d.done)).toBe(true)
+
+    const settings = await api.shareSettings()
+    expect(settings).toEqual(shareSettings)
+    await api.shareSetSecret('fireshare/password', 'x')
+    expect((await api.shareSettings()).fireshare_password_set).toBe(true)
+    await expect(api.shareSetSecret('uploader/Zipline/Format', 'x')).rejects.toBe(
+      'Secret inconnu : uploader/Zipline/Format',
+    )
+    const test = await api.shareTestFireshare()
+    expect(test.token.status).toBe('ok')
+    expect(test.login).toBe('ok')
+
+    const path = await api.pickSxcu('Importer un uploader')
+    const imported = await api.shareImportSxcu(path!)
+    expect(imported.name).toBe('Zipline')
+    await expect(api.shareImportSxcu('C:\\catbox.moe.sxcu')).rejects.toMatch('déjà fourni')
+    const configs: Config[] = []
+    const unlistenConfig = await api.onConfigChanged((c) => configs.push(c))
+    await api.shareAcceptPublic('Zipline')
+    unlistenConfig()
+    expect(configs[0].share.public_ok).toEqual(['catbox.moe', 'Zipline'])
+    await api.shareRemoveUploader('Zipline')
+    expect((await api.shareSettings()).uploaders).toEqual([])
+    await expect(api.shareRemoveUploader('Zipline')).rejects.toMatch("n'est pas importé")
   })
 
   it('with the errors of the core', async () => {

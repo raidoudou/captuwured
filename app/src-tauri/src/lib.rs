@@ -202,6 +202,27 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// What runs stops when the app exits, in this order:
+/// 1. the shares are told first: a copy cut from now on stays where it was
+///    and is not asked again;
+/// 2. the exports are cancelled, so that they stop while the engine stops
+///    (an export cancelled deletes its `.part`);
+/// 3. the shares stop (the upload that runs is cut) and are waited for;
+/// 4. the engine finishes its files;
+/// 5. the exports are waited for, and take nothing any more.
+///
+/// A share whose copy or upload is cut stays open: it goes on at the next
+/// launch. `false`: something was still running after its timeout (the
+/// process ends anyway).
+pub(crate) fn stop_work(state: &AppState) -> bool {
+    state.shares.closing();
+    state.exports.cancel_all();
+    let shares = state.shares.stop(SHARES_STOP_TIMEOUT);
+    state.host.shutdown();
+    let exports = state.exports.stop(EXPORT_STOP_TIMEOUT);
+    shares && exports
+}
+
 /// Runs the app until it exits.
 pub fn run() {
     let built = tauri::Builder::default()
@@ -257,6 +278,19 @@ pub fn run() {
             commands::editor::editor_pause_buffer,
             commands::library::library_show,
             commands::library::library_pending_select,
+            commands::share::share_start,
+            commands::share::editor_share,
+            commands::share::share_cancel,
+            commands::share::share_retry,
+            commands::share::shares_list,
+            commands::share::share_copy_link,
+            commands::share::share_destinations,
+            commands::share::share_settings,
+            commands::share::share_set_secret,
+            commands::share::share_test_fireshare,
+            commands::share::share_import_sxcu,
+            commands::share::share_remove_uploader,
+            commands::share::share_accept_public,
         ])
         .on_window_event(windows::on_window_event)
         .setup(|app| {
@@ -279,14 +313,7 @@ pub fn run() {
         // Whatever the way out, the engine finishes its files.
         RunEvent::Exit => {
             if let Some(state) = app.try_state::<AppState>() {
-                // Asked first, so that they stop while the engine stops; an
-                // export cancelled deletes its `.part`. A share whose copy
-                // or upload is cut stays open: it goes on at the next
-                // launch.
-                state.exports.cancel_all();
-                state.shares.stop(SHARES_STOP_TIMEOUT);
-                state.host.shutdown();
-                state.exports.stop(EXPORT_STOP_TIMEOUT);
+                stop_work(&state);
                 // The session of the editor (its proxy cancelled, its
                 // temporary folder deleted): not left to the next launch.
                 editor::window_closed(&state);

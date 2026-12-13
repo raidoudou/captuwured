@@ -1,0 +1,618 @@
+//! Tests of the share commands: a fake Credential Manager, a fake Fireshare,
+//! settings in a temporary folder. Nothing here reaches the network.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use clipper_core::config::profile::GameProfile;
+use clipper_library::{Library, MediaKind};
+
+use super::*;
+use crate::commands::testing::{Recorder, write_png};
+use crate::host::auto_destination;
+
+const TOKEN: &str = "tok-SECRET-0123456789";
+const PASSWORD: &str = "pass-SECRET-9876543210";
+const HEADER_KEY: &str = "zipline-SECRET-key-4242";
+const QUERY_KEY: &str = "q%2FSECRET%2Bkey";
+
+/// A `.sxcu` with a secret header, a secret query parameter (written
+/// percent-encoded) and a plain one.
+const ZIPLINE: &str = r#"{
+  "Version": "16.1.0",
+  "Name": "Zipline",
+  "DestinationType": "ImageUploader, FileUploader",
+  "RequestMethod": "POST",
+  "RequestURL": "https://zipline.example.com/api/upload?apikey=q%2FSECRET%2Bkey&folder=clips",
+  "Headers": { "Authorization": "zipline-SECRET-key-4242" },
+  "URL": "{json:files[0].url}",
+  "Body": "MultipartFormData",
+  "FileFormName": "file"
+}"#;
+
+/// The Credential Manager of the tests.
+#[derive(Default)]
+struct FakeSecrets(Mutex<HashMap<String, String>>);
+
+impl FakeSecrets {
+    fn keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.0.lock().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    fn value(&self, key: &str) -> Option<String> {
+        self.0.lock().unwrap().get(key).cloned()
+    }
+}
+
+impl SecretStore for FakeSecrets {
+    fn get(&self, key: &str) -> Option<String> {
+        self.value(key)
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        self.0.lock().unwrap().insert(key.into(), value.into());
+        Ok(())
+    }
+
+    fn delete(&self, key: &str) -> Result<(), String> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+/// A Fireshare that answers what it is given, and echoes the secrets it
+/// gets in its errors (as a careless server could).
+struct FakeProbe {
+    images_enabled: bool,
+    check_fails: bool,
+    login: fn(String) -> Result<(), PublicError>,
+}
+
+impl FireshareProbe for FakeProbe {
+    fn check(&self, _url: &str, token: &str) -> Result<ServerInfo, UploadError> {
+        if self.check_fails {
+            return Err(UploadError::Permanent {
+                title: "Jeton Fireshare refusé".into(),
+                detail: format!("HTTP 401: bad token {token}"),
+            });
+        }
+        Ok(ServerInfo {
+            username: "raid".into(),
+            images_enabled: self.images_enabled,
+        })
+    }
+
+    fn login(&self, _url: &str, _user: &str, password: &str) -> Result<(), PublicError> {
+        (self.login)(password.to_owned())
+    }
+}
+
+fn fine(_: String) -> Result<(), PublicError> {
+    Ok(())
+}
+
+/// A state whose settings are in `temp\config`, `config.toml` written,
+/// Fireshare's address and account set.
+fn state_in(temp: &Path) -> AppState {
+    let library = Library::open(&temp.join("library.db"), temp.join("lib")).unwrap();
+    let state = AppState::for_tests(temp, Ok(library));
+    let mut config = Config::default();
+    config.share.fireshare_url = Some("https://fire.example".into());
+    config.share.fireshare_user = Some("raid".into());
+    std::fs::create_dir_all(&state.paths.dir).unwrap();
+    save_config(&state.paths, &config).unwrap();
+    *lock(&state.config) = Ok(config);
+    state
+}
+
+/// `text` written as `<temp>\<name>`.
+fn file(temp: &Path, name: &str, text: &str) -> PathBuf {
+    let path = temp.join(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn import_zipline(state: &AppState, secrets: &FakeSecrets, temp: &Path) -> UploaderView {
+    let path = file(temp, "zipline.sxcu", ZIPLINE);
+    share_import_sxcu_impl(state, secrets, &path).unwrap()
+}
+
+fn assert_no_secret(text: &str) {
+    for secret in [TOKEN, PASSWORD, HEADER_KEY, QUERY_KEY, "SECRET"] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+}
+
+#[test]
+fn an_uploader_is_imported_without_its_secrets() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+
+    let view = import_zipline(&state, &secrets, temp.path());
+    assert_eq!(
+        view,
+        UploaderView {
+            name: "Zipline".into(),
+            url: "https://zipline.example.com/api/upload".into(),
+            secrets: vec!["Authorization".into(), "apikey".into()],
+        }
+    );
+    // The values went to the Credential Manager, as written (the query
+    // value still percent-encoded)…
+    assert_eq!(
+        secrets.value("uploader/Zipline/Authorization").as_deref(),
+        Some(HEADER_KEY)
+    );
+    assert_eq!(
+        secrets.value("uploader/Zipline/apikey").as_deref(),
+        Some(QUERY_KEY)
+    );
+    // … and only there.
+    let saved = std::fs::read_to_string(uploader_file(&state, "Zipline")).unwrap();
+    assert_no_secret(&saved);
+    assert!(saved.contains("{secret:Authorization}"), "{saved}");
+    assert!(saved.contains("folder=clips"), "{saved}");
+
+    // The share queue reads it back, its secrets filled, as written.
+    let uploader = sxcu::fill_secrets(
+        &read_sxcu(&uploader_file(&state, "Zipline")).unwrap(),
+        &|f| secrets.value(&uploader_key("Zipline", f)),
+    )
+    .unwrap();
+    assert_eq!(
+        uploader.url,
+        "https://zipline.example.com/api/upload?apikey=q%2FSECRET%2Bkey&folder=clips"
+    );
+    assert_eq!(
+        uploader.headers,
+        vec![("Authorization".to_owned(), HEADER_KEY.to_owned())]
+    );
+
+    // Imported again: replaced, nothing doubled.
+    import_zipline(&state, &secrets, temp.path());
+    assert_eq!(
+        secrets.keys(),
+        ["uploader/Zipline/Authorization", "uploader/Zipline/apikey"]
+    );
+    assert_eq!(
+        share_settings_impl(&state, &secrets)
+            .unwrap()
+            .uploaders
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_big_sxcu_or_one_named_catbox_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+
+    // Over 64 KiB: refused on its size, whatever it holds.
+    let big = file(temp.path(), "big.sxcu", &" ".repeat(64 * 1024 + 1));
+    let error = share_import_sxcu_impl(&state, &secrets, &big).unwrap_err();
+    assert!(error.contains("trop gros"), "{error}");
+
+    // catbox.moe is built in: an imported one would take its place.
+    for name in ["catbox.moe", "Catbox.MOE"] {
+        let text = ZIPLINE.replace("\"Zipline\"", &format!("\"{name}\""));
+        let path = file(temp.path(), "catbox.sxcu", &text);
+        let error = share_import_sxcu_impl(&state, &secrets, &path).unwrap_err();
+        assert!(error.contains("déjà fourni par l'application"), "{error}");
+    }
+    // A name that is not one of a destination.
+    let path = file(
+        temp.path(),
+        "dots.sxcu",
+        &ZIPLINE.replace("\"Zipline\"", "\"a..b\""),
+    );
+    let error = share_import_sxcu_impl(&state, &secrets, &path).unwrap_err();
+    assert!(error.contains("Nom d'uploader invalide"), "{error}");
+
+    // Nothing was kept, and no error holds a secret.
+    assert!(secrets.keys().is_empty());
+    assert!(!shares::uploaders_dir(&state.paths).exists());
+    let missing =
+        share_import_sxcu_impl(&state, &secrets, &temp.path().join("none.sxcu")).unwrap_err();
+    assert!(missing.starts_with(NOT_IMPORTED), "{missing}");
+    assert_eq!(
+        share_remove_uploader_impl(&state, &secrets, "catbox.moe").unwrap_err(),
+        "L'uploader n'a pas été retiré : catbox.moe est fourni par l'application"
+    );
+}
+
+#[test]
+fn an_uploader_removed_takes_its_secrets_with_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    secrets.set(FIRESHARE_TOKEN, TOKEN).unwrap();
+    import_zipline(&state, &secrets, temp.path());
+
+    share_remove_uploader_impl(&state, &secrets, "Zipline").unwrap();
+    assert_eq!(secrets.keys(), [FIRESHARE_TOKEN]);
+    assert!(!uploader_file(&state, "Zipline").exists());
+    assert!(
+        share_settings_impl(&state, &secrets)
+            .unwrap()
+            .uploaders
+            .is_empty()
+    );
+    let error = share_remove_uploader_impl(&state, &secrets, "Zipline").unwrap_err();
+    assert_eq!(
+        error,
+        "L'uploader n'a pas été retiré : Zipline n'est pas importé"
+    );
+}
+
+#[test]
+fn only_known_secret_keys_can_be_set() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    import_zipline(&state, &secrets, temp.path());
+    let set = |key: &str, value: Option<&str>| share_set_secret_impl(&state, &secrets, key, value);
+
+    set(FIRESHARE_TOKEN, Some(TOKEN)).unwrap();
+    set(FIRESHARE_PASSWORD, Some(PASSWORD)).unwrap();
+    set("uploader/Zipline/Authorization", Some("new-SECRET-value")).unwrap();
+    assert_eq!(
+        secrets.value("uploader/Zipline/Authorization").as_deref(),
+        Some("new-SECRET-value")
+    );
+
+    for key in [
+        "fireshare/user",
+        "fireshare",
+        "uploader/Zipline/Format",
+        "uploader/Zipline",
+        "uploader/Other/Authorization",
+        "uploader/catbox.moe/userhash",
+        "uploader/../Authorization",
+        "something/else",
+        "",
+    ] {
+        let error = set(key, Some("x-SECRET-value")).unwrap_err();
+        assert_eq!(error, format!("Secret inconnu : {key}"));
+        assert!(!error.contains("SECRET-value"), "{error}");
+    }
+    assert_eq!(
+        secrets.keys(),
+        [
+            FIRESHARE_PASSWORD,
+            FIRESHARE_TOKEN,
+            "uploader/Zipline/Authorization",
+            "uploader/Zipline/apikey"
+        ]
+    );
+
+    // `None`, or nothing typed: forgotten.
+    set(FIRESHARE_PASSWORD, None).unwrap();
+    set(FIRESHARE_TOKEN, Some("")).unwrap();
+    assert_eq!(
+        secrets.keys(),
+        ["uploader/Zipline/Authorization", "uploader/Zipline/apikey"]
+    );
+}
+
+#[test]
+fn share_settings_never_carry_a_secret_value() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+
+    let empty = share_settings_impl(&state, &secrets).unwrap();
+    assert!(!empty.fireshare_token_set && !empty.fireshare_password_set);
+    assert!(empty.uploaders.is_empty());
+
+    import_zipline(&state, &secrets, temp.path());
+    secrets.set(FIRESHARE_TOKEN, TOKEN).unwrap();
+    secrets.set(FIRESHARE_PASSWORD, PASSWORD).unwrap();
+    let view = share_settings_impl(&state, &secrets).unwrap();
+    assert!(view.fireshare_token_set && view.fireshare_password_set);
+    assert_eq!(view.config.fireshare_user.as_deref(), Some("raid"));
+    assert_eq!(view.uploaders[0].secrets, ["Authorization", "apikey"]);
+    assert_no_secret(&serde_json::to_string(&view).unwrap());
+
+    // Neither do the destinations of the menu.
+    let destinations = share_destinations_impl(&state, &secrets, None).unwrap();
+    assert_no_secret(&serde_json::to_string(&destinations).unwrap());
+}
+
+#[test]
+fn the_destinations_say_what_is_configured_and_done() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    import_zipline(&state, &secrets, temp.path());
+    secrets.delete("uploader/Zipline/apikey").unwrap();
+    write_png(&temp.path().join(r"lib\Jeu\shot.png"));
+    state.rescan_and_tidy().unwrap();
+    let media = state
+        .with_library(|library| library.list(&Default::default()))
+        .unwrap()
+        .unwrap()[0]
+        .id;
+    state
+        .with_library(|library| {
+            let share = library.add_share(media, "discord", "{}", true).unwrap();
+            let mut share = library.share(share.id).unwrap();
+            share.stage = ShareStage::Done;
+            library.update_share(&share).unwrap();
+        })
+        .unwrap();
+
+    let list = share_destinations_impl(&state, &secrets, Some(media)).unwrap();
+    let row = |id: &str, label: &str, configured, done, needs_public_ok| DestinationView {
+        id: id.into(),
+        label: label.into(),
+        configured,
+        done,
+        needs_public_ok,
+    };
+    assert_eq!(
+        list,
+        [
+            // An address but no token.
+            row("fireshare", "Fireshare", false, false, false),
+            row("discord", "Discord", true, true, false),
+            row("sxcu:catbox.moe", "catbox.moe", true, false, true),
+            // A secret missing.
+            row("sxcu:Zipline", "Zipline", false, false, true),
+        ]
+    );
+
+    secrets.set(FIRESHARE_TOKEN, TOKEN).unwrap();
+    secrets.set("uploader/Zipline/apikey", QUERY_KEY).unwrap();
+    let events = Recorder::default();
+    share_accept_public_impl(&state, &events, "Zipline").unwrap();
+    let list = share_destinations_impl(&state, &secrets, None).unwrap();
+    assert!(list.iter().all(|d| d.configured && !d.done), "{list:?}");
+    assert_eq!(
+        list.iter().map(|d| d.needs_public_ok).collect::<Vec<_>>(),
+        [false, false, true, false]
+    );
+}
+
+#[test]
+fn accepting_the_public_warning_is_saved_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let events = Recorder::default();
+
+    let error = share_accept_public_impl(&state, &events, "Nope").unwrap_err();
+    assert_eq!(error, "L'uploader Nope n'est pas configuré");
+    share_accept_public_impl(&state, &events, "catbox.moe").unwrap();
+    share_accept_public_impl(&state, &events, "catbox.moe").unwrap();
+
+    let saved = load_config(&state.paths).unwrap();
+    assert_eq!(saved.share.public_ok, ["catbox.moe"]);
+    assert_eq!(lock(&state.config).as_ref().unwrap(), &saved);
+    // Told once, with the settings saved.
+    assert_eq!(events.names(), [CONFIG_CHANGED]);
+    assert_eq!(
+        events.payloads(CONFIG_CHANGED)[0]["share"]["public_ok"],
+        serde_json::json!(["catbox.moe"])
+    );
+
+    // `config.toml` changed by hand meanwhile: nothing is written over it.
+    let mut by_hand = saved.clone();
+    by_hand.share.discord_limit_mib = 50;
+    save_config(&state.paths, &by_hand).unwrap();
+    let secrets = FakeSecrets::default();
+    import_zipline(&state, &secrets, temp.path());
+    let error = share_accept_public_impl(&state, &events, "Zipline").unwrap_err();
+    assert_eq!(error, CONFIG_STALE);
+}
+
+#[test]
+fn the_connection_test_checks_the_token_then_the_account() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    let probe = FakeProbe {
+        images_enabled: true,
+        check_fails: false,
+        login: fine,
+    };
+    let test = |probe: &FakeProbe| share_test_fireshare_impl(&state, &secrets, probe).unwrap();
+
+    // Nothing saved yet.
+    assert_eq!(
+        test(&probe),
+        FireshareTest {
+            token: TokenCheck::Error {
+                message: NO_FIRESHARE_TOKEN.into()
+            },
+            login: LoginCheck::Skipped,
+            message: None,
+        }
+    );
+
+    secrets.set(FIRESHARE_TOKEN, TOKEN).unwrap();
+    secrets.set(FIRESHARE_PASSWORD, PASSWORD).unwrap();
+    assert_eq!(
+        test(&probe),
+        FireshareTest {
+            token: TokenCheck::Ok {
+                username: "raid".into(),
+                images_enabled: true
+            },
+            login: LoginCheck::Ok,
+            message: None,
+        }
+    );
+
+    // Refusals, told without the secrets the server echoed.
+    let refused = FakeProbe {
+        images_enabled: true,
+        check_fails: true,
+        login: |password| {
+            Err(PublicError::Other(UploadError::Transient {
+                message: format!("Fireshare a planté (login {password})"),
+                retry_after: None,
+            }))
+        },
+    };
+    let result = test(&refused);
+    assert_eq!(result.login, LoginCheck::Error);
+    assert!(
+        matches!(&result.token, TokenCheck::Error { .. }),
+        "{result:?}"
+    );
+    assert_no_secret(&serde_json::to_string(&result).unwrap());
+    let mfa = FakeProbe {
+        login: |_| Err(PublicError::Mfa),
+        ..probe
+    };
+    assert_eq!(test(&mfa).login, LoginCheck::Mfa);
+    let bad = FakeProbe {
+        login: |_| Err(PublicError::BadLogin),
+        ..probe
+    };
+    let result = test(&bad);
+    assert_eq!(result.login, LoginCheck::Bad);
+    assert!(result.message.is_some());
+}
+
+#[test]
+fn images_refused_blocks_auto_screenshots_until_a_good_test() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    secrets.set(FIRESHARE_TOKEN, TOKEN).unwrap();
+    let mut config = lock(&state.config).clone().unwrap();
+    config.profile.upload_auto = Some(true);
+    config.profile.upload_screenshots = Some(true);
+    let profiles: Vec<GameProfile> = Vec::new();
+    let auto = |kind| {
+        auto_destination(
+            &config,
+            &profiles,
+            None,
+            kind,
+            state.shares.images_refused(),
+        )
+    };
+    assert_eq!(auto(MediaKind::Screenshot).as_deref(), Some("fireshare"));
+
+    // Fireshare refused an image (503: no image folder).
+    state.shares.set_images_refused(true);
+    assert_eq!(auto(MediaKind::Screenshot), None);
+    // The clips still go.
+    assert_eq!(auto(MediaKind::Clip).as_deref(), Some("fireshare"));
+
+    // A test that shows a server still without images changes nothing…
+    let without = FakeProbe {
+        images_enabled: false,
+        check_fails: false,
+        login: fine,
+    };
+    share_test_fireshare_impl(&state, &secrets, &without).unwrap();
+    assert_eq!(auto(MediaKind::Screenshot), None);
+    // … nor a failed one …
+    let failed = FakeProbe {
+        images_enabled: true,
+        check_fails: true,
+        login: fine,
+    };
+    share_test_fireshare_impl(&state, &secrets, &failed).unwrap();
+    assert_eq!(auto(MediaKind::Screenshot), None);
+    // … a good one does.
+    let with = FakeProbe {
+        images_enabled: true,
+        check_fails: false,
+        login: fine,
+    };
+    share_test_fireshare_impl(&state, &secrets, &with).unwrap();
+    assert_eq!(auto(MediaKind::Screenshot).as_deref(), Some("fireshare"));
+}
+
+#[test]
+fn the_shares_are_listed_with_the_names_of_their_media() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    write_png(&temp.path().join(r"lib\Jeu\a.png"));
+    write_png(&temp.path().join(r"lib\Jeu\b.png"));
+    state.rescan_and_tidy().unwrap();
+    let ids: Vec<i64> = state
+        .with_library(|library| library.list(&Default::default()))
+        .unwrap()
+        .unwrap()
+        .iter()
+        .map(|item| item.id)
+        .collect();
+    state
+        .with_library(|library| {
+            for id in &ids {
+                library.add_share(*id, "discord", "{}", true).unwrap();
+            }
+        })
+        .unwrap();
+
+    let list = shares_list_impl(&state, 10).unwrap();
+    let mut names: Vec<&str> = list.iter().map(|item| item.media_name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["a.png", "b.png"]);
+    assert!(list.iter().all(|item| item.stage == ShareStage::Pending));
+    assert_eq!(shares_list_impl(&state, 1).unwrap().len(), 1);
+}
+
+#[test]
+fn the_json_forms_of_the_share_commands() {
+    fn json(value: impl Serialize) -> serde_json::Value {
+        serde_json::to_value(value).unwrap()
+    }
+    assert_eq!(
+        json(ShareStartResult::from(ShareRequest::AlreadyDone {
+            url: Some("https://x/w/1".into())
+        })),
+        serde_json::json!({"kind": "already_done", "share_id": null, "url": "https://x/w/1"})
+    );
+    assert_eq!(
+        json(ShareStartResult::from(ShareRequest::Queued(7))),
+        serde_json::json!({"kind": "queued", "share_id": 7, "url": null})
+    );
+    assert_eq!(
+        json(ShareStartResult::from(ShareRequest::InProgress(8)))["kind"],
+        "in_progress"
+    );
+    assert_eq!(
+        json(FireshareTest {
+            token: TokenCheck::Ok {
+                username: "raid".into(),
+                images_enabled: false
+            },
+            login: LoginCheck::Skipped,
+            message: None,
+        }),
+        serde_json::json!({
+            "token": {"status": "ok", "username": "raid", "images_enabled": false},
+            "login": "skipped",
+            "message": null
+        })
+    );
+    assert_eq!(
+        json(TokenCheck::Error {
+            message: "non".into()
+        }),
+        serde_json::json!({"status": "error", "message": "non"})
+    );
+    assert_eq!(
+        json(DestinationView {
+            id: "discord".into(),
+            label: "Discord".into(),
+            configured: true,
+            done: false,
+            needs_public_ok: false,
+        }),
+        serde_json::json!({
+            "id": "discord", "label": "Discord", "configured": true, "done": false,
+            "needs_public_ok": false
+        })
+    );
+}

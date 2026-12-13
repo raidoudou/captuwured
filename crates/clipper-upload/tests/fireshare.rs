@@ -672,6 +672,34 @@ fn mfa_and_bad_login_are_reported() {
 }
 
 #[test]
+fn login_alone_checks_the_account_and_sends_nothing_else() {
+    let server = Server::start(vec![
+        Reply::new(200).header("Set-Cookie", "session=abc123session; Path=/"),
+        Reply::new(200).json(r#"{"mfa_required":true}"#),
+        Reply::new(401).body("Invalid username or password"),
+        Reply::new(200),
+    ]);
+    let fireshare = Fireshare::new(&server.url(), "t".into()).unwrap();
+
+    fireshare.login(&http(), "raid", "hunter2pass").unwrap();
+    let error = fireshare.login(&http(), "raid", "hunter2pass").unwrap_err();
+    assert!(matches!(error, PublicError::Mfa), "{error:?}");
+    let error = fireshare.login(&http(), "raid", "hunter2pass").unwrap_err();
+    assert!(matches!(error, PublicError::BadLogin), "{error:?}");
+    // Logged in without a session: Fireshare did not answer as expected.
+    let error = fireshare.login(&http(), "raid", "hunter2pass").unwrap_err();
+    assert!(matches!(error, PublicError::Other(_)), "{error:?}");
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 4);
+    assert!(
+        requests
+            .iter()
+            .all(|r| r.method == "POST" && r.path == "/api/login")
+    );
+}
+
+#[test]
 fn the_password_and_the_cookie_never_appear_in_an_error() {
     // A login error that echoes the request.
     let server = Server::start(vec![
