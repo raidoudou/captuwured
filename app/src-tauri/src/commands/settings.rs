@@ -145,19 +145,22 @@ pub(crate) const RESERVED_ROOT: &str = "Ce dossier est réservé à l'applicatio
 /// The app's own folders: `%APPDATA%\Raidtech Clipper` (settings, profiles,
 /// index) and `%LOCALAPPDATA%\Raidtech Clipper` (program, thumbnails, logs).
 /// The uninstaller clears them when asked to delete the app's data, so the
-/// library never goes there.
-fn app_dirs(state: &AppState) -> Vec<PathBuf> {
-    let mut dirs = vec![state.paths.dir.clone()];
+/// library never goes there. `config_dir` is the first one.
+pub(crate) fn app_dirs(config_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![config_dir.to_path_buf()];
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         dirs.push(PathBuf::from(local).join("Raidtech Clipper"));
     }
     dirs
 }
 
-/// `path` canonicalised as far as it exists (the missing end appended as
+/// `path` made absolute (`..` resolved, even through folders that do not
+/// exist), canonicalised as far as it exists (the missing end appended as
 /// is), without the `\\?\` prefix, in lower case: two spellings of one
 /// folder compare equal.
 fn comparable(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = absolute.as_path();
     let mut existing = path;
     let mut missing = Vec::new();
     let mut full = loop {
@@ -187,7 +190,7 @@ fn comparable(path: &Path) -> PathBuf {
 }
 
 /// Whether `root` is one of `dirs` or inside one of them.
-fn is_reserved(root: &Path, dirs: &[PathBuf]) -> bool {
+pub(crate) fn is_reserved(root: &Path, dirs: &[PathBuf]) -> bool {
     let root = comparable(root);
     dirs.iter().any(|dir| root.starts_with(comparable(dir)))
 }
@@ -203,7 +206,7 @@ fn relocation_for(
 ) -> Result<Option<Relocation>, String> {
     let old = library_root(lock(&state.config).as_ref().ok()).map_err(|e| titled(NOT_SAVED, e))?;
     let root = library_root(Some(new)).map_err(|e| titled(NOT_SAVED, e))?;
-    if is_reserved(&root, &app_dirs(state)) {
+    if is_reserved(&root, &app_dirs(&state.paths.dir)) {
         return Err(RESERVED_ROOT.into());
     }
     if same_dir(&old, &root) {
@@ -996,6 +999,27 @@ mod tests {
                 assert!(!root.exists(), "not created: {}", root.display());
             }
         }
+    }
+
+    #[test]
+    fn dot_dots_through_missing_folders_do_not_hide_an_app_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        let config_dir = state.paths.dir.to_string_lossy().into_owned();
+        // `C:\Nope\x\..\..\<rest of the config folder>\Clips`: `C:\Nope` does not exist.
+        let (drive, rest) = config_dir.split_once('\\').unwrap();
+        let root = PathBuf::from(format!(r"{drive}\Nope\x\..\..\{rest}\Clips"));
+        assert!(!Path::new(&format!(r"{drive}\Nope")).exists());
+        let host = FakeHost::running();
+        let events = Recorder::default();
+        let config = Config {
+            library_dir: Some(root.clone()),
+            ..Config::default()
+        };
+        let error = settings_save_impl(&state, &host, &events, config, false, false).unwrap_err();
+        assert_eq!(error, RESERVED_ROOT, "{}", root.display());
+        assert!(host.log().is_empty(), "{:?}", host.log());
+        assert_eq!(config_text(&state), MINE);
     }
 
     #[test]

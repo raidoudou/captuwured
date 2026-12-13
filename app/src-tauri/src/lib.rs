@@ -100,6 +100,15 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     let config = load_config(&paths).map_err(|e| e.to_string());
     let root = library_root(config.as_ref().ok())
         .map_err(|e| format!("Dossier de la bibliothèque : {e}"))?;
+    // Set by hand in config.toml (the settings window refuses it): the
+    // uninstaller's « delete app data » leaves the clips, but the user should
+    // move them.
+    if commands::settings::is_reserved(&root, &commands::settings::app_dirs(&paths.dir)) {
+        tracing::warn!(
+            "the library folder {} is inside a folder of the app; choose another one",
+            root.display()
+        );
+    }
     // Locked by another program, unreadable folder…: no index, but clips
     // are still recorded and saved.
     let library =
