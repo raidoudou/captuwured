@@ -8,6 +8,7 @@
 
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { open } from '@tauri-apps/plugin-dialog'
 
 import type {
   Config,
@@ -37,6 +38,8 @@ export interface Backend {
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>
   listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten>
   thumbUrl(item: MediaItem): string
+  /// The folder picker of Windows; `null` when cancelled.
+  pickFolder(title: string, start: string | null): Promise<string | null>
 }
 
 /// Whether the page runs in a Tauri window.
@@ -54,6 +57,11 @@ const tauriBackend: Backend = {
   /// `http://thumb.localhost/<id>-<mtime_ms>` under WebView2.
   thumbUrl(item: MediaItem): string {
     return convertFileSrc(`${item.id}-${item.mtime_ms}`, 'thumb')
+  },
+  /// Dialog plugin (`dialog:allow-open`).
+  async pickFolder(title: string, start: string | null): Promise<string | null> {
+    const picked = await open({ directory: true, multiple: false, title, defaultPath: start ?? undefined })
+    return typeof picked === 'string' ? picked : null
   },
 }
 
@@ -109,6 +117,9 @@ export const settingsSave = (config: Config, autostart: boolean, moveFiles: bool
   call<SettingsView>('settings_save', { config, autostart, moveFiles })
 /// `config.toml` put aside as `config.toml.bak`, the model written instead.
 export const settingsReset = () => call<SettingsView>('settings_reset')
+/// `config.toml` read again (fixed by hand): `error` says why when it still
+/// cannot be read; otherwise the engine takes it, as after a reset.
+export const settingsReload = () => call<SettingsView>('settings_reload')
 /// Bytes of memory the buffer would take, for the main screen.
 export const bufferEstimate = (profile: ProfileOverrides, game: ProfileOverrides | null = null) =>
   call<number>('buffer_estimate', { profile, game })
@@ -150,6 +161,11 @@ export const onMoveProgress = (callback: (progress: MoveProgress) => void) =>
   on<MoveProgress>('library-move-progress', callback)
 export const onMoveDone = (callback: (report: MoveReport) => void) =>
   on<MoveReport>('library-move-done', callback)
+
+/// The folder picker of Windows, opened on `start`; `null` when cancelled.
+export async function pickFolder(title: string, start: string | null = null): Promise<string | null> {
+  return (await backend()).pickFolder(title, start)
+}
 
 /// URL of the thumbnail of `item` (`thumb` protocol). The items come from
 /// the backend, which is loaded by then.

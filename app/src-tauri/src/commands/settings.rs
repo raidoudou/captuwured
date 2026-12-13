@@ -304,6 +304,40 @@ pub(crate) fn settings_reset_impl(
     Ok((settings_view(state, host.autostart()), relocation))
 }
 
+/// Reads `config.toml` again, once the user fixed it by hand (« Recharger »
+/// of the settings window). Still unreadable: the view says why, and nothing
+/// else changes. Readable: as after a reset, the state takes it, then the
+/// engine (started if it does not run) and the windows (`config-changed`);
+/// the library follows its folder (its files are not moved). The file is
+/// not written. Holds `saving` throughout.
+pub(crate) fn settings_reload_impl(
+    state: &AppState,
+    host: &dyn SettingsHost,
+    events: &dyn Events,
+) -> Result<(SettingsView, Option<Relocation>), String> {
+    let _saving = lock(&state.saving);
+    let config = match load_config(&state.paths) {
+        Ok(config) => config,
+        Err(e) => {
+            *lock(&state.config) = Err(e.to_string());
+            return Ok((settings_view(state, host.autostart()), None));
+        }
+    };
+    let relocation = relocation_for(state, &config, false)?;
+    create_root(relocation.as_ref())?;
+    *lock(&state.config) = Ok(config.clone());
+    let applied = match host.apply_running(&config) {
+        Some(applied) => applied,
+        None => {
+            host.start(&config);
+            Ok(())
+        }
+    };
+    send(events, CONFIG_CHANGED, &config);
+    applied.map_err(|e| titled("config.toml a été relu, mais le moteur ne l'a pas pris", e))?;
+    Ok((settings_view(state, host.autostart()), relocation))
+}
+
 /// The library follows the folder of the settings (on the `clipper-app-move`
 /// thread; the engine already saves into the new folder). With
 /// `move_files`: the files are moved one by one, each recorded in the index
@@ -539,6 +573,21 @@ pub async fn settings_reset(app: AppHandle) -> Result<SettingsView, String> {
         let state = app.state::<AppState>();
         let host = AppHost { app, state: &state };
         let (view, relocation) = settings_reset_impl(&state, &host, app)?;
+        refresh_tray(app, &state);
+        if let Some(relocation) = relocation {
+            spawn_relocation(app, relocation);
+        }
+        Ok(view)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn settings_reload(app: AppHandle) -> Result<SettingsView, String> {
+    blocking(app, |app| {
+        let state = app.state::<AppState>();
+        let host = AppHost { app, state: &state };
+        let (view, relocation) = settings_reload_impl(&state, &host, app)?;
         refresh_tray(app, &state);
         if let Some(relocation) = relocation {
             spawn_relocation(app, relocation);
@@ -928,6 +977,59 @@ mod tests {
         let second = backups();
         assert_eq!(second.len(), 2);
         assert!(second.contains(&first[0]), "{second:?}");
+    }
+
+    #[test]
+    fn a_config_fixed_by_hand_is_read_again_and_started() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), "[profile]\nfsp = 60\n");
+        let host = FakeHost::default();
+        let events = Recorder::default();
+
+        // Still broken: the view says why, nothing else happens.
+        let (view, relocation) = settings_reload_impl(&state, &host, &events).unwrap();
+        assert!(relocation.is_none());
+        assert_eq!(view.config, None);
+        assert!(view.error.as_deref().unwrap().contains("fsp"), "{view:?}");
+        assert!(host.log().is_empty(), "{:?}", host.log());
+        assert!(events.names().is_empty());
+
+        // Fixed in the editor: the state, the engine and the windows take it;
+        // the file is left as the user wrote it.
+        let fixed = "# mine\n[profile]\nfps = 30\n[hotkeys]\nclip = \"Ctrl+K\"\n";
+        fs::write(state.paths.config_file(), fixed).unwrap();
+        let (view, relocation) = settings_reload_impl(&state, &host, &events).unwrap();
+        assert!(relocation.is_none(), "same default folder");
+        assert_eq!(view.error, None);
+        let config = view.config.unwrap();
+        assert_eq!(config.profile.fps, Some(30));
+        assert_eq!(*lock(&state.config), Ok(config.clone()));
+        assert_eq!(host.log(), ["apply Ctrl+K", "start Ctrl+K"]);
+        assert_eq!(
+            events.payloads(CONFIG_CHANGED),
+            [serde_json::to_value(&config).unwrap()]
+        );
+        assert_eq!(config_text(&state), fixed);
+    }
+
+    #[test]
+    fn a_config_read_again_that_the_engine_refuses_says_so() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), "feedback_sound = \n");
+        let host = FakeHost {
+            refuse: true,
+            ..FakeHost::running()
+        };
+        let events = Recorder::default();
+        fs::write(state.paths.config_file(), "[hotkeys]\nclip = \"Ctrl+K\"\n").unwrap();
+        let error = settings_reload_impl(&state, &host, &events).unwrap_err();
+        assert!(
+            error.starts_with("config.toml a été relu, mais le moteur ne l'a pas pris : "),
+            "{error}"
+        );
+        // The state follows the file, as after a reset.
+        assert!(lock(&state.config).is_ok());
+        assert_eq!(events.names(), [CONFIG_CHANGED]);
     }
 
     #[test]

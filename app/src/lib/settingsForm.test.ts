@@ -1,0 +1,205 @@
+import { describe, expect, it } from 'vitest'
+
+import configFixture from './fixtures/config.json'
+import settingsViewFixture from './fixtures/settings_view.json'
+import {
+  DEFAULT_PROFILE,
+  estimateWarning,
+  fromForm,
+  isDirty,
+  toForm,
+  validate,
+  validateOverrides,
+  withLibraryDir,
+  type SettingsForm,
+} from './settingsForm'
+import type { Config, SettingsView } from './types'
+
+/// `Config::default()`, as `settings_get` sends it (contract fixture).
+const defaults = () => structuredClone((settingsViewFixture as SettingsView).config!)
+
+describe('toForm / fromForm', () => {
+  it('give back the default config untouched', () => {
+    const config = defaults()
+    expect(fromForm(toForm(config), config)).toEqual(config)
+  })
+
+  it('keep an AV1 codec and a dark theme', () => {
+    const config = defaults()
+    config.profile.codec = 'av1'
+    config.ui.theme = 'dark'
+    const form = toForm(config)
+    expect(form.codec).toBe('av1')
+    expect(form.theme).toBe('dark')
+    expect(fromForm(form, config)).toEqual(config)
+  })
+
+  it('give back a config with other values untouched', () => {
+    const config = structuredClone(configFixture as Config)
+    config.profile.bitrate_mbps = 70
+    config.profile.fps = 75
+    config.profile.tracks = ['gvm', 'mix']
+    expect(fromForm(toForm(config), config)).toEqual(config)
+  })
+
+  it('leave out of the file the keys the form did not change', () => {
+    const config = defaults()
+    config.profile = { fps: 120 }
+    const form = toForm(config)
+    // Shown with the built-in values…
+    expect(form.buffer_seconds).toBe(120)
+    expect(form.bitrateAuto).toBe(true)
+    // …and not written for that.
+    form.feedback_sound = false
+    expect(fromForm(form, config).profile).toEqual({ fps: 120 })
+    form.buffer_seconds = 60
+    expect(fromForm(form, config).profile).toEqual({ fps: 120, buffer_seconds: 60 })
+  })
+
+  it('expose the five tracks in the order of `Track::ALL`, with their titles', () => {
+    const form = toForm(defaults())
+    expect(form.tracks.map((t) => t.title)).toEqual(['Mix', 'Jeu', 'Voix', 'Micro', 'Jeu + Voix + Micro'])
+    expect(form.tracks.map((t) => t.track)).toEqual(['mix', 'game', 'voice', 'mic', 'gvm'])
+    expect(form.tracks.every((t) => t.on)).toBe(true)
+  })
+
+  it('write the tracks ticked, in the order of `Track::ALL`', () => {
+    const config = defaults()
+    const form = toForm(config)
+    form.tracks[0].on = false
+    form.tracks[2].on = false
+    expect(fromForm(form, config).profile.tracks).toEqual(['game', 'mic', 'gvm'])
+  })
+
+  it('write a bitrate in Mbit/s, or auto', () => {
+    const config = defaults()
+    const form = toForm(config)
+    form.bitrateAuto = false
+    form.bitrateMbps = 80
+    expect(fromForm(form, config).profile.bitrate_mbps).toBe(80)
+    const back = toForm(fromForm(form, config))
+    back.bitrateAuto = true
+    expect(fromForm(back, config).profile.bitrate_mbps).toBe('auto')
+  })
+
+  it('carry the settings out of `Config` aside', () => {
+    const form = toForm(defaults(), true)
+    expect(form.autostart).toBe(true)
+    expect(form.moveFiles).toBe(false)
+  })
+})
+
+describe('DEFAULT_PROFILE', () => {
+  it('is the `[profile]` of `Config::default()` (the built-in values)', () => {
+    expect(DEFAULT_PROFILE).toEqual(defaults().profile)
+  })
+})
+
+describe('withLibraryDir', () => {
+  it('leaves « Déplacer les fichiers existants » unticked when only the folder changes', () => {
+    const config = defaults()
+    const saved = toForm(config)
+    const form = withLibraryDir(saved, 'D:\\Clips')
+    expect(form.moveFiles).toBe(false)
+    expect(form.library_dir).toBe('D:\\Clips')
+    expect(isDirty(form, saved)).toBe(true)
+    expect(fromForm(form, config)).toEqual({ ...config, library_dir: 'D:\\Clips' })
+  })
+
+  it('unticks the box again for another folder', () => {
+    const form = { ...withLibraryDir(toForm(defaults()), 'D:\\Clips'), moveFiles: true }
+    expect(withLibraryDir(form, 'E:\\Clips').moveFiles).toBe(false)
+  })
+})
+
+describe('isDirty', () => {
+  it('is false for the form as read', () => {
+    const config = defaults()
+    expect(isDirty(toForm(config), toForm(config))).toBe(false)
+  })
+
+  it('sees a change anywhere in the form', () => {
+    const saved = toForm(defaults())
+    const changes: ((f: SettingsForm) => void)[] = [
+      (f) => (f.theme = 'dark'),
+      (f) => (f.autostart = true),
+      (f) => (f.hotkeys.clip = 'Ctrl+K'),
+      (f) => (f.fps = 30),
+      (f) => (f.tracks[4].on = false),
+      (f) => f.exclude.push('obs64.exe'),
+    ]
+    for (const change of changes) {
+      const form = structuredClone(saved)
+      change(form)
+      expect(isDirty(form, saved)).toBe(true)
+    }
+  })
+
+  it('ignores the box alone (it only goes with a new folder)', () => {
+    const saved = toForm(defaults())
+    expect(isDirty({ ...saved, moveFiles: true }, saved)).toBe(false)
+  })
+})
+
+describe('validate', () => {
+  it('finds nothing wrong with the defaults', () => {
+    expect(validate(toForm(defaults()))).toEqual({})
+  })
+
+  it('names the fields out of range', () => {
+    const form = toForm(defaults())
+    form.fps = 0
+    form.buffer_seconds = 3601
+    const errors = validate(form)
+    expect(Object.keys(errors).sort()).toEqual(['buffer_seconds', 'fps'])
+    expect(errors.buffer_seconds).toBe('Entre 1 et 3600 secondes.')
+    expect(errors.fps).toBe('Entre 1 et 240 images par seconde.')
+  })
+
+  it('checks the bitrate only when it is not auto', () => {
+    const form = toForm(defaults())
+    form.bitrateMbps = 0
+    expect(validate(form)).toEqual({})
+    form.bitrateAuto = false
+    expect(validate(form)).toEqual({ bitrate_mbps: 'Entre 1 et 1000 Mbit/s.' })
+  })
+
+  it('refuses an empty or decimal number', () => {
+    const form = toForm(defaults())
+    form.buffer_seconds = null as unknown as number
+    form.bitrateAuto = false
+    form.bitrateMbps = 12.5
+    expect(Object.keys(validate(form)).sort()).toEqual(['bitrate_mbps', 'buffer_seconds'])
+  })
+})
+
+describe('validateOverrides', () => {
+  it('has the bounds of `ProfileOverrides::validate`', () => {
+    expect(validateOverrides({ buffer_seconds: 1, fps: 240, bitrate_mbps: 1000, hotsampling_factor: 4 })).toEqual({})
+    expect(validateOverrides({ buffer_seconds: 3600, fps: 1, bitrate_mbps: 1, hotsampling_factor: 2 })).toEqual({})
+    expect(validateOverrides({ buffer_seconds: 0, fps: 241, bitrate_mbps: 1001, hotsampling_factor: 5 })).toEqual({
+      buffer_seconds: 'Entre 1 et 3600 secondes.',
+      fps: 'Entre 1 et 240 images par seconde.',
+      bitrate_mbps: 'Entre 1 et 1000 Mbit/s.',
+      hotsampling_factor: 'Un facteur de 2 à 4.',
+    })
+  })
+
+  it('checks only the keys a profile sets', () => {
+    expect(validateOverrides({})).toEqual({})
+    expect(validateOverrides({ bitrate_mbps: 'auto' })).toEqual({})
+    expect(validateOverrides({ hotsampling_factor: 1 })).toEqual({ hotsampling_factor: 'Un facteur de 2 à 4.' })
+  })
+})
+
+describe('estimateWarning', () => {
+  it('warns above 2 Go', () => {
+    expect(estimateWarning(3e9)).toBe('Le buffer occupera environ 3 Go de mémoire')
+    expect(estimateWarning(2.46e9)).toBe('Le buffer occupera environ 2,5 Go de mémoire')
+  })
+
+  it('says nothing up to 2 Go', () => {
+    expect(estimateWarning(1e9)).toBeNull()
+    expect(estimateWarning(2e9)).toBeNull()
+  })
+})

@@ -39,7 +39,7 @@
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte'
   import Filters from './Filters.svelte'
   import Grid from './Grid.svelte'
-  import Notices, { type Notice } from './Notices.svelte'
+  import Notices, { type Notice } from '../lib/Notices.svelte'
   import RenameDialog from './RenameDialog.svelte'
   import {
     MOVE_KEYS,

@@ -1,0 +1,342 @@
+<script lang="ts" module>
+  import { hotkeysSuspend } from '../lib/api'
+
+  /// The hotkeys of the app are suspended while a picker listens (so that
+  /// the combination in use reaches the page), in the order asked: the end
+  /// of one picker never lands after the start of the next.
+  let suspension: Promise<unknown> = Promise.resolve()
+  function suspend(suspended: boolean): void {
+    suspension = suspension.then(() => hotkeysSuspend(suspended)).catch((e) => console.warn('hotkeys_suspend:', e))
+  }
+</script>
+
+<script lang="ts">
+  import { onDestroy, tick } from 'svelte'
+
+  import Icon from '../lib/Icon.svelte'
+  import { hotkeysCheck } from '../lib/api'
+  import { hotkeyKeys } from '../lib/format'
+  import { pickerKey } from '../lib/hotkey'
+  import type { HotkeyConfig } from '../lib/types'
+
+  type Which = keyof HotkeyConfig
+
+  // A hotkey of the settings (mockup B): its keys and « Modifier ». While it
+  // listens, the next combination pressed is checked (`hotkeys_check`) and
+  // taken; one used by another hotkey can be swapped with it. Escape, Tab
+  // or a click elsewhere cancel. Nothing is saved before « Enregistrer ».
+  let {
+    hotkeys = $bindable(),
+    which,
+    title,
+    names,
+  }: {
+    hotkeys: HotkeyConfig
+    which: Which
+    title: string
+    /// The titles of the three hotkeys.
+    names: Record<Which, string>
+  } = $props()
+
+  let id = $derived(`hotkey-${which}`)
+  let listening = $state(false)
+  let checking = $state(false)
+  /// The modifiers held, shown while the key is not pressed yet.
+  let held = $state<string[]>([])
+  let error = $state<{ title: string; detail?: string } | null>(null)
+  let conflict = $state<{ combo: string; other: Which } | null>(null)
+  /// Said once a combination is taken (screen readers).
+  let announce = $state('')
+  let box = $state<HTMLElement>()
+  let field = $state<HTMLInputElement>()
+  let edit = $state<HTMLButtonElement>()
+
+  let shown = $derived(conflict?.combo ?? (held.length ? `${held.join('+')}+…` : ''))
+
+  async function start() {
+    error = null
+    conflict = null
+    held = []
+    announce = ''
+    listening = true
+    suspend(true)
+    await tick()
+    field?.focus()
+  }
+
+  async function stop(refocus: boolean) {
+    if (!listening) return
+    listening = false
+    checking = false
+    held = []
+    error = null
+    conflict = null
+    suspend(false)
+    if (refocus) {
+      await tick()
+      edit?.focus()
+    }
+  }
+
+  function take(combo: string) {
+    hotkeys[which] = combo
+    announce = `${title} : ${combo}. Enregistrez pour l'appliquer.`
+    void stop(true)
+  }
+
+  function modifiers(e: KeyboardEvent): string[] {
+    return [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win'].filter(
+      (m): m is string => !!m,
+    )
+  }
+
+  async function keydown(e: KeyboardEvent) {
+    const read = pickerKey(e)
+    if (read && 'leave' in read) return // Tab: the focus leaves, which cancels.
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.repeat || checking) return
+    if (!read) {
+      held = modifiers(e)
+      return
+    }
+    if ('cancel' in read) return stop(true)
+    held = []
+    if ('error' in read) {
+      error = { title: read.error }
+      conflict = null
+      return
+    }
+    const combo = read.combo
+    error = null
+    conflict = null
+    // The combination in use, typed again: nothing changes.
+    if (combo.toLowerCase() === hotkeys[which].toLowerCase()) return take(hotkeys[which])
+    const other = (Object.keys(hotkeys) as Which[]).find(
+      (k) => k !== which && hotkeys[k].toLowerCase() === combo.toLowerCase(),
+    )
+    if (other) {
+      conflict = { combo, other }
+      return
+    }
+    checking = true
+    try {
+      await hotkeysCheck({ ...hotkeys, [which]: combo })
+      take(combo)
+    } catch (reason) {
+      error = { title: 'Ce raccourci ne peut pas être utilisé.', detail: String(reason) }
+    } finally {
+      checking = false
+    }
+  }
+
+  /// A modifier let go: shown no more (Alt alone must not reach the window).
+  function keyup(e: KeyboardEvent) {
+    if (e.code === 'Tab') return
+    e.preventDefault()
+    held = modifiers(e)
+  }
+
+  function swap() {
+    if (!conflict) return
+    const { combo, other } = conflict
+    hotkeys[other] = hotkeys[which]
+    hotkeys[which] = combo
+    announce = `${title} : ${combo} ; ${names[other]} : ${hotkeys[other]}. Enregistrez pour l'appliquer.`
+    void stop(true)
+  }
+
+  /// A click or Tab out of the picker cancels it.
+  function focusout(e: FocusEvent) {
+    if (!box?.contains(e.relatedTarget as Node | null)) void stop(false)
+  }
+
+  onDestroy(() => {
+    // The window closing lifts the suspension too (core side).
+    if (listening) suspend(false)
+  })
+</script>
+
+{#snippet keys(combo: string)}
+  {#each hotkeyKeys(combo) as key, i (i)}{#if i > 0}<span class="plus">+</span>{/if}<span class="kc">{key}</span>{/each}
+{/snippet}
+
+{#if listening}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="picker" class:invalid={!!error || !!conflict} bind:this={box} onfocusout={focusout}>
+    <div>
+      <label class="title" for={id}>{title}</label>
+      <div class="desc">Actuel : {hotkeys[which]}</div>
+    </div>
+    <div class="capture-wrap">
+      <input
+        bind:this={field}
+        {id}
+        class="capture"
+        readonly
+        value={shown}
+        placeholder="Appuyez sur les touches…"
+        aria-describedby="{id}-hint {id}-msg"
+        aria-invalid={!!error || !!conflict}
+        onkeydown={keydown}
+        onkeyup={keyup}
+      />
+      <span class="hint" id="{id}-hint">Échap pour annuler</span>
+    </div>
+    <div class="msg" id="{id}-msg" role="alert">
+      {#if conflict}
+        <Icon name="warn" size={15} />{conflict.combo} est déjà utilisé par « {names[conflict.other]} ».
+      {:else if error}
+        <Icon name="warn" size={15} /><span
+          >{error.title}{#if error.detail}<span class="detail">{error.detail}</span>{/if}</span
+        >
+      {:else if checking}
+        Vérification…
+      {/if}
+    </div>
+    {#if conflict}
+      <div class="actions">
+        <button class="btn pri" onclick={swap}>Échanger</button>
+        <button class="btn" onclick={() => stop(true)}>Annuler</button>
+        <span class="note">{names[conflict.other]} prendra {hotkeys[which]}.</span>
+      </div>
+    {/if}
+  </div>
+{:else}
+  <div class="row">
+    <span class="title">{title}</span>
+    <span class="current">{@render keys(hotkeys[which])}</span>
+    <button class="btn ghost" bind:this={edit} aria-label="Modifier : {title}" onclick={start}>Modifier</button>
+  </div>
+{/if}
+<div class="visually-hidden" aria-live="polite">{announce}</div>
+
+<style>
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 66px;
+    padding: 12px 18px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    margin-bottom: 3px;
+  }
+
+  .row .title {
+    flex: 1;
+  }
+
+  .title {
+    font-size: 14px;
+  }
+
+  .desc,
+  .note {
+    color: var(--mut);
+    font-size: 12px;
+  }
+
+  .note {
+    font-size: 13px;
+  }
+
+  .picker {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px 20px;
+    align-items: center;
+    padding: 14px 18px;
+    background: var(--card);
+    border: 1px solid var(--acc);
+    border-radius: 6px;
+    margin-bottom: 3px;
+  }
+
+  .picker.invalid {
+    background: var(--danger-bg);
+    border-color: var(--danger);
+  }
+
+  .capture-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 340px;
+  }
+
+  .capture {
+    width: 100%;
+    height: 44px;
+    padding: 0 150px 0 14px;
+    background: var(--field);
+    border: 1px solid var(--line-strong);
+    border-bottom: 2px solid var(--acc);
+    border-radius: 5px;
+    font-weight: 600;
+    font-size: 14px;
+    caret-color: transparent;
+  }
+
+  .capture:focus-visible {
+    outline: 0;
+  }
+
+  .invalid .capture {
+    border-color: var(--danger);
+  }
+
+  .capture::placeholder {
+    color: var(--mut);
+    font-weight: 400;
+  }
+
+  .hint {
+    position: absolute;
+    right: 14px;
+    color: var(--dim);
+    font-size: 12.5px;
+    pointer-events: none;
+  }
+
+  .msg {
+    grid-column: 2;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: var(--danger);
+    font-size: 13.5px;
+  }
+
+  .msg :global(.ic) {
+    margin-top: 2px;
+  }
+
+  .detail {
+    display: block;
+    color: var(--mut);
+    font-size: 12px;
+  }
+
+  .actions {
+    grid-column: 2;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .plus {
+    opacity: .5;
+    margin: 0 2px;
+  }
+
+  .current {
+    white-space: nowrap;
+  }
+
+  .current .kc {
+    font-size: 13px;
+    padding: 5px 9px;
+  }
+</style>

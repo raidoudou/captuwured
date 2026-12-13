@@ -1,17 +1,16 @@
 import { mount } from 'svelte'
 
 import '../lib/theme.css'
-import { onConfigChanged, settingsGet } from '../lib/api'
+import { settingsGet } from '../lib/api'
 import { startTheme } from '../lib/theme'
 import App from './App.svelte'
 
 // The theme is applied before the first render: the one of Windows at
-// once, then the one of `config.toml` (an unreadable file: Windows).
+// once, then the one of `config.toml` (an unreadable file: Windows). The page
+// then follows its form (the theme picked shows at once, before it is
+// saved) and `config-changed`.
 const theme = startTheme('system')
-const setting = await settingsGet()
-  .then((view) => view.config?.ui.theme ?? 'system')
-  .catch(() => 'system' as const)
-theme.set(setting)
-void onConfigChanged((config) => theme.set(config.ui.theme))
+const initial = await settingsGet().catch((e: unknown) => String(e))
+theme.set(typeof initial === 'string' ? 'system' : (initial.config?.ui.theme ?? 'system'))
 
-export default mount(App, { target: document.getElementById('app')! })
+export default mount(App, { target: document.getElementById('app')!, props: { theme, initial } })

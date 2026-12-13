@@ -21,6 +21,9 @@ import type {
   LibraryQuery,
   LibraryRescan,
   MediaItem,
+  Move,
+  MoveProgress,
+  MoveReport,
   ProfileOverrides,
   ProfilesView,
   SettingsView,
@@ -108,14 +111,26 @@ const clone = <T>(value: T): T => structuredClone(value)
 // `?theme=light|dark|system` the theme of `config.toml`, `?media=N` the
 // size of the library (`0`: empty), `?rescan=skipped|missing` a library
 // that is moving or whose folder is missing.
+// The settings page: `?config=broken` an unreadable `config.toml` (fixed by
+// « Recharger » or « Réinitialiser »), `?save=refused` a save the engine
+// refuses (hotkey taken by another program).
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
 const theme = params.get('theme')
 const mediaCount = Number(params.get('media') ?? MOCK_MEDIA_COUNT)
 const rescanCase = params.get('rescan')
+const brokenConfig = params.get('config') === 'broken'
+const refuseSave = params.get('save') === 'refused'
 
 const media = generateMedia(Number.isInteger(mediaCount) && mediaCount >= 0 ? mediaCount : MOCK_MEDIA_COUNT)
 let settings = clone(settingsViewFixture as SettingsView)
 if (settings.config && (theme === 'light' || theme === 'dark' || theme === 'system')) settings.config.ui.theme = theme
+if (brokenConfig) {
+  settings = {
+    ...settings,
+    config: null,
+    error: 'TOML parse error at line 14, column 7\n   |\n14 | fps = soixante\n   |       ^\ninvalid string\nexpected `"`, `\'`',
+  }
+}
 const profiles = clone(profilesViewFixture as ProfilesView)
 const status = clone(engineStatusFixture as EngineStatus)
 const listeners = new Map<string, Set<(payload: unknown) => void>>()
@@ -128,6 +143,36 @@ function findProfile(exe: string): GameProfile {
   const found = profiles.profiles.find((p) => p.exe.toLowerCase() === exe.toLowerCase())
   if (!found) throw `Aucun profil pour ${exe}`
   return found
+}
+
+/// A move of the library is going on (another change of folder is refused).
+let moving = false
+
+/// The media of the library, moved one every 0,5 s from `from` to `to`; the
+/// fifth stays (« disque plein »), as a real move may.
+function fakeMove(from: string, to: string): void {
+  moving = true
+  const files = media.slice(0, 40)
+  const report: MoveReport = { moved: [], failed: [], source_kept: [] }
+  files.forEach((item, i) => {
+    setTimeout(() => {
+      const moved: Move | null =
+        i === 4 ? null : { id: item.id, from: item.path, to: to + item.path.slice(from.length) }
+      if (moved) {
+        report.moved.push(moved)
+        item.path = moved.to
+      } else {
+        report.failed.push([item.path, 'There is not enough space on the disk. (os error 112)'])
+      }
+      const progress: MoveProgress = { done: i + 1, total: files.length, current: moved?.from ?? item.path, moved }
+      emit('library-move-progress', progress)
+      if (i === files.length - 1) {
+        moving = false
+        emit('library-move-done', report)
+        emit('library-changed', { added: [], updated: [], removed: [], reset: true })
+      }
+    }, 500 * (i + 1))
+  })
 }
 
 type Args = Record<string, unknown>
@@ -165,16 +210,35 @@ const commands: Record<string, (args: Args) => unknown> = {
     skipped: rescanCase === 'skipped',
   }),
   settings_get: () => settings,
-  settings_save: (args): SettingsView => {
+  settings_save: async (args): Promise<SettingsView> => {
+    // As long as the engine takes to answer.
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    if (!settings.config) throw "config.toml n'est pas lisible : réinitialisez-le ou ouvrez le fichier"
     const config = args.config as Config
-    settings = { ...settings, config, autostart: Boolean(args.autostart), library_dir: config.library_dir ?? LIBRARY_DIR }
+    const from = settings.library_dir
+    const to = config.library_dir ?? LIBRARY_DIR
+    const relocating = to.toLowerCase() !== from.toLowerCase()
+    if (relocating && moving) throw 'Un déplacement de la bibliothèque est en cours'
+    if (refuseSave) {
+      throw `Les réglages n'ont pas été appliqués : hotkey ${config.hotkeys.clip} is already registered by another program`
+    }
+    if (status.buffer && JSON.stringify(config.profile) !== JSON.stringify(settings.config.profile)) {
+      status.pending_settings = true
+      emit('engine-status', status)
+    }
+    settings = { ...settings, config, autostart: Boolean(args.autostart), library_dir: to }
     emit('config-changed', config)
+    if (relocating && args.moveFiles) fakeMove(from, to)
     return settings
   },
   settings_reset: (): SettingsView => {
     settings = clone(settingsViewFixture as SettingsView)
     emit('config-changed', settings.config)
     return settings
+  },
+  settings_reload: (): SettingsView => {
+    // As if the user had fixed the file meanwhile.
+    return commands.settings_reset({}) as SettingsView
   },
   buffer_estimate: (args): number => {
     const merged: ProfileOverrides = { ...(args.profile as ProfileOverrides), ...((args.game ?? {}) as ProfileOverrides) }
@@ -233,7 +297,7 @@ export const mockBackend: Backend = {
   async invoke<T>(command: string, args: Args = {}): Promise<T> {
     const run = commands[command]
     if (!run) throw `Commande inconnue du faux backend : ${command}`
-    return clone(run(args)) as T
+    return clone(await run(args)) as T
   },
   async listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten> {
     const set = listeners.get(event) ?? new Set()
@@ -243,4 +307,8 @@ export const mockBackend: Backend = {
     return () => set.delete(listener)
   },
   thumbUrl: mockThumbUrl,
+  /// No dialog in a browser: always the same folder.
+  async pickFolder(): Promise<string | null> {
+    return 'D:\\Vidéos\\Raidtech Clipper'
+  },
 }

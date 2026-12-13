@@ -18,6 +18,11 @@
     info: '<circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.1"/>',
     sort: '<path d="M5 2.5v11M2.5 11l2.5 2.5L7.5 11M11 13.5v-11M8.5 5L11 2.5 13.5 5"/>',
     open: '<path d="M3.5 3l9 5-9 5z"/>',
+    home: '<path d="M2.5 7L8 2.5 13.5 7v6.5h-11z"/>',
+    kbd: '<rect x="1.5" y="4" width="13" height="8" rx="1.2"/><path d="M4 6.5h.1M6.5 6.5h.1M9 6.5h.1M11.5 6.5h.1M5 9.5h6"/>',
+    vid: '<rect x="1.5" y="3.5" width="9.5" height="9" rx="1.2"/><path d="M11 7l3.5-2v6L11 9"/>',
+    game: '<path d="M4.5 4.5h7a3 3 0 0 1 3 3.2l-.4 3.2a1.6 1.6 0 0 1-2.8.8L9.8 10H6.2l-1.5 1.7a1.6 1.6 0 0 1-2.8-.8l-.4-3.2a3 3 0 0 1 3-3.2z"/><path d="M5 6.6v2M4 7.6h2M10.6 7.6h.1M12 7.6h.1"/>',
+    plus: '<path d="M8 3v10M3 8h10"/>',
   } as const
 
   export type IconName = keyof typeof PATHS

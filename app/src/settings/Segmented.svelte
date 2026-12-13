@@ -1,0 +1,49 @@
+<script lang="ts" generics="T extends string | number">
+  // A segmented picker of mockup B: radio buttons (arrows move between the
+  // choices), labelled by the title of its `Row` (same `id`).
+  let { id, value = $bindable(), options }: { id: string; value: T; options: readonly { value: T; label: string }[] } =
+    $props()
+</script>
+
+<div class="seg" role="radiogroup" {id} aria-labelledby="{id}-t" aria-describedby="{id}-d {id}-e">
+  {#each options as option (option.value)}
+    <label class:on={value === option.value}>
+      <input class="visually-hidden" type="radio" name={id} value={option.value} bind:group={value} />{option.label}
+    </label>
+  {/each}
+</div>
+
+<style>
+  .seg {
+    display: flex;
+    background: var(--sub);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 2px;
+  }
+
+  label {
+    padding: 4px 12px;
+    border-radius: 4px;
+    font-size: 13px;
+    color: var(--mut);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  label:hover {
+    color: var(--tx);
+  }
+
+  label.on {
+    background: var(--card);
+    color: var(--tx);
+    box-shadow: var(--shadow);
+    font-weight: 600;
+  }
+
+  label:has(input:focus-visible) {
+    outline: 2px solid var(--acc);
+    outline-offset: 1px;
+  }
+</style>

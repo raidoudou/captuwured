@@ -18,7 +18,7 @@
 </script>
 
 <script lang="ts">
-  import Icon from '../lib/Icon.svelte'
+  import Icon from './Icon.svelte'
 
   let { notices }: { notices: Notice[] } = $props()
 </script>

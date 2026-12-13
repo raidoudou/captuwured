@@ -191,6 +191,78 @@ button {
   border-bottom-width: 2px;
 }
 
+/* Controls of the settings (mockup B, « Réglages B »): switches, segmented
+   pickers, fields of 32 px. */
+
+.tg {
+  appearance: none;
+  margin: 0;
+  width: 40px;
+  height: 20px;
+  flex: none;
+  position: relative;
+  border-radius: 10px;
+  border: 1px solid var(--mut);
+  background: var(--field);
+  cursor: pointer;
+}
+
+.tg::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--mut);
+  transition: transform .12s ease;
+}
+
+.tg:checked {
+  background: var(--acc);
+  border-color: var(--acc);
+}
+
+.tg:checked::after {
+  transform: translateX(18px);
+  background: var(--on-acc);
+}
+
+.tg:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.fld {
+  height: 32px;
+  padding: 0 11px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-bottom-color: var(--line-strong);
+  border-radius: 5px;
+  font-size: 13.5px;
+}
+
+.fld:focus-visible {
+  outline: 0;
+  border-bottom: 2px solid var(--acc);
+}
+
+.fld[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.fld:disabled {
+  opacity: .5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tg::after {
+    transition: none;
+  }
+}
+
 .display {
   font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif;
   font-weight: 600;

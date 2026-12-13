@@ -203,6 +203,7 @@ pub fn run() {
             commands::settings::settings_get,
             commands::settings::settings_save,
             commands::settings::settings_reset,
+            commands::settings::settings_reload,
             commands::settings::buffer_estimate,
             commands::settings::open_config_file,
             commands::settings::profiles_list,
