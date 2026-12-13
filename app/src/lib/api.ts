@@ -30,6 +30,7 @@ import type {
   MediaItem,
   MoveProgress,
   MoveReport,
+  Preset,
   ProfileOverrides,
   ProfilesView,
   ProxyProgress,
@@ -191,6 +192,11 @@ export const editorReset = (id: number) => call<EditState>('editor_reset', { id 
 /// What an export of `state` with the preset named `preset` would write.
 export const editorPlan = (id: number, state: EditState, preset: string) =>
   call<ExportPlan>('editor_plan', { id, state, preset })
+/// « Importer… »: the file picker of Windows (`.toml`), the file copied
+/// among the user's presets (never over another); resolves with every
+/// preset, read again (cancelled: as they are). Rejects with the reason for
+/// an invalid file or a name already taken.
+export const editorImportPreset = () => call<Preset[]>('editor_import_preset')
 /// The URL of the preview proxy (a copy the window can play when it cannot
 /// play the clip itself), made at the first call of a load: it answers when
 /// the proxy is ready, which may take longer than the clip lasts

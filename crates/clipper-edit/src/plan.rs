@@ -6,7 +6,7 @@ use clipper_core::settings::{Codec, Track};
 use serde::Serialize;
 
 use crate::EditError;
-use crate::filters::{VERTICAL_HEIGHT, VERTICAL_WIDTH, fit_crop, video_filter};
+use crate::filters::{VERTICAL_HEIGHT, VERTICAL_WIDTH, even, fit_crop, video_filter_to};
 use crate::model::{AudioMode, EditState, Format, FormatKind, Quality, Rect};
 use crate::presets::{Preset, PresetAudio, PresetCodec};
 
@@ -151,9 +151,9 @@ pub fn plan_export(
         };
         let computed = if fps > 30.0 { 16_000_000 } else { 10_000_000 };
         (
-            VERTICAL_WIDTH,
-            VERTICAL_HEIGHT,
-            Codec::H264,
+            even(preset.width.unwrap_or(VERTICAL_WIDTH)).max(2),
+            even(preset.height.unwrap_or(VERTICAL_HEIGHT)).max(2),
+            preset_codec(preset.codec, info),
             preset.video_bitrate_bps.unwrap_or(computed),
         )
     } else if fast {
@@ -171,11 +171,7 @@ pub fn plan_export(
             _ => full,
         };
         let area = fit_crop(crop, info.width, info.height);
-        let codec = match preset.codec {
-            PresetCodec::Same => info.codec.unwrap_or(Codec::H264),
-            PresetCodec::H264 => Codec::H264,
-            PresetCodec::Hevc => Codec::Hevc,
-        };
+        let codec = preset_codec(preset.codec, info);
         let source_area = u128::from(info.width) * u128::from(info.height);
         let kept_area = u128::from(area.w) * u128::from(area.h);
         let scaled = (u128::from(info.video_bitrate_bps) * kept_area)
@@ -195,8 +191,15 @@ pub fn plan_export(
     let video_filter = if fast {
         String::new()
     } else {
-        video_filter(&state.format, info.width, info.height)
+        video_filter_to(&state.format, info.width, info.height, (width, height))
     };
+    if let Some(max) = preset.max_duration_s
+        && duration_ms > u64::from(max) * 1000
+    {
+        warnings.push(format!(
+            "Plus long que {max} s : la plateforme refusera peut-être la copie."
+        ));
+    }
     let mix_only = vertical || preset.audio == PresetAudio::MixOnly;
 
     Ok(ExportPlan {
@@ -216,6 +219,16 @@ pub fn plan_export(
         file_stem: export_stem(source_stem, kind),
         warnings,
     })
+}
+
+/// The codec of a copy with `codec`: « same » is the source's, H.264 when
+/// the app does not encode that one.
+fn preset_codec(codec: PresetCodec, info: &SourceInfo) -> Codec {
+    match codec {
+        PresetCodec::Same => info.codec.unwrap_or(Codec::H264),
+        PresetCodec::H264 => Codec::H264,
+        PresetCodec::Hevc => Codec::Hevc,
+    }
 }
 
 /// Lowest video bitrate of a precise export in the original format.
@@ -642,6 +655,90 @@ mod tests {
             ),
             Err(EditError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn a_copy_longer_than_the_preset_allows_is_warned_about() {
+        let mut state = cuts(Quality::Precise);
+        state.format = Format::VerticalBlur;
+        let preset = |max| Preset {
+            name: "TikTok 60 s".into(),
+            max_duration_s: Some(max),
+            ..builtin_preset(FormatKind::VerticalBlur)
+        };
+        // 35.6 s + 54.7 s kept.
+        let long = plan_export(&state, &info(), &preset(60), "x").unwrap();
+        assert_eq!(
+            long.warnings,
+            ["Plus long que 60 s : la plateforme refusera peut-être la copie."]
+        );
+        let fits = plan_export(&state, &info(), &preset(91), "x").unwrap();
+        assert!(fits.warnings.is_empty());
+        // Exactly the limit: no warning.
+        let mut exact = state.clone();
+        exact.start_ms = 60_000;
+        exact.splits_ms.clear();
+        exact.removed_ms.clear();
+        let at = plan_export(&exact, &info(), &preset(60), "x").unwrap();
+        assert_eq!(at.duration_ms, 60_000);
+        assert!(at.warnings.is_empty());
+        // Fast mode: the length written (cuts moved to keyframes) counts.
+        let original = Preset {
+            name: "Court".into(),
+            max_duration_s: Some(91),
+            ..builtin_preset(FormatKind::Original)
+        };
+        let fast = plan_export(&cuts(Quality::Fast), &info(), &original, "x").unwrap();
+        assert_eq!(fast.quality, Quality::Fast);
+        assert_eq!(fast.duration_ms, 91_000);
+        assert!(fast.warnings.is_empty());
+        let shorter = Preset {
+            max_duration_s: Some(90),
+            ..original
+        };
+        let fast = plan_export(&cuts(Quality::Fast), &info(), &shorter, "x").unwrap();
+        assert_eq!(
+            fast.warnings,
+            ["Plus long que 90 s : la plateforme refusera peut-être la copie."]
+        );
+    }
+
+    #[test]
+    fn a_vertical_preset_gives_its_size_codec_and_bitrate() {
+        let preset = |format| Preset {
+            name: "Petit".into(),
+            width: Some(720),
+            height: Some(1280),
+            codec: PresetCodec::Hevc,
+            video_bitrate_bps: Some(6_000_000),
+            ..builtin_preset(format)
+        };
+        let mut state = cuts(Quality::Fast);
+        state.format = Format::VerticalCrop { center_x: 0.5 };
+        let crop = plan_export(&state, &info(), &preset(FormatKind::VerticalCrop), "x").unwrap();
+        assert_eq!((crop.width, crop.height), (720, 1280));
+        assert_eq!(crop.codec, Codec::Hevc);
+        assert_eq!(crop.video_bitrate_bps, 6_000_000);
+        assert_eq!(
+            crop.video_filter,
+            "crop=810:1440:1314:0,scale=720:1280,setsar=1,format=nv12"
+        );
+        state.format = Format::VerticalBlur;
+        let blur = plan_export(&state, &info(), &preset(FormatKind::VerticalBlur), "x").unwrap();
+        assert_eq!((blur.width, blur.height), (720, 1280));
+        assert_eq!(
+            blur.video_filter,
+            "split=2[bg][fg];[bg]scale=180:320:force_original_aspect_ratio=increase,crop=180:320,avgblur=sizeX=7,avgblur=sizeX=7,scale=720:1280,setsar=1[b];[fg]scale=720:-2,setsar=1[f];[b][f]overlay=0:(H-h)/2,format=nv12"
+        );
+        // « same »: the codec of the clip.
+        let same = Preset {
+            codec: PresetCodec::Same,
+            ..preset(FormatKind::VerticalBlur)
+        };
+        assert_eq!(
+            plan_export(&state, &info(), &same, "x").unwrap().codec,
+            Codec::Hevc
+        );
     }
 
     #[test]

@@ -31,6 +31,7 @@ import type {
   Move,
   MoveProgress,
   MoveReport,
+  Preset,
   ProfileOverrides,
   ProfilesView,
   SettingsView,
@@ -204,6 +205,20 @@ function fakeMove(from: string, to: string): void {
 let editorPending: number | null = Number.isInteger(editorId) && editorId > 0 ? editorId : null
 const edits = new Map<number, EditState>()
 
+/// The presets: the built-in ones; « Importer… » adds the example of the
+/// README (once: then its name is taken).
+const presets: Preset[] = clone(editorViewFixture.presets as Preset[])
+const IMPORTED: Preset = {
+  name: 'TikTok 60 s',
+  format: 'vertical_crop',
+  width: 1080,
+  height: 1920,
+  codec: 'h264',
+  video_bitrate_bps: 12_000_000,
+  max_duration_s: 60,
+  audio: 'mix_only',
+}
+
 /// The clip `id`, as `editor_open` and `editor_load` find it.
 function editedClip(id: unknown): MediaItem {
   const item = media.find((m) => m.id === id)
@@ -271,7 +286,7 @@ function fakeTracks(): TrackView[] {
 /// have); a vertical copy is H.264 1080×1920 with the Mix alone; a crop gives
 /// its size. Same names and warnings as `plan_export`.
 function fakePlan(item: MediaItem, state: EditState, presetName: string): ExportPlan {
-  const preset = editorViewFixture.presets.find((p) => p.name === presetName)
+  const preset = presets.find((p) => p.name === presetName)
   if (!preset) throw `Préréglage inconnu : ${presetName}`
   if (preset.format !== state.format.kind) {
     throw `invalid edit: preset "${preset.name}" is for ${preset.format}, not ${state.format.kind}`
@@ -288,7 +303,7 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
     else merged.push([from, to])
   }
   const dropped = kept.length - merged.length
-  const warnings =
+  const warnings: string[] =
     dropped === 1
       ? ["1 passage retiré est trop court pour l'export rapide : il sera gardé. Choisissez Précis pour le retirer."]
       : dropped > 1
@@ -299,6 +314,10 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
   const vertical = state.format.kind !== 'original'
   const crop = state.format.kind === 'original' ? state.format.crop : null
   const stem = item.name.replace(/\.[^.]*$/, '')
+  const duration_ms = fast ? merged.reduce((sum, [from, to]) => sum + to - from, 0) : keptMs(state)
+  if (preset.max_duration_s !== null && duration_ms > preset.max_duration_s * 1000) {
+    warnings.push(`Plus long que ${preset.max_duration_s} s : la plateforme refusera peut-être la copie.`)
+  }
   return {
     ...base,
     quality: fast ? 'fast' : 'precise',
@@ -306,9 +325,9 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
     segments_us: merged.map(([from, to]) => [from * 1000, to * 1000]),
     start_extra_ms: Math.max(0, start_extra_ms),
     removals_dropped: dropped,
-    duration_ms: fast ? merged.reduce((sum, [from, to]) => sum + to - from, 0) : keptMs(state),
-    width: vertical ? 1080 : (crop?.w ?? item.width ?? base.width),
-    height: vertical ? 1920 : (crop?.h ?? item.height ?? base.height),
+    duration_ms,
+    width: vertical ? (preset.width ?? 1080) : (crop?.w ?? item.width ?? base.width),
+    height: vertical ? (preset.height ?? 1920) : (crop?.h ?? item.height ?? base.height),
     codec: vertical ? 'h264' : base.codec,
     audio: vertical ? base.audio.slice(0, 1) : base.audio,
     faststart: vertical,
@@ -461,6 +480,7 @@ const commands: Record<string, (args: Args) => unknown> = {
       filmstrip_url: fakeFilmstrip(),
       tracks: fakeTracks(),
       state: edits.get(item.id) ?? rawEdit(item),
+      presets: clone(presets),
     }
   },
   editor_save: (args) => {
@@ -474,6 +494,13 @@ const commands: Record<string, (args: Args) => unknown> = {
     return rawEdit(item, false)
   },
   editor_plan: (args): ExportPlan => fakePlan(editedClip(args.id), args.state as EditState, String(args.preset)),
+  editor_import_preset: (): Preset[] => {
+    if (presets.some((p) => p.name.toLowerCase() === IMPORTED.name.toLowerCase())) {
+      throw `Le préréglage n'a pas été importé : le nom « ${IMPORTED.name} » est déjà pris`
+    }
+    presets.push(clone(IMPORTED))
+    return clone(presets)
+  },
   editor_proxy: async (args): Promise<string> => {
     editedClip(args.id)
     for (let step = 0; step <= 10; step++) {

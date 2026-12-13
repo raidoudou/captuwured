@@ -341,3 +341,31 @@ hotsampling_factor = 2   # 2 à 4
 
 Clés d'un profil : `auto_buffer`, `buffer_seconds`, `resolution`, `fps`, `bitrate_mbps` (`"auto"` ou un nombre),
 `codec`, `tracks`, `mic`, `voice`, `hotsampling`, `hotsampling_factor` (voir les commentaires de `config.toml`).
+
+### Préréglages d'export
+
+Le panneau « Exporter une copie » de l'éditeur propose, pour le format choisi, le préréglage intégré (« Original »,
+« Vertical · rognage », « Vertical · fond flou ») puis les vôtres : un fichier `.toml` par préréglage dans
+`%APPDATA%\Raidtech Clipper\presets\`. Le bouton « Importer… » du panneau y copie un fichier choisi, sans jamais en
+écraser un autre (` (2)`, ` (3)`… si le nom de fichier est pris). Un fichier invalide, ou dont le nom de préréglage
+est déjà pris (majuscules ignorées, intégrés compris), est refusé avec la raison à l'import, et ignoré (noté dans le
+journal) s'il est déposé à la main.
+
+Exemple, `presets\TikTok.toml` :
+
+```toml
+name = "TikTok 60 s"
+format = "vertical_crop"   # original, vertical_crop, vertical_blur
+width = 1080               # formats verticaux seulement
+height = 1920
+codec = "h264"             # same, h264, hevc
+video_bitrate_mbps = 12    # absent : débit calculé
+max_duration_s = 60        # absent : pas de limite (avertissement seulement)
+audio = "mix"              # mix, all
+```
+
+Seuls `name` et `format` sont obligatoires ; une clé absente prend la valeur du préréglage intégré du format.
+`width` et `height` vont ensemble, sont paires, en 9:16, de 360×640 à 1080×1920. `video_bitrate_mbps` va de 1 à 200.
+Les formats verticaux n'ont que le Mix (`audio = "all"` est refusé). Au-delà de `max_duration_s`, l'export n'est pas
+bloqué : le panneau affiche « Plus long que 60 s : la plateforme refusera peut-être la copie. ». Un préréglage qui
+fixe le codec (autre que `same`), la taille ou le débit exporte toujours en mode Précis.

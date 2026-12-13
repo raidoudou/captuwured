@@ -10,12 +10,13 @@ use clipper_core::engine::EngineAction;
 use clipper_core::library::clean_name;
 use clipper_core::settings::{Codec, Track};
 use clipper_edit::{
-    EditError, EditState, ExportPlan, Preset, SourceInfo, analyze, builtin_presets, export,
-    extract_track, filmstrip, make_proxy, plan_export, waveform,
+    EditError, EditState, ExportPlan, Preset, SourceInfo, analyze, export, extract_track,
+    filmstrip, import_preset, load_presets, make_proxy, plan_export, waveform,
 };
 use clipper_library::{LibraryError, MediaItem, MediaKind};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
 use windows::Win32::System::Threading::{THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_LOWEST};
 
 use super::{Events, blocking, send, titled};
@@ -127,6 +128,21 @@ fn has_mix(info: &SourceInfo) -> bool {
     info.tracks.iter().any(|track| track.track == Track::Mix)
 }
 
+/// The user's presets: `%APPDATA%\Raidtech Clipper\presets`.
+fn presets_dir(state: &AppState) -> std::path::PathBuf {
+    state.paths.dir.join("presets")
+}
+
+/// The presets an export may use ([`load_presets`]); the files left out are
+/// logged.
+fn presets(state: &AppState) -> Vec<Preset> {
+    let (presets, errors) = load_presets(&presets_dir(state));
+    for (path, why) in errors {
+        tracing::warn!("preset {} left out: {why}", path.display());
+    }
+    presets
+}
+
 /// « Éditer » on the media `id`: it becomes the clip the editor window is
 /// to show. The caller then opens the window and tells it.
 pub(crate) fn editor_open_impl(state: &AppState, id: i64) -> Result<(), String> {
@@ -158,6 +174,7 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
     let saved = state
         .with_library(|library| library.edit(id))?
         .map_err(library_error)?;
+    let presets = presets(state);
     let token = editor::new_token();
     let dir = state.editor_dir.join(&token);
     let built = std::fs::create_dir_all(&dir)
@@ -166,7 +183,7 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
             editor::in_background(
                 "clipper-app-editor-load",
                 THREAD_PRIORITY_BELOW_NORMAL,
-                || build(item, saved.as_deref(), token, &dir),
+                || build(item, saved.as_deref(), presets, token, &dir),
             )?
         });
     let (session, view) = match built {
@@ -210,6 +227,7 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
 fn build(
     item: MediaItem,
     saved: Option<&str>,
+    presets: Vec<Preset>,
     token: String,
     dir: &Path,
 ) -> Result<(EditorSession, EditorView), String> {
@@ -285,7 +303,7 @@ fn build(
         tracks,
         state,
         warning,
-        presets: builtin_presets(),
+        presets,
     };
     Ok((session, view))
 }
@@ -326,7 +344,8 @@ pub(crate) fn editor_plan_impl(
     let (_, info) = session_of(state, id)?;
     // Its name now: the clip may have been renamed since it was loaded.
     let item = clip(state, id)?;
-    let preset = builtin_presets()
+    // Read again: a preset file may have been added or changed since.
+    let preset = presets(state)
         .into_iter()
         .find(|known| known.name == preset)
         .ok_or_else(|| format!("Préréglage inconnu : {preset}"))?;
@@ -379,6 +398,21 @@ pub(crate) fn editor_export_impl(
             created,
         },
     )
+}
+
+/// « Importer un préréglage »: the preset file `picked` (`None`: the picker
+/// was cancelled) copied into the user's presets without overwriting any
+/// ([`import_preset`]); answers the presets read again. An invalid file, or
+/// a name already taken, is refused with the reason and not copied.
+pub(crate) fn editor_import_preset_impl(
+    state: &AppState,
+    picked: Option<&Path>,
+) -> Result<Vec<Preset>, String> {
+    if let Some(file) = picked {
+        import_preset(&presets_dir(state), file)
+            .map_err(|e| titled("Le préréglage n'a pas été importé", e))?;
+    }
+    Ok(presets(state))
 }
 
 /// Makes a preview proxy ([`make_proxy`], or a fake in the tests).
@@ -533,6 +567,31 @@ pub async fn editor_plan(
     .await
 }
 
+/// The file picker of Windows (`.toml`, over the editor window), then
+/// [`editor_import_preset_impl`]; cancelled: the presets as they are.
+#[tauri::command]
+pub async fn editor_import_preset(app: AppHandle) -> Result<Vec<Preset>, String> {
+    blocking(app, |app| {
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title("Importer un préréglage d'export")
+            .add_filter("Préréglages d'export", &["toml"]);
+        if let Some(window) = app.get_webview_window(WindowKind::Editor.spec().label) {
+            dialog = dialog.set_parent(&window);
+        }
+        let picked = match dialog.blocking_pick_file() {
+            Some(file) => Some(
+                file.into_path()
+                    .map_err(|e| titled("Le préréglage n'a pas été importé", e))?,
+            ),
+            None => None,
+        };
+        editor_import_preset_impl(&app.state::<AppState>(), picked.as_deref())
+    })
+    .await
+}
+
 /// Answers once the proxy is made (it may take longer than the clip
 /// lasts), on Tauri's blocking pool; the progress comes as events.
 #[tauri::command]
@@ -587,7 +646,7 @@ pub(crate) mod tests {
     use std::sync::OnceLock;
     use std::time::Duration;
 
-    use clipper_edit::{AudioMode, Format, Quality};
+    use clipper_edit::{AudioMode, Format, Quality, builtin_presets};
     use tauri::http::StatusCode;
 
     use super::*;
@@ -1019,6 +1078,74 @@ pub(crate) mod tests {
         assert_eq!(
             editor_plan_impl(&state, id + 100, &edit, "Original").unwrap_err(),
             NOT_OPEN
+        );
+    }
+
+    const TIKTOK: &str = "name = \"TikTok 60 s\"\nformat = \"vertical_crop\"\nwidth = 720\nheight = 1280\nmax_duration_s = 1\n";
+
+    #[test]
+    fn the_user_presets_are_imported_without_overwriting_and_used() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let id = clips[0].id;
+        let picked = temp.path().join("picked");
+        std::fs::create_dir_all(&picked).unwrap();
+        std::fs::write(picked.join("tiktok.toml"), TIKTOK).unwrap();
+        let dir = state.paths.dir.join("presets");
+        // A file of that name already there (another preset): kept.
+        std::fs::create_dir_all(&dir).unwrap();
+        let other = "name = \"Archive\"\nformat = \"original\"\n";
+        std::fs::write(dir.join("tiktok.toml"), other).unwrap();
+
+        // The picker cancelled: the presets as they are.
+        let names = |presets: Vec<Preset>| -> Vec<String> {
+            presets.into_iter().map(|preset| preset.name).collect()
+        };
+        assert_eq!(
+            names(editor_import_preset_impl(&state, None).unwrap()),
+            [
+                "Original",
+                "Vertical · rognage",
+                "Vertical · fond flou",
+                "Archive"
+            ]
+        );
+        let imported =
+            editor_import_preset_impl(&state, Some(&picked.join("tiktok.toml"))).unwrap();
+        assert_eq!(
+            names(imported),
+            [
+                "Original",
+                "Vertical · rognage",
+                "Vertical · fond flou",
+                "Archive",
+                "TikTok 60 s"
+            ]
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("tiktok.toml")).unwrap(),
+            other
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("tiktok (2).toml")).unwrap(),
+            TIKTOK
+        );
+        // Twice: its name is taken.
+        assert_eq!(
+            editor_import_preset_impl(&state, Some(&picked.join("tiktok.toml"))).unwrap_err(),
+            "Le préréglage n'a pas été importé : le nom « TikTok 60 s » est déjà pris"
+        );
+
+        // The editor offers them, and the plan uses them.
+        let view = load(&state, id).unwrap();
+        assert_eq!(view.presets.len(), 5);
+        let mut edit = view.state.clone();
+        edit.format = Format::VerticalCrop { center_x: 0.5 };
+        let plan = editor_plan_impl(&state, id, &edit, "TikTok 60 s").unwrap();
+        assert_eq!((plan.width, plan.height), (720, 1280));
+        assert_eq!(
+            plan.warnings,
+            ["Plus long que 1 s : la plateforme refusera peut-être la copie."]
         );
     }
 

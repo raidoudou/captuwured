@@ -238,6 +238,7 @@ pub fn run() {
             commands::editor::editor_save,
             commands::editor::editor_reset,
             commands::editor::editor_plan,
+            commands::editor::editor_import_preset,
             commands::editor::editor_proxy,
             commands::editor::editor_export,
             commands::editor::editor_export_cancel,

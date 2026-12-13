@@ -313,7 +313,8 @@ export type PresetCodec = 'same' | 'h264' | 'hevc'
 export type PresetAudio = 'all_tracks' | 'mix_only'
 
 /// `Preset`: what an export produces, besides the edit. A `null` is
-/// computed from the clip and the format.
+/// computed from the clip and the format. `max_duration_s` only warns
+/// (`ExportPlan.warnings`).
 export interface Preset {
   name: string
   format: FormatKind
@@ -390,6 +391,8 @@ export interface EditorView {
   state: EditState
   /// What to tell the user when the saved settings had to change.
   warning: string | null
+  /// The built-in presets (one per format), then the user's own
+  /// (`%APPDATA%\Raidtech Clipper\presets\*.toml`) by name.
   presets: Preset[]
 }
 

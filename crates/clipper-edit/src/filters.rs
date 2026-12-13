@@ -15,16 +15,30 @@ pub fn even(n: u32) -> u32 {
     n & !1
 }
 
-/// Background of the blurred vertical layout: the image filling 270 × 480,
-/// blurred (`avgblur` twice: the LGPL match of `boxblur=10:2`), enlarged to
-/// 1080 × 1920; over it, the image 1080 wide, centred vertically.
-const VERTICAL_BLUR: &str = "split=2[bg][fg];[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,avgblur=sizeX=10,avgblur=sizeX=10,scale=1080:1920,setsar=1[b];[fg]scale=1080:-2,setsar=1[f];[b][f]overlay=0:(H-h)/2,format=nv12";
+/// Background of the blurred vertical layout `out_w` × `out_h`: the image
+/// filling a quarter of it (270 × 480 for 1080 × 1920), blurred (`avgblur`
+/// twice, radius 10 at that size: the LGPL match of `boxblur=10:2`), enlarged
+/// to the whole; over it, the image `out_w` wide, centred vertically.
+fn vertical_blur(out_w: u32, out_h: u32) -> String {
+    let (bg_w, bg_h) = (even(out_w / 4).max(2), even(out_h / 4).max(2));
+    let radius = ((f64::from(bg_w) * 10.0 / 270.0).round() as u32).max(1);
+    format!(
+        "split=2[bg][fg];[bg]scale={bg_w}:{bg_h}:force_original_aspect_ratio=increase,crop={bg_w}:{bg_h},avgblur=sizeX={radius},avgblur=sizeX={radius},scale={out_w}:{out_h},setsar=1[b];[fg]scale={out_w}:-2,setsar=1[f];[b][f]overlay=0:(H-h)/2,format=nv12"
+    )
+}
 
 const TAIL: &str = "setsar=1,format=nv12";
 
 /// Video filter turning a `width` × `height` source image into the NV12 image
-/// of the export, for `format`.
+/// of the export, for `format`; a vertical one is 1080 × 1920.
 pub fn video_filter(format: &Format, width: u32, height: u32) -> String {
+    video_filter_to(format, width, height, (VERTICAL_WIDTH, VERTICAL_HEIGHT))
+}
+
+/// [`video_filter`], a vertical image being `vertical` (`(width, height)`,
+/// made even) instead of 1080 × 1920: a user preset's.
+pub fn video_filter_to(format: &Format, width: u32, height: u32, vertical: (u32, u32)) -> String {
+    let (out_w, out_h) = (even(vertical.0).max(2), even(vertical.1).max(2));
     match *format {
         Format::Original { crop } => {
             let full = Rect {
@@ -42,12 +56,9 @@ pub fn video_filter(format: &Format, width: u32, height: u32) -> String {
         }
         Format::VerticalCrop { center_x } => {
             let area = vertical_frame(center_x, width, height);
-            format!(
-                "{},scale={VERTICAL_WIDTH}:{VERTICAL_HEIGHT},{TAIL}",
-                crop_filter(area)
-            )
+            format!("{},scale={out_w}:{out_h},{TAIL}", crop_filter(area))
         }
-        Format::VerticalBlur => VERTICAL_BLUR.to_string(),
+        Format::VerticalBlur => vertical_blur(out_w, out_h),
     }
 }
 

@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
 
   import Icon from '../lib/Icon.svelte'
-  import type { EditorView, EditState, ExportPlan, Quality } from '../lib/types'
+  import type { EditorView, EditState, ExportPlan, Preset, Quality } from '../lib/types'
   import { formatTag } from './edit'
   import { codecName, describeTracks, fastGap, fastRefusal, refusal } from './exporting'
   import { formatClock } from './timeline'
@@ -16,16 +16,20 @@
   // fast mode.
   let {
     view,
+    presets: all,
     edit,
     plan,
     planError,
     busy,
     onquality,
     onpreset,
+    onimport,
     onexport,
     onclose,
   }: {
     view: EditorView
+    /// Every preset: the built-in ones, then the user's own.
+    presets: Preset[]
     edit: EditState
     plan: ExportPlan | null
     planError: string | null
@@ -33,6 +37,8 @@
     busy: boolean
     onquality: (quality: Quality) => void
     onpreset: (name: string) => void
+    /// « Importer… » a preset file; rejects with the reason.
+    onimport: () => Promise<void>
     /// Starts the export; rejects with the reason.
     onexport: (name: string) => Promise<void>
     onclose: () => void
@@ -49,8 +55,10 @@
   let typed = $state(false)
   let starting = $state(false)
   let failure = $state<string | null>(null)
+  let importing = $state(false)
+  let importFailure = $state<string | null>(null)
 
-  let presets = $derived(view.presets.filter((p) => p.format === edit.format.kind))
+  let presets = $derived(all.filter((p) => p.format === edit.format.kind))
   let preset = $derived(presets.find((p) => p.name === edit.preset) ?? presets[0])
   let quality = $derived<Quality>(plan ? plan.quality : edit.quality)
   let gap = $derived(plan ? fastGap(plan, edit) : [])
@@ -72,6 +80,20 @@
       failure = refusal('L’export n’a pas démarré', e)
     } finally {
       starting = false
+    }
+  }
+
+  async function importPreset(): Promise<void> {
+    if (importing) return
+    importing = true
+    importFailure = null
+    try {
+      await onimport()
+    } catch (e) {
+      // Already « Le préréglage n'a pas été importé : <raison> ».
+      importFailure = String(e)
+    } finally {
+      importing = false
     }
   }
 
@@ -102,12 +124,25 @@
 
     <dt><label for="export-preset">Préréglage</label></dt>
     <dd>
-      {#if presets.length > 1}
-        <select id="export-preset" class="fld" value={preset?.name} onchange={(e) => onpreset(e.currentTarget.value)}>
-          {#each presets as p (p.name)}<option value={p.name}>{p.name}</option>{/each}
-        </select>
-      {:else}
-        <span id="export-preset">{preset?.name ?? '—'}</span>
+      <div class="preset">
+        {#if presets.length > 1}
+          <select id="export-preset" class="fld" value={preset?.name} onchange={(e) => onpreset(e.currentTarget.value)}>
+            {#each presets as p (p.name)}<option value={p.name}>{p.name}</option>{/each}
+          </select>
+        {:else}
+          <span id="export-preset" class="one">{preset?.name ?? '—'}</span>
+        {/if}
+        <button
+          class="btn sm"
+          disabled={importing}
+          title="Ajouter un préréglage depuis un fichier .toml"
+          onclick={() => void importPreset()}
+        >
+          {importing ? 'Import…' : 'Importer…'}
+        </button>
+      </div>
+      {#if importFailure}
+        <p class="error" role="alert">{importFailure}</p>
       {/if}
     </dd>
 
@@ -304,8 +339,20 @@
     outline-offset: 1px;
   }
 
-  select.fld {
-    width: 100%;
+  .preset {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .preset .fld,
+  .preset .one {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .preset + .error {
+    margin-top: 4px;
   }
 
   .name {

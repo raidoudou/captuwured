@@ -5,6 +5,7 @@
   import {
     editorExport,
     editorExportCancel,
+    editorImportPreset,
     editorLoad,
     editorPauseBuffer,
     editorPending,
@@ -19,7 +20,16 @@
   } from '../lib/api'
   import Icon from '../lib/Icon.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
-  import type { EditFormat, EditorView, EditState, ExportEvent, ExportPlan, FormatKind, Rect } from '../lib/types'
+  import type {
+    EditFormat,
+    EditorView,
+    EditState,
+    ExportEvent,
+    ExportPlan,
+    FormatKind,
+    Preset,
+    Rect,
+  } from '../lib/types'
   import {
     History,
     effectiveGains,
@@ -66,6 +76,9 @@
 
   let view = $state.raw<EditorView | null>(null)
   let edit = $state.raw<EditState | null>(null)
+  /// The presets of the view, then as « Importer… » reads them again (the
+  /// view itself stays: the preview is keyed on it).
+  let presets = $state.raw<Preset[]>([])
   let error = $state<string | null>(null)
   let loading = $state(false)
   /// The last clip asked: an older load that ends later is ignored.
@@ -164,10 +177,18 @@
     if (player && edit) player.setGains(effectiveGains(edit.audio, present))
   })
 
-  /// The preset an export of `state` uses: its own, or the built-in one of
-  /// its format.
+  /// The preset an export of `state` uses: its own while it exists (its
+  /// file may be gone), else the built-in one of its format.
   function presetOf(state: EditState): string {
-    return state.preset ?? view?.presets.find((p) => p.format === state.format.kind)?.name ?? 'Original'
+    const kind = state.format.kind
+    const own = presets.find((p) => p.name === state.preset && p.format === kind)
+    return own?.name ?? presets.find((p) => p.format === kind)?.name ?? 'Original'
+  }
+
+  /// « Importer… » of the export panel: the presets read again (the picker
+  /// cancelled: the same). Rejects with the reason.
+  async function importPreset(): Promise<void> {
+    presets = await editorImportPreset()
   }
 
   // The plan follows the edit (a little after the last change).
@@ -485,6 +506,7 @@
       player.onTime = (ms) => (position = ms)
       player.onPlaying = (p) => (playing = p)
       view = loaded
+      presets = loaded.presets
       edit = loaded.state
       history.reset(loaded.state)
       syncHistory()
@@ -589,12 +611,14 @@
         <div class="export">
           <ExportPanel
             view={shown}
+            {presets}
             edit={state}
             plan={currentPlan}
             planError={planFor === edit ? planError : null}
             {busy}
             onquality={(q) => edit && commit(setQuality(edit, q))}
             onpreset={(name) => edit && commit(setPreset(edit, name))}
+            onimport={importPreset}
             onexport={startExport}
             onclose={closeExport}
           />
@@ -699,7 +723,7 @@
       {:else if loading}
         <p class="muted">Ouverture du clip…</p>
       {:else}
-        <p class="muted">Aucun clip ouvert.</p>
+        <p class="muted">Choisissez un clip dans la bibliothèque, puis Éditer.</p>
       {/if}
     </main>
   {/if}

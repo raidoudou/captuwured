@@ -27,7 +27,10 @@ pub use model::{
 };
 pub use mux::Writer;
 pub use plan::{ExportPlan, OutTrack, SourceInfo, SourceTrack, export_stem, plan_export};
-pub use presets::{Preset, PresetAudio, PresetCodec, builtin_preset, builtin_presets};
+pub use presets::{
+    Preset, PresetAudio, PresetCodec, builtin_preset, builtin_presets, import_preset, load_presets,
+    parse_preset,
+};
 pub use source::{analyze, extract_track, filmstrip, waveform};
 pub use video::make_proxy;
 
