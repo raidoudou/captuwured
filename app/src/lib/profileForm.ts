@@ -14,17 +14,35 @@ export type Field = keyof ProfileOverrides
 /// (`[profile]`, or the built-in value when `[profile]` leaves it out too).
 export type Provenance = 'jeu' | 'défaut'
 
+/// The share keys (Plan 6), which `Config::default()` leaves out. The editor
+/// does not show them (yet): a file that has them keeps them.
+export const SHARE_FIELDS = [
+  'upload_auto',
+  'upload_screenshots',
+  'share_destination',
+  'upload_when',
+  'fireshare_public',
+  'share_strip_voice',
+] as const satisfies readonly Field[]
+type ShareField = (typeof SHARE_FIELDS)[number]
+
 /// `Profile::builtin()`: `DEFAULT_PROFILE` (checked against the contract
-/// fixture) plus `upload_auto`, which `Config::default()` leaves out.
-export const BUILTIN: Required<ProfileOverrides> = {
+/// fixture) plus the share keys. `share_destination` has no built-in value:
+/// unset, a share goes to `share.default_destination`.
+export const BUILTIN: Required<Omit<ProfileOverrides, 'share_destination'>> &
+  Pick<ProfileOverrides, 'share_destination'> = {
   ...DEFAULT_PROFILE,
   tracks: [...DEFAULT_PROFILE.tracks],
   upload_auto: false,
+  upload_screenshots: false,
+  share_destination: undefined,
+  upload_when: 'limited',
+  fireshare_public: false,
+  share_strip_voice: false,
 }
 
-/// The keys the editor shows, in its order. `upload_auto` (Plan 6) is not
-/// one: a file that has it keeps it.
-export const FIELDS: readonly { field: Exclude<Field, 'upload_auto'>; label: string }[] = [
+/// The keys the editor shows, in its order.
+export const FIELDS: readonly { field: Exclude<Field, ShareField>; label: string }[] = [
   { field: 'auto_buffer', label: 'Buffer automatique' },
   { field: 'buffer_seconds', label: 'Durée du buffer' },
   { field: 'resolution', label: 'Résolution' },
@@ -120,6 +138,11 @@ function chip(field: Field, value: Required<ProfileOverrides>[Field]): string | 
     case 'hotsampling_factor':
       return `Hotsampling ${formatValue(field, value as number)}`
     case 'upload_auto':
+    case 'upload_screenshots':
+    case 'share_destination':
+    case 'upload_when':
+    case 'fireshare_public':
+    case 'share_strip_voice':
       return null
     default:
       // `field` and `value` go together (a key and its value).

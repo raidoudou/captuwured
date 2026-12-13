@@ -154,8 +154,36 @@ export interface ProfileOverrides {
   voice?: boolean
   hotsampling?: boolean
   hotsampling_factor?: number
-  /// Plan 6.
+  /// Share every saved clip automatically.
   upload_auto?: boolean
+  /// Share every screenshot automatically.
+  upload_screenshots?: boolean
+  /// `fireshare`, `discord` or `sxcu:<name>`; unset everywhere: `share.default_destination`.
+  share_destination?: string
+  upload_when?: UploadWhen
+  /// Fireshare videos made public once sent.
+  fireshare_public?: boolean
+  /// Share copies without the voice and the mic (game track only).
+  share_strip_voice?: boolean
+}
+
+/// `UploadWhen`: what an upload does while a game runs (capped, waits for
+/// the end of the game, full speed).
+export type UploadWhen = 'limited' | 'after_game' | 'now'
+
+/// `ShareConfig`: `[share]` of `config.toml`. Never a secret.
+export interface ShareConfig {
+  /// `fireshare`, `discord` or `sxcu:<name>`.
+  default_destination: string
+  /// `http(s)://…`.
+  fireshare_url: string | null
+  fireshare_user: string | null
+  /// Discord's file size limit, MiB (1 to 2048).
+  discord_limit_mib: number
+  /// Upload cap while a game runs, MB/s (0.1 to 1000).
+  upload_limit_mbps: number
+  /// `.sxcu` uploaders whose "public file" warning was accepted.
+  public_ok: string[]
 }
 
 /// `HotkeyConfig`, in the form `Alt+F10`.
@@ -175,6 +203,7 @@ export interface Config {
   detection: { exclude: string[] }
   /// The default profile, inherited by every game.
   profile: ProfileOverrides
+  share: ShareConfig
   ui: { theme: Theme }
 }
 

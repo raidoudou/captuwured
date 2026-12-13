@@ -37,7 +37,25 @@ mic = true
 voice = true
 hotsampling = false      # screenshots agrandis, fenêtré ou sans bordure seulement
 hotsampling_factor = 2   # 2 à 4
-# upload_auto = false    # réservé : upload Fireshare (plan 6)
+# Partage (destination, réglages : section [share] plus bas) :
+# upload_auto = false           # partager chaque clip sauvegardé
+# upload_screenshots = false    # partager aussi chaque screenshot
+# share_destination = "discord" # fireshare, discord ou sxcu:<nom> (défaut : celle de [share])
+# upload_when = "limited"       # pendant le jeu : limited (débit plafonné), after_game, now
+# fireshare_public = false      # vidéos Fireshare publiques
+# share_strip_voice = false     # copies de partage sans voix ni micro (piste Jeu seule)
+
+# Partage. Le jeton, le mot de passe et les clés des uploaders sont rangés dans
+# le Gestionnaire d'identification Windows, jamais dans ce fichier.
+[share]
+default_destination = "fireshare" # fireshare, discord ou sxcu:<nom> (uploader ShareX)
+# fireshare_url = "https://fireshare.example.com"
+# fireshare_user = "admin"
+# Limite de taille de Discord, en Mio : 20 gratuit (docs.discord.com, 13/12/2026),
+# 50 (Nitro Basic, boost niveau 2), 100 (boost niveau 3), 500 (Nitro).
+discord_limit_mib = 20
+upload_limit_mbps = 5.0  # débit des envois pendant un jeu (upload_when = "limited"), en Mo/s
+public_ok = []           # uploaders dont l'avertissement « fichier public » est accepté
 
 [ui]
 theme = "system"         # system (suit Windows), light, dark

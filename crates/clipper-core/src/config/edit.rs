@@ -33,6 +33,11 @@ const PROFILE_KEYS: &[&str] = &[
     "hotsampling",
     "hotsampling_factor",
     "upload_auto",
+    "upload_screenshots",
+    "share_destination",
+    "upload_when",
+    "fireshare_public",
+    "share_strip_voice",
 ];
 
 /// The keys of `config.toml` the app writes: `None` is the top level, then
@@ -43,6 +48,17 @@ const CONFIG_KEYS: &[(Option<&str>, &[&str])] = &[
     (Some("screenshots"), &["clipboard"]),
     (Some("detection"), &["exclude"]),
     (Some("profile"), PROFILE_KEYS),
+    (
+        Some("share"),
+        &[
+            "default_destination",
+            "fireshare_url",
+            "fireshare_user",
+            "discord_limit_mib",
+            "upload_limit_mbps",
+            "public_ok",
+        ],
+    ),
     (Some("ui"), &["theme"]),
 ];
 
@@ -354,9 +370,10 @@ mod tests {
 
     use super::*;
     use crate::config::profile::{
-        ProfileOverrides, Resolution, add_game_profile, find_profile, load_game_profiles,
+        ProfileOverrides, Resolution, UploadWhen, add_game_profile, find_profile,
+        load_game_profiles,
     };
-    use crate::config::{DEFAULT_CONFIG, Theme, load_config};
+    use crate::config::{DEFAULT_CONFIG, ShareConfig, Theme, load_config};
     use crate::settings::Codec;
 
     fn temp_paths() -> (tempfile::TempDir, ConfigPaths) {
@@ -430,6 +447,8 @@ mod tests {
              buffer_seconds = 120\nresolution = \"native\"\nfps = 60\nbitrate_mbps = \"auto\"\n\
              codec = \"hevc\"\ntracks = [\"mix\", \"game\", \"voice\", \"mic\", \"gvm\"]\n\
              mic = true\nvoice = true\nhotsampling = false\nhotsampling_factor = 2\n\n\
+             [share]\ndefault_destination = \"fireshare\"\ndiscord_limit_mib = 20\n\
+             upload_limit_mbps = 5.0\npublic_ok = []\n\n\
              [ui]\ntheme = \"dark\"\n"
         );
         assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::Dark);
@@ -570,30 +589,36 @@ mod tests {
     fn the_comment_above_the_last_key_of_a_table_stays_before_the_next_header() {
         let (_temp, paths) = temp_paths();
         let model = DEFAULT_CONFIG.replace("\r\n", "\n");
+        let share = "\n# Partage. Le jeton";
         let set = model.replace(
-            "# upload_auto = false    # réservé : upload Fireshare (plan 6)\n",
-            "# réservé : upload Fireshare (plan 6)\nupload_auto = false\n",
+            share,
+            &format!("\n# copies sans voix\nshare_strip_voice = false\n{share}"),
         );
         assert_ne!(set, model);
         write_config(&paths, &set);
         save_config(&paths, &Config::default()).unwrap();
         assert_eq!(
             read_config(&paths),
-            set.replace("upload_auto = false\n", "")
+            set.replace("share_strip_voice = false\n", "")
         );
         // [profile] last in the file: the comment stays at the end.
-        let ui = "\n[ui]\ntheme = \"system\"         # system (suit Windows), light, dark\n";
-        let last = set.replace(ui, "").replace(
+        let start = set.find(share).unwrap();
+        let tables = set[start..].to_string();
+        let last = set.replace(&tables, "").replace(
             "# Profil par défaut",
-            &format!("{}\n# Profil par défaut", ui.trim_start()),
+            &format!("{}\n# Profil par défaut", tables.trim()),
         );
         let last = format!("{last}# fin du fichier\n");
         assert_ne!(last, set);
+        assert!(
+            last.contains("share_strip_voice = false\n# fin du fichier\n"),
+            "{last}"
+        );
         write_config(&paths, &last);
         save_config(&paths, &Config::default()).unwrap();
         assert_eq!(
             read_config(&paths),
-            last.replace("upload_auto = false\n", "")
+            last.replace("share_strip_voice = false\n", "")
         );
     }
 
@@ -629,10 +654,72 @@ mod tests {
         config.screenshots.clipboard = true;
         config.detection.exclude = vec!["obs64.exe".into(), "Discord.exe".into()];
         config.profile.upload_auto = Some(true);
+        config.profile.upload_screenshots = Some(true);
+        config.profile.share_destination = Some("sxcu:catbox.moe".into());
+        config.profile.upload_when = Some(UploadWhen::Now);
+        config.profile.fireshare_public = Some(true);
+        config.profile.share_strip_voice = Some(true);
         config.profile.resolution = Some(Resolution::Height(1080));
+        config.share = ShareConfig {
+            default_destination: "discord".into(),
+            fireshare_url: Some("https://clips.example.com".into()),
+            fireshare_user: Some("admin".into()),
+            discord_limit_mib: 50,
+            upload_limit_mbps: 2.5,
+            public_ok: vec!["catbox.moe".into()],
+        };
         config.ui.theme = Theme::Light;
         save_config(&paths, &config).unwrap();
         assert_eq!(load_config(&paths).unwrap(), config);
+        // Every key of a game file too.
+        let file = add_game_profile(&paths, "Game.exe", None).unwrap();
+        let profile = GameProfile {
+            exe: "Game.exe".into(),
+            name: Some("Le jeu".into()),
+            overrides: config.profile.clone(),
+            file,
+        };
+        save_game_profile(&profile).unwrap();
+        assert_eq!(load_game_profiles(&paths).0, [profile]);
+    }
+
+    #[test]
+    fn share_section_round_trips_and_keeps_comments() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, DEFAULT_CONFIG);
+        let mut config = Config::default();
+        config.share.default_destination = "sxcu:catbox.moe".into();
+        config.share.fireshare_url = Some("https://clips.example.com".into());
+        config.share.fireshare_user = Some("admin".into());
+        config.share.discord_limit_mib = 500;
+        config.share.upload_limit_mbps = 5.1;
+        config.share.public_ok = vec!["catbox.moe".into()];
+        config.profile.upload_when = Some(UploadWhen::AfterGame);
+        save_config(&paths, &config).unwrap();
+        // LF only (the checkout may give the model CRLF line ends).
+        let text = read_config(&paths).replace("\r\n", "\n");
+        assert_eq!(load_config(&paths).unwrap(), config);
+        assert!(text.contains("upload_limit_mbps = 5.1  # débit"), "{text}");
+        assert!(text.contains("discord_limit_mib = 500\n"), "{text}");
+        assert!(text.contains("upload_when = \"after_game\"\n"), "{text}");
+        // The comments of the model are all still there.
+        for line in DEFAULT_CONFIG
+            .lines()
+            .filter(|l| l.trim_start().starts_with('#'))
+        {
+            assert!(text.contains(line), "{line:?} lost:\n{text}");
+        }
+        // Back to the defaults: the model again, byte for byte.
+        save_config(&paths, &Config::default()).unwrap();
+        assert_eq!(read_config(&paths), DEFAULT_CONFIG);
+        // Values refused by the checks are not written.
+        let mut bad = Config::default();
+        bad.share.discord_limit_mib = 0;
+        assert!(matches!(
+            save_config(&paths, &bad),
+            Err(CoreError::Config(m)) if m.contains("discord_limit_mib")
+        ));
+        assert_eq!(read_config(&paths), DEFAULT_CONFIG);
     }
 
     #[test]

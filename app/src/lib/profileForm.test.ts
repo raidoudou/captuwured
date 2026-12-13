@@ -5,6 +5,7 @@ import settingsViewFixture from './fixtures/settings_view.json'
 import {
   BUILTIN,
   FIELDS,
+  SHARE_FIELDS,
   chips,
   displayName,
   effective,
@@ -44,15 +45,25 @@ describe('effective', () => {
 })
 
 describe('BUILTIN', () => {
-  it('is `Profile::builtin()`: the `[profile]` of `Config::default()`, plus `upload_auto`', () => {
-    const { upload_auto, ...rest } = BUILTIN
+  it('is `Profile::builtin()`: the `[profile]` of `Config::default()`, plus the share keys', () => {
+    const {
+      upload_auto,
+      upload_screenshots,
+      share_destination,
+      upload_when,
+      fireshare_public,
+      share_strip_voice,
+      ...rest
+    } = BUILTIN
     expect(rest).toEqual(defaults())
-    // Not in `Config::default()` (Plan 6): `Profile::builtin()` has it off.
-    expect(upload_auto).toBe(false)
+    // Not in `Config::default()` (Plan 6): the values of `Profile::builtin()`.
+    expect([upload_auto, upload_screenshots, fireshare_public, share_strip_voice]).toEqual([false, false, false, false])
+    expect(share_destination).toBeUndefined()
+    expect(upload_when).toBe('limited')
   })
 
   it('has every key of `ProfileOverrides`', () => {
-    expect(Object.keys(BUILTIN).sort()).toEqual([...FIELDS.map((f) => f.field), 'upload_auto'].sort())
+    expect(Object.keys(BUILTIN).sort()).toEqual([...FIELDS.map((f) => f.field), ...SHARE_FIELDS].sort())
   })
 })
 
@@ -127,6 +138,9 @@ describe('chips', () => {
   it('say nothing for an empty profile, nor for the upload of Plan 6', () => {
     expect(chips({})).toEqual([])
     expect(chips({ upload_auto: true })).toEqual([])
+    expect(
+      chips({ upload_screenshots: true, share_destination: 'discord', upload_when: 'now', share_strip_voice: true }),
+    ).toEqual([])
   })
 
   it('name the buffer turned off and the codec', () => {

@@ -47,6 +47,7 @@ import type {
   Resolution,
   LibraryRescan,
   SettingsView,
+  ShareConfig,
   Theme,
   Track,
   UploadStatus,
@@ -202,7 +203,16 @@ describe('fixtures of the core', () => {
       screenshots: true,
       detection: true,
       profile: true,
+      share: true,
       ui: true,
+    })
+    expectKeys<ShareConfig>(fixtures.config.share, {
+      default_destination: true,
+      fireshare_url: true,
+      fireshare_user: true,
+      discord_limit_mib: true,
+      upload_limit_mbps: true,
+      public_ok: true,
     })
     expect(THEMES).toContain(fixtures.config.ui.theme)
     expect(fixtures.config.hotkeys.clip).toBe('Ctrl+Shift+F10')
