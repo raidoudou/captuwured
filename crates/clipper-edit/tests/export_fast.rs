@@ -621,3 +621,99 @@ fn the_part_of_a_running_writer_cannot_be_deleted() {
         std::fs::remove_file(&written).unwrap();
     }
 }
+
+/// A file that takes the name of the copy while it is written (the name was
+/// free when the copy started) is not replaced: the copy takes the next name.
+#[test]
+fn a_finished_writer_never_replaces_a_file() {
+    let dir = tmp("no-replace");
+    let path = dir.join(format!("{STEM} (édité).mp4"));
+    let (stream, packets) = tone_packets();
+    for faststart in [false, true] {
+        let mut writer = Writer::create(&path, std::slice::from_ref(&stream), faststart).unwrap();
+        write_all(&mut writer, &packets);
+        std::fs::write(&path, b"someone else's file").unwrap();
+        let written = writer.finish().unwrap();
+        assert_eq!(written, dir.join(format!("{STEM} (édité) (2).mp4")));
+        assert_eq!(std::fs::read(&path).unwrap(), b"someone else's file");
+        assert_eq!(
+            files(&dir),
+            vec![
+                format!("{STEM} (édité) (2).mp4"),
+                format!("{STEM} (édité).mp4")
+            ]
+        );
+        assert_eq!(ffprobe(&written).streams.len(), 1);
+        std::fs::remove_file(&written).unwrap();
+        std::fs::remove_file(&path).unwrap();
+    }
+}
+
+/// Timestamps `(pts, dts)` of the first video packet of the file at `path`,
+/// in seconds.
+fn first_video_packet(path: &Path) -> (f64, f64) {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-read_intervals", "%+#1"])
+        .args([
+            "-show_entries",
+            "packet=pts_time,dts_time",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .expect("failed to run ffprobe (is it on PATH?)");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut times = text
+        .trim()
+        .split(',')
+        .map(|t| t.trim().parse::<f64>().unwrap());
+    (times.next().unwrap(), times.next().unwrap())
+}
+
+/// A video time base finer than the µs: the keyframe at 2/3 s has a
+/// timestamp (6 666 667 ticks of 100 ns) that is not the time of the plan
+/// (666 667 µs) in that time base (6 666 670). The copy still starts at 0,
+/// with its sound.
+#[test]
+fn a_fine_time_base_starts_the_copy_at_zero() {
+    let dir = tmp("fine");
+    let coarse = dir.join("coarse.mp4");
+    make_clip(
+        &coarse,
+        &ClipSpec {
+            fps: 3,
+            keyint: 2,
+            seconds: 4,
+            tracks: vec![("Mix", 440.0)],
+            ..ClipSpec::default()
+        },
+    );
+    let source = dir.join(format!("{STEM}.mp4"));
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-i"])
+        .arg(&coarse)
+        .args(["-map", "0", "-c", "copy", "-video_track_timescale"])
+        .arg("10000000")
+        .arg(&source)
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    assert!(out.status.success());
+    std::fs::remove_file(&coarse).unwrap();
+
+    let info = analyze(&source).unwrap();
+    assert!(info.keyframes_us.contains(&666_667), "{info:?}");
+    let mut state = raw(&info);
+    state.start_ms = 700;
+    let plan = plan(&state, &info, &source);
+    assert_eq!(plan.segments_us[0].0, 666_667);
+    let copy = run(&source, &state).unwrap();
+    assert_eq!(first_video_packet(&copy), (0.0, 0.0));
+    let probe = ffprobe(&copy);
+    for stream in &probe.streams {
+        assert!(stream.start_time_s.abs() <= 0.03, "{stream:?}");
+    }
+    assert_eq!(decode_errors(&copy), "");
+}

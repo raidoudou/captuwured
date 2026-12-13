@@ -98,10 +98,14 @@ fn export_fast(
     // Where the part being copied starts in the copy.
     let mut offset_us = 0i64;
     for &(from_us, to_us) in &plan.segments_us {
-        let from = from_us.rescale(MICROS, video.time_base);
-        let shift = offset_us.rescale(MICROS, video.time_base) - from;
-        seek(&mut input, &video, from)?;
-        let mut started = false;
+        seek(&mut input, &video, from_us.rescale(MICROS, video.time_base))?;
+        // What is added to the timestamps of the part, known at its first
+        // packet: that packet is shown where the part starts in the copy
+        // (later by as much as it is after the start of the part). Not
+        // computed from `from_us` in the time base of the stream: in a time
+        // base finer than the µs that is not the timestamp of the packet,
+        // and the copy would start a few ticks before 0.
+        let mut shift: Option<i64> = None;
         loop {
             cancelled(cancel)?;
             // A new packet each time: the writer takes it.
@@ -125,7 +129,9 @@ fn export_fast(
             if pts_us < from_us {
                 continue;
             }
-            if !started {
+            let shift = if let Some(shift) = shift {
+                shift
+            } else {
                 if !packet.is_key() {
                     // Pictures before the first keyframe of the clip cannot
                     // be decoded: not copied. Anywhere else, the plan is not
@@ -137,8 +143,9 @@ fn export_fast(
                         "the part at {from_us} µs does not start on a keyframe"
                     )));
                 }
-                started = true;
-            }
+                let at_us = offset_us + (pts_us - from_us);
+                *shift.insert(at_us.rescale(MICROS, video.time_base) - pts)
+            };
             let dts = packet.dts().unwrap_or(pts);
             packet.set_pts(Some(pts + shift));
             packet.set_dts(Some(dts + shift));
@@ -217,7 +224,11 @@ impl<'a> Sound<'a> {
     }
 
     /// Writes the packets up to `dts_us` (included).
-    fn write_until(&mut self, writer: &mut Writer, dts_us: i64) -> Result<(), EditError> {
+    pub(crate) fn write_until(
+        &mut self,
+        writer: &mut Writer,
+        dts_us: i64,
+    ) -> Result<(), EditError> {
         while let Some(&(stream, encoded)) = self.packets.get(self.next) {
             if encoded.dts > dts_us {
                 break;

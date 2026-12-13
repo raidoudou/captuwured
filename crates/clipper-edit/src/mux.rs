@@ -1,13 +1,16 @@
 //! Writing of a copy: an MP4 written as `<name>.mp4.part`, renamed once
 //! complete. The name is reserved at creation (` (2)`, ` (3)`… when taken);
-//! a copy that is not finished leaves no file.
+//! a copy that is not finished leaves no file, and a finished one never
+//! replaces a file.
 
 use std::fs::{File, OpenOptions};
+use std::io::ErrorKind;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use clipper_core::library::reserve_path;
 use clipper_core::mux::{StreamParams, add_stream};
+use clipper_library::rename_no_replace;
 use ffmpeg_next::format::context::Output;
 use ffmpeg_next::{Dictionary, Packet, Rational, format};
 
@@ -31,6 +34,8 @@ pub struct Writer {
     /// whatever FFmpeg does with its own handles (the faststart pass reopens
     /// the file).
     guard: Option<File>,
+    /// The name asked for, without number.
+    asked_path: PathBuf,
     final_path: PathBuf,
     part_path: PathBuf,
     /// Time base of each stream, as the muxer set it.
@@ -54,6 +59,7 @@ impl Writer {
         let mut writer = Writer {
             output: None,
             guard: None,
+            asked_path: path.to_path_buf(),
             final_path,
             part_path,
             time_bases: Vec::new(),
@@ -109,7 +115,10 @@ impl Writer {
             .map_err(failed("cannot write the copy"))
     }
 
-    /// Ends the file and gives it its name. Returns the path of the copy.
+    /// Ends the file and gives it its name. Returns the path of the copy:
+    /// the one reserved at creation, or, when a file took that name while
+    /// the copy was written, the next free one (` (2)`, ` (3)`…). No file is
+    /// ever replaced.
     pub fn finish(mut self) -> Result<PathBuf, EditError> {
         let mut output = self
             .output
@@ -122,9 +131,39 @@ impl Writer {
         // A file must be closed to be renamed.
         drop(output);
         self.guard = None;
-        std::fs::rename(&self.part_path, &self.final_path)?;
+        self.rename()?;
         self.finished = true;
         Ok(std::mem::take(&mut self.final_path))
+    }
+
+    /// Renames the `.part` file to `final_path`, or, as long as a file has
+    /// that name (`std::fs::rename` would replace it), to the next free name
+    /// after the one asked for, which becomes `final_path`.
+    fn rename(&mut self) -> Result<(), EditError> {
+        // The empty `.part` that reserves the new name while it is taken.
+        let mut reserved: Option<PathBuf> = None;
+        let renamed = loop {
+            match rename_no_replace(&self.part_path, &self.final_path) {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    if let Some(old) = reserved.take() {
+                        let _ = std::fs::remove_file(old);
+                    }
+                    match reserve_path(&self.asked_path) {
+                        Ok((final_path, part_path)) => {
+                            self.final_path = final_path;
+                            reserved = Some(part_path);
+                        }
+                        Err(e) => break Err(e.into()),
+                    }
+                }
+                Ok(()) => break Ok(()),
+                Err(e) => break Err(e.into()),
+            }
+        };
+        if let Some(reserved) = reserved {
+            let _ = std::fs::remove_file(reserved);
+        }
+        renamed
     }
 }
 

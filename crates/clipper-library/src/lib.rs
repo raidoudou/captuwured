@@ -41,7 +41,7 @@ use std::path::PathBuf;
 pub use db::{Library, ProbeCache, RescanPlan};
 pub use model::{GameCount, LibraryQuery, MediaItem, MediaKind, RescanReport, UploadStatus};
 pub use recycle::{RecycleReport, move_to_recycle_bin};
-pub use relocate::{Move, MoveProgress, MoveReport, move_files};
+pub use relocate::{Move, MoveProgress, MoveReport, move_files, rename_no_replace};
 #[doc(hidden)]
 pub use thumbs::ThumbStats;
 pub use thumbs::{THUMB_WIDTH, Thumbnailer, encode_jpeg, frame_time_us, scale_for_jpeg};

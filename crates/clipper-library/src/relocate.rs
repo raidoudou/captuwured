@@ -292,7 +292,7 @@ fn reserve(to: &Path) -> io::Result<(PathBuf, PathBuf, File)> {
 
 /// Renames a file, failing with `AlreadyExists` instead of replacing a file
 /// already at `to` (`std::fs::rename` replaces it).
-pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() };
     let (from_w, to_w) = (wide(from), wide(to));
     // SAFETY: both strings are NUL-terminated and outlive the call.
