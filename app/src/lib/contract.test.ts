@@ -25,6 +25,7 @@ import settingsView from './fixtures/settings_view.json'
 import shareEvent from './fixtures/share_event.json'
 import shareItem from './fixtures/share_item.json'
 import shareSettings from './fixtures/share_settings.json'
+import shareStartFixture from './fixtures/share_start.json'
 import { MOCK_MEDIA_COUNT } from './mock'
 import type {
   AudioMode,
@@ -53,6 +54,7 @@ import type {
   ShareConfig,
   ShareItem,
   ShareSettingsView,
+  ShareStartResult,
   ShareStage,
   Theme,
   Track,
@@ -93,6 +95,7 @@ const fixtures = {
   shareItem: shareItem satisfies Loose<ShareItem>,
   shareEvent: shareEvent satisfies Loose<ShareItem>,
   shareSettings: shareSettings satisfies Loose<ShareSettingsView>,
+  shareStart: shareStartFixture satisfies Loose<ShareStartResult>,
 }
 
 /// The fields of the type `T` a fixture must have, no more, no less.
@@ -329,6 +332,11 @@ describe('fixtures of the shares', () => {
     expect(fixtures.shareEvent.destination_label).toBe('catbox.moe')
   })
 
+  it('« Partager » refused until the public warning of a ShareX host is accepted', () => {
+    expectKeys<ShareStartResult>(fixtures.shareStart, { kind: true, share_id: true, url: true, name: true })
+    expect(fixtures.shareStart).toEqual({ kind: 'needs_public_ok', share_id: null, url: null, name: 'catbox.moe' })
+  })
+
   it('the « Partage » section of the settings, without a secret value', () => {
     const view = fixtures.shareSettings
     expectKeys<ShareSettingsView>(view, {
@@ -540,9 +548,16 @@ describe('outside Tauri, the fake backend answers', () => {
     await expect(api.shareImportSxcu('C:\\catbox.moe.sxcu')).rejects.toMatch('déjà fourni')
     const configs: Config[] = []
     const unlistenConfig = await api.onConfigChanged((c) => configs.push(c))
+    expect(await api.shareStart(clip.id, 'sxcu:Zipline')).toEqual({
+      kind: 'needs_public_ok',
+      share_id: null,
+      url: null,
+      name: 'Zipline',
+    })
     await api.shareAcceptPublic('Zipline')
     unlistenConfig()
     expect(configs[0].share.public_ok).toEqual(['catbox.moe', 'Zipline'])
+    expect((await api.shareStart(clip.id, 'sxcu:Zipline')).kind).toBe('queued')
     await api.shareRemoveUploader('Zipline')
     expect((await api.shareSettings()).uploaders).toEqual([])
     await expect(api.shareRemoveUploader('Zipline')).rejects.toMatch("n'est pas importé")

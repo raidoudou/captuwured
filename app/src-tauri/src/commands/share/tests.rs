@@ -571,11 +571,17 @@ fn the_json_forms_of_the_share_commands() {
         json(ShareStartResult::from(ShareRequest::AlreadyDone {
             url: Some("https://x/w/1".into())
         })),
-        serde_json::json!({"kind": "already_done", "share_id": null, "url": "https://x/w/1"})
+        serde_json::json!({"kind": "already_done", "share_id": null, "url": "https://x/w/1", "name": null})
     );
     assert_eq!(
         json(ShareStartResult::from(ShareRequest::Queued(7))),
-        serde_json::json!({"kind": "queued", "share_id": 7, "url": null})
+        serde_json::json!({"kind": "queued", "share_id": 7, "url": null, "name": null})
+    );
+    assert_eq!(
+        json(ShareStartResult::from(ShareRequest::NeedsPublicOk(
+            "catbox.moe".into()
+        ))),
+        serde_json::json!({"kind": "needs_public_ok", "share_id": null, "url": null, "name": "catbox.moe"})
     );
     assert_eq!(
         json(ShareStartResult::from(ShareRequest::InProgress(8)))["kind"],

@@ -501,16 +501,21 @@ export interface ShareItem {
 }
 
 /// `StartKind` of a `ShareStartResult`.
-export type ShareStartKind = 'queued' | 'already_done' | 'in_progress'
+export type ShareStartKind = 'queued' | 'already_done' | 'in_progress' | 'needs_public_ok'
 
 /// `ShareStartResult` of `share_start` and `editor_share`. `already_done`:
 /// nothing was sent, the link (Discord: the copy) is on the clipboard again.
+/// `needs_public_ok`: nothing asked, a ShareX host whose « fichier public »
+/// warning is to be accepted first (`shareAcceptPublic(name)`), then the
+/// share asked again.
 export interface ShareStartResult {
   kind: ShareStartKind
-  /// The share queued or in progress; `null` when already done.
+  /// The share queued or in progress; `null` when already done or refused.
   share_id: number | null
   /// The link copied again (`already_done`, not Discord).
   url: string | null
+  /// The uploader whose warning is to be accepted (`needs_public_ok`).
+  name: string | null
 }
 
 /// `DestinationView`: a destination of the share menu.

@@ -67,7 +67,7 @@
     isOpen,
     menuFor,
     mergeShare,
-    publicToAccept,
+    requestShare,
     shareShortcut,
   } from './share'
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte'
@@ -138,7 +138,7 @@
   let shares = $state.raw<ShareItem[]>([])
   let panelOpen = $state(false)
   let openShares = $derived(shares.filter((s) => isOpen(s.stage)).length)
-  let confirming = $state<{ item: MediaItem; destination: string | null; name: string } | null>(null)
+  let confirming = $state<{ name: string; answer: (yes: boolean) => void } | null>(null)
   let shareInfo = $state<string | null>(null)
 
   // Selection, keyboard focus, menu, dialogs.
@@ -437,33 +437,37 @@
 
   // Sharing.
 
-  /// « Partager » `item` to `destination` (`null`: that of its profile).
-  /// A ShareX host asks first, once, that its files will be public
-  /// (`publicName`: its name, when still to accept).
-  function share(item: MediaItem, destination: string | null, publicName: string | null) {
-    if (publicName !== null) {
-      confirming = { item, destination, name: publicName }
-      return
-    }
-    void startShare(item.id, destination)
-  }
-
-  async function startShare(id: number, destination: string | null) {
-    shareInfo = null
-    await attempt(async () => {
-      const result = await shareStart(id, destination)
-      if (result.kind === 'already_done') {
-        // Nothing sent again: the link (Discord: the copy) is on the clipboard.
-        shareInfo = result.url ? `Lien copié : ${result.url}` : 'Copie remise dans le presse-papier'
-      } else if (result.kind === 'in_progress') {
-        panelOpen = true
+  /// The « fichier public » dialog: answered once (`true`: share).
+  function confirmPublic(name: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      confirming = {
+        name,
+        answer: (yes) => {
+          if (!confirming) return
+          confirming = null
+          resolve(yes)
+        },
       }
     })
   }
 
-  async function acceptPublic(item: MediaItem, destination: string | null, name: string) {
-    await attempt(() => shareAcceptPublic(name))
-    if (!actionError) await startShare(item.id, destination)
+  /// « Partager » `id` to `destination` (`null`: that of its profile). The
+  /// core says when a ShareX host must be accepted first.
+  async function startShare(id: number, destination: string | null) {
+    shareInfo = null
+    await attempt(async () => {
+      const result = await requestShare(id, destination, {
+        start: shareStart,
+        acceptPublic: shareAcceptPublic,
+        confirmPublic,
+      })
+      if (result?.kind === 'already_done') {
+        // Nothing sent again: the link (Discord: the copy) is on the clipboard.
+        shareInfo = result.url ? `Lien copié : ${result.url}` : 'Copie remise dans le presse-papier'
+      } else if (result?.kind === 'in_progress') {
+        panelOpen = true
+      }
+    })
   }
 
   async function copyLink(id: number) {
@@ -474,11 +478,8 @@
     })
   }
 
-  /// « Partager » with the default destination: the media selected alone.
-  function shareDefault(item: MediaItem) {
-    const destination = defaultDestination(config)
-    share(item, null, publicToAccept(destination, config))
-  }
+  /// « Partager » with the destination of its profile.
+  const shareDefault = (item: MediaItem) => void startShare(item.id, null)
 
   const hasLink = (item: MediaItem) =>
     Boolean(item.share_url) || shares.some((s) => s.media_id === item.id && s.stage === 'done' && s.url)
@@ -494,7 +495,7 @@
             icon: destinationIcon(d.id),
             hint: d.hint ?? undefined,
             checked: d.done,
-            run: () => share(item, d.id, d.needsPublicOk ? d.id.slice(5) : null),
+            run: () => void startShare(item.id, d.id),
           }),
         ),
         null,
@@ -766,12 +767,12 @@
   />
 {/if}
 {#if confirming}
-  {@const { item, destination, name } = confirming}
+  {@const { name, answer } = confirming}
   <ConfirmPublic
     {name}
-    onconfirm={() => void acceptPublic(item, destination, name)}
+    onconfirm={() => answer(true)}
     onclose={() => {
-      confirming = null
+      answer(false)
       void restoreFocus()
     }}
   />

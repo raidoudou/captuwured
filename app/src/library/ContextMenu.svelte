@@ -47,27 +47,62 @@
     itemsOf(menu)[0]?.focus()
   })
 
-  /// Opens the submenu of the entry `index` beside it: on the right, or on
-  /// the left near the edge of the window.
+  /// The keyboard opened a submenu still being read: its first entry takes
+  /// the focus once it is there.
+  let focusWhenRead = false
+
+  /// Puts the open submenu beside its entry: on the right, or on the left
+  /// near the edge of the window; kept inside the window.
+  function place() {
+    if (!open || !sub) return
+    const row = menu.querySelector(`[data-index="${open.index}"]`)!.getBoundingClientRect()
+    const box = sub.getBoundingClientRect()
+    const parent = menu.getBoundingClientRect()
+    open.left = row.right + 2 + box.width > innerWidth - 4 ? Math.max(4, parent.left - box.width - 2) : row.right + 2
+    open.top = Math.max(4, Math.min(row.top - 5, innerHeight - box.height - 4))
+  }
+
+  const focusFirst = () => itemsOf(sub).find((b) => !b.disabled)?.focus()
+
+  /// Opens the submenu of the entry `index` beside it; `focus`: from the
+  /// keyboard, its first entry takes the focus.
   async function openSub(index: number, button: HTMLElement, focus: boolean) {
     if (open?.index !== index) {
       const row = button.getBoundingClientRect()
+      focusWhenRead = false
       open = { index, left: row.right + 2, top: row.top - 5 }
       await tick()
-      if (!sub || open?.index !== index) return
-      const box = sub.getBoundingClientRect()
-      const parent = menu.getBoundingClientRect()
-      open.left = row.right + 2 + box.width > innerWidth - 4 ? Math.max(4, parent.left - box.width - 2) : row.right + 2
-      open.top = Math.max(4, Math.min(row.top - 5, innerHeight - box.height - 4))
+      if (open?.index !== index) return
+      place()
     }
     if (focus) {
-      await tick()
-      itemsOf(sub).find((b) => !b.disabled)?.focus()
+      if (entries[index]?.submenu) {
+        await tick()
+        focusFirst()
+      } else {
+        focusWhenRead = true
+      }
     }
   }
 
+  // A submenu read after it opened (« Chargement… »): placed again for its
+  // new size, and focused if the keyboard opened it.
+  $effect(() => {
+    if (!open) return
+    const list = entries[open.index]?.submenu
+    if (!list) return
+    void tick().then(() => {
+      place()
+      if (focusWhenRead) {
+        focusWhenRead = false
+        focusFirst()
+      }
+    })
+  })
+
   function closeSub() {
     const index = open?.index
+    focusWhenRead = false
     open = null
     if (index !== undefined) menu.querySelector<HTMLButtonElement>(`[data-index="${index}"]`)?.focus()
   }

@@ -182,6 +182,9 @@ pub enum ShareRequest {
     AlreadyDone { url: Option<String> },
     /// This share is in progress.
     InProgress(i64),
+    /// Nothing asked: a share by hand to the ShareX uploader of this name,
+    /// whose « fichier public » warning was never accepted (`public_ok`).
+    NeedsPublicOk(String),
 }
 
 /// Payload of [`SHARE_CHANGED`], and a line of the « Partages » panel.
@@ -691,7 +694,9 @@ impl ShareQueue {
     /// when it fits.
     ///
     /// Already shared there: nothing is sent, the link (for Discord, the
-    /// copy) is put on the clipboard again. `Err`: a French message.
+    /// copy) is put on the clipboard again. By hand to a ShareX uploader
+    /// whose public warning is not accepted: nothing is asked
+    /// (`NeedsPublicOk`). `Err`: a French message.
     pub(crate) fn request(
         &self,
         env: &dyn ShareEnv,
@@ -718,6 +723,11 @@ impl ShareQueue {
             }
             Destination::Sxcu(name) => {
                 load_uploader(env, name)?;
+                // Its files are public: asked once, before the first share
+                // by hand (an automatic one needs it to be chosen already).
+                if manual && !config.share.public_ok.contains(name) {
+                    return Ok(ShareRequest::NeedsPublicOk(name.clone()));
+                }
             }
             Destination::Discord => {}
         }

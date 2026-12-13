@@ -59,6 +59,10 @@ pub enum StartKind {
     AlreadyDone,
     /// This share is in progress.
     InProgress,
+    /// Nothing asked: the « fichier public » warning of the ShareX
+    /// uploader `name` is to be accepted first (`share_accept_public`),
+    /// then the share asked again.
+    NeedsPublicOk,
 }
 
 /// Answer of `share_start` and `editor_share`.
@@ -69,6 +73,8 @@ pub struct ShareStartResult {
     pub share_id: Option<i64>,
     /// The link put on the clipboard again (`already_done`, not Discord).
     pub url: Option<String>,
+    /// The uploader whose warning is to be accepted (`needs_public_ok`).
+    pub name: Option<String>,
 }
 
 impl From<ShareRequest> for ShareStartResult {
@@ -78,16 +84,25 @@ impl From<ShareRequest> for ShareStartResult {
                 kind: StartKind::Queued,
                 share_id: Some(id),
                 url: None,
+                name: None,
             },
             ShareRequest::AlreadyDone { url } => ShareStartResult {
                 kind: StartKind::AlreadyDone,
                 share_id: None,
                 url,
+                name: None,
             },
             ShareRequest::InProgress(id) => ShareStartResult {
                 kind: StartKind::InProgress,
                 share_id: Some(id),
                 url: None,
+                name: None,
+            },
+            ShareRequest::NeedsPublicOk(name) => ShareStartResult {
+                kind: StartKind::NeedsPublicOk,
+                share_id: None,
+                url: None,
+                name: Some(name),
             },
         }
     }

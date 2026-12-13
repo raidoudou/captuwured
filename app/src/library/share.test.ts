@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import type { Config, ShareDestination, ShareItem, ShareStage } from '../lib/types'
+import type { Config, ShareDestination, ShareItem, ShareStage, ShareStartResult } from '../lib/types'
 import {
   badgeFor,
   defaultDestination,
   menuFor,
   mergeShare,
-  publicToAccept,
+  requestShare,
   shareShortcut,
+  type ShareDeps,
   shareStatus,
   splitShares,
   stageLabel,
@@ -115,17 +116,13 @@ describe('the « Partager vers… » menu', () => {
     expect(menuFor(all, 'sxcu:catbox.moe').map((e) => e.hint)).toEqual([null, null, 'par défaut', 'public'])
   })
 
-  it('keeps whether the public warning is still to accept', () => {
-    const accepted = all.map((d) => ({ ...d, needs_public_ok: d.id === 'sxcu:Zipline' }))
-    expect(menuFor(accepted).map((e) => e.needsPublicOk)).toEqual([false, false, false, true])
-  })
 })
 
-describe('the default destination and the public warning', () => {
-  const config = (share_destination: string | undefined, public_ok: string[] = []) =>
+describe('the default destination (a hint of the menu)', () => {
+  const config = (share_destination: string | undefined) =>
     ({
       profile: share_destination ? { share_destination } : {},
-      share: { default_destination: 'fireshare', public_ok },
+      share: { default_destination: 'fireshare', public_ok: [] },
     }) as unknown as Config
 
   it('that of the default profile, else the one of [share]', () => {
@@ -133,13 +130,65 @@ describe('the default destination and the public warning', () => {
     expect(defaultDestination(config(undefined))).toBe('fireshare')
     expect(defaultDestination(null)).toBeNull()
   })
+})
 
-  it('a ShareX host asks once, until accepted', () => {
-    expect(publicToAccept('sxcu:catbox.moe', config(undefined))).toBe('catbox.moe')
-    expect(publicToAccept('sxcu:catbox.moe', config(undefined, ['catbox.moe']))).toBeNull()
-    expect(publicToAccept('fireshare', config(undefined))).toBeNull()
-    expect(publicToAccept('discord', config(undefined))).toBeNull()
-    expect(publicToAccept(null, config(undefined))).toBeNull()
+describe('« Partager » and the public warning', () => {
+  const result = (kind: ShareStartResult['kind'], change: Partial<ShareStartResult> = {}): ShareStartResult => ({
+    kind,
+    share_id: null,
+    url: null,
+    name: null,
+    ...change,
+  })
+
+  /// The core refuses until `catbox.moe` is accepted; the user answers `answer`.
+  function fake(answer: boolean) {
+    const calls: string[] = []
+    let accepted = false
+    const deps: ShareDeps = {
+      start: async (id, destination) => {
+        calls.push(`start ${id} ${destination}`)
+        return accepted ? result('queued', { share_id: 9 }) : result('needs_public_ok', { name: 'catbox.moe' })
+      },
+      acceptPublic: async (name) => {
+        calls.push(`accept ${name}`)
+        accepted = true
+      },
+      confirmPublic: async (name) => {
+        calls.push(`confirm ${name}`)
+        return answer
+      },
+    }
+    return { calls, deps }
+  }
+
+  it('refused by the core: the dialog names the host, then accepted and asked again', async () => {
+    const { calls, deps } = fake(true)
+    expect(await requestShare(4, null, deps)).toEqual(result('queued', { share_id: 9 }))
+    expect(calls).toEqual(['start 4 null', 'confirm catbox.moe', 'accept catbox.moe', 'start 4 null'])
+  })
+
+  it('declined: nothing accepted, nothing asked again', async () => {
+    const { calls, deps } = fake(false)
+    expect(await requestShare(4, 'sxcu:catbox.moe', deps)).toBeNull()
+    expect(calls).toEqual(['start 4 sxcu:catbox.moe', 'confirm catbox.moe'])
+  })
+
+  it('the core decides: no dialog when it does not refuse', async () => {
+    const calls: string[] = []
+    const deps: ShareDeps = {
+      start: async () => result('already_done', { url: 'https://x' }),
+      acceptPublic: async () => void calls.push('accept'),
+      confirmPublic: async () => (calls.push('confirm'), true),
+    }
+    expect((await requestShare(4, 'sxcu:catbox.moe', deps))?.kind).toBe('already_done')
+    expect(calls).toEqual([])
+  })
+
+  it('a failure to accept stops there', async () => {
+    const { deps } = fake(true)
+    deps.acceptPublic = async () => Promise.reject("Les réglages n'ont pas été enregistrés")
+    await expect(requestShare(4, null, deps)).rejects.toBe("Les réglages n'ont pas été enregistrés")
   })
 })
 

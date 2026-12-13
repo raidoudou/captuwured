@@ -27,9 +27,9 @@ use clipper_edit::{
 use super::editor::{EditorView, TrackView};
 use super::library::{DeleteResult, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
-use super::share::{ShareSettingsView, UploaderView};
+use super::share::{ShareSettingsView, ShareStartResult, UploaderView};
 use crate::exports::{ExportEvent, ExportPhase};
-use crate::shares::ShareItem;
+use crate::shares::{ShareItem, ShareRequest};
 use crate::state::LibraryChange;
 use crate::status::{BufferStatus, EngineStatus};
 
@@ -372,6 +372,13 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
         ("share_item", json(share_done())),
         ("share_event", json(share_uploading())),
         ("share_settings", json(share_settings())),
+        // « Partager » to catbox.moe before its public warning is accepted.
+        (
+            "share_start",
+            json(ShareStartResult::from(ShareRequest::NeedsPublicOk(
+                "catbox.moe".into(),
+            ))),
+        ),
         (
             "export_event",
             json(ExportEvent {
@@ -480,6 +487,8 @@ fn the_values_the_front_relies_on() {
     assert_eq!(all["share_item"]["stage"], "done");
     assert_eq!(all["share_event"]["stage"], "uploading");
     assert_eq!(all["share_event"]["destination"], "sxcu:catbox.moe");
+    assert_eq!(all["share_start"]["kind"], "needs_public_ok");
+    assert_eq!(all["share_start"]["name"], "catbox.moe");
     let sharing = &all["share_settings"];
     assert_eq!(sharing["fireshare_token_set"], true);
     let keys = |value: &serde_json::Value| {

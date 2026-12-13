@@ -674,9 +674,13 @@ function updateShare(share: ShareItem, change: Partial<ShareItem>): void {
 function startShare(item: MediaItem, asked: string | null): ShareStartResult {
   const destination = asked ?? settings.config?.profile.share_destination ?? shareSettings.config.default_destination
   const label = destination === 'fireshare' ? 'Fireshare' : destination === 'discord' ? 'Discord' : destination.slice(5)
+  // As the app: a ShareX host asks its « fichier public » warning first.
+  if (destination.startsWith('sxcu:') && !shareSettings.config.public_ok.includes(label)) {
+    return { kind: 'needs_public_ok', share_id: null, url: null, name: label }
+  }
   const existing = shares.find((s) => s.media_id === item.id && s.destination === destination && s.stage !== 'failed' && s.stage !== 'cancelled')
-  if (existing?.stage === 'done') return { kind: 'already_done', share_id: null, url: existing.url }
-  if (existing) return { kind: 'in_progress', share_id: existing.id, url: null }
+  if (existing?.stage === 'done') return { kind: 'already_done', share_id: null, url: existing.url, name: null }
+  if (existing) return { kind: 'in_progress', share_id: existing.id, url: null, name: null }
   const share: ShareItem = {
     id: shares.reduce((max, s) => Math.max(max, s.id), 0) + 1,
     media_id: item.id,
@@ -694,7 +698,7 @@ function startShare(item: MediaItem, asked: string | null): ShareStartResult {
   }
   shares.push(share)
   runShare(share)
-  return { kind: 'queued', share_id: share.id, url: null }
+  return { kind: 'queued', share_id: share.id, url: null, name: null }
 }
 
 /// Copy, upload, link: about 3 s.

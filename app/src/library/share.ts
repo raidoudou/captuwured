@@ -2,7 +2,7 @@
 // vers… » menu, the badge of a card and the lines of the « Partages » panel.
 
 import type { IconName } from '../lib/Icon.svelte'
-import type { Config, MediaItem, ShareDestination, ShareItem, ShareStage } from '../lib/types'
+import type { Config, MediaItem, ShareDestination, ShareItem, ShareStage, ShareStartResult } from '../lib/types'
 
 type Media = Pick<MediaItem, 'id' | 'kind'>
 
@@ -32,16 +32,34 @@ export function shareShortcut(
 export const destinationIcon = (destination: string): IconName =>
   destination === 'fireshare' ? 'cloud' : destination === 'discord' ? 'copy' : 'share'
 
-/// The destination of the default profile (a game may set its own).
+/// The destination of the default profile (a game may set its own): only
+/// the « par défaut » hint of the menu; the core resolves the real one.
 export const defaultDestination = (config: Config | null): string | null =>
   config ? (config.profile.share_destination ?? config.share.default_destination) : null
 
-/// A ShareX host whose « fichier public » warning is not accepted yet:
-/// its name; else `null`.
-export function publicToAccept(destination: string | null, config: Config | null): string | null {
-  if (!destination?.startsWith('sxcu:') || !config) return null
-  const name = destination.slice(5)
-  return config.share.public_ok.includes(name) ? null : name
+/// What « Partager » needs: the core (`shareStart` or `editorShare`,
+/// `shareAcceptPublic`) and the « fichier public » dialog.
+export interface ShareDeps {
+  start: (id: number, destination: string | null) => Promise<ShareStartResult>
+  acceptPublic: (name: string) => Promise<void>
+  /// The dialog « Ce fichier sera public sur <name> »: `true` to share.
+  confirmPublic: (name: string) => Promise<boolean>
+}
+
+/// « Partager » `id` to `destination` (`null`: that of its profile). The
+/// core decides: when it refuses for a ShareX host whose warning is not
+/// accepted (`needs_public_ok`), the user is asked for that host; accepted,
+/// it is saved and the share asked again. `null`: the user declined.
+export async function requestShare(
+  id: number,
+  destination: string | null,
+  deps: ShareDeps,
+): Promise<ShareStartResult | null> {
+  const first = await deps.start(id, destination)
+  if (first.kind !== 'needs_public_ok' || first.name === null) return first
+  if (!(await deps.confirmPublic(first.name))) return null
+  await deps.acceptPublic(first.name)
+  return deps.start(id, destination)
 }
 
 /// An entry of « Partager vers… ».
@@ -52,8 +70,6 @@ export interface DestinationEntry {
   done: boolean
   /// On the right: `par défaut`, `public` (ShareX hosts) or nothing.
   hint: string | null
-  /// The « fichier public » warning is to be accepted first.
-  needsPublicOk: boolean
 }
 
 /// The entries of « Partager vers… »: the destinations configured, plus
@@ -67,7 +83,6 @@ export function menuFor(destinations: readonly ShareDestination[], defaultId: st
       label: d.id === 'discord' ? 'Copier pour Discord' : d.label,
       done: d.done,
       hint: d.id === defaultId ? 'par défaut' : d.id.startsWith('sxcu:') ? 'public' : null,
-      needsPublicOk: d.needs_public_ok,
     }))
 }
 

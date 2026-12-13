@@ -335,6 +335,9 @@ fn app_in(dir: &Path) -> Arc<TestEnv> {
     let mut config = Config::default();
     config.share.fireshare_url = Some(SERVER.into());
     config.share.fireshare_user = Some("admin".into());
+    // The public warning of the uploaders of the tests is accepted
+    // (`a_manual_share_to_a_public_host_asks_first` takes it back).
+    config.share.public_ok = vec!["catbox.moe".into(), "zipline".into()];
     let secrets = HashMap::from([
         (FIRESHARE_TOKEN.to_owned(), TOKEN.to_owned()),
         (FIRESHARE_PASSWORD.to_owned(), PASSWORD.to_owned()),
@@ -1716,6 +1719,7 @@ fn a_saved_media_is_shared_on_its_own_when_its_profile_asks() {
     lock(&app.status).game = Some("Jeu".into());
     lock(&app.status).game_exe = Some("Jeu.exe".into());
     // catbox.moe without its « fichier public » warning accepted: never.
+    lock(&app.config).share.public_ok.clear();
     saved("a.mp4");
     assert!(shares_of("a.mp4").is_empty());
     lock(&app.config).share.public_ok = vec!["catbox.moe".into()];
@@ -2008,6 +2012,70 @@ fn the_settings_of_a_share_are_those_of_the_profile_of_its_game() {
     let old: SharePrefs = serde_json::from_str(old).unwrap();
     assert!(!old.as_is);
     assert_eq!(old.upload_when, UploadWhen::Now);
+}
+
+#[test]
+fn a_manual_share_to_a_public_host_asks_first() {
+    use crate::commands::share::{StartKind, editor_share_impl, share_start_impl};
+
+    let app = app();
+    lock(&app.config).share.public_ok.clear();
+    // Its game sends to catbox.moe: the destination of the profile counts,
+    // not the default one.
+    *lock(&app.profiles) = vec![GameProfile {
+        exe: "jeu.exe".into(),
+        name: Some("Jeu".into()),
+        overrides: ProfileOverrides {
+            share_destination: Some("sxcu:catbox.moe".into()),
+            ..ProfileOverrides::default()
+        },
+        file: PathBuf::new(),
+    }];
+    let media = app.media("a.mp4");
+    let shares = || {
+        app.state
+            .with_library(|library| library.shares_of(media.id))
+            .unwrap()
+            .unwrap()
+    };
+    let refused = |result: Result<_, String>| {
+        let result: crate::commands::share::ShareStartResult = result.unwrap();
+        assert_eq!(result.kind, StartKind::NeedsPublicOk);
+        assert_eq!(result.name.as_deref(), Some("catbox.moe"));
+        assert_eq!(result.share_id, None);
+    };
+
+    // By hand, asked or from the profile, and from the editor: refused,
+    // nothing recorded nor told.
+    refused(share_start_impl(&**app, media.id, Some("sxcu:catbox.moe")));
+    refused(share_start_impl(&**app, media.id, None));
+    refused(editor_share_impl(&**app, media.id));
+    assert_eq!(
+        app.queue().request(&**app, media.id, None, true, false),
+        Ok(ShareRequest::NeedsPublicOk("catbox.moe".into()))
+    );
+    assert!(shares().is_empty());
+    assert!(app.events.payloads(SHARE_CHANGED).is_empty());
+    assert_eq!(app.media("a.mp4").upload_status, UploadStatus::None);
+    // Fireshare and Discord never ask.
+    let fireshare = share_start_impl(&**app, media.id, Some("fireshare")).unwrap();
+    assert_eq!(fireshare.kind, StartKind::Queued);
+
+    // Accepted: the share goes.
+    lock(&app.config).share.public_ok.push("catbox.moe".into());
+    let started = share_start_impl(&**app, media.id, None).unwrap();
+    assert_eq!(started.kind, StartKind::Queued);
+    assert_eq!(
+        app.share(started.share_id.unwrap()).destination,
+        "sxcu:catbox.moe"
+    );
+    let other = app.media("b.mp4");
+    let edited = editor_share_impl(&**app, other.id).unwrap();
+    assert_eq!(edited.kind, StartKind::Queued);
+    let prefs: SharePrefs =
+        serde_json::from_str(&app.share(edited.share_id.unwrap()).settings).unwrap();
+    assert!(prefs.as_is);
+    assert_eq!(prefs.destination, "sxcu:catbox.moe");
 }
 
 #[test]
