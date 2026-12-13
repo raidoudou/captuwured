@@ -118,6 +118,7 @@ fn clip_info() -> SourceInfo {
                 track,
             })
             .collect(),
+        gvm_stream: None,
     }
 }
 

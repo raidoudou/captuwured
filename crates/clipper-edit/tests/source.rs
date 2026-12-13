@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use clipper_core::settings::{Codec, Track};
-use clipper_edit::{SourceTrack, analyze, extract_track, filmstrip, waveform};
+use clipper_edit::{
+    ShareAudio, ShareCopy, SourceTrack, analyze, extract_track, filmstrip, share_plan, waveform,
+};
 use common::{ClipSpec, ffprobe, is_faststart, make_clip, tmp};
 use ffmpeg_next::{Packet, codec, frame};
 
@@ -130,6 +132,39 @@ fn tracks_are_recognized_by_title() {
     let silent = dir.join("silent.mp4");
     make_clip(&silent, &short(vec![]));
     assert_eq!(analyze(&silent).unwrap().tracks, vec![]);
+    assert_eq!(analyze(&silent).unwrap().gvm_stream, None);
+}
+
+#[test]
+fn the_game_voice_mic_track_is_given_apart() {
+    // The recording: « Jeu + Voix + Micro » is the stream 5.
+    assert_eq!(analyze(clip()).unwrap().gvm_stream, Some(5));
+    let dir = tmp("gvm");
+    let path = dir.join("gvm-game.mp4");
+    make_clip(
+        &path,
+        &ClipSpec {
+            seconds: 1,
+            tracks: vec![("Jeu + Voix + Micro", 330.0), ("Jeu", 220.0)],
+            ..ClipSpec::default()
+        },
+    );
+    let info = analyze(&path).unwrap();
+    assert_eq!(
+        info.tracks,
+        vec![SourceTrack {
+            stream_index: 2,
+            track: Track::Game
+        }]
+    );
+    assert_eq!(info.gvm_stream, Some(1));
+    // Without Mix, a share copy takes « Jeu + Voix + Micro », not the Game;
+    // without the voice, the Game.
+    let plan = share_plan(&info, ShareCopy::Web, ShareAudio::Default, "x", 1.0).unwrap();
+    assert_eq!(plan.audio.len(), 1);
+    assert_eq!(plan.audio[0].sources, vec![(1, 1.0)]);
+    let plan = share_plan(&info, ShareCopy::Web, ShareAudio::StripVoice, "x", 1.0).unwrap();
+    assert_eq!(plan.audio[0].sources, vec![(2, 1.0)]);
 }
 
 #[test]

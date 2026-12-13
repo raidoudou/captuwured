@@ -459,6 +459,7 @@ mod tests {
                 has_b_frames: false,
                 keyframes_us: vec![0],
                 tracks: Vec::new(),
+                gvm_stream: None,
             },
             stamp: clipper_edit::SourceStamp {
                 bytes: 0,

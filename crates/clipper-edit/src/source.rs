@@ -172,7 +172,8 @@ fn keyframes(input: &mut Input, index: usize) -> Result<Vec<i64>, EditError> {
 ///   `Micro`; `Jeu + Voix + Micro` and any other are left out, and so is a
 ///   second track of the same title). When none is recognized (a clip that
 ///   does not come from the app: no title), the first audio track counts as
-///   the Mix, alone.
+///   the Mix, alone. The first `Jeu + Voix + Micro` track is given apart
+///   (`gvm_stream`), for the share copies.
 pub fn analyze(path: &Path) -> Result<SourceInfo, EditError> {
     let mut input = open(path)?;
     let duration_us = end_us(&input);
@@ -204,7 +205,7 @@ pub fn analyze(path: &Path) -> Result<SourceInfo, EditError> {
     }
     let has_b_frames = decoder.has_b_frames();
     drop(decoder);
-    let tracks = tracks(&input);
+    let (tracks, gvm_stream) = tracks(&input);
 
     let keyframes_us = {
         let mut times: Vec<i64> = keyframes(&mut input, video.index)?
@@ -224,6 +225,7 @@ pub fn analyze(path: &Path) -> Result<SourceInfo, EditError> {
         has_b_frames,
         keyframes_us,
         tracks,
+        gvm_stream,
     })
 }
 
@@ -257,10 +259,12 @@ fn file_bitrate(path: &Path, duration_us: i64) -> Result<u64, EditError> {
 }
 
 /// The audio tracks of the clip the editor knows: see [`analyze`]. A track
-/// FFmpeg has no decoder for is left out.
-fn tracks(input: &Input) -> Vec<SourceTrack> {
+/// FFmpeg has no decoder for is left out. Also the stream of the first
+/// `Jeu + Voix + Micro` track.
+fn tracks(input: &Input) -> (Vec<SourceTrack>, Option<usize>) {
     const KNOWN: [Track; 4] = [Track::Mix, Track::Game, Track::Voice, Track::Mic];
     let mut first_audio = None;
+    let mut gvm = None;
     let mut tracks: Vec<SourceTrack> = Vec::new();
     for stream in input.streams() {
         let parameters = stream.parameters();
@@ -272,6 +276,9 @@ fn tracks(input: &Input) -> Vec<SourceTrack> {
         let metadata = stream.metadata();
         // `name`: how older MP4 demuxers report the title of a track.
         let title = metadata.get("title").or_else(|| metadata.get("name"));
+        if title.is_some_and(|title| title.trim() == Track::GameVoiceMic.title()) {
+            gvm.get_or_insert(stream.index());
+        }
         let known = title.and_then(|title| KNOWN.into_iter().find(|t| t.title() == title.trim()));
         if let Some(track) = known
             && tracks.iter().all(|t| t.track != track)
@@ -290,7 +297,7 @@ fn tracks(input: &Input) -> Vec<SourceTrack> {
             track: Track::Mix,
         });
     }
-    tracks
+    (tracks, gvm)
 }
 
 /// Copies the audio stream `stream_index` of the clip at `path`, alone and

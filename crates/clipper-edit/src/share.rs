@@ -53,6 +53,7 @@ const DISCORD_720_BPS: u64 = 1_000_000;
 
 const TOO_LONG_FOR_DISCORD: &str =
     "Trop long pour Discord, coupez-le dans l'éditeur ou partagez vers Fireshare";
+const NO_DURATION: &str = "Ce clip n'a pas de durée lisible : impossible de le partager.";
 const NO_GAME_TRACK: &str = "Impossible de retirer la voix et le micro : ce clip n'a pas de piste Jeu. Partagez-le depuis l'éditeur pour choisir le son.";
 
 /// The plan of the share copy `copy` of the whole clip `info`, named after
@@ -66,10 +67,12 @@ const NO_GAME_TRACK: &str = "Impossible de retirer la voix et le micro : ce clip
 /// - Discord: aims at 95 % of the limit, the video getting what the AAC
 ///   128 kbit/s sound leaves; at least 2.5 Mbit/s: at most 1080 high and
 ///   60 fps, at least 1 Mbit/s: at most 720 high and 30 fps, less: refused.
-///   Named `<name> (Discord)`.
+///   The video bitrate is never above the web copy's of the same size and
+///   rate. Named `<name> (Discord)`.
 ///
-/// `rate_scale` multiplies the video bitrate before the Discord tier is
-/// chosen: 1.0, or 0.85 to make again a copy that came out too big.
+/// A clip without duration is refused. `rate_scale` multiplies the video
+/// bitrate (the Discord tier is chosen on the uncapped bitrate times it):
+/// 1.0, or 0.85 to make again a copy that came out too big.
 pub fn share_plan(
     info: &SourceInfo,
     copy: ShareCopy,
@@ -77,44 +80,49 @@ pub fn share_plan(
     source_stem: &str,
     rate_scale: f32,
 ) -> Result<ExportPlan, ShareRefusal> {
+    if info.duration_us <= 0 {
+        return Err(ShareRefusal(NO_DURATION.into()));
+    }
+    let duration_us = info.duration_us;
     let source = audio_source(info, audio)?;
     let scale = f64::from(rate_scale);
-    let (max_height, max_fps, video_bitrate_bps, audio_bitrate_bps, file_stem) = match copy {
-        ShareCopy::Web => {
-            let (width, height) = fit_height(info.width, info.height, MAX_HEIGHT);
-            let fps = cap_fps(info.fps, MAX_FPS);
-            let bitrate = web_bitrate(width, height, fps);
-            (
-                MAX_HEIGHT,
-                MAX_FPS,
-                scaled(bitrate, scale),
-                Track::Mix.bitrate_bps(),
-                source_stem.to_string(),
-            )
-        }
+    // The Discord copy: what the limit leaves the video, and its tier.
+    let discord = match copy {
+        ShareCopy::Web => None,
         ShareCopy::Discord { limit_bytes } => {
             let aimed_bits = u128::from(limit_bytes) * 8 * DISCORD_AIM_PERCENT / 100;
-            let duration_us = u128::try_from(info.duration_us.max(1)).unwrap_or(1);
-            let total_bps = u64::try_from(aimed_bits * 1_000_000 / duration_us).unwrap_or(u64::MAX);
-            let bitrate = scaled(total_bps.saturating_sub(DISCORD_AUDIO_BPS), scale);
-            let (max_height, max_fps) = if bitrate >= DISCORD_1080_BPS {
+            let total_bps =
+                u64::try_from(aimed_bits * 1_000_000 / duration_us.unsigned_abs() as u128)
+                    .unwrap_or(u64::MAX);
+            let room = total_bps.saturating_sub(DISCORD_AUDIO_BPS);
+            let tier = scaled(room, scale);
+            let (max_height, max_fps) = if tier >= DISCORD_1080_BPS {
                 (MAX_HEIGHT, MAX_FPS)
-            } else if bitrate >= DISCORD_720_BPS {
+            } else if tier >= DISCORD_720_BPS {
                 (720, 30)
             } else {
                 return Err(ShareRefusal(TOO_LONG_FOR_DISCORD.into()));
             };
-            (
-                max_height,
-                max_fps,
-                bitrate,
-                DISCORD_AUDIO_BPS,
-                discord_stem(source_stem),
-            )
+            Some((room, max_height, max_fps))
         }
     };
+    let (max_height, max_fps) = discord.map_or((MAX_HEIGHT, MAX_FPS), |(_, h, f)| (h, f));
     let (width, height) = fit_height(info.width, info.height, max_height);
-    let duration_us = info.duration_us.max(0);
+    let fps = cap_fps(info.fps, max_fps);
+    let web = web_bitrate(width, height, fps);
+    let (video_bitrate_bps, audio_bitrate_bps, file_stem) = match discord {
+        None => (
+            scaled(web, scale),
+            Track::Mix.bitrate_bps(),
+            source_stem.to_string(),
+        ),
+        // Never more than the web copy of the same size and rate.
+        Some((room, _, _)) => (
+            scaled(room.min(web), scale),
+            DISCORD_AUDIO_BPS,
+            discord_stem(source_stem),
+        ),
+    };
     Ok(ExportPlan {
         quality: Quality::Precise,
         fast_allowed: false,
@@ -126,7 +134,7 @@ pub fn share_plan(
         height,
         codec: Codec::H264,
         video_bitrate_bps,
-        fps: cap_fps(info.fps, max_fps),
+        fps,
         video_filter: format!("scale={width}:{height},setsar=1,format=nv12"),
         audio: source
             .map(|index| OutTrack {
@@ -169,7 +177,7 @@ fn audio_source(info: &SourceInfo, audio: ShareAudio) -> Result<Option<usize>, S
     };
     match audio {
         ShareAudio::Default => Ok(find(Track::Mix)
-            .or_else(|| find(Track::GameVoiceMic))
+            .or(info.gvm_stream)
             .or_else(|| find(Track::Game))),
         ShareAudio::StripVoice => find(Track::Game)
             .map(Some)
@@ -234,8 +242,15 @@ mod tests {
     const MIB: u64 = 1024 * 1024;
     const STEM: &str = "Jeu 2026-12-13 21-04-00";
 
+    /// A clip with `tracks`; a « Jeu + Voix + Micro » among them is set
+    /// apart, as [`crate::analyze`] does.
     fn info(width: u32, height: u32, seconds: i64, tracks: &[(usize, Track)]) -> SourceInfo {
+        let is_gvm = |track: &Track| *track == Track::GameVoiceMic;
         SourceInfo {
+            gvm_stream: tracks
+                .iter()
+                .find(|(_, track)| is_gvm(track))
+                .map(|&(index, _)| index),
             duration_us: seconds * 1_000_000,
             width,
             height,
@@ -246,6 +261,7 @@ mod tests {
             keyframes_us: (0..seconds).map(|s| s * 1_000_000).collect(),
             tracks: tracks
                 .iter()
+                .filter(|(_, track)| !is_gvm(track))
                 .map(|&(stream_index, track)| SourceTrack {
                     stream_index,
                     track,
@@ -526,6 +542,61 @@ mod tests {
         let mut tracks = export.clone();
         tracks.tracks = info(1920, 1080, 30, &recording()).tracks;
         assert!(!fits_as_is(&tracks, ShareCopy::Web, MIB));
+    }
+
+    #[test]
+    fn a_short_discord_copy_is_capped_at_the_web_bitrate() {
+        // 2 s at 20 MiB: about 79.6 Mbit/s of room.
+        let plan = discord(&info(1920, 1080, 2, &recording()), 20 * MIB).unwrap();
+        assert_eq!((plan.width, plan.height, plan.fps), (1920, 1080, (60, 1)));
+        assert_eq!(plan.video_bitrate_bps, 12_000_000);
+        // The retry still lowers it.
+        let retry = share_plan(
+            &info(1920, 1080, 2, &recording()),
+            ShareCopy::Discord {
+                limit_bytes: 20 * MIB,
+            },
+            ShareAudio::Default,
+            STEM,
+            0.85,
+        )
+        .unwrap();
+        assert_eq!(
+            retry.video_bitrate_bps,
+            (12_000_000f64 * f64::from(0.85f32)) as u64
+        );
+        // Ultrawide: the web copy's 16.125 Mbit/s.
+        let wide = discord(&info(3440, 1440, 2, &recording()), 20 * MIB).unwrap();
+        assert_eq!(wide.video_bitrate_bps, 16_125_000);
+    }
+
+    #[test]
+    fn a_clip_without_duration_is_refused() {
+        for copy in [
+            ShareCopy::Web,
+            ShareCopy::Discord {
+                limit_bytes: 20 * MIB,
+            },
+        ] {
+            let refused = share_plan(
+                &info(1920, 1080, 0, &recording()),
+                copy,
+                ShareAudio::Default,
+                STEM,
+                1.0,
+            )
+            .unwrap_err();
+            assert_eq!(
+                refused.0,
+                "Ce clip n'a pas de durée lisible : impossible de le partager."
+            );
+            let mut negative = info(1920, 1080, 10, &recording());
+            negative.duration_us = -1;
+            assert!(
+                share_plan(&negative, copy, ShareAudio::Default, STEM, 1.0).is_err(),
+                "{copy:?}"
+            );
+        }
     }
 
     #[test]

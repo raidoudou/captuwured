@@ -26,6 +26,11 @@ pub struct SourceInfo {
     pub keyframes_us: Vec<i64>,
     /// The recognized audio tracks ([`Track::GameVoiceMic`] is never listed).
     pub tracks: Vec<SourceTrack>,
+    /// Stream of the « Jeu + Voix + Micro » track, kept apart from `tracks`
+    /// (the editor does not show it): the sound of a share copy of a clip
+    /// without Mix. Not shown to the front.
+    #[serde(skip)]
+    pub gvm_stream: Option<usize>,
 }
 
 /// One audio track of the source.
@@ -411,6 +416,7 @@ mod tests {
                     track: Track::Mic,
                 },
             ],
+            gvm_stream: None,
         }
     }
 
