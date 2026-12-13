@@ -1,8 +1,7 @@
 <script lang="ts" module>
   /// The year left out of the dates of the cards.
   const THIS_YEAR = new Date().getFullYear()
-  /// Waits before asking a thumbnail again: the core answers `503` while
-  /// its queue is full, which an `<img>` cannot tell from a real failure.
+  /// Waits before asking a thumbnail again (see `ThumbRetry`).
   const RETRY_MS = [2000, 6000]
 </script>
 
@@ -12,6 +11,7 @@
   import { formatBytes, formatDuration, formatResolution, formatTakenAt, stem } from '../lib/format'
   import type { MediaItem } from '../lib/types'
   import { nearScreen } from './nearScreen'
+  import { ThumbRetry } from './thumbRetry'
 
   // A card of the grid (mockup B): thumbnail with the duration (or PNG)
   // and the « Partagé » badge, name, date and size. On hover: the box to
@@ -46,8 +46,9 @@
   let near = $state(false)
   /// Version of the URL: a retry asks again under a new one.
   let attempt = $state(0)
-  /// Failures since the last time the card came near the screen.
-  let tries = 0
+  /// Failures of this version of the file (`mtime_ms`) since the last time
+  /// the card came near the screen.
+  const retry = new ThumbRetry(RETRY_MS)
   let timer: ReturnType<typeof setTimeout> | undefined
   /// The thumbnail of this `mtime_ms` could not be had: the icon of the
   /// type instead (a new file, a new try).
@@ -69,18 +70,16 @@
     if (failed) {
       // Back near the screen after a failure: one more round.
       failedFor = null
-      tries = 0
+      retry.reset()
       attempt++
     }
   }
 
   function thumbFailed() {
     clearTimeout(timer)
-    if (tries < RETRY_MS.length) {
-      timer = setTimeout(() => attempt++, RETRY_MS[tries++])
-    } else {
-      failedFor = item.mtime_ms
-    }
+    const wait = retry.failed(item.mtime_ms)
+    if (wait === null) failedFor = item.mtime_ms
+    else timer = setTimeout(() => attempt++, wait)
   }
 
   $effect(() => () => clearTimeout(timer))
