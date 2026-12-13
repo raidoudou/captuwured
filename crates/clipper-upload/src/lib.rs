@@ -1,8 +1,9 @@
 //! Raidtech Clipper uploads: everything the sharing of a clip needs that does
-//! not depend on Tauri. For now the HTTP transport ([`Http`]: streamed
-//! multipart and binary bodies, [`classify`]) and the rate limit
-//! ([`Throttle`]) the destinations are built on.
+//! not depend on Tauri: the HTTP transport ([`Http`]: streamed multipart and
+//! binary bodies, [`classify`]), the rate limit ([`Throttle`]) and the
+//! destinations built on them ([`fireshare`]).
 
+pub mod fireshare;
 mod http;
 mod throttle;
 
