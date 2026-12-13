@@ -23,7 +23,7 @@ use super::{Events, blocking, send, titled};
 use crate::editor::{
     self, EDITOR_LOAD, EDITOR_PROXY_PROGRESS, EditFile, EditorLoad, EditorSession, ProxyProgress,
 };
-use crate::exports::{self, BufferWatch, ExportEnv, ExportJob, Exporter};
+use crate::exports::{self, BufferWatch, ExportEnv, ExportJob, Exporter, Priority};
 use crate::state::{AppState, lock};
 use crate::windows::{self as app_windows, WindowKind};
 
@@ -422,9 +422,10 @@ fn free_stem(dir: &Path, stem: &str) -> String {
 /// with the preset named `preset`, as `<name>.mp4` (` (2)`… when taken) in
 /// the folder of the clip. The plan is that of [`editor_plan_impl`], with
 /// `name` (cleaned, numbered when taken) in place of its `file_stem`.
-/// Returns that name once the export has started: it tells where it is
-/// with [`crate::exports::EDITOR_EXPORT`], and goes on when the editor
-/// closes. Refused while another one runs.
+/// Returns that name once the export is in the queue of the exports
+/// ([`exports::enqueue`], before the share copies that wait): it tells
+/// where it is with [`crate::exports::EDITOR_EXPORT`], and goes on when the
+/// editor closes. Refused while another export of the editor runs or waits.
 pub(crate) fn editor_export_impl(
     env: Arc<dyn ExportEnv>,
     exporter: Arc<dyn Exporter>,
@@ -451,7 +452,7 @@ pub(crate) fn editor_export_impl(
     let created = std::fs::metadata(&item.path)
         .and_then(|meta| meta.created())
         .ok();
-    exports::start(
+    exports::enqueue(
         Arc::clone(&env),
         exporter,
         ExportJob {
@@ -461,6 +462,9 @@ pub(crate) fn editor_export_impl(
             plan,
             out_dir,
             created,
+            priority: Priority::Editor,
+            index: true,
+            on_end: None,
         },
     )?;
     Ok(stem)
@@ -687,8 +691,9 @@ pub async fn editor_export(
     .await
 }
 
-/// Stops the export that runs, if any: it ends with an `editor-export`
-/// event `cancelled`, without a toast.
+/// Stops the export of the editor, if any (running, or waiting behind a
+/// share copy): it ends with an `editor-export` event `cancelled`, without
+/// a toast. The share copies go on.
 #[tauri::command]
 pub async fn editor_export_cancel(app: AppHandle) -> Result<(), String> {
     app.state::<AppState>().exports.cancel();
