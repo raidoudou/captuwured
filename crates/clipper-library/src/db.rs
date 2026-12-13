@@ -52,9 +52,11 @@ PRAGMA user_version = 2;
 
 /// Schema 2 → 3: the shares (Plan 6), deleted with their media.
 /// `chunk_key` is the key of the chunked upload `chunks_confirmed` counts for.
+/// `AUTOINCREMENT`: the id of a share deleted with its media is never given
+/// to another one (a thread of the app may still work for it).
 const MIGRATE_V3: &str = "
 CREATE TABLE shares (
-    id               INTEGER PRIMARY KEY,
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
     media_id         INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
     destination      TEXT NOT NULL,
     settings         TEXT NOT NULL,

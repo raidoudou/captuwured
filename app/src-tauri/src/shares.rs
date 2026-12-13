@@ -1,0 +1,2241 @@
+//! The shares of the app ([`ShareQueue`]): what turns « Partager » into a
+//! copy, an upload, a link on the clipboard and a notification.
+//!
+//! A share is a row of the library ([`clipper_library::Share`]): it
+//! survives the app, and an open one goes on at the next launch
+//! ([`ShareQueue::start`]). Its stages:
+//!
+//! 1. `pending`: asked ([`ShareQueue::request`]), its settings frozen
+//!    ([`SharePrefs`]);
+//! 2. `copying`: its share copy waits or is written in the queue of the
+//!    exports ([`crate::exports`]), in `<cache>\<share id>\` (the Discord
+//!    copy: beside the original). A screenshot, and an export of the editor
+//!    that fits, have no copy: the original is sent as it is;
+//! 3. `uploading`, then `linking` (Fireshare: the link is taken only once
+//!    the server has the video), then `publishing` (Fireshare, public);
+//! 4. `done`: the link on the clipboard, a toast, the media marked shared;
+//!    or `failed` (a toast says why), or `cancelled`.
+//!
+//! Discord has no upload: its copy is indexed and put on the clipboard as
+//! a file.
+//!
+//! Two threads, so that a copy can be prepared while a file is sent:
+//! - `clipper-app-shares` prepares the shares that wait, takes the ends of
+//!   their copies and starts the uploads, one at a time;
+//! - `clipper-app-upload`, one per upload, sends a file, waits for its link
+//!   and makes it public.
+//!
+//! While a game runs, an automatic share follows its `upload_when`:
+//! `limited` caps the rate (set when the upload starts, at every game
+//! change and every second), `after_game` does not start the upload (one
+//! that runs is never paused: servers drop an idle request body). A share
+//! asked by hand ignores the game.
+//!
+//! A transient error is tried again after 30 s, 2 min, 10 min, then every
+//! 30 min (`Retry-After` when longer), [`MAX_ATTEMPTS`] times at most.
+//!
+//! Writes: a share is only ever written through [`ShareQueue::patch`],
+//! which reads it again under the lock of the library and leaves it alone
+//! once it is closed or gone (cancelled meanwhile, deleted with its media).
+//! A failed share is opened again only by
+//! [`clipper_library::Library::reopen_share`].
+//!
+//! Files: only `<cache>\<share id>\` is ever deleted here (and a Discord
+//! copy that came out too big, or whose share is gone, before it is
+//! indexed). The original is only read.
+//!
+//! Secrets (Fireshare token and password, keys of the uploaders) are read
+//! from the Windows Credential Manager when a request needs them; every
+//! error text is masked ([`ShareQueue::scrub`]) before it is stored, shown
+//! or sent to a window.
+//!
+//! Locks: the state of the queue is held for a few statements, never with
+//! the library nor across a call to the exports.
+
+use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use clipper_core::config::profile::{
+    GameProfile, UploadWhen, find_profile, find_profile_by_game, load_game_profiles, resolve,
+};
+use clipper_core::config::{Config, ShareConfig};
+use clipper_core::library::sanitize_name;
+use clipper_core::screenshot::BgraImage;
+use clipper_edit::{ExportPlan, ShareAudio, ShareCopy, SourceInfo};
+use clipper_library::{LibraryError, MediaItem, MediaKind, Share, ShareStage, UploadStatus};
+use clipper_upload::fireshare::{
+    CHUNK, ChunkState, Fireshare, PublicError, SIMPLE_MAX, UploadMeta, UploadOutcome, video_id,
+};
+use clipper_upload::sxcu::{self, Uploader};
+use clipper_upload::{Control, Http, Throttle, UploadError, redact};
+use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+
+use crate::commands::send;
+use crate::exports::{self, ExportEnv, ExportJob, Exporter, JobEnd, JobId, OnEnd, Priority};
+use crate::state::{LIBRARY_CHANGED, LibraryChange, lock};
+use crate::status::{EngineStatus, Toast};
+
+/// Name of the event that tells a share changed ([`ShareItem`]).
+pub const SHARE_CHANGED: &str = "share-changed";
+
+/// Most transient failures of one share: the last one fails it.
+pub const MAX_ATTEMPTS: u32 = 8;
+
+/// How long a share waits after its first, second, third… transient
+/// failure (the last one repeats).
+const BACKOFF: [Duration; 4] = [
+    Duration::from_secs(30),
+    Duration::from_secs(2 * 60),
+    Duration::from_secs(10 * 60),
+    Duration::from_secs(30 * 60),
+];
+
+/// How often the rate of an upload is set again while it runs.
+const THROTTLE_EVERY: Duration = Duration::from_secs(1);
+
+/// Least progress between two [`SHARE_CHANGED`] of an upload.
+const PROGRESS_STEP: f32 = 0.01;
+
+/// Video bitrate of the second Discord copy, when the first came out over
+/// the limit.
+const DISCORD_RETRY_SCALE: f32 = 0.85;
+
+/// How long a connection to a server may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// When Fireshare is asked whether it has the video, after the upload.
+const LINK_SCHEDULE: [Duration; 5] = [
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+];
+
+/// How long Fireshare is given to publish a video.
+const LINK_MAX: Duration = Duration::from_secs(10 * 60);
+
+/// The keys of the secrets of Fireshare ([`ShareEnv::secret`]).
+pub(crate) const FIRESHARE_TOKEN: &str = "fireshare/token";
+pub(crate) const FIRESHARE_PASSWORD: &str = "fireshare/password";
+
+const MEDIA_GONE: &str = "Ce média n'est plus dans la bibliothèque";
+const SHARE_GONE: &str = "Ce partage n'existe plus";
+const NOT_STARTED: &str = "Les partages ne sont pas démarrés";
+const SOURCE_GONE: &str = "Le fichier d'origine est introuvable";
+const COPY_FAILED: &str = "La copie de partage a échoué";
+const COPY_NOT_STARTED: &str = "La copie de partage n'a pas pu démarrer";
+const UNREADABLE_CLIP: &str = "Ce clip n'a pas pu être lu";
+const FIRESHARE_UNSET: &str = "Fireshare n'est pas configuré : renseignez son adresse et son jeton dans les réglages de partage";
+const DISCORD_READY: &str = "Prêt — collez-le dans Discord (Ctrl+V)";
+const DISCORD_TOO_BIG: &str = "La copie dépasse la limite de Discord";
+const DISCORD_COPY_GONE: &str = "La copie Discord a été supprimée";
+const CLIPBOARD_FAILED: &str = "Le presse-papier n'est pas disponible";
+const UPLOAD_PANICKED: &str = "L'envoi s'est arrêté de façon inattendue";
+const BAD_SETTINGS: &str = "Les réglages de ce partage sont illisibles";
+const ALREADY_SHARED: &str = "Ce média est déjà partagé vers cette destination";
+const STAYED_PRIVATE: &str = "la vidéo est restée privée";
+const MFA: &str = "double authentification activée";
+const BAD_LOGIN: &str = "identifiant ou mot de passe refusé";
+const NO_LOGIN: &str = "identifiant ou mot de passe manquant";
+/// Part of the title of the error of a Fireshare without image folder
+/// (`clipper_upload::fireshare`).
+const IMAGES_REFUSED: &str = "n'accepte pas les images";
+
+/// The settings of a share, frozen when it is asked and kept in its row
+/// (`shares.settings`, JSON).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharePrefs {
+    /// `fireshare`, `discord` or `sxcu:<name>`.
+    pub destination: String,
+    /// Fireshare: the video is made public once sent.
+    pub public: bool,
+    /// The copy has the game track only: never the voice nor the mic.
+    pub strip_voice: bool,
+    /// What its upload does while a game runs (automatic shares only).
+    pub upload_when: UploadWhen,
+    /// The executable of the game whose profile gave these settings.
+    pub exe: Option<String>,
+    /// An export of the editor: sent as it is when it fits, never stripped
+    /// of its voice.
+    #[serde(default)]
+    pub as_is: bool,
+}
+
+/// What [`ShareQueue::request`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShareRequest {
+    /// A share was recorded (or one whose result is gone starts again).
+    Queued(i64),
+    /// Already shared there: the link is on the clipboard again (Discord:
+    /// the copy, no link).
+    AlreadyDone { url: Option<String> },
+    /// This share is in progress.
+    InProgress(i64),
+}
+
+/// Payload of [`SHARE_CHANGED`], and a line of the « Partages » panel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShareItem {
+    pub id: i64,
+    pub media_id: i64,
+    /// File name of the media, extension included.
+    pub media_name: String,
+    pub destination: String,
+    /// The destination as shown: `Fireshare`, `Discord` or the name of the
+    /// uploader.
+    pub destination_label: String,
+    pub stage: ShareStage,
+    /// 0 to 1, within the stage.
+    pub progress: f32,
+    /// Why it failed, or why it waits for another try.
+    pub error: Option<String>,
+    /// What to tell beside the link (the video stayed private…).
+    pub note: Option<String>,
+    pub url: Option<String>,
+    pub attempts: u32,
+    /// When it is tried again, milliseconds since the Unix epoch.
+    pub next_try_ms: Option<i64>,
+    pub updated_ms: i64,
+}
+
+impl ShareItem {
+    /// The share `share` of the media named `media_name`.
+    pub(crate) fn of(share: &Share, media_name: String) -> ShareItem {
+        ShareItem {
+            id: share.id,
+            media_id: share.media_id,
+            media_name,
+            destination: share.destination.clone(),
+            destination_label: destination_label(&share.destination),
+            stage: share.stage,
+            progress: share.progress,
+            error: share.error.clone(),
+            note: share.note.clone(),
+            url: share.url.clone(),
+            attempts: share.attempts,
+            next_try_ms: share.next_try_ms,
+            updated_ms: share.updated_ms,
+        }
+    }
+}
+
+/// Where a share goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Destination {
+    Fireshare,
+    Discord,
+    /// A ShareX uploader, by name (`catbox.moe`: built in).
+    Sxcu(String),
+}
+
+impl Destination {
+    /// Reads `fireshare`, `discord` or `sxcu:<name>`.
+    pub(crate) fn parse(destination: &str) -> Option<Destination> {
+        match destination {
+            "fireshare" => Some(Destination::Fireshare),
+            "discord" => Some(Destination::Discord),
+            other => {
+                let name = other.strip_prefix("sxcu:")?;
+                let valid = !name.is_empty()
+                    && name.trim() == name
+                    && !name.contains(['/', '\\'])
+                    && !name.contains("..");
+                valid.then(|| Destination::Sxcu(name.to_owned()))
+            }
+        }
+    }
+}
+
+/// `destination` as shown to the user.
+pub(crate) fn destination_label(destination: &str) -> String {
+    match Destination::parse(destination) {
+        Some(Destination::Fireshare) => "Fireshare".into(),
+        Some(Destination::Discord) => "Discord".into(),
+        Some(Destination::Sxcu(name)) => name,
+        None => destination.to_owned(),
+    }
+}
+
+/// A Fireshare server and its upload token.
+pub(crate) struct FireshareAccess {
+    pub url: String,
+    pub token: String,
+}
+
+/// When Fireshare is asked for the link of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinkWait {
+    /// Once, now: is the file there already?
+    Now,
+    /// Until the server has analysed it ([`LINK_SCHEDULE`], [`LINK_MAX`]).
+    Published,
+}
+
+/// The requests of the shares: `clipper-upload` over HTTP
+/// ([`HttpTransport`]), or a fake in the tests.
+pub(crate) trait Transport: Send + Sync {
+    /// [`Fireshare::upload`].
+    fn fireshare_upload(
+        &self,
+        server: &FireshareAccess,
+        file: &Path,
+        meta: &UploadMeta,
+        resume: &mut ChunkState,
+        ctl: &mut Control,
+    ) -> Result<UploadOutcome, UploadError>;
+
+    /// [`Fireshare::wait_link`]: the link of the file `id`, once the server
+    /// has it.
+    fn fireshare_link(
+        &self,
+        server: &FireshareAccess,
+        id: &str,
+        image: bool,
+        cancel: &AtomicBool,
+        wait: LinkWait,
+    ) -> Result<String, UploadError>;
+
+    /// [`Fireshare::make_public`].
+    fn fireshare_public(
+        &self,
+        server: &FireshareAccess,
+        user: &str,
+        password: &str,
+        id: &str,
+    ) -> Result<(), PublicError>;
+
+    /// [`sxcu::upload`] with `uploader`, its secrets filled: the link.
+    fn sxcu_upload(
+        &self,
+        uploader: &Uploader,
+        file: &Path,
+        ctl: &mut Control,
+    ) -> Result<String, UploadError>;
+}
+
+/// The real requests.
+pub(crate) struct HttpTransport;
+
+impl HttpTransport {
+    fn server(access: &FireshareAccess) -> Result<Fireshare, UploadError> {
+        Fireshare::new(&access.url, access.token.clone())
+    }
+}
+
+impl Transport for HttpTransport {
+    fn fireshare_upload(
+        &self,
+        server: &FireshareAccess,
+        file: &Path,
+        meta: &UploadMeta,
+        resume: &mut ChunkState,
+        ctl: &mut Control,
+    ) -> Result<UploadOutcome, UploadError> {
+        Self::server(server)?.upload(&Http::new(CONNECT_TIMEOUT), file, meta, resume, ctl)
+    }
+
+    fn fireshare_link(
+        &self,
+        server: &FireshareAccess,
+        id: &str,
+        image: bool,
+        cancel: &AtomicBool,
+        wait: LinkWait,
+    ) -> Result<String, UploadError> {
+        // `Now`: asked at once, and the second delay is past the limit.
+        let now = [Duration::ZERO, Duration::from_secs(1)];
+        let (schedule, max): (&[Duration], Duration) = match wait {
+            LinkWait::Now => (&now, Duration::from_millis(500)),
+            LinkWait::Published => (&LINK_SCHEDULE, LINK_MAX),
+        };
+        Self::server(server)?.wait_link(
+            &Http::new(CONNECT_TIMEOUT),
+            id,
+            image,
+            cancel,
+            schedule,
+            max,
+        )
+    }
+
+    fn fireshare_public(
+        &self,
+        server: &FireshareAccess,
+        user: &str,
+        password: &str,
+        id: &str,
+    ) -> Result<(), PublicError> {
+        // A client of its own: the session lives only in this call.
+        Self::server(server)
+            .map_err(PublicError::Other)?
+            .make_public(&Http::new(CONNECT_TIMEOUT), user, password, id)
+    }
+
+    fn sxcu_upload(
+        &self,
+        uploader: &Uploader,
+        file: &Path,
+        ctl: &mut Control,
+    ) -> Result<String, UploadError> {
+        sxcu::upload(uploader, &Http::new(CONNECT_TIMEOUT), file, ctl)
+    }
+}
+
+/// What a share works with: the app, or a fake in the tests.
+pub(crate) trait ShareEnv: ExportEnv {
+    /// The state of the engine: the game detected, if any.
+    fn status(&self) -> EngineStatus;
+    /// The settings in use; `Err`: `config.toml` could not be read.
+    fn config(&self) -> Result<Config, String>;
+    /// The game profiles.
+    fn profiles(&self) -> Vec<GameProfile>;
+    /// The secret kept under `key`, if any. Never logged, never sent to a
+    /// window.
+    fn secret(&self, key: &str) -> Option<String>;
+    fn clipboard_text(&self, text: &str) -> Result<(), String>;
+    fn clipboard_files(&self, files: &[PathBuf]) -> Result<(), String>;
+    /// Puts the picture of the PNG file `png` on the clipboard.
+    fn clipboard_image(&self, png: &Path) -> Result<(), String>;
+    fn http(&self) -> Arc<dyn Transport>;
+
+    /// Writes the picture of the PNG file `png` as the JPEG file `out`.
+    fn jpeg(&self, png: &Path, out: &Path) -> Result<(), String> {
+        png_to_jpeg(png, out)
+    }
+
+    /// What writes the share copies.
+    fn exporter(&self) -> Arc<dyn Exporter> {
+        Arc::new(clipper_edit::export)
+    }
+
+    /// Now, in milliseconds since the Unix epoch.
+    fn now_ms(&self) -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as i64)
+    }
+}
+
+impl ShareEnv for AppHandle {
+    fn status(&self) -> EngineStatus {
+        self.app_state().host.status()
+    }
+
+    fn config(&self) -> Result<Config, String> {
+        lock(&self.app_state().config).clone()
+    }
+
+    fn profiles(&self) -> Vec<GameProfile> {
+        load_game_profiles(&self.app_state().paths).0
+    }
+
+    fn secret(&self, key: &str) -> Option<String> {
+        match clipper_upload::secrets::get(key) {
+            Ok(value) => value,
+            Err(e) => {
+                tracing::warn!("secret {key} not read: {e}");
+                None
+            }
+        }
+    }
+
+    fn clipboard_text(&self, text: &str) -> Result<(), String> {
+        clipper_core::clipboard::copy_text(text).map_err(|e| e.to_string())
+    }
+
+    fn clipboard_files(&self, files: &[PathBuf]) -> Result<(), String> {
+        clipper_core::clipboard::copy_files(files).map_err(|e| e.to_string())
+    }
+
+    fn clipboard_image(&self, png: &Path) -> Result<(), String> {
+        let (image, bytes) = decode_png(png)?;
+        clipper_core::clipboard::copy_image(&image, &bytes).map_err(|e| e.to_string())
+    }
+
+    fn http(&self) -> Arc<dyn Transport> {
+        Arc::new(HttpTransport)
+    }
+}
+
+/// The picture of the PNG file `path`, and the file itself.
+fn decode_png(path: &Path) -> Result<(BgraImage, Vec<u8>), String> {
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let bytes = std::fs::read(path).map_err(|e| failed(&e))?;
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(&bytes));
+    // 8 bits a channel, palettes and transparency keys expanded.
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().map_err(|e| failed(&e))?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or_else(|| failed(&"picture too large"))?;
+    let mut pixels = vec![0; size];
+    let info = reader.next_frame(&mut pixels).map_err(|e| failed(&e))?;
+    pixels.truncate(info.buffer_size());
+    let data: Vec<u8> = match info.color_type {
+        png::ColorType::Rgb => pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[2], p[1], p[0], 255])
+            .collect(),
+        png::ColorType::Rgba => pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[2], p[1], p[0], p[3]])
+            .collect(),
+        png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::GrayscaleAlpha => pixels
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        other => return Err(failed(&format!("unsupported PNG colour type {other:?}"))),
+    };
+    let image = BgraImage {
+        width: info.width,
+        height: info.height,
+        data,
+    };
+    Ok((image, bytes))
+}
+
+/// Writes the picture of the PNG file `png` as the JPEG file `out`, with
+/// the JPEG encoder of the thumbnails ([`clipper_library::encode_jpeg`]).
+fn png_to_jpeg(png: &Path, out: &Path) -> Result<(), String> {
+    use clipper_core::ffmpeg_next::format::Pixel;
+    use clipper_core::ffmpeg_next::{color, frame};
+
+    let (image, _) = decode_png(png)?;
+    let mut picture = frame::Video::new(Pixel::BGRA, image.width, image.height);
+    picture.set_color_range(color::Range::JPEG);
+    let stride = picture.stride(0);
+    let row = image.width as usize * 4;
+    let plane = picture.data_mut(0);
+    for (y, line) in image.data.chunks_exact(row).enumerate() {
+        plane[y * stride..y * stride + row].copy_from_slice(line);
+    }
+    let scaled = clipper_library::scale_for_jpeg(&picture, image.width, image.height)
+        .map_err(|e| e.to_string())?;
+    let jpeg = clipper_library::encode_jpeg(scaled).map_err(|e| e.to_string())?;
+    std::fs::write(out, jpeg).map_err(|e| format!("{}: {e}", out.display()))
+}
+
+/// `%LOCALAPPDATA%\Raidtech Clipper\shares`: the share copies, one folder
+/// per share.
+pub fn default_shares_dir() -> Result<PathBuf, String> {
+    let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
+    Ok(PathBuf::from(local).join("Raidtech Clipper").join("shares"))
+}
+
+/// The uploader `name` (`catbox.moe`: built in; another one: read from
+/// `<settings>\uploaders\<name>.sxcu`), its secrets filled. The error, in
+/// French, holds no secret.
+pub(crate) fn load_uploader(env: &dyn ShareEnv, name: &str) -> Result<Uploader, String> {
+    let catbox = sxcu::catbox();
+    if name == catbox.name {
+        return Ok(catbox);
+    }
+    let file = env
+        .app_state()
+        .paths
+        .dir
+        .join("uploaders")
+        .join(format!("{name}.sxcu"));
+    let unknown = || format!("L'uploader {name} n'est pas configuré");
+    let size = std::fs::metadata(&file).map_err(|_| unknown())?.len();
+    if size > sxcu::MAX_SXCU_BYTES as u64 {
+        return Err(format!(
+            "L'uploader {name} est illisible (fichier trop gros)"
+        ));
+    }
+    let text = std::fs::read_to_string(&file).map_err(|_| unknown())?;
+    let uploader = sxcu::parse_sxcu(&text)?;
+    sxcu::fill_secrets(&uploader, &|field| {
+        env.secret(&format!("uploader/{name}/{field}"))
+    })
+}
+
+/// Why a share fails: a French title, an English detail.
+struct Failure {
+    title: String,
+    detail: Option<String>,
+}
+
+impl Failure {
+    fn new(title: impl Into<String>) -> Failure {
+        Failure {
+            title: title.into(),
+            detail: None,
+        }
+    }
+
+    fn with(title: impl Into<String>, detail: impl std::fmt::Display) -> Failure {
+        Failure {
+            title: title.into(),
+            detail: Some(detail.to_string()),
+        }
+    }
+
+    fn permanent(self) -> UploadError {
+        UploadError::Permanent {
+            title: self.title,
+            detail: self.detail.unwrap_or_default(),
+        }
+    }
+}
+
+/// What goes on the clipboard for Discord.
+enum ForDiscord {
+    File(PathBuf),
+    /// The picture of a PNG file.
+    Image(PathBuf),
+}
+
+/// The copy of a share in the queue of the exports.
+struct CopyJob {
+    job: JobId,
+    /// The second copy for Discord (the first came out over the limit).
+    retried: bool,
+}
+
+/// The share being sent.
+struct Sending {
+    share_id: i64,
+    cancel: Arc<AtomicBool>,
+    manual: bool,
+    when: UploadWhen,
+}
+
+#[derive(Default)]
+struct State {
+    /// The app, once started.
+    env: Option<Arc<dyn ShareEnv>>,
+    /// The app exits: nothing is started any more.
+    stopping: bool,
+    /// Something happened since the scheduler last looked.
+    woken: bool,
+    /// The scheduler sleeps: it has nothing to do.
+    waiting: bool,
+    /// Copies that ended, for the scheduler.
+    ends: Vec<(i64, JobEnd)>,
+    /// The copies in the queue of the exports, by share.
+    copies: HashMap<i64, CopyJob>,
+    sending: Option<Sending>,
+    scheduler: Option<JoinHandle<()>>,
+    /// The last upload thread started.
+    sender: Option<JoinHandle<()>>,
+}
+
+/// The shares of the app: see the module docs.
+pub struct ShareQueue {
+    /// Where the share copies are written, one folder per share.
+    cache: PathBuf,
+    throttle: Arc<Throttle>,
+    state: Mutex<State>,
+    wake: Condvar,
+    /// The Fireshare server refused an image (it has no image folder): the
+    /// screenshots are no longer sent there on their own.
+    images_refused: AtomicBool,
+}
+
+impl ShareQueue {
+    /// A queue whose copies go to `cache`; nothing runs before
+    /// [`ShareQueue::start`].
+    pub fn new(cache: PathBuf) -> ShareQueue {
+        ShareQueue {
+            cache,
+            throttle: Throttle::new(),
+            state: Mutex::default(),
+            wake: Condvar::new(),
+            images_refused: AtomicBool::new(false),
+        }
+    }
+
+    /// Starts the thread `clipper-app-shares`: the open shares go on where
+    /// they were (a copy that is missing is made again), the cache folders
+    /// of the shares that are gone are deleted, then every share asked is
+    /// carried out. Once only.
+    pub(crate) fn start(&self, env: Arc<dyn ShareEnv>) {
+        let mut state = lock(&self.state);
+        if state.env.is_some() || state.stopping {
+            return;
+        }
+        state.env = Some(Arc::clone(&env));
+        let spawned = std::thread::Builder::new()
+            .name("clipper-app-shares".into())
+            .spawn(move || schedule(env));
+        match spawned {
+            Ok(thread) => state.scheduler = Some(thread),
+            Err(e) => tracing::error!("the shares are not started: {e}"),
+        }
+    }
+
+    /// Asks the share of the media `media_id` to `destination` (`None`: the
+    /// one of the profile of its game, else the default one). `manual`:
+    /// asked by hand (its copy passes before the automatic ones, its upload
+    /// ignores the game). `as_is`: an export of the editor, sent as it is
+    /// when it fits.
+    ///
+    /// Already shared there: nothing is sent, the link (for Discord, the
+    /// copy) is put on the clipboard again. `Err`: a French message.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "called by the share commands and the engine sink")
+    )]
+    pub(crate) fn request(
+        &self,
+        env: &dyn ShareEnv,
+        media_id: i64,
+        destination: Option<&str>,
+        manual: bool,
+        as_is: bool,
+    ) -> Result<ShareRequest, String> {
+        let app = env.app_state();
+        let config = env.config()?;
+        let item = app
+            .with_library(|library| library.get(media_id))?
+            .map_err(|e| request_error(&e))?;
+        let (profile, exe) = profile_of(env, &config, &item);
+        let destination = destination
+            .map(str::to_owned)
+            .or_else(|| profile.share_destination.clone())
+            .unwrap_or_else(|| config.share.default_destination.clone());
+        let kind = Destination::parse(&destination)
+            .ok_or_else(|| format!("Destination de partage inconnue : {destination}"))?;
+        match &kind {
+            Destination::Fireshare => {
+                fireshare_access(env, &config).map_err(|failure| failure.title)?;
+            }
+            Destination::Sxcu(name) => {
+                load_uploader(env, name)?;
+            }
+            Destination::Discord => {}
+        }
+        let prefs = SharePrefs {
+            destination: destination.clone(),
+            public: profile.fireshare_public,
+            // An export of the editor keeps the sound its author chose.
+            strip_voice: profile.share_strip_voice && !as_is,
+            upload_when: profile.upload_when,
+            exe,
+            as_is,
+        };
+        let settings = serde_json::to_string(&prefs).map_err(|e| e.to_string())?;
+        let added = app
+            .with_library(|library| library.add_share(media_id, &destination, &settings, manual))?;
+        match added {
+            Ok(share) => {
+                tracing::info!("share {} of {} to {destination} asked", share.id, item.name);
+                if kind != Destination::Discord {
+                    self.mark_media(env, media_id, UploadStatus::Queued, None);
+                }
+                send(
+                    env.events(),
+                    SHARE_CHANGED,
+                    &ShareItem::of(&share, item.name),
+                );
+                self.wake();
+                Ok(ShareRequest::Queued(share.id))
+            }
+            Err(LibraryError::ShareExists(existing)) if existing.stage.is_open() => {
+                Ok(ShareRequest::InProgress(existing.id))
+            }
+            Err(LibraryError::ShareExists(existing)) => self.again(env, &existing, &item, &config),
+            Err(e) => Err(request_error(&e)),
+        }
+    }
+
+    /// The share `existing` is done: its result goes to the clipboard
+    /// again. A Discord copy that is gone is made again.
+    fn again(
+        &self,
+        env: &dyn ShareEnv,
+        existing: &Share,
+        item: &MediaItem,
+        config: &Config,
+    ) -> Result<ShareRequest, String> {
+        if existing.destination != "discord" {
+            if let Some(url) = &existing.url {
+                env.clipboard_text(url)
+                    .map_err(|e| format!("{CLIPBOARD_FAILED} : {e}"))?;
+            }
+            return Ok(ShareRequest::AlreadyDone {
+                url: existing.url.clone(),
+            });
+        }
+        let limit = discord_limit(&config.share);
+        let fits = |path: &Path| std::fs::metadata(path).is_ok_and(|meta| meta.len() <= limit);
+        let what = match &existing.copy_path {
+            Some(copy) if copy.is_file() => Some(ForDiscord::File(copy.clone())),
+            Some(_) => None,
+            // No copy was needed: the original itself.
+            None if fits(&item.path) => Some(match item.kind {
+                MediaKind::Screenshot => ForDiscord::Image(item.path.clone()),
+                MediaKind::Clip => ForDiscord::File(item.path.clone()),
+            }),
+            None => None,
+        };
+        if let Some(what) = what {
+            put_for_discord(env, &what).map_err(|e| format!("{CLIPBOARD_FAILED} : {e}"))?;
+            return Ok(ShareRequest::AlreadyDone { url: None });
+        }
+        // Its result is gone: the share is failed, then opened again the
+        // way every failed share is.
+        let id = existing.id;
+        let reopened = env.app_state().with_library(|library| {
+            let mut share = library.share(id)?;
+            if share.stage == ShareStage::Done {
+                share.stage = ShareStage::Failed;
+                share.error = Some(DISCORD_COPY_GONE.into());
+                share.copy_path = None;
+                library.update_share(&share)?;
+            }
+            library.reopen_share(id)
+        })?;
+        match reopened {
+            Ok(share) if share.stage == ShareStage::Pending => {
+                self.remove_cache(id);
+                send(
+                    env.events(),
+                    SHARE_CHANGED,
+                    &ShareItem::of(&share, item.name.clone()),
+                );
+                self.wake();
+                Ok(ShareRequest::Queued(id))
+            }
+            Ok(share) => Ok(ShareRequest::InProgress(share.id)),
+            Err(e) => Err(request_error(&e)),
+        }
+    }
+
+    /// Cancels the share `share_id` if it is open: its copy is taken out
+    /// of the queue of the exports (or stopped), its upload stopped (while
+    /// its body is sent; a request that waits for its answer ends first),
+    /// its copy in the cache deleted.
+    pub fn cancel(&self, share_id: i64) {
+        let Some(env) = self.env() else {
+            return;
+        };
+        let app = env.app_state();
+        let cancelled = app.with_library(|library| -> Result<_, LibraryError> {
+            let mut share = library.share(share_id)?;
+            if !share.stage.is_open() {
+                return Ok(None);
+            }
+            share.stage = ShareStage::Cancelled;
+            share.progress = 0.0;
+            share.error = None;
+            share.next_try_ms = None;
+            share.copy_path = None;
+            library.update_share(&share)?;
+            let share = library.share(share_id)?;
+            let name = library.get(share.media_id).map(|item| item.name)?;
+            Ok(Some((share, name)))
+        });
+        let (share, name) = match cancelled {
+            Ok(Ok(Some(cancelled))) => cancelled,
+            Ok(Ok(None)) | Ok(Err(LibraryError::NotFound(_))) | Err(_) => return,
+            Ok(Err(e)) => {
+                tracing::warn!("share {share_id} not cancelled: {e}");
+                return;
+            }
+        };
+        tracing::info!("share {share_id} cancelled");
+        let (copy, sending) = {
+            let mut state = lock(&self.state);
+            let copy = state.copies.remove(&share_id);
+            let sending = state
+                .sending
+                .as_ref()
+                .filter(|sending| sending.share_id == share_id)
+                .map(|sending| Arc::clone(&sending.cancel));
+            (copy, sending)
+        };
+        // No lock held: the end of a copy that waits is told right here.
+        if let Some(copy) = copy {
+            app.exports.cancel_job(copy.job);
+        }
+        match sending {
+            // Its thread deletes the copy once the file is closed.
+            Some(cancel) => cancel.store(true, Ordering::SeqCst),
+            None => self.remove_cache(share_id),
+        }
+        if share.destination != "discord" {
+            self.mark_media(&*env, share.media_id, UploadStatus::None, None);
+        }
+        send(env.events(), SHARE_CHANGED, &ShareItem::of(&share, name));
+        self.wake();
+    }
+
+    /// Starts the failed or cancelled share `share_id` again; one that
+    /// waits for its next try is tried now. `Err`: a French message.
+    pub fn retry(&self, share_id: i64) -> Result<(), String> {
+        let env = self.env().ok_or(NOT_STARTED)?;
+        let app = env.app_state();
+        let reopened = app.with_library(|library| -> Result<_, LibraryError> {
+            let before = library.share(share_id)?.stage;
+            let share = library.reopen_share(share_id)?;
+            let name = library.get(share.media_id).map(|item| item.name)?;
+            Ok((before, share, name))
+        })?;
+        let (before, share, name) = reopened.map_err(|e| match e {
+            LibraryError::NotFound(_) => SHARE_GONE.to_owned(),
+            other => request_error(&other),
+        })?;
+        if before.is_open() {
+            // The stage is asked to nobody: only the wait is dropped.
+            self.patch(&*env, share_id, |share| share.next_try_ms = None);
+        } else if share.stage == ShareStage::Pending {
+            tracing::info!("share {share_id} started again");
+            if share.destination != "discord" {
+                self.mark_media(&*env, share.media_id, UploadStatus::Queued, None);
+            }
+            send(env.events(), SHARE_CHANGED, &ShareItem::of(&share, name));
+        }
+        self.wake();
+        Ok(())
+    }
+
+    /// The app exits: nothing is started any more, the upload that runs is
+    /// cut (it goes on at the next launch) and both threads are waited for,
+    /// `timeout` at most. `false`: one was still running (the process ends
+    /// anyway). The shares stay as they are.
+    pub fn stop(&self, timeout: Duration) -> bool {
+        let (threads, cancel) = {
+            let mut state = lock(&self.state);
+            state.stopping = true;
+            state.woken = true;
+            let cancel = state
+                .sending
+                .as_ref()
+                .map(|sending| Arc::clone(&sending.cancel));
+            ([state.scheduler.take(), state.sender.take()], cancel)
+        };
+        if let Some(cancel) = cancel {
+            cancel.store(true, Ordering::SeqCst);
+        }
+        self.wake.notify_all();
+        let since = Instant::now();
+        let mut stopped = true;
+        for thread in threads.into_iter().flatten() {
+            while !thread.is_finished() && since.elapsed() < timeout {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if thread.is_finished() {
+                let _ = thread.join();
+            } else {
+                tracing::warn!("the shares did not stop within {timeout:?}");
+                stopped = false;
+            }
+        }
+        stopped
+    }
+
+    /// A game started or stopped: the rate of the upload that runs follows
+    /// at once, and the uploads that waited for the game to end may start.
+    pub fn game_changed(&self) {
+        if let Some(env) = self.env() {
+            self.apply_throttle(&*env);
+        }
+        self.wake();
+    }
+
+    /// Whether the Fireshare server refused an image since the app started
+    /// (or since [`ShareQueue::set_images_refused`]).
+    pub fn images_refused(&self) -> bool {
+        self.images_refused.load(Ordering::SeqCst)
+    }
+
+    /// Forgets (or notes) that the Fireshare server refuses images: a
+    /// connection test that shows it takes them sets `false`.
+    pub fn set_images_refused(&self, refused: bool) {
+        self.images_refused.store(refused, Ordering::SeqCst);
+    }
+
+    fn env(&self) -> Option<Arc<dyn ShareEnv>> {
+        lock(&self.state).env.clone()
+    }
+
+    /// Nothing is being prepared nor sent, and nothing waits to be looked
+    /// at (copies may still be in the queue of the exports).
+    #[cfg(test)]
+    fn idle(&self) -> bool {
+        let state = lock(&self.state);
+        state.waiting && !state.woken && state.ends.is_empty() && state.sending.is_none()
+    }
+
+    fn stopping(&self) -> bool {
+        lock(&self.state).stopping
+    }
+
+    /// Makes the scheduler look again.
+    fn wake(&self) {
+        lock(&self.state).woken = true;
+        self.wake.notify_all();
+    }
+
+    /// The end of the copy of the share `id`, told by the exports (on
+    /// their thread, or on the one that cancels a copy that waits): left to
+    /// the scheduler.
+    fn copy_end(&self, id: i64, end: JobEnd) {
+        let mut state = lock(&self.state);
+        state.ends.push((id, end));
+        state.woken = true;
+        drop(state);
+        self.wake.notify_all();
+    }
+
+    fn cache_of(&self, id: i64) -> PathBuf {
+        self.cache.join(id.to_string())
+    }
+
+    /// Deletes the cache folder of the share `id`.
+    fn remove_cache(&self, id: i64) {
+        let dir = self.cache_of(id);
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("{} not deleted: {e}", dir.display()),
+        }
+    }
+
+    /// The share `id` and its media; `None`: gone (deleted with its media),
+    /// or no index.
+    fn load(&self, env: &dyn ShareEnv, id: i64) -> Option<(Share, MediaItem)> {
+        let loaded = env.app_state().with_library(|library| {
+            let share = library.share(id)?;
+            let item = library.get(share.media_id)?;
+            Ok::<_, LibraryError>((share, item))
+        });
+        match loaded {
+            Ok(Ok(loaded)) => Some(loaded),
+            Ok(Err(LibraryError::NotFound(_))) | Err(_) => None,
+            Ok(Err(e)) => {
+                tracing::warn!("share {id} not read: {e}");
+                None
+            }
+        }
+    }
+
+    /// Changes the share `id` if it is still open, and tells the windows.
+    /// `None`, nothing written: it was cancelled meanwhile, or deleted with
+    /// its media (or the index failed): whoever works on it stops.
+    fn patch(&self, env: &dyn ShareEnv, id: i64, change: impl FnOnce(&mut Share)) -> Option<Share> {
+        let written = env
+            .app_state()
+            .with_library(|library| -> Result<_, LibraryError> {
+                let mut share = library.share(id)?;
+                if !share.stage.is_open() {
+                    return Ok(None);
+                }
+                change(&mut share);
+                library.update_share(&share)?;
+                let share = library.share(id)?;
+                let name = library.get(share.media_id).map(|item| item.name)?;
+                Ok(Some((share, name)))
+            });
+        match written {
+            Ok(Ok(Some((share, name)))) => {
+                send(env.events(), SHARE_CHANGED, &ShareItem::of(&share, name));
+                Some(share)
+            }
+            Ok(Ok(None)) | Ok(Err(LibraryError::NotFound(_))) | Err(_) => None,
+            Ok(Err(e)) => {
+                tracing::warn!("share {id} not written: {e}");
+                None
+            }
+        }
+    }
+
+    /// Sets the upload status of the media `media_id` and tells the
+    /// windows. A media shared with a link keeps it, whatever happens to
+    /// another share of it.
+    fn mark_media(
+        &self,
+        env: &dyn ShareEnv,
+        media_id: i64,
+        status: UploadStatus,
+        url: Option<&str>,
+    ) {
+        let marked = env
+            .app_state()
+            .with_library(|library| -> Result<_, LibraryError> {
+                let item = library.get(media_id)?;
+                let keep = status != UploadStatus::Done && item.upload_status == UploadStatus::Done;
+                if keep || (item.upload_status == status && item.share_url.as_deref() == url) {
+                    return Ok(None);
+                }
+                library.set_upload_state(media_id, status, url)?;
+                library.get(media_id).map(Some)
+            });
+        match marked {
+            Ok(Ok(Some(item))) => send(
+                env.events(),
+                LIBRARY_CHANGED,
+                &LibraryChange {
+                    updated: vec![item],
+                    ..LibraryChange::default()
+                },
+            ),
+            Ok(Ok(None)) | Ok(Err(LibraryError::NotFound(_))) | Err(_) => {}
+            Ok(Err(e)) => tracing::warn!("upload state of media {media_id} not written: {e}"),
+        }
+    }
+
+    /// `text` without the secrets the share `share` uses.
+    fn scrub(&self, env: &dyn ShareEnv, share: &Share, text: &str) -> String {
+        let mut secrets: Vec<(String, String)> = [FIRESHARE_TOKEN, FIRESHARE_PASSWORD]
+            .into_iter()
+            .filter_map(|key| env.secret(key).map(|value| (key.to_owned(), value)))
+            .collect();
+        if let Some(Destination::Sxcu(name)) = Destination::parse(&share.destination)
+            && let Ok(uploader) = load_uploader(env, &name)
+        {
+            secrets.extend(sxcu::split_secrets(&uploader).1);
+        }
+        redact(text, &secrets)
+    }
+
+    /// The share `id` failed for good: said in its row, in a toast and on
+    /// the card of its media; its copy in the cache is deleted.
+    fn fail(&self, env: &dyn ShareEnv, id: i64, title: &str, detail: Option<&str>) {
+        self.remove_cache(id);
+        let Some((share, item)) = self.load(env, id) else {
+            return;
+        };
+        let title = self.scrub(env, &share, title);
+        let error = match detail.filter(|detail| !detail.is_empty()) {
+            Some(detail) => format!("{title} ({})", self.scrub(env, &share, detail)),
+            None => title.clone(),
+        };
+        tracing::warn!("share {id} of {} failed: {error}", item.name);
+        let failed = self.patch(env, id, |share| {
+            share.stage = ShareStage::Failed;
+            share.progress = 0.0;
+            share.error = Some(error);
+            share.next_try_ms = None;
+            share.copy_path = None;
+        });
+        if failed.is_none() {
+            return;
+        }
+        if share.destination != "discord" {
+            self.mark_media(env, share.media_id, UploadStatus::Failed, None);
+        }
+        env.toast(Toast::error(format!(
+            "Le partage de {} a échoué : {title}",
+            item.name
+        )));
+    }
+
+    /// What the scheduler does once, when the app starts.
+    fn resume(&self, env: &dyn ShareEnv) {
+        let app = env.app_state();
+        let open = match app.with_library(|library| library.open_shares()) {
+            Ok(Ok(open)) => open,
+            Ok(Err(e)) => {
+                tracing::warn!("open shares not read: {e}");
+                return;
+            }
+            // No index (told at startup): nothing is known of the cache.
+            Err(_) => return,
+        };
+        for share in &open {
+            let copy_missing = share.copy_path.as_ref().is_none_or(|copy| !copy.is_file());
+            let again = match share.stage {
+                ShareStage::Pending => false,
+                // The export it waited for died with the app.
+                ShareStage::Copying => true,
+                ShareStage::Uploading => copy_missing,
+                // The file is on the server: only its id is needed.
+                ShareStage::Linking | ShareStage::Publishing => share.remote_id.is_none(),
+                ShareStage::Done | ShareStage::Failed | ShareStage::Cancelled => false,
+            };
+            if again {
+                tracing::info!("share {}: its copy is made again", share.id);
+                self.patch(env, share.id, |share| {
+                    share.stage = ShareStage::Pending;
+                    forget_copy(share);
+                });
+            }
+        }
+        if !open.is_empty() {
+            tracing::info!("{} open shares go on", open.len());
+        }
+
+        // The folders of the shares that are gone or closed. A Discord
+        // share that is done keeps its own: its picture may be on the
+        // clipboard.
+        let Ok(entries) = std::fs::read_dir(&self.cache) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let id = entry.file_name().to_string_lossy().parse::<i64>().ok();
+            let kept = id.is_some_and(|id| {
+                matches!(
+                    app.with_library(|library| library.share(id)),
+                    Ok(Ok(share)) if share.stage.is_open()
+                        || (share.stage == ShareStage::Done && share.destination == "discord")
+                )
+            });
+            if kept {
+                continue;
+            }
+            let path = entry.path();
+            let removed = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            match removed {
+                Ok(()) => tracing::info!("orphan share cache {} deleted", path.display()),
+                Err(e) => tracing::warn!("{} not deleted: {e}", path.display()),
+            }
+        }
+    }
+
+    /// One look of the scheduler at the open shares: those that wait are
+    /// prepared, then an upload is started if none runs. Returns how long
+    /// until a share that waits for another try is due.
+    fn pass(&self, env: &Arc<dyn ShareEnv>) -> Option<Duration> {
+        let app = env.app_state();
+        let read = || match app.with_library(|library| library.open_shares()) {
+            Ok(Ok(open)) => Some(open),
+            Ok(Err(e)) => {
+                tracing::warn!("open shares not read: {e}");
+                None
+            }
+            Err(_) => None,
+        };
+        let due = |share: &Share, now: i64| share.next_try_ms.is_none_or(|at| at <= now);
+
+        // Each one once: one that stays pending is not prepared in a loop.
+        let mut prepared = HashSet::new();
+        let open = loop {
+            let open = read()?;
+            let now = env.now_ms();
+            let waiting: Vec<&Share> = open
+                .iter()
+                .filter(|share| share.stage == ShareStage::Pending && due(share, now))
+                .filter(|share| !prepared.contains(&share.id))
+                .collect();
+            if waiting.is_empty() {
+                break open;
+            }
+            for share in waiting {
+                if self.stopping() {
+                    return None;
+                }
+                prepared.insert(share.id);
+                self.prepare(env, share);
+            }
+        };
+
+        let now = env.now_ms();
+        let game = env.status().game.is_some();
+        let next = open
+            .iter()
+            .filter(|share| {
+                matches!(
+                    share.stage,
+                    ShareStage::Uploading | ShareStage::Linking | ShareStage::Publishing
+                )
+            })
+            .filter(|share| due(share, now))
+            // `after_game`: not started while a game runs.
+            .filter(|share| share.manual || !(game && upload_when(share) == UploadWhen::AfterGame))
+            .min_by_key(|share| (!share.manual, share.created_ms, share.id));
+        if let Some(share) = next {
+            self.start_upload(env, share);
+        }
+
+        open.iter()
+            .filter_map(|share| share.next_try_ms)
+            .filter(|at| *at > now)
+            .min()
+            .map(|at| Duration::from_millis((at - now).unsigned_abs()))
+    }
+
+    /// Starts the thread that sends `share`, unless one runs.
+    fn start_upload(&self, env: &Arc<dyn ShareEnv>, share: &Share) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut state = lock(&self.state);
+            if state.stopping || state.sending.is_some() {
+                return;
+            }
+            state.sending = Some(Sending {
+                share_id: share.id,
+                cancel: Arc::clone(&cancel),
+                manual: share.manual,
+                when: upload_when(share),
+            });
+        }
+        self.apply_throttle(&**env);
+        let (id, thread_env) = (share.id, Arc::clone(env));
+        let spawned = std::thread::Builder::new()
+            .name("clipper-app-upload".into())
+            .spawn(move || send_share(thread_env, id, cancel));
+        let mut state = lock(&self.state);
+        match spawned {
+            Ok(thread) => state.sender = Some(thread),
+            Err(e) => {
+                tracing::error!("share {id} not sent: {e}");
+                state.sending = None;
+            }
+        }
+    }
+
+    /// Sets the rate of the upload that runs: capped while a game runs for
+    /// an automatic share whose profile says `limited`, free otherwise.
+    /// Never paused: a server drops a request body that stays idle.
+    fn apply_throttle(&self, env: &dyn ShareEnv) {
+        let limited = lock(&self.state)
+            .sending
+            .as_ref()
+            .is_some_and(|sending| !sending.manual && sending.when == UploadWhen::Limited);
+        let rate = if limited && env.status().game.is_some() {
+            let mbps = env
+                .config()
+                .map_or(ShareConfig::default().upload_limit_mbps, |config| {
+                    config.share.upload_limit_mbps
+                });
+            ((f64::from(mbps) * 1_000_000.0) as u64).max(1)
+        } else {
+            0
+        };
+        self.throttle.set_rate(rate);
+        self.throttle.set_paused(false);
+    }
+
+    /// The share `share` waits: its copy is asked (or it needs none).
+    fn prepare(&self, env: &Arc<dyn ShareEnv>, share: &Share) {
+        if let Err(failure) = self.try_prepare(env, share) {
+            self.fail(&**env, share.id, &failure.title, failure.detail.as_deref());
+        }
+    }
+
+    fn try_prepare(&self, env: &Arc<dyn ShareEnv>, share: &Share) -> Result<(), Failure> {
+        let app = env.app_state();
+        let item = match app.with_library(|library| library.get(share.media_id)) {
+            Ok(Ok(item)) => item,
+            // Deleted with its media (its row goes with it), or no index.
+            _ => return Ok(()),
+        };
+        let prefs = prefs_of(share)?;
+        let kind = Destination::parse(&share.destination)
+            .ok_or_else(|| Failure::with(BAD_SETTINGS, &share.destination))?;
+        let bytes = std::fs::metadata(&item.path)
+            .map_err(|e| Failure::with(SOURCE_GONE, format!("{}: {e}", item.path.display())))?
+            .len();
+        let config = env.config().map_err(Failure::new)?;
+        if kind == Destination::Discord {
+            return self.prepare_discord(env, share, &item, &prefs, bytes, &config);
+        }
+
+        // The copy of an earlier try, kept while the share waited.
+        if share.copy_path.as_ref().is_some_and(|copy| copy.is_file()) {
+            self.patch(&**env, share.id, |share| {
+                share.stage = ShareStage::Uploading;
+                share.progress = 0.0;
+            });
+            return Ok(());
+        }
+        // The file sent is the original: only read, never deleted.
+        let as_it_is = |file: &Path| {
+            self.patch(&**env, share.id, |share| {
+                forget_copy(share);
+                share.stage = ShareStage::Uploading;
+                share.copy_path = Some(file.to_path_buf());
+            });
+        };
+        if item.kind == MediaKind::Screenshot {
+            as_it_is(&item.path);
+            return Ok(());
+        }
+        let info =
+            clipper_edit::analyze(&item.path).map_err(|e| Failure::with(UNREADABLE_CLIP, e))?;
+        if prefs.as_is && clipper_edit::fits_as_is(&info, ShareCopy::Web, bytes) {
+            as_it_is(&item.path);
+            return Ok(());
+        }
+        let plan =
+            clipper_edit::share_plan(&info, ShareCopy::Web, audio_of(&prefs), &stem(&item), 1.0)
+                .map_err(|refusal| Failure::new(refusal.0))?;
+        // Refused before anything is encoded when the copy cannot fit.
+        if let Destination::Sxcu(name) = &kind {
+            let uploader = load_uploader(&**env, name).map_err(Failure::new)?;
+            let expected = expected_bytes(&plan);
+            if let Some(max) = uploader.max_bytes.filter(|max| expected > *max) {
+                return Err(Failure::with(
+                    format!(
+                        "Fichier trop volumineux pour {} (environ {} Mo, {} Mo au plus)",
+                        uploader.name,
+                        expected.div_ceil(1_000_000),
+                        max / 1_000_000
+                    ),
+                    format!("about {expected} bytes expected, limit {max} bytes"),
+                ));
+            }
+        }
+        let dir = self.cache_of(share.id);
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| Failure::with(COPY_NOT_STARTED, format!("{}: {e}", dir.display())))?;
+        self.enqueue(env, share, &item, info, plan, dir, false)
+    }
+
+    /// A share to Discord that waits: a picture goes to the clipboard at
+    /// once (as a JPEG file when the PNG is over the limit), an export of
+    /// the editor that fits too; a clip gets its copy, beside the original.
+    fn prepare_discord(
+        &self,
+        env: &Arc<dyn ShareEnv>,
+        share: &Share,
+        item: &MediaItem,
+        prefs: &SharePrefs,
+        bytes: u64,
+        config: &Config,
+    ) -> Result<(), Failure> {
+        let limit = discord_limit(&config.share);
+        if item.kind == MediaKind::Screenshot {
+            if bytes <= limit {
+                self.discord_done(&**env, share.id, ForDiscord::Image(item.path.clone()), None);
+                return Ok(());
+            }
+            let dir = self.cache_of(share.id);
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| Failure::with(COPY_NOT_STARTED, format!("{}: {e}", dir.display())))?;
+            let jpeg = dir.join(format!("{}.jpg", stem(item)));
+            env.jpeg(&item.path, &jpeg)
+                .map_err(|e| Failure::with(COPY_FAILED, e))?;
+            let size = std::fs::metadata(&jpeg).map_or(u64::MAX, |meta| meta.len());
+            if size > limit {
+                return Err(Failure::with(
+                    DISCORD_TOO_BIG,
+                    format!("{size} bytes, limit {limit} bytes"),
+                ));
+            }
+            self.discord_done(&**env, share.id, ForDiscord::File(jpeg.clone()), Some(jpeg));
+            return Ok(());
+        }
+        let info =
+            clipper_edit::analyze(&item.path).map_err(|e| Failure::with(UNREADABLE_CLIP, e))?;
+        let copy = ShareCopy::Discord { limit_bytes: limit };
+        if prefs.as_is && clipper_edit::fits_as_is(&info, copy, bytes) {
+            self.discord_done(&**env, share.id, ForDiscord::File(item.path.clone()), None);
+            return Ok(());
+        }
+        let plan = clipper_edit::share_plan(&info, copy, audio_of(prefs), &stem(item), 1.0)
+            .map_err(|refusal| Failure::new(refusal.0))?;
+        let dir = item
+            .path
+            .parent()
+            .ok_or_else(|| Failure::with(COPY_NOT_STARTED, "the clip has no folder"))?
+            .to_path_buf();
+        self.enqueue(env, share, item, info, plan, dir, false)
+    }
+
+    /// Puts the copy `plan` of the share `share` in the queue of the
+    /// exports; it is then `copying`. The exports closed (the app exits):
+    /// left as it is, for the next launch.
+    #[allow(clippy::too_many_arguments)]
+    fn enqueue(
+        &self,
+        env: &Arc<dyn ShareEnv>,
+        share: &Share,
+        item: &MediaItem,
+        info: SourceInfo,
+        plan: ExportPlan,
+        out_dir: PathBuf,
+        retried: bool,
+    ) -> Result<(), Failure> {
+        let id = share.id;
+        let end_env = Arc::clone(env);
+        let on_end: OnEnd = Box::new(move |end| end_env.app_state().shares.copy_end(id, end));
+        let job = ExportJob {
+            media_id: item.id,
+            source: item.path.clone(),
+            info,
+            plan,
+            out_dir,
+            created: None,
+            priority: if share.manual {
+                Priority::ManualShare
+            } else {
+                Priority::AutoShare
+            },
+            // A Discord copy is indexed once it is known to fit.
+            index: false,
+            on_end: Some(on_end),
+        };
+        let export_env: Arc<dyn ExportEnv> = Arc::clone(env) as Arc<dyn ExportEnv>;
+        let job = match exports::enqueue(export_env, env.exporter(), job) {
+            Ok(job) => job,
+            Err(message) if message == exports::CLOSED || self.stopping() => return Ok(()),
+            Err(message) => return Err(Failure::with(COPY_NOT_STARTED, message)),
+        };
+        lock(&self.state)
+            .copies
+            .insert(id, CopyJob { job, retried });
+        let copying = self.patch(&**env, id, |share| {
+            // A new copy is a new file for the server.
+            forget_copy(share);
+            share.stage = ShareStage::Copying;
+            share.error = None;
+            share.next_try_ms = None;
+        });
+        if copying.is_none() {
+            // Cancelled meanwhile.
+            lock(&self.state).copies.remove(&id);
+            env.app_state().exports.cancel_job(job);
+        }
+        Ok(())
+    }
+
+    /// The copy of the share `id` ended (on the scheduler thread).
+    fn copy_ended(&self, env: &Arc<dyn ShareEnv>, id: i64, end: JobEnd) {
+        let retried = lock(&self.state)
+            .copies
+            .remove(&id)
+            .is_some_and(|copy| copy.retried);
+        let loaded = self
+            .load(&**env, id)
+            .filter(|(share, _)| share.stage == ShareStage::Copying);
+        let Some((share, item)) = loaded else {
+            // Cancelled, or deleted with its media: its copy has no use.
+            if let JobEnd::Done(path) = &end {
+                let _ = std::fs::remove_file(path);
+            }
+            self.remove_cache(id);
+            return;
+        };
+        match end {
+            // The app exits (a share cancelled by hand is closed before its
+            // copy is): it stays as it is, and is made again at the next
+            // launch.
+            JobEnd::Cancelled => tracing::info!("share {id}: its copy was cut, it will go on"),
+            JobEnd::Failed(detail) => {
+                let title = if item.path.is_file() {
+                    COPY_FAILED
+                } else {
+                    SOURCE_GONE
+                };
+                self.fail(&**env, id, title, Some(&detail));
+            }
+            JobEnd::Done(path) if share.destination == "discord" => {
+                self.discord_copied(env, &share, &item, path, retried);
+            }
+            JobEnd::Done(path) => {
+                let ready = self.patch(&**env, id, |share| {
+                    share.stage = ShareStage::Uploading;
+                    share.progress = 0.0;
+                    share.copy_path = Some(path);
+                });
+                if ready.is_none() {
+                    self.remove_cache(id);
+                }
+            }
+        }
+    }
+
+    /// The Discord copy `path` is written: over the limit, it is deleted
+    /// and made once more with less bitrate; else it is indexed and put on
+    /// the clipboard.
+    fn discord_copied(
+        &self,
+        env: &Arc<dyn ShareEnv>,
+        share: &Share,
+        item: &MediaItem,
+        path: PathBuf,
+        retried: bool,
+    ) {
+        let limit = env
+            .config()
+            .map_or(discord_limit(&ShareConfig::default()), |config| {
+                discord_limit(&config.share)
+            });
+        let size = std::fs::metadata(&path).map_or(u64::MAX, |meta| meta.len());
+        if size <= limit {
+            let created = std::fs::metadata(&item.path)
+                .and_then(|meta| meta.created())
+                .ok();
+            exports::index(&**env, &path, created);
+            self.discord_done(&**env, share.id, ForDiscord::File(path.clone()), Some(path));
+            return;
+        }
+        let _ = std::fs::remove_file(&path);
+        let too_big = || {
+            Failure::with(
+                DISCORD_TOO_BIG,
+                format!("{size} bytes, limit {limit} bytes"),
+            )
+        };
+        let again = if retried {
+            Err(too_big())
+        } else {
+            tracing::info!(
+                "share {}: Discord copy over the limit, made again",
+                share.id
+            );
+            let copy = ShareCopy::Discord { limit_bytes: limit };
+            prefs_of(share).and_then(|prefs| {
+                let info = clipper_edit::analyze(&item.path)
+                    .map_err(|e| Failure::with(UNREADABLE_CLIP, e))?;
+                let plan = clipper_edit::share_plan(
+                    &info,
+                    copy,
+                    audio_of(&prefs),
+                    &stem(item),
+                    DISCORD_RETRY_SCALE,
+                )
+                .map_err(|_| too_big())?;
+                let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                self.enqueue(env, share, item, info, plan, dir, true)
+            })
+        };
+        if let Err(failure) = again {
+            self.fail(&**env, share.id, &failure.title, failure.detail.as_deref());
+        }
+    }
+
+    /// A share to Discord is ready: `what` goes to the clipboard, the
+    /// share is done (`copy`: the file made for it, kept).
+    fn discord_done(&self, env: &dyn ShareEnv, id: i64, what: ForDiscord, copy: Option<PathBuf>) {
+        if let Err(e) = put_for_discord(env, &what) {
+            self.fail(env, id, CLIPBOARD_FAILED, Some(&e));
+            return;
+        }
+        let done = self.patch(env, id, |share| {
+            share.stage = ShareStage::Done;
+            share.progress = 1.0;
+            share.error = None;
+            share.next_try_ms = None;
+            share.copy_path = copy;
+        });
+        if done.is_some() {
+            tracing::info!("share {id}: ready for Discord");
+            env.toast(Toast::info(DISCORD_READY));
+        }
+    }
+
+    /// The upload thread: the share `id` from its stage to its end, or to
+    /// its next wait. A share that is closed or gone when it stops (done,
+    /// failed, cancelled, deleted with its media) leaves no copy behind.
+    fn send(&self, env: &dyn ShareEnv, id: i64, cancel: &AtomicBool) {
+        self.run_stages(env, id, cancel);
+        let closed = env
+            .app_state()
+            .with_library(|library| match library.share(id) {
+                Ok(share) => !share.stage.is_open(),
+                Err(e) => matches!(e, LibraryError::NotFound(_)),
+            });
+        if closed == Ok(true) {
+            self.remove_cache(id);
+        }
+    }
+
+    fn run_stages(&self, env: &dyn ShareEnv, id: i64, cancel: &AtomicBool) {
+        loop {
+            if self.stopping() {
+                return;
+            }
+            let Some((share, item)) = self.load(env, id) else {
+                self.remove_cache(id);
+                return;
+            };
+            let step = match share.stage {
+                ShareStage::Uploading => self.upload(env, &share, &item, cancel),
+                ShareStage::Linking => self.link(env, &share, &item, cancel),
+                ShareStage::Publishing => self.publish(env, &share, &item),
+                ShareStage::Pending | ShareStage::Copying => return,
+                // Cancelled meanwhile.
+                ShareStage::Done | ShareStage::Failed | ShareStage::Cancelled => {
+                    self.remove_cache(id);
+                    return;
+                }
+            };
+            match step {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    self.step_failed(env, id, error);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Sends the file of `share`. `Ok(true)`: sent, the next stage is to
+    /// run; `Ok(false)`: nothing more to do here.
+    fn upload(
+        &self,
+        env: &dyn ShareEnv,
+        share: &Share,
+        item: &MediaItem,
+        cancel: &AtomicBool,
+    ) -> Result<bool, UploadError> {
+        let id = share.id;
+        let prefs = prefs_of(share).map_err(Failure::permanent)?;
+        let file = share
+            .copy_path
+            .clone()
+            .filter(|file| file.is_file())
+            .ok_or_else(|| Failure::new(SOURCE_GONE).permanent())?;
+        let unreadable = |e: std::io::Error| {
+            Failure::with(SOURCE_GONE, format!("{}: {e}", file.display())).permanent()
+        };
+        let transport = env.http();
+        self.mark_media(env, share.media_id, UploadStatus::Uploading, None);
+
+        let name = match Destination::parse(&share.destination) {
+            Some(Destination::Fireshare) => None,
+            Some(Destination::Sxcu(name)) => Some(name),
+            Some(Destination::Discord) | None => return Ok(false),
+        };
+        let mut last_rate = Instant::now();
+        let mut shown = 0.0f32;
+
+        if let Some(name) = name {
+            let uploader =
+                load_uploader(env, &name).map_err(|message| Failure::new(message).permanent())?;
+            let mut progress = |sent: u64, total: u64| {
+                if last_rate.elapsed() >= THROTTLE_EVERY {
+                    last_rate = Instant::now();
+                    self.apply_throttle(env);
+                }
+                let done = fraction(sent, total);
+                if done >= shown + PROGRESS_STEP {
+                    shown = done;
+                    self.patch(env, id, |share| share.progress = done);
+                }
+            };
+            let mut ctl = Control {
+                cancel,
+                throttle: &self.throttle,
+                progress: &mut progress,
+            };
+            let url = transport.sxcu_upload(&uploader, &file, &mut ctl)?;
+            return Ok(self.finish(env, id, item, Some(url), None));
+        }
+
+        let config = env.config().map_err(|m| Failure::new(m).permanent())?;
+        let server = fireshare_access(env, &config).map_err(Failure::permanent)?;
+        let image = item.kind == MediaKind::Screenshot;
+        let remote_id = video_id(&file).map_err(unreadable)?;
+        let after_link = if prefs.public && !image {
+            ShareStage::Publishing
+        } else {
+            ShareStage::Linking
+        };
+
+        // Chunks were confirmed by an earlier try: the last answer may be
+        // the one that was lost. A file the server has is not sent again.
+        if share.chunks_confirmed > 0
+            && let Ok(url) =
+                transport.fireshare_link(&server, &remote_id, image, cancel, LinkWait::Now)
+        {
+            tracing::info!("share {id}: the server has the file already");
+            let linked = self.patch(env, id, |share| {
+                share.remote_id = Some(remote_id.clone());
+                share.url = Some(url.clone());
+                share.chunks_confirmed = 0;
+                share.chunk_key = None;
+                share.progress = 0.0;
+                share.stage = after_link;
+            });
+            return Ok(match linked {
+                Some(_) if after_link == ShareStage::Publishing => true,
+                Some(_) => self.finish(env, id, item, None, None),
+                None => false,
+            });
+        }
+
+        let chunked = std::fs::metadata(&file).map_err(unreadable)?.len() > SIMPLE_MAX;
+        // The chunks confirmed belong to their key: without it, from the
+        // first one again, under a new key.
+        let kept = share
+            .chunk_key
+            .clone()
+            .filter(|key| chunked && !key.is_empty() && share.chunks_confirmed > 0);
+        let mut resume = ChunkState {
+            confirmed: if kept.is_some() {
+                share.chunks_confirmed
+            } else {
+                0
+            },
+            check_sum: match kept {
+                Some(key) => key,
+                None if chunked => new_chunk_key(),
+                None => String::new(),
+            },
+        };
+        let key = Some(resume.check_sum.clone()).filter(|key| !key.is_empty());
+        let started = self.patch(env, id, |share| {
+            share.remote_id = Some(remote_id.clone());
+            share.chunk_key = key.clone();
+            share.chunks_confirmed = resume.confirmed;
+            share.error = None;
+            share.next_try_ms = None;
+        });
+        if started.is_none() {
+            return Ok(false);
+        }
+
+        let meta = UploadMeta {
+            title: stem(item),
+            game: Some(item.game.clone()),
+            last_modified_ms: item.mtime_ms,
+            image,
+        };
+        // What the server confirmed, kept as the upload goes: a crash, or
+        // a PC switched off, resumes after it.
+        let mut confirmed = resume.confirmed;
+        let mut restarted = false;
+        let mut progress = |sent: u64, total: u64| {
+            if last_rate.elapsed() >= THROTTLE_EVERY {
+                last_rate = Instant::now();
+                self.apply_throttle(env);
+            }
+            let done = fraction(sent, total);
+            let mut chunks = None;
+            if chunked && !restarted && key.is_some() {
+                // The chunk a byte is sent of follows the confirmed ones.
+                let n = u32::try_from(sent.saturating_sub(1) / CHUNK).unwrap_or(u32::MAX);
+                if n > confirmed {
+                    confirmed = n;
+                    chunks = Some((n, key.clone()));
+                } else if n + 1 < confirmed {
+                    // The server lost the set: the upload started again
+                    // under a key known when it ends.
+                    restarted = true;
+                    chunks = Some((0, None));
+                }
+            }
+            if chunks.is_some() || done >= shown + PROGRESS_STEP || done < shown {
+                shown = done;
+                self.patch(env, id, |share| {
+                    share.progress = done;
+                    if let Some((n, key)) = chunks {
+                        share.chunks_confirmed = n;
+                        share.chunk_key = key;
+                    }
+                });
+            }
+        };
+        let mut ctl = Control {
+            cancel,
+            throttle: &self.throttle,
+            progress: &mut progress,
+        };
+        let sent = transport.fireshare_upload(&server, &file, &meta, &mut resume, &mut ctl);
+        match sent {
+            Ok(outcome) => {
+                tracing::info!("share {id}: sent to Fireshare ({outcome:?})");
+                let linking = self.patch(env, id, |share| {
+                    share.stage = ShareStage::Linking;
+                    share.progress = 0.0;
+                    share.chunks_confirmed = 0;
+                    share.chunk_key = None;
+                });
+                Ok(linking.is_some())
+            }
+            Err(error) => {
+                // Where it stands, for the next try.
+                self.patch(env, id, |share| {
+                    share.chunks_confirmed = resume.confirmed;
+                    share.chunk_key =
+                        Some(resume.check_sum.clone()).filter(|key| chunked && !key.is_empty());
+                });
+                Err(error)
+            }
+        }
+    }
+
+    /// Waits for Fireshare to have the file of `share`, and takes its link.
+    fn link(
+        &self,
+        env: &dyn ShareEnv,
+        share: &Share,
+        item: &MediaItem,
+        cancel: &AtomicBool,
+    ) -> Result<bool, UploadError> {
+        let prefs = prefs_of(share).map_err(Failure::permanent)?;
+        let config = env.config().map_err(|m| Failure::new(m).permanent())?;
+        let server = fireshare_access(env, &config).map_err(Failure::permanent)?;
+        let image = item.kind == MediaKind::Screenshot;
+        let remote_id = share
+            .remote_id
+            .clone()
+            .ok_or_else(|| Failure::with(BAD_SETTINGS, "no remote id").permanent())?;
+        let url =
+            env.http()
+                .fireshare_link(&server, &remote_id, image, cancel, LinkWait::Published)?;
+        if prefs.public && !image {
+            let publishing = self.patch(env, share.id, |share| {
+                share.url = Some(url);
+                share.stage = ShareStage::Publishing;
+            });
+            return Ok(publishing.is_some());
+        }
+        Ok(self.finish(env, share.id, item, Some(url), None))
+    }
+
+    /// Makes the video of `share` public; whatever happens, the share is
+    /// done: its link works, and a note says why the video stayed private.
+    fn publish(
+        &self,
+        env: &dyn ShareEnv,
+        share: &Share,
+        item: &MediaItem,
+    ) -> Result<bool, UploadError> {
+        let config = env.config().map_err(|m| Failure::new(m).permanent())?;
+        let login = config
+            .share
+            .fireshare_user
+            .clone()
+            .filter(|user| !user.trim().is_empty())
+            .zip(env.secret(FIRESHARE_PASSWORD));
+        let made = match (login, &share.remote_id) {
+            (Some((user, password)), Some(remote_id)) => fireshare_access(env, &config)
+                .map_err(|failure| failure.title)
+                .and_then(|server| {
+                    env.http()
+                        .fireshare_public(&server, &user, &password, remote_id)
+                        .map_err(|error| match error {
+                            PublicError::Mfa => MFA.to_owned(),
+                            PublicError::BadLogin => BAD_LOGIN.to_owned(),
+                            PublicError::Other(error) => title_of(&error),
+                        })
+                }),
+            _ => Err(NO_LOGIN.to_owned()),
+        };
+        let note = made.err().map(|reason| {
+            let reason = self.scrub(env, share, &reason);
+            tracing::warn!("share {}: the video stayed private ({reason})", share.id);
+            format!("{STAYED_PRIVATE} ({reason})")
+        });
+        Ok(self.finish(env, share.id, item, None, note))
+    }
+
+    /// The share `id` has its link (`url`, or the one in its row): done.
+    /// The link goes to the clipboard and in a toast, the media is marked
+    /// shared, the copy in the cache is deleted. Always `false`: nothing
+    /// more to do.
+    fn finish(
+        &self,
+        env: &dyn ShareEnv,
+        id: i64,
+        item: &MediaItem,
+        url: Option<String>,
+        note: Option<String>,
+    ) -> bool {
+        let done = self.patch(env, id, |share| {
+            if url.is_some() {
+                share.url = url;
+            }
+            share.note = note;
+            share.stage = ShareStage::Done;
+            share.progress = 1.0;
+            share.error = None;
+            share.next_try_ms = None;
+            share.copy_path = None;
+            share.chunks_confirmed = 0;
+            share.chunk_key = None;
+        });
+        self.remove_cache(id);
+        let Some(share) = done else {
+            return false;
+        };
+        let url = share.url.clone().unwrap_or_default();
+        tracing::info!("share {id} of {} done", item.name);
+        self.mark_media(env, share.media_id, UploadStatus::Done, Some(&url));
+        let told = match env.clipboard_text(&url) {
+            Ok(()) => format!("Lien copié : {url}"),
+            Err(e) => {
+                tracing::warn!("link not copied: {e}");
+                format!("Partage terminé : {url}")
+            }
+        };
+        env.toast(Toast::info(match &share.note {
+            Some(note) => format!("{told} — {note}"),
+            None => told,
+        }));
+        false
+    }
+
+    /// A stage of the share `id` failed on the upload thread.
+    fn step_failed(&self, env: &dyn ShareEnv, id: i64, error: UploadError) {
+        match error {
+            // The app exits: the share stays as it is. Cancelled by hand:
+            // its row is closed already, `send` deletes its copy.
+            UploadError::Cancelled => {
+                if self
+                    .load(env, id)
+                    .is_none_or(|(share, _)| !share.stage.is_open())
+                {
+                    self.remove_cache(id);
+                }
+            }
+            UploadError::Transient {
+                message,
+                retry_after,
+            } => {
+                let Some((share, _)) = self.load(env, id) else {
+                    self.remove_cache(id);
+                    return;
+                };
+                let attempts = share.attempts + 1;
+                if attempts >= MAX_ATTEMPTS {
+                    self.patch(env, id, |share| share.attempts = attempts);
+                    self.fail(env, id, &message, None);
+                    return;
+                }
+                let step = (attempts as usize - 1).min(BACKOFF.len() - 1);
+                let wait = BACKOFF[step].max(retry_after.unwrap_or_default());
+                let message = self.scrub(env, &share, &message);
+                tracing::info!("share {id}: try {attempts} failed ({message}), again in {wait:?}");
+                let at = env.now_ms() + i64::try_from(wait.as_millis()).unwrap_or(i64::MAX / 2);
+                self.patch(env, id, |share| {
+                    share.attempts = attempts;
+                    share.error = Some(message);
+                    share.next_try_ms = Some(at);
+                    share.progress = 0.0;
+                });
+            }
+            UploadError::Permanent { title, detail } => {
+                if title.contains(IMAGES_REFUSED) {
+                    self.set_images_refused(true);
+                }
+                self.fail(env, id, &title, Some(&detail));
+            }
+        }
+    }
+}
+
+/// The scheduler thread (`clipper-app-shares`).
+fn schedule(env: Arc<dyn ShareEnv>) {
+    let queue = &env.app_state().shares;
+    let guarded = |what: &str, work: &mut dyn FnMut()| {
+        if catch_unwind(AssertUnwindSafe(work)).is_err() {
+            tracing::error!("the shares go on after a panic ({what})");
+        }
+    };
+    guarded("resume", &mut || queue.resume(&*env));
+    loop {
+        let ends = {
+            let mut state = lock(&queue.state);
+            if state.stopping {
+                return;
+            }
+            state.woken = false;
+            std::mem::take(&mut state.ends)
+        };
+        for (id, end) in ends {
+            let mut end = Some(end);
+            guarded("copy end", &mut || {
+                if let Some(end) = end.take() {
+                    queue.copy_ended(&env, id, end);
+                }
+            });
+        }
+        let mut next = None;
+        guarded("pass", &mut || next = queue.pass(&env));
+
+        let mut state = lock(&queue.state);
+        if state.stopping {
+            return;
+        }
+        if state.woken {
+            continue;
+        }
+        state.waiting = true;
+        // Woken by a request, the end of a copy or of an upload, a game
+        // change; or when a share that waits is due.
+        let mut state = match next {
+            Some(wait) => {
+                queue
+                    .wake
+                    .wait_timeout(state, wait)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            }
+            None => queue
+                .wake
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner),
+        };
+        state.waiting = false;
+    }
+}
+
+/// The upload thread (`clipper-app-upload`): sends the share `id`, then
+/// frees the place and wakes the scheduler.
+fn send_share(env: Arc<dyn ShareEnv>, id: i64, cancel: Arc<AtomicBool>) {
+    let queue = &env.app_state().shares;
+    if catch_unwind(AssertUnwindSafe(|| queue.send(&*env, id, &cancel))).is_err() {
+        tracing::error!("the upload of share {id} panicked");
+        queue.fail(
+            &*env,
+            id,
+            UPLOAD_PANICKED,
+            Some("the upload thread panicked"),
+        );
+    }
+    let mut state = lock(&queue.state);
+    state.sending = None;
+    state.woken = true;
+    drop(state);
+    queue.throttle.set_rate(0);
+    queue.wake.notify_all();
+}
+
+/// What the user is told when a request cannot be recorded.
+fn request_error(error: &LibraryError) -> String {
+    match error {
+        LibraryError::NotFound(_) => MEDIA_GONE.into(),
+        LibraryError::ShareExists(_) => ALREADY_SHARED.into(),
+        other => format!("Le partage n'a pas pu être enregistré : {other}"),
+    }
+}
+
+/// The resolved profile of the media `item`, and the executable of its
+/// game: the game that runs if it is its game, else the game profile whose
+/// folder is the one of the media, else the default profile.
+fn profile_of(
+    env: &dyn ShareEnv,
+    config: &Config,
+    item: &MediaItem,
+) -> (clipper_core::config::profile::Profile, Option<String>) {
+    let status = env.status();
+    let profiles = env.profiles();
+    let folder = item.game.to_lowercase();
+    let running = status.game_exe.filter(|_| {
+        status
+            .game
+            .as_deref()
+            .is_some_and(|name| sanitize_name(name).to_lowercase() == folder)
+    });
+    let (game, exe) = match running {
+        Some(exe) => (find_profile(&profiles, &exe), Some(exe)),
+        None => {
+            let game = find_profile_by_game(&profiles, &item.game);
+            (game, game.map(|game| game.exe.clone()))
+        }
+    };
+    (
+        resolve(&config.profile, game.map(|game| &game.overrides)),
+        exe,
+    )
+}
+
+/// The Fireshare server of the settings and its token.
+fn fireshare_access(env: &dyn ShareEnv, config: &Config) -> Result<FireshareAccess, Failure> {
+    let url = config
+        .share
+        .fireshare_url
+        .clone()
+        .filter(|url| !url.trim().is_empty());
+    match (url, env.secret(FIRESHARE_TOKEN)) {
+        (Some(url), Some(token)) if !token.is_empty() => Ok(FireshareAccess { url, token }),
+        _ => Err(Failure::new(FIRESHARE_UNSET)),
+    }
+}
+
+/// The frozen settings of `share`.
+fn prefs_of(share: &Share) -> Result<SharePrefs, Failure> {
+    serde_json::from_str(&share.settings).map_err(|e| Failure::with(BAD_SETTINGS, e))
+}
+
+/// What the upload of `share` does while a game runs.
+fn upload_when(share: &Share) -> UploadWhen {
+    prefs_of(share).map_or(UploadWhen::default(), |prefs| prefs.upload_when)
+}
+
+fn audio_of(prefs: &SharePrefs) -> ShareAudio {
+    if prefs.strip_voice {
+        ShareAudio::StripVoice
+    } else {
+        ShareAudio::Default
+    }
+}
+
+/// The name of the media without its extension: the name of its copy, and
+/// its title on the server.
+fn stem(item: &MediaItem) -> String {
+    Path::new(&item.name).file_stem().map_or_else(
+        || item.name.clone(),
+        |stem| stem.to_string_lossy().into_owned(),
+    )
+}
+
+/// The size the copy `plan` should have, in bytes.
+fn expected_bytes(plan: &ExportPlan) -> u64 {
+    let audio: u64 = plan.audio.iter().map(|track| track.bitrate_bps).sum();
+    let bits = u128::from(plan.video_bitrate_bps + audio) * u128::from(plan.duration_ms) / 1000;
+    u64::try_from(bits / 8).unwrap_or(u64::MAX)
+}
+
+/// Discord's file size limit of the settings, in bytes.
+fn discord_limit(share: &ShareConfig) -> u64 {
+    u64::from(share.discord_limit_mib) * 1024 * 1024
+}
+
+fn put_for_discord(env: &dyn ShareEnv, what: &ForDiscord) -> Result<(), String> {
+    match what {
+        ForDiscord::File(file) => env.clipboard_files(std::slice::from_ref(file)),
+        ForDiscord::Image(png) => env.clipboard_image(png),
+    }
+}
+
+/// The copy of `share` is to be made (again): what was known of the file
+/// sent (its id on the server, its chunks) is about another file.
+fn forget_copy(share: &mut Share) {
+    share.progress = 0.0;
+    share.copy_path = None;
+    share.remote_id = None;
+    share.chunks_confirmed = 0;
+    share.chunk_key = None;
+}
+
+/// The French part of an upload error, without its technical detail.
+fn title_of(error: &UploadError) -> String {
+    match error {
+        UploadError::Transient { message, .. } => message.clone(),
+        UploadError::Permanent { title, .. } => title.clone(),
+        UploadError::Cancelled => error.to_string(),
+    }
+}
+
+fn fraction(sent: u64, total: u64) -> f32 {
+    if total == 0 {
+        0.0
+    } else {
+        (sent as f64 / total as f64).clamp(0.0, 1.0) as f32
+    }
+}
+
+/// A new name for a set of chunks on the server: 128 random bits, in
+/// hexadecimal. Empty when the system gives none: the upload draws its own
+/// (and nothing is resumed before it has ended once).
+fn new_chunk_key() -> String {
+    let mut bytes = [0u8; 16];
+    match getrandom::fill(&mut bytes) {
+        Ok(()) => bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
+        Err(e) => {
+            tracing::warn!("no random chunk key: {e}");
+            String::new()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

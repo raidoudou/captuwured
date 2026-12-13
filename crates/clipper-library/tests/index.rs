@@ -680,6 +680,19 @@ fn one_share_per_media_and_destination() {
     ));
 }
 
+/// A worker may still hold the id of a share deleted with its media: that
+/// id must never come to name another share.
+#[test]
+fn the_id_of_a_deleted_share_is_never_given_again() {
+    let (_dir, _root, mut lib, [a, b]) = two_shots();
+    let first = lib.add_share(a, "fireshare", "{}", true).unwrap();
+    let last = lib.add_share(a, "discord", "{}", true).unwrap();
+    lib.forget(&[a]).unwrap();
+    let next = lib.add_share(b, "fireshare", "{}", true).unwrap();
+    assert!(next.id > last.id && last.id > first.id);
+    assert!(matches!(lib.share(last.id), Err(LibraryError::NotFound(_))));
+}
+
 #[test]
 fn shares_are_deleted_with_their_media() {
     let (_dir, root, mut lib, [a, b]) = two_shots();

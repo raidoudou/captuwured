@@ -68,6 +68,9 @@ const PROGRESS_STEP: f32 = 0.01;
 
 pub(crate) const BUSY: &str = "Un export est déjà en cours";
 
+/// Why a job is refused once the queue is stopped ([`ExportJobs::stop`]).
+pub(crate) const CLOSED: &str = "L'application se ferme";
+
 /// Where an export is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -229,6 +232,8 @@ struct Queue {
     running: Option<Running>,
     /// Whether a thread empties the queue; without one, nothing waits.
     worker: bool,
+    /// The app exits ([`ExportJobs::stop`]): nothing more is accepted.
+    closed: bool,
 }
 
 /// A job that waits.
@@ -421,11 +426,13 @@ impl ExportJobs {
         }
     }
 
-    /// The app exits: every job is cancelled ([`ExportJobs::cancel_all`];
-    /// the `.part` of the export that runs is deleted) and the export that
-    /// runs is waited for, `timeout` at most. `false`: it was still running
-    /// (the process ends anyway).
+    /// The app exits: the queue is closed (every job asked from now on is
+    /// refused, [`CLOSED`]), every job is cancelled
+    /// ([`ExportJobs::cancel_all`]; the `.part` of the export that runs is
+    /// deleted) and the export that runs is waited for, `timeout` at most.
+    /// `false`: it was still running (the process ends anyway).
     pub fn stop(&self, timeout: Duration) -> bool {
+        lock(&self.queue).closed = true;
         self.cancel_all();
         let Some(thread) = lock(&self.thread).take() else {
             return true;
@@ -523,7 +530,8 @@ impl Drop for Finish<'_> {
 /// Puts `job` in the queue of the exports and returns at once; it runs on
 /// the export thread when its turn comes ([`Priority`]). Refused, its
 /// `on_end` never called: a second export of the editor while one runs or
-/// waits ([`BUSY`]), or no thread to run it.
+/// waits ([`BUSY`]), a queue stopped because the app exits ([`CLOSED`]), or
+/// no thread to run it.
 ///
 /// An export of the editor tells where it is with [`EDITOR_EXPORT`]:
 /// `waiting` at once when a copy runs, which it lets end.
@@ -535,6 +543,9 @@ pub(crate) fn enqueue(
     let jobs = &env.app_state().exports;
     let editor = job.priority == Priority::Editor;
     let mut queue = lock(&jobs.queue);
+    if queue.closed {
+        return Err(CLOSED.into());
+    }
     if editor && queue.has_editor() {
         return Err(BUSY.into());
     }
@@ -746,8 +757,9 @@ fn run(
 }
 
 /// The copy at `path` dated as the original (`created`), then indexed and
-/// told with `library-changed`. Its id, when it could be indexed.
-fn index(env: &dyn ExportEnv, path: &Path, created: Option<SystemTime>) -> Option<i64> {
+/// told with `library-changed`. Its id, when it could be indexed. Also for
+/// a Discord copy, which the share queue indexes once it knows it fits.
+pub(crate) fn index(env: &dyn ExportEnv, path: &Path, created: Option<SystemTime>) -> Option<i64> {
     if let Some(created) = created {
         use std::os::windows::fs::FileTimesExt;
         let dated = std::fs::File::options()
@@ -1265,11 +1277,13 @@ mod tests {
     #[test]
     fn quitting_cancels_the_export_and_waits_for_it() {
         let temp = tempfile::tempdir().unwrap();
-        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        let (env, _, _) = setup(temp.path(), AMF_SHARED);
         // Nothing runs: nothing to wait for.
         assert!(env.state.exports.stop(Duration::from_secs(3)));
 
         // An export writing its `.part`, deleted when it is cancelled.
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
         let started = Arc::new(AtomicBool::new(false));
         let writing = {
             let started = Arc::clone(&started);
@@ -1299,7 +1313,10 @@ mod tests {
         assert_eq!(files_of(clip.path.parent().unwrap()), ["a.mp4"]);
         assert!(!env.state.exports.busy());
 
-        // An export that does not stop in time: not waited for longer.
+        // An export that does not stop in time: not waited for longer. (In
+        // another app: a stopped queue takes nothing more.)
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
         let gate = Arc::new(Gate::default());
         let deaf = {
             let gate = Arc::clone(&gate);
@@ -1757,6 +1774,34 @@ mod tests {
         assert_eq!(env.phases(), ["waiting", "cancelled"]);
         assert!(env.toasts().is_empty());
         assert_eq!(files_of(clip.path.parent().unwrap()), ["a.mp4"]);
+    }
+
+    #[test]
+    fn nothing_is_accepted_once_the_queue_is_stopped() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        let (told, ends) = mpsc::channel();
+        // Cancelling every job does not close the queue.
+        env.state.exports.cancel_all();
+        let job = copy_job(&env, &clip, &edit, "avant", Priority::AutoShare, &told);
+        share(&env, quick, job);
+        env.state.exports.join();
+        assert_eq!(next_end(&ends).0, "avant");
+
+        assert!(env.state.exports.stop(Duration::from_secs(3)));
+        // A copy asked while the app exits: refused, its end never told.
+        let job = copy_job(&env, &clip, &edit, "tard", Priority::AutoShare, &told);
+        let env_dyn: Arc<dyn ExportEnv> = Arc::clone(&env) as Arc<dyn ExportEnv>;
+        assert_eq!(enqueue(env_dyn, Arc::new(never), job).unwrap_err(), CLOSED);
+        assert_eq!(CLOSED, "L'application se ferme");
+        // An export of the editor too.
+        assert_eq!(
+            export_with(&env, never, clip.id, &edit, "x").unwrap_err(),
+            CLOSED
+        );
+        assert!(ends.try_recv().is_err());
+        assert!(!env.state.exports.busy());
+        assert!(env.phases().is_empty());
     }
 
     #[test]

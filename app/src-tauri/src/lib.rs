@@ -10,6 +10,7 @@ pub mod exports;
 pub mod host;
 pub mod logging;
 pub mod protocol;
+pub mod shares;
 pub mod state;
 pub mod status;
 pub mod tray;
@@ -33,6 +34,10 @@ pub const AUTOSTART_ARG: &str = "--autostart";
 
 /// How long an export cancelled when the app exits is waited for.
 const EXPORT_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long the shares are waited for when the app exits (an upload that
+/// is cut goes on at the next launch).
+const SHARES_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Title of the message box of an app that cannot start.
 const FATAL_TITLE: &str = "Raidtech Clipper ne peut pas démarrer";
@@ -125,6 +130,8 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         editor::default_editor_dir().map_err(|e| format!("Dossier de l'éditeur : {e}"))?;
     // What an editor that was not closed (crash, power cut) left behind.
     editor::clean_leftovers(&editor_dir);
+    let shares_dir =
+        shares::default_shares_dir().map_err(|e| format!("Dossier des partages : {e}"))?;
     app.manage(AppState {
         paths: paths.clone(),
         config: Mutex::new(config.clone()),
@@ -136,6 +143,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         editor: Default::default(),
         editor_dir,
         exports: Default::default(),
+        shares: shares::ShareQueue::new(shares_dir),
         library_select: Default::default(),
     });
     app.manage(protocol::ThumbPool::default());
@@ -183,6 +191,10 @@ fn setup(app: &AppHandle) -> Result<(), String> {
             }
         });
     }
+
+    // The shares left open by the last run go on; without an index there
+    // is none.
+    state.shares.start(std::sync::Arc::new(app.clone()));
 
     if !autostart {
         windows::open_or_report(app, WindowKind::Library);
@@ -267,9 +279,12 @@ pub fn run() {
         // Whatever the way out, the engine finishes its files.
         RunEvent::Exit => {
             if let Some(state) = app.try_state::<AppState>() {
-                // Asked first, so that it stops while the engine stops; an
-                // export cancelled deletes its `.part`.
-                state.exports.cancel();
+                // Asked first, so that they stop while the engine stops; an
+                // export cancelled deletes its `.part`. A share whose copy
+                // or upload is cut stays open: it goes on at the next
+                // launch.
+                state.exports.cancel_all();
+                state.shares.stop(SHARES_STOP_TIMEOUT);
                 state.host.shutdown();
                 state.exports.stop(EXPORT_STOP_TIMEOUT);
                 // The session of the editor (its proxy cancelled, its
