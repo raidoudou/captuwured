@@ -22,7 +22,7 @@ use ffmpeg_next::{
 use crate::filters::even;
 use crate::{EditError, SourceInfo, SourceTrack};
 
-const MICROS: Rational = Rational(1, 1_000_000);
+pub(crate) const MICROS: Rational = Rational(1, 1_000_000);
 
 /// Largest width or height of a JPEG.
 const JPEG_MAX_SIDE: u64 = 65_500;
@@ -32,16 +32,16 @@ const JPEG_MAX_SIDE: u64 = 65_500;
 /// thread of its own that would compete with a running game.
 const DECODER_THREADS: usize = 1;
 
-fn invalid(msg: impl Into<String>) -> EditError {
+pub(crate) fn invalid(msg: impl Into<String>) -> EditError {
     EditError::Invalid(msg.into())
 }
 
 /// An [`EditError::Ffmpeg`] saying that `what` failed.
-fn failed(what: &str) -> impl Fn(ff::Error) -> EditError + '_ {
+pub(crate) fn failed(what: &str) -> impl Fn(ff::Error) -> EditError + '_ {
     move |e| EditError::Ffmpeg(format!("{what}: {e}"))
 }
 
-fn open(path: &Path) -> Result<Input, EditError> {
+pub(crate) fn open(path: &Path) -> Result<Input, EditError> {
     clipper_core::init()?;
     format::input(path)
         .map_err(|e| EditError::Ffmpeg(format!("cannot open {}: {e}", path.display())))
@@ -83,13 +83,13 @@ fn keep_only(input: &mut Input, keep: usize, keyframes_only: bool) {
 }
 
 /// The video stream of a clip.
-struct VideoStream {
-    index: usize,
-    time_base: Rational,
-    parameters: codec::Parameters,
+pub(crate) struct VideoStream {
+    pub(crate) index: usize,
+    pub(crate) time_base: Rational,
+    pub(crate) parameters: codec::Parameters,
 }
 
-fn video_stream(input: &Input) -> Result<VideoStream, EditError> {
+pub(crate) fn video_stream(input: &Input) -> Result<VideoStream, EditError> {
     let stream = input
         .streams()
         .best(media::Type::Video)

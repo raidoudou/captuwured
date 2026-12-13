@@ -1,0 +1,140 @@
+//! Writing of a copy: an MP4 written as `<name>.mp4.part`, renamed once
+//! complete. The name is reserved at creation (` (2)`, ` (3)`… when taken);
+//! a copy that is not finished leaves no file.
+
+use std::fs::{File, OpenOptions};
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+use clipper_core::library::reserve_path;
+use clipper_core::mux::{StreamParams, add_stream};
+use ffmpeg_next::format::context::Output;
+use ffmpeg_next::{Dictionary, Packet, Rational, format};
+
+use crate::EditError;
+use crate::source::{failed, invalid};
+
+/// `FILE_SHARE_READ | FILE_SHARE_WRITE`, without `FILE_SHARE_DELETE`.
+const SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+
+/// The MP4 of a copy being written.
+///
+/// Dropped without [`Writer::finish`] (error, cancellation), it deletes its
+/// `.part` file.
+pub struct Writer {
+    /// `None` once closed.
+    output: Option<Output>,
+    /// A handle on the `.part` file that does not share the right to delete
+    /// it, held from the reservation of the name to the rename: nobody (the
+    /// library rescan, which deletes the old `.part` files of the app) can
+    /// delete or rename the file of a copy that is still being written,
+    /// whatever FFmpeg does with its own handles (the faststart pass reopens
+    /// the file).
+    guard: Option<File>,
+    final_path: PathBuf,
+    part_path: PathBuf,
+    /// Time base of each stream, as the muxer set it.
+    time_bases: Vec<Rational>,
+    finished: bool,
+}
+
+impl Writer {
+    /// Starts the MP4 at `path` (or ` (2)`, ` (3)`… when the name is taken)
+    /// with `streams`, in this order. `faststart`: the `moov` box is moved to
+    /// the start of the file by [`Writer::finish`] (the file is written
+    /// twice).
+    pub fn create(
+        path: &Path,
+        streams: &[StreamParams],
+        faststart: bool,
+    ) -> Result<Writer, EditError> {
+        clipper_core::init()?;
+        let (final_path, part_path) = reserve_path(path)?;
+        // From here on, dropping the writer deletes the `.part`.
+        let mut writer = Writer {
+            output: None,
+            guard: None,
+            final_path,
+            part_path,
+            time_bases: Vec::new(),
+            finished: false,
+        };
+        writer.guard = Some(
+            OpenOptions::new()
+                .read(true)
+                .share_mode(SHARE_READ_WRITE)
+                .open(&writer.part_path)?,
+        );
+        let output = format::output_as(&writer.part_path, "mp4").map_err(|e| {
+            EditError::Ffmpeg(format!("cannot create {}: {e}", writer.part_path.display()))
+        })?;
+        let output = writer.output.insert(output);
+        for params in streams {
+            add_stream(output, params)?;
+        }
+        let mut options = Dictionary::new();
+        if faststart {
+            options.set("movflags", "+faststart");
+        }
+        output
+            .write_header_with(options)
+            .map_err(failed("cannot start the copy"))?;
+        writer.time_bases = output.streams().map(|stream| stream.time_base()).collect();
+        Ok(writer)
+    }
+
+    /// Writes `packet`, whose timestamps are in `time_base`, to the stream
+    /// `stream` (index in the `streams` of [`Writer::create`]). The packets
+    /// of all the streams must come in dts order, more or less: the muxer
+    /// holds them back until it can interleave them.
+    pub fn write(
+        &mut self,
+        stream: usize,
+        mut packet: Packet,
+        time_base: Rational,
+    ) -> Result<(), EditError> {
+        let out_time_base = *self
+            .time_bases
+            .get(stream)
+            .ok_or_else(|| invalid(format!("the copy has no stream {stream}")))?;
+        let output = self
+            .output
+            .as_mut()
+            .ok_or_else(|| invalid("the copy is closed"))?;
+        packet.set_stream(stream);
+        packet.rescale_ts(time_base, out_time_base);
+        packet.set_position(-1);
+        packet
+            .write_interleaved(output)
+            .map_err(failed("cannot write the copy"))
+    }
+
+    /// Ends the file and gives it its name. Returns the path of the copy.
+    pub fn finish(mut self) -> Result<PathBuf, EditError> {
+        let mut output = self
+            .output
+            .take()
+            .ok_or_else(|| invalid("the copy is closed"))?;
+        // With faststart, the whole file is rewritten here.
+        output
+            .write_trailer()
+            .map_err(failed("cannot finish the copy"))?;
+        // A file must be closed to be renamed.
+        drop(output);
+        self.guard = None;
+        std::fs::rename(&self.part_path, &self.final_path)?;
+        self.finished = true;
+        Ok(std::mem::take(&mut self.final_path))
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        // Closed first: an open file cannot be deleted.
+        self.output = None;
+        self.guard = None;
+        if !self.finished {
+            let _ = std::fs::remove_file(&self.part_path);
+        }
+    }
+}

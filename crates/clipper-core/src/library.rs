@@ -100,7 +100,7 @@ pub fn local_now() -> SYSTEMTIME {
 /// Picks the first free name among `path`, `stem (2).ext`, `stem (3).ext`…
 /// and reserves it by exclusively creating its `.part` file. Returns the
 /// final path and the `.part` path to write to.
-pub(crate) fn reserve_path(path: &Path) -> Result<(PathBuf, PathBuf), CoreError> {
+pub fn reserve_path(path: &Path) -> Result<(PathBuf, PathBuf), CoreError> {
     for n in 1u32.. {
         let candidate = numbered(path, n);
         if candidate.exists() {

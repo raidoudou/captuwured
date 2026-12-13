@@ -84,6 +84,61 @@ pub fn write_clip(
     result
 }
 
+/// Adds to `octx` (before its header is written) the stream described by
+/// `params`: codec parameters, title (`title` and `handler_name`), "default"
+/// disposition set or cleared explicitly, time base (90 kHz for video, the
+/// sample rate for audio) and codec tag (`hvc1` for HEVC, else the muxer's).
+pub fn add_stream(
+    octx: &mut format::context::Output,
+    params: &StreamParams,
+) -> Result<(), CoreError> {
+    let mut stream = octx.add_stream(codec::Id::None)?;
+    stream.set_parameters(params.parameters.clone());
+    if let Some(title) = &params.title {
+        // `title` is what players list; the MP4 muxer writes
+        // `handler_name` as the track's `hdlr` name, shown by the rest.
+        let mut metadata = ffmpeg_next::Dictionary::new();
+        metadata.set("title", title);
+        metadata.set("handler_name", title);
+        stream.set_metadata(metadata);
+    }
+    // SAFETY: the stream is valid while `octx` lives. Only the flagged
+    // tracks are "default", so players start with the Mix track alone.
+    unsafe {
+        let st = stream.as_mut_ptr();
+        let default = ffmpeg_next::ffi::AV_DISPOSITION_DEFAULT;
+        if params.default {
+            (*st).disposition |= default;
+        } else {
+            (*st).disposition &= !default;
+        }
+    }
+    let time_base = match params.kind {
+        StreamKind::Video => VIDEO_TIME_BASE,
+        StreamKind::Audio(_) => {
+            // SAFETY: the stream's codecpar is valid while `octx` lives.
+            let rate = unsafe { (*stream.parameters().as_ptr()).sample_rate };
+            if rate > 0 {
+                Rational(1, rate)
+            } else {
+                VIDEO_TIME_BASE
+            }
+        }
+    };
+    stream.set_time_base(time_base);
+    // SAFETY: as above. The encoder's codec tag may not suit MP4; let
+    // the muxer choose it, except for HEVC where it would pick `hev1`:
+    // `hvc1` is the tag Apple players and most browsers require.
+    unsafe {
+        let par = (*stream.as_mut_ptr()).codecpar;
+        (*par).codec_tag = if (*par).codec_id == ffmpeg_next::ffi::AVCodecID::AV_CODEC_ID_HEVC {
+            HVC1_TAG
+        } else {
+            0
+        };
+    }
+    Ok(())
+}
 /// Muxes the packets into an MP4 at `part`, timestamps rebased so `origin`
 /// (the smallest dts) is 0. Returns the clip duration in µs.
 fn mux(
@@ -95,51 +150,7 @@ fn mux(
     let mut octx = format::output_as(part, "mp4")?;
 
     for params in streams {
-        let mut stream = octx.add_stream(codec::Id::None)?;
-        stream.set_parameters(params.parameters.clone());
-        if let Some(title) = &params.title {
-            // `title` is what players list; the MP4 muxer writes
-            // `handler_name` as the track's `hdlr` name, shown by the rest.
-            let mut metadata = ffmpeg_next::Dictionary::new();
-            metadata.set("title", title);
-            metadata.set("handler_name", title);
-            stream.set_metadata(metadata);
-        }
-        // SAFETY: the stream is valid while `octx` lives. Only the flagged
-        // tracks are "default", so players start with the Mix track alone.
-        unsafe {
-            let st = stream.as_mut_ptr();
-            let default = ffmpeg_next::ffi::AV_DISPOSITION_DEFAULT;
-            if params.default {
-                (*st).disposition |= default;
-            } else {
-                (*st).disposition &= !default;
-            }
-        }
-        let time_base = match params.kind {
-            StreamKind::Video => VIDEO_TIME_BASE,
-            StreamKind::Audio(_) => {
-                // SAFETY: the stream's codecpar is valid while `octx` lives.
-                let rate = unsafe { (*stream.parameters().as_ptr()).sample_rate };
-                if rate > 0 {
-                    Rational(1, rate)
-                } else {
-                    VIDEO_TIME_BASE
-                }
-            }
-        };
-        stream.set_time_base(time_base);
-        // SAFETY: as above. The encoder's codec tag may not suit MP4; let
-        // the muxer choose it, except for HEVC where it would pick `hev1`:
-        // `hvc1` is the tag Apple players and most browsers require.
-        unsafe {
-            let par = (*stream.as_mut_ptr()).codecpar;
-            (*par).codec_tag = if (*par).codec_id == ffmpeg_next::ffi::AVCodecID::AV_CODEC_ID_HEVC {
-                HVC1_TAG
-            } else {
-                0
-            };
-        }
+        add_stream(&mut octx, params)?;
     }
 
     // Deliberately no `movflags=+faststart`: it would re-copy the whole file

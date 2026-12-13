@@ -1,0 +1,237 @@
+//! Export of a copy: the one entry point of the exports.
+//!
+//! Fast: the video packets of the kept parts are copied as they are, each
+//! part from its keyframe, their timestamps shifted so that the parts follow
+//! each other; the sound is rendered apart ([`crate::render_audio`]) and
+//! written between them, in dts order.
+
+use std::ffi::c_int;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use clipper_core::mux::StreamParams;
+use clipper_core::replay::{EncodedPacket, StreamKind};
+use ffmpeg_next::format::context::Input;
+use ffmpeg_next::{self as ff, Packet, Rescale, codec, ffi};
+
+use crate::audio::{audio_streams, render_audio_with};
+use crate::mux::Writer;
+use crate::source::{MICROS, VideoStream, failed, invalid, open, video_stream};
+use crate::{EditError, ExportPlan, Quality, SourceInfo};
+
+/// Share of the progress of a fast export that is the rendering of the
+/// sound, when there is some: copying the video is only reading and writing.
+const FAST_AUDIO_SHARE: f32 = 0.8;
+
+/// Exports the copy `plan` describes of the clip at `source` (analysed as
+/// `info`) into `out_dir`, as `<plan.file_stem>.mp4` (` (2)`, ` (3)`… when
+/// the name is taken). Returns the path of the copy.
+///
+/// The source is only read. The copy is written as `.mp4.part` and renamed
+/// at the end: an export that fails or is cancelled leaves no file.
+/// `progress` is told how far the export is, from 0 to 1, never going back;
+/// `cancel` is checked at every packet, and ends the export with
+/// [`EditError::Cancelled`].
+pub fn export(
+    source: &Path,
+    info: &SourceInfo,
+    plan: &ExportPlan,
+    out_dir: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<PathBuf, EditError> {
+    match plan.quality {
+        Quality::Fast => export_fast(source, info, plan, out_dir, cancel, progress),
+        Quality::Precise => Err(invalid("the precise export is not available")),
+    }
+}
+
+fn cancelled(cancel: &AtomicBool) -> Result<(), EditError> {
+    if cancel.load(Ordering::Relaxed) {
+        Err(EditError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+fn export_fast(
+    source: &Path,
+    info: &SourceInfo,
+    plan: &ExportPlan,
+    out_dir: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<PathBuf, EditError> {
+    if info.has_b_frames {
+        return Err(invalid("a clip with B-frames has no fast export"));
+    }
+    cancelled(cancel)?;
+    let mut input = open(source)?;
+    let video = video_stream(&input)?;
+    progress(0.0);
+    cancelled(cancel)?;
+
+    // The sound first: it is what takes time, and nothing is written yet.
+    let audio_share = if plan.audio.is_empty() {
+        0.0
+    } else {
+        FAST_AUDIO_SHARE
+    };
+    let audio = render_audio_with(source, plan, cancel, &mut |done| {
+        progress(done * audio_share)
+    })?;
+
+    let mut streams = vec![StreamParams {
+        kind: StreamKind::Video,
+        parameters: video.parameters.clone(),
+        title: None,
+        default: true,
+    }];
+    streams.extend(audio_streams(plan)?);
+    let path = out_dir.join(format!("{}.mp4", plan.file_stem));
+    let mut writer = Writer::create(&path, &streams, plan.faststart)?;
+    let mut sound = Sound::new(&audio);
+
+    keep_only(&mut input, video.index);
+    let total_us: i64 = plan.segments_us.iter().map(|(from, to)| to - from).sum();
+    let first_keyframe_us = info.keyframes_us.first().copied().unwrap_or(0);
+    // Where the part being copied starts in the copy.
+    let mut offset_us = 0i64;
+    for &(from_us, to_us) in &plan.segments_us {
+        let from = from_us.rescale(MICROS, video.time_base);
+        let shift = offset_us.rescale(MICROS, video.time_base) - from;
+        seek(&mut input, &video, from)?;
+        let mut started = false;
+        loop {
+            cancelled(cancel)?;
+            // A new packet each time: the writer takes it.
+            let mut packet = Packet::empty();
+            match packet.read(&mut input) {
+                Ok(()) => {}
+                Err(ff::Error::Eof) => break,
+                Err(e) => return Err(failed("cannot read the clip")(e)),
+            }
+            if packet.stream() != video.index {
+                continue;
+            }
+            let Some(pts) = packet.pts().or(packet.dts()) else {
+                continue;
+            };
+            // The time the analysis gives this picture.
+            let pts_us = pts.rescale(video.time_base, MICROS).max(0);
+            if pts_us >= to_us {
+                break;
+            }
+            if pts_us < from_us {
+                continue;
+            }
+            if !started {
+                if !packet.is_key() {
+                    // Pictures before the first keyframe of the clip cannot
+                    // be decoded: not copied. Anywhere else, the plan is not
+                    // one of this file.
+                    if pts_us < first_keyframe_us {
+                        continue;
+                    }
+                    return Err(invalid(format!(
+                        "the part at {from_us} µs does not start on a keyframe"
+                    )));
+                }
+                started = true;
+            }
+            let dts = packet.dts().unwrap_or(pts);
+            packet.set_pts(Some(pts + shift));
+            packet.set_dts(Some(dts + shift));
+            let at_us = offset_us + (pts_us - from_us);
+            sound.write_until(&mut writer, (dts + shift).rescale(video.time_base, MICROS))?;
+            writer.write(0, packet, video.time_base)?;
+            if total_us > 0 {
+                let copied = (at_us as f64 / total_us as f64).clamp(0.0, 1.0) as f32;
+                progress(audio_share + (1.0 - audio_share) * copied);
+            }
+        }
+        offset_us += to_us - from_us;
+    }
+    sound.write_until(&mut writer, i64::MAX)?;
+    cancelled(cancel)?;
+    let path = writer.finish()?;
+    progress(1.0);
+    Ok(path)
+}
+
+/// Makes the demuxer skip every stream but `keep`.
+fn keep_only(input: &mut Input, keep: usize) {
+    // SAFETY: `streams` holds `nb_streams` valid streams while `input` lives,
+    // and `discard` is a field the caller of libavformat may set at any time.
+    unsafe {
+        let context = input.as_mut_ptr();
+        for index in 0..(*context).nb_streams as usize {
+            let stream = *(*context).streams.add(index);
+            (*stream).discard = if index == keep {
+                ffi::AVDiscard::AVDISCARD_DEFAULT
+            } else {
+                ffi::AVDiscard::AVDISCARD_ALL
+            };
+        }
+    }
+}
+
+/// Moves the reading to the keyframe at `timestamp` (time base of the video
+/// stream), or the one before.
+fn seek(input: &mut Input, video: &VideoStream, timestamp: i64) -> Result<(), EditError> {
+    let stream = c_int::try_from(video.index).map_err(|_| invalid("stream index out of range"))?;
+    // SAFETY: the context is valid while `input` lives.
+    let sought = unsafe {
+        ffi::av_seek_frame(
+            input.as_mut_ptr(),
+            stream,
+            timestamp,
+            ffi::AVSEEK_FLAG_BACKWARD,
+        )
+    };
+    if sought < 0 {
+        return Err(failed("cannot seek in the clip")(ff::Error::from(sought)));
+    }
+    Ok(())
+}
+
+/// The rendered sound of a copy, written between its pictures.
+struct Sound<'a> {
+    /// `(stream of the copy, packet)`, in dts order.
+    packets: Vec<(usize, &'a EncodedPacket)>,
+    next: usize,
+}
+
+impl<'a> Sound<'a> {
+    /// `tracks`: the packets of each audio track of the copy, whose streams
+    /// follow the video (stream 0).
+    fn new(tracks: &'a [Vec<EncodedPacket>]) -> Sound<'a> {
+        let mut packets: Vec<(usize, &EncodedPacket)> = tracks
+            .iter()
+            .enumerate()
+            .flat_map(|(track, packets)| packets.iter().map(move |packet| (track + 1, packet)))
+            .collect();
+        // Stable: each track keeps its order.
+        packets.sort_by_key(|(_, packet)| packet.dts);
+        Sound { packets, next: 0 }
+    }
+
+    /// Writes the packets up to `dts_us` (included).
+    fn write_until(&mut self, writer: &mut Writer, dts_us: i64) -> Result<(), EditError> {
+        while let Some(&(stream, encoded)) = self.packets.get(self.next) {
+            if encoded.dts > dts_us {
+                break;
+            }
+            let mut packet = Packet::copy(&encoded.data);
+            packet.set_pts(Some(encoded.pts));
+            packet.set_dts(Some(encoded.dts));
+            packet.set_duration(encoded.duration);
+            if encoded.keyframe {
+                packet.set_flags(codec::packet::Flags::KEY);
+            }
+            writer.write(stream, packet, MICROS)?;
+            self.next += 1;
+        }
+        Ok(())
+    }
+}

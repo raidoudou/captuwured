@@ -1,0 +1,623 @@
+//! Fast export: the video packets copied from keyframe to cut, the audio
+//! mixed and re-encoded, the copy written beside its source.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use clipper_core::audio::AacEncoder;
+use clipper_edit::{
+    AudioMode, EditError, EditState, ExportPlan, FormatKind, Quality, SourceInfo, SourceStamp,
+    Writer, analyze, builtin_preset, export, plan_export,
+};
+use common::{ClipSpec, ffprobe, is_faststart, make_clip, tmp};
+use ffmpeg_next::{Packet, Rational, codec};
+
+/// Name of the test clips: one the app gives.
+const STEM: &str = "Jeu 2026-12-12 21-14-03";
+
+/// The 8 s test clip of the analysis tests, made once: 640×360, 30 fps,
+/// libx264, one keyframe per second, tracks `Mix` 440 Hz, `Jeu` 220 Hz,
+/// `Voix` silent, `Micro` 660 Hz, `Jeu + Voix + Micro` 330 Hz.
+fn master() -> &'static Path {
+    static CLIP: OnceLock<PathBuf> = OnceLock::new();
+    CLIP.get_or_init(|| {
+        let path = tmp("export-master").join("clip.mp4");
+        make_clip(&path, &ClipSpec::default());
+        path
+    })
+}
+
+/// A copy of the test clip, alone in a new folder.
+fn clip(name: &str) -> PathBuf {
+    let path = tmp(name).join(format!("{STEM}.mp4"));
+    std::fs::copy(master(), &path).unwrap();
+    path
+}
+
+/// The raw edit of the clip described by `info`.
+fn raw(info: &SourceInfo) -> EditState {
+    let has_mix = !info.tracks.is_empty();
+    EditState::new(
+        SourceStamp {
+            bytes: 0,
+            mtime_ms: 0,
+            duration_ms: (info.duration_us / 1000) as u64,
+        },
+        has_mix,
+    )
+}
+
+/// The edit of the tests: starts at 1 400 ms, the piece from 3 000 to
+/// 5 200 ms removed, ends at 8 000 ms. In fast mode: 1 000 to 3 000 ms then
+/// 5 000 to 8 000 ms of the source, 5 s.
+fn cuts(info: &SourceInfo) -> EditState {
+    let mut state = raw(info);
+    state.start_ms = 1_400;
+    state.end_ms = state.end_ms.min(8_000);
+    state.splits_ms = vec![3_000, 5_200];
+    state.removed_ms = vec![3_000];
+    state
+}
+
+fn plan(state: &EditState, info: &SourceInfo, source: &Path) -> ExportPlan {
+    let stem = source.file_stem().unwrap().to_str().unwrap();
+    let plan = plan_export(state, info, &builtin_preset(FormatKind::Original), stem).unwrap();
+    assert_eq!(plan.quality, Quality::Fast);
+    plan
+}
+
+/// Exports `state` of the clip at `source` into its folder.
+fn run(source: &Path, state: &EditState) -> Result<PathBuf, EditError> {
+    let info = analyze(source)?;
+    let plan = plan(state, &info, source);
+    let cancel = AtomicBool::new(false);
+    export(
+        source,
+        &info,
+        &plan,
+        source.parent().unwrap(),
+        &cancel,
+        &mut |_| {},
+    )
+}
+
+/// Names of the files of `dir`, sorted.
+fn files(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The audio track `track` (0: the first) of the file at `path`, decoded by
+/// the `ffmpeg` of the `PATH`: mono (mean of the channels), 48 kHz.
+fn decode_track(path: &Path, track: usize) -> Vec<f32> {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", &format!("0:a:{track}")])
+        // Not `-ac 1`: between float formats, it sums the channels at 0.707.
+        .args(["-af", "pan=mono|c0=0.5*c0+0.5*c1"])
+        .args(["-f", "f32le", "-ar", "48000", "-"])
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    assert!(
+        out.status.success(),
+        "ffmpeg could not decode track {track} of {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect()
+}
+
+/// What `ffmpeg` says when it decodes the whole file at `path`: empty when
+/// every stream decodes without an error.
+fn decode_errors(path: &Path) -> String {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0", "-f", "null", "-"])
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// Amplitude of the tone of `hz` in `samples` (48 kHz).
+fn tone(samples: &[f32], hz: f64) -> f64 {
+    let step = 2.0 * std::f64::consts::PI * hz / 48_000.0;
+    let (mut re, mut im) = (0.0f64, 0.0f64);
+    for (n, &sample) in samples.iter().enumerate() {
+        let angle = step * n as f64;
+        re += f64::from(sample) * angle.cos();
+        im += f64::from(sample) * angle.sin();
+    }
+    2.0 * (re * re + im * im).sqrt() / samples.len() as f64
+}
+
+/// Phase, in degrees, of the tone of `hz` in `samples` (48 kHz): 0 for a
+/// sine that starts with the first sample.
+fn phase(samples: &[f32], hz: f64) -> f64 {
+    let step = 2.0 * std::f64::consts::PI * hz / 48_000.0;
+    let (mut re, mut im) = (0.0f64, 0.0f64);
+    for (n, &sample) in samples.iter().enumerate() {
+        let angle = step * n as f64;
+        re += f64::from(sample) * angle.cos();
+        im += f64::from(sample) * angle.sin();
+    }
+    re.atan2(im).to_degrees()
+}
+
+fn peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0, |peak, s| peak.max(s.abs()))
+}
+
+fn db(ratio: f64) -> f64 {
+    20.0 * ratio.log10()
+}
+
+#[test]
+fn fast_export_cuts_on_keyframes() {
+    let source = clip("fast");
+    let info = analyze(&source).unwrap();
+    let plan = plan(&cuts(&info), &info, &source);
+    assert_eq!(
+        plan.segments_us,
+        vec![(1_000_000, 3_000_000), (5_000_000, 8_000_000)]
+    );
+
+    let cancel = AtomicBool::new(false);
+    let mut steps: Vec<f32> = Vec::new();
+    let started = Instant::now();
+    let copy = export(
+        &source,
+        &info,
+        &plan,
+        source.parent().unwrap(),
+        &cancel,
+        &mut |p| steps.push(p),
+    )
+    .unwrap();
+    eprintln!("fast export of the 8 s clip: {:?}", started.elapsed());
+
+    // Beside the source, named after it; nothing else is left.
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).mp4")));
+    assert_eq!(
+        files(source.parent().unwrap()),
+        vec![format!("{STEM} (édité).mp4"), format!("{STEM}.mp4")]
+    );
+
+    let probe = ffprobe(&copy);
+    assert!(
+        (probe.duration_s - 5.0).abs() <= 0.05,
+        "duration {}",
+        probe.duration_s
+    );
+    let rows: Vec<(&str, &str, &str, bool)> = probe
+        .streams
+        .iter()
+        .map(|s| {
+            (
+                s.codec_type.as_str(),
+                s.codec_name.as_str(),
+                s.title.as_str(),
+                s.default,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows[1..],
+        [
+            ("audio", "aac", "Mix", true),
+            ("audio", "aac", "Jeu", false),
+            ("audio", "aac", "Voix", false),
+            ("audio", "aac", "Micro", false),
+        ]
+    );
+    // The video is the source's: same codec, same size, same rate.
+    let (video, original) = (&probe.streams[0], &ffprobe(&source).streams[0]);
+    assert_eq!(
+        (video.codec_type.as_str(), video.codec_name.as_str()),
+        ("video", "h264")
+    );
+    assert_eq!(
+        (video.width, video.height),
+        (original.width, original.height)
+    );
+    assert_eq!((video.width, video.height), (640, 360));
+    assert!((video.avg_fps - 30.0).abs() <= 0.2, "fps {}", video.avg_fps);
+    // Every track covers the copy, from its start.
+    for stream in &probe.streams {
+        assert!(
+            stream.start_time_s.abs() <= 0.03,
+            "{} starts at {}",
+            stream.title,
+            stream.start_time_s
+        );
+        assert!(
+            (stream.duration_s - 5.0).abs() <= 0.05,
+            "{} lasts {}",
+            stream.title,
+            stream.duration_s
+        );
+    }
+    // The video packets are copied: the keyframes of the kept parts, one per
+    // second, the second part starting on its own.
+    let copied = analyze(&copy).unwrap();
+    assert_eq!(
+        copied.keyframes_us,
+        vec![0, 1_000_000, 2_000_000, 3_000_000, 4_000_000]
+    );
+    assert!(!copied.has_b_frames);
+    assert!(!is_faststart(&copy));
+    assert_eq!(decode_errors(&copy), "");
+
+    // The sound follows the cuts: each track holds its tone on both sides
+    // of the cut (2 s into the copy).
+    let game = decode_track(&copy, 1);
+    assert!(
+        (game.len() as i64 - 240_000).abs() <= 2_400,
+        "{}",
+        game.len()
+    );
+    for (from, to) in [(24_000, 86_400), (105_600, 216_000)] {
+        let level = tone(&game[from..to], 220.0);
+        assert!((0.4..=0.6).contains(&level), "220 Hz at {level}");
+    }
+
+    // And it stays in time with the pictures: the tones of the source are
+    // sines that start at 0 and the parts start on whole seconds, so each
+    // part of the copy holds a sine that starts with it. A millisecond off
+    // would turn 220 Hz by 79 degrees, 660 Hz by 238.
+    let mic = decode_track(&copy, 3);
+    for (from, to) in [(0, 96_000), (96_000, 240_000)] {
+        for (track, hz) in [(&game, 220.0), (&mic, 660.0)] {
+            let turned = phase(&track[from..to.min(track.len())], hz);
+            assert!(turned.abs() <= 10.0, "{hz} Hz turned by {turned} degrees");
+        }
+    }
+
+    // Progress goes from 0 to 1 and never back.
+    assert!(steps.len() > 10, "{} steps", steps.len());
+    assert_eq!(steps.first(), Some(&0.0));
+    assert_eq!(steps.last(), Some(&1.0));
+    assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+}
+
+#[test]
+fn a_muted_track_is_silent_and_gains_apply() {
+    let source = clip("gains");
+    let info = analyze(&source).unwrap();
+    let mut state = cuts(&info);
+    state.audio.mode = AudioMode::Separate;
+    state.audio.mic.muted = true;
+    state.audio.game.gain = 0.5;
+    let copy = run(&source, &state).unwrap();
+
+    // Micro, muted: silence (-60 dBFS at most).
+    let mic = decode_track(&copy, 3);
+    assert!(mic.len() > 200_000);
+    assert!(peak(&mic) <= 0.001, "Micro peaks at {}", peak(&mic));
+
+    // Mix: Jeu (220 Hz) at half its level, without Micro (660 Hz) nor the
+    // Mix of the source (440 Hz).
+    let mix = decode_track(&copy, 0);
+    let (game, mic, original) = (tone(&mix, 220.0), tone(&mix, 660.0), tone(&mix, 440.0));
+    assert!((0.22..=0.28).contains(&game), "220 Hz at {game}");
+    assert!(db(game / mic) >= 30.0, "220 Hz {game}, 660 Hz {mic}");
+    assert!(
+        db(game / original) >= 30.0,
+        "220 Hz {game}, 440 Hz {original}"
+    );
+
+    // Jeu alone: the same, at half the level of the source (0.5).
+    let game = tone(&decode_track(&copy, 1), 220.0);
+    assert!((0.22..=0.28).contains(&game), "220 Hz at {game}");
+
+    // « Son d'origine »: the Mix of the source, at 150 %; Micro is back.
+    let mut state = cuts(&info);
+    state.audio.mix.gain = 1.5;
+    let copy = run(&source, &state).unwrap();
+    let mix = decode_track(&copy, 0);
+    let (original, game) = (tone(&mix, 440.0), tone(&mix, 220.0));
+    assert!((0.7..=0.8).contains(&original), "440 Hz at {original}");
+    assert!(db(original / game) >= 30.0);
+    let mic = tone(&decode_track(&copy, 3), 660.0);
+    assert!((0.45..=0.55).contains(&mic), "660 Hz at {mic}");
+
+    // At 200 %, the sum is clipped to the full scale.
+    state.audio.mix.gain = 2.0;
+    state.audio.mode = AudioMode::Separate;
+    state.audio.game.gain = 2.0;
+    state.audio.mic.gain = 2.0;
+    let copy = run(&source, &state).unwrap();
+    let mix = decode_track(&copy, 0);
+    let high = peak(&mix[48_000..96_000]);
+    assert!((0.9..=1.3).contains(&high), "the Mix peaks at {high}");
+}
+
+#[test]
+fn the_source_is_untouched() {
+    let source = clip("untouched");
+    // Every byte, which says more than their SHA-256.
+    let before = std::fs::read(&source).unwrap();
+    let modified = std::fs::metadata(&source).unwrap().modified().unwrap();
+    let info = analyze(&source).unwrap();
+    let copy = run(&source, &cuts(&info)).unwrap();
+    assert!(copy.exists());
+    assert_ne!(copy, source);
+    assert!(
+        std::fs::read(&source).unwrap() == before,
+        "the source changed"
+    );
+    assert_eq!(
+        std::fs::metadata(&source).unwrap().modified().unwrap(),
+        modified
+    );
+}
+
+#[test]
+fn a_second_export_gets_a_number() {
+    let source = clip("second");
+    let info = analyze(&source).unwrap();
+    let state = cuts(&info);
+    let first = run(&source, &state).unwrap();
+    let second = run(&source, &state).unwrap();
+    assert_eq!(first, source.with_file_name(format!("{STEM} (édité).mp4")));
+    assert_eq!(
+        second,
+        source.with_file_name(format!("{STEM} (édité) (2).mp4"))
+    );
+    assert!(first.exists() && second.exists());
+    // A copy of a copy is named after the original.
+    let info = analyze(&first).unwrap();
+    let third = run(&first, &raw(&info)).unwrap();
+    assert_eq!(
+        third,
+        source.with_file_name(format!("{STEM} (édité) (3).mp4"))
+    );
+}
+
+#[test]
+fn a_clip_without_audio_exports_video_only() {
+    let source = tmp("silent").join(format!("{STEM}.mp4"));
+    make_clip(
+        &source,
+        &ClipSpec {
+            seconds: 4,
+            tracks: vec![],
+            ..ClipSpec::default()
+        },
+    );
+    let info = analyze(&source).unwrap();
+    assert!(info.tracks.is_empty());
+    let mut state = raw(&info);
+    state.start_ms = 1_500;
+    let copy = run(&source, &state).unwrap();
+    let probe = ffprobe(&copy);
+    assert_eq!(probe.streams.len(), 1, "{probe:?}");
+    assert_eq!(probe.streams[0].codec_type, "video");
+    assert!(
+        (probe.duration_s - 3.0).abs() <= 0.05,
+        "duration {}",
+        probe.duration_s
+    );
+    assert_eq!(decode_errors(&copy), "");
+}
+
+#[test]
+fn unusual_tracks_export_what_is_there() {
+    let dir = tmp("unusual");
+    let short = |tracks| ClipSpec {
+        seconds: 2,
+        tracks,
+        ..ClipSpec::default()
+    };
+    let titles = |path: &Path| -> Vec<(String, bool)> {
+        ffprobe(path)
+            .streams
+            .iter()
+            .filter(|s| s.codec_type == "audio")
+            .map(|s| (s.title.clone(), s.default))
+            .collect()
+    };
+    // A foreign clip, one track without title: the Mix.
+    let foreign = dir.join("foreign.mp4");
+    make_clip(&foreign, &short(vec![("", 440.0), ("", 220.0)]));
+    let info = analyze(&foreign).unwrap();
+    let copy = run(&foreign, &raw(&info)).unwrap();
+    assert_eq!(copy, dir.join("foreign (édité).mp4"));
+    assert_eq!(titles(&copy), [("Mix".to_string(), true)]);
+    let level = tone(&decode_track(&copy, 0), 440.0);
+    assert!((0.4..=0.6).contains(&level), "440 Hz at {level}");
+
+    // No Mix: it is the sum of the tracks present, and the only default.
+    let partial = dir.join("partial.mp4");
+    make_clip(
+        &partial,
+        &short(vec![
+            ("Jeu", 220.0),
+            ("Jeu + Voix + Micro", 330.0),
+            ("Micro", 660.0),
+        ]),
+    );
+    let info = analyze(&partial).unwrap();
+    let copy = run(&partial, &raw(&info)).unwrap();
+    assert_eq!(
+        titles(&copy),
+        [
+            ("Mix".to_string(), true),
+            ("Jeu".to_string(), false),
+            ("Micro".to_string(), false)
+        ]
+    );
+    let mix = decode_track(&copy, 0);
+    let (game, mic, sum) = (tone(&mix, 220.0), tone(&mix, 660.0), tone(&mix, 330.0));
+    assert!((0.4..=0.6).contains(&game), "220 Hz at {game}");
+    assert!((0.4..=0.6).contains(&mic), "660 Hz at {mic}");
+    assert!(db(game / sum) >= 30.0, "330 Hz at {sum}");
+}
+
+#[test]
+fn a_hevc_clip_is_copied_with_its_tag() {
+    let source = tmp("hevc").join(format!("{STEM}.mp4"));
+    make_clip(
+        &source,
+        &ClipSpec {
+            codec: "libx265",
+            seconds: 3,
+            tracks: vec![("Mix", 440.0)],
+            ..ClipSpec::default()
+        },
+    );
+    let info = analyze(&source).unwrap();
+    let mut state = raw(&info);
+    state.start_ms = 1_200;
+    let copy = run(&source, &state).unwrap();
+    let probe = ffprobe(&copy);
+    assert_eq!(probe.streams[0].codec_name, "hevc");
+    assert_eq!(probe.streams[0].codec_tag_string, "hvc1");
+    assert!(
+        (probe.duration_s - 2.0).abs() <= 0.05,
+        "duration {}",
+        probe.duration_s
+    );
+    assert_eq!(decode_errors(&copy), "");
+}
+
+#[test]
+fn cancel_leaves_nothing() {
+    let source = clip("cancel");
+    let dir = source.parent().unwrap();
+    let before = files(dir);
+    let info = analyze(&source).unwrap();
+    let plan = plan(&cuts(&info), &info, &source);
+    let cancel = AtomicBool::new(false);
+    let mut calls = 0;
+    let result = export(&source, &info, &plan, dir, &cancel, &mut |_| {
+        calls += 1;
+        cancel.store(true, Ordering::SeqCst);
+    });
+    assert!(matches!(result, Err(EditError::Cancelled)), "{result:?}");
+    assert_eq!(calls, 1, "the export went on after the cancellation");
+    assert_eq!(files(dir), before);
+
+    // Cancelled while the copy is being written (the last tenth).
+    let cancel = AtomicBool::new(false);
+    let result = export(&source, &info, &plan, dir, &cancel, &mut |p| {
+        if p > 0.95 {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    });
+    assert!(matches!(result, Err(EditError::Cancelled)), "{result:?}");
+    assert_eq!(files(dir), before);
+
+    // A source that is gone: an error, and nothing left.
+    let cancel = AtomicBool::new(false);
+    let gone = dir.join("gone.mp4");
+    let result = export(&gone, &info, &plan, dir, &cancel, &mut |_| {});
+    assert!(matches!(result, Err(EditError::Ffmpeg(_))), "{result:?}");
+    assert_eq!(files(dir), before);
+}
+
+/// One second of a 440 Hz tone as AAC packets, with their stream.
+fn tone_packets() -> (
+    clipper_core::mux::StreamParams,
+    Vec<clipper_core::replay::EncodedPacket>,
+) {
+    let mut encoder = AacEncoder::new(0, 192_000, 0).unwrap();
+    let samples: Vec<f32> = (0..48_000)
+        .flat_map(|n| {
+            let v =
+                (0.5 * (2.0 * std::f64::consts::PI * 440.0 * f64::from(n) / 48_000.0).sin()) as f32;
+            [v, v]
+        })
+        .collect();
+    let mut packets = encoder.push(&samples).unwrap();
+    packets.extend(encoder.flush().unwrap());
+    (encoder.stream_params("Mix", true), packets)
+}
+
+fn write_all(writer: &mut Writer, packets: &[clipper_core::replay::EncodedPacket]) {
+    for p in packets {
+        let mut packet = Packet::copy(&p.data);
+        packet.set_pts(Some(p.pts));
+        packet.set_dts(Some(p.dts));
+        packet.set_duration(p.duration);
+        packet.set_flags(codec::packet::Flags::KEY);
+        writer.write(0, packet, Rational(1, 1_000_000)).unwrap();
+    }
+}
+
+#[test]
+fn a_dropped_writer_removes_its_part() {
+    let dir = tmp("dropped");
+    let path = dir.join(format!("{STEM} (édité).mp4"));
+    let part = dir.join(format!("{STEM} (édité).mp4.part"));
+    let (stream, packets) = tone_packets();
+    for faststart in [false, true] {
+        let mut writer = Writer::create(&path, std::slice::from_ref(&stream), faststart).unwrap();
+        assert!(part.exists());
+        write_all(&mut writer, &packets);
+        // The name is reserved while the copy is written.
+        let other = Writer::create(&path, std::slice::from_ref(&stream), faststart).unwrap();
+        assert!(dir.join(format!("{STEM} (édité) (2).mp4.part")).exists());
+        drop(other);
+        drop(writer);
+        assert_eq!(files(&dir), Vec::<String>::new());
+    }
+    // A stream the copy does not have.
+    let mut writer = Writer::create(&path, std::slice::from_ref(&stream), false).unwrap();
+    assert!(
+        writer
+            .write(1, Packet::empty(), Rational(1, 48_000))
+            .is_err()
+    );
+    drop(writer);
+    assert_eq!(files(&dir), Vec::<String>::new());
+}
+
+/// The library rescan deletes the `.part` files of the app that are older
+/// than ten minutes: it must not be able to delete the one of an export
+/// that is still running, however long it lasts.
+#[test]
+fn the_part_of_a_running_writer_cannot_be_deleted() {
+    let dir = tmp("guarded");
+    let path = dir.join(format!("{STEM} (vertical).mp4"));
+    let part = dir.join(format!("{STEM} (vertical).mp4.part"));
+    let (stream, packets) = tone_packets();
+    for faststart in [false, true] {
+        let mut writer = Writer::create(&path, std::slice::from_ref(&stream), faststart).unwrap();
+        assert!(std::fs::remove_file(&part).is_err(), "deleted at creation");
+        write_all(&mut writer, &packets);
+        assert!(
+            std::fs::remove_file(&part).is_err(),
+            "deleted while written"
+        );
+        assert!(part.exists());
+        let written = writer.finish().unwrap();
+        assert_eq!(written, path);
+        assert_eq!(files(&dir), vec![format!("{STEM} (vertical).mp4")]);
+        assert_eq!(is_faststart(&written), faststart);
+        let probe = ffprobe(&written);
+        assert_eq!(probe.streams.len(), 1);
+        assert_eq!(probe.streams[0].title, "Mix");
+        assert!(
+            (probe.duration_s - 1.0).abs() <= 0.03,
+            "duration {}",
+            probe.duration_s
+        );
+        std::fs::remove_file(&written).unwrap();
+    }
+}
