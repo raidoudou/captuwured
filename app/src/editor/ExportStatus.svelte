@@ -1,33 +1,51 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
-  import type { ExportEvent } from '../lib/types'
-  import { refusal } from './exporting'
+  import type { ExportEvent, ShareItem } from '../lib/types'
+  import { refusal, shareLine, shareOffer } from './exporting'
 
   // Where the export is (`editor-export`): waiting for the encoder of the
   // replay buffer (with « Mettre le buffer en pause »), running (progress,
-  // « Annuler »), done (« Afficher dans la bibliothèque »), failed or
-  // cancelled. The export belongs to the app: it may be the one of another
-  // clip, started before this one was opened.
+  // « Annuler »), done (« Afficher dans la bibliothèque », « Partager »),
+  // failed or cancelled. The export belongs to the app: it may be the one
+  // of another clip, started before this one was opened. Under it, once
+  // « Partager » is asked, where the share of the copy is (`share-changed`).
   let {
     event,
     name,
+    share,
+    shareInfo,
+    sharing,
     onpause,
     oncancel,
     onshow,
+    onshare,
+    onsharecancel,
     ondismiss,
   }: {
     event: ExportEvent
     /// The name of the copy, when this window started the export.
     name: string | null
+    /// The share of the copy followed (`followShare`), if any.
+    share: ShareItem | null
+    /// What « Partager » did when nothing was sent (`shareAnswer`).
+    shareInfo: string | null
+    /// « Partager » is being asked (the « fichier public » dialog included).
+    sharing: boolean
     onpause: () => Promise<void>
     oncancel: () => void
     onshow: (id: number) => Promise<void>
+    /// « Partager » the copy `id` (`editor_share`), as exported.
+    onshare: (id: number) => Promise<void>
+    onsharecancel: (shareId: number) => Promise<void>
     ondismiss: () => void
   } = $props()
 
   let problem = $state<string | null>(null)
   let pausing = $state(false)
 
+  let offer = $derived(shareOffer(event))
+  let line = $derived(share ? shareLine(share) : null)
+  let shareBusy = $derived(sharing || line?.open === true)
   let percent = $derived(Math.round(Math.min(1, Math.max(0, event.progress)) * 100))
   /// The file name of the copy, once done.
   let file = $derived(event.path ? event.path.slice(event.path.lastIndexOf('\\') + 1) : null)
@@ -53,6 +71,24 @@
       problem = String(e)
     }
   }
+
+  async function shareCopy(id: number): Promise<void> {
+    problem = null
+    try {
+      await onshare(id)
+    } catch (e) {
+      problem = refusal('Le partage n’a pas été lancé', e)
+    }
+  }
+
+  async function cancelShare(id: number): Promise<void> {
+    problem = null
+    try {
+      await onsharecancel(id)
+    } catch (e) {
+      problem = refusal('Le partage n’a pas été annulé', e)
+    }
+  }
 </script>
 
 <div
@@ -74,9 +110,10 @@
   {:else if event.phase === 'done'}
     <span class="ok"><Icon name="check" /></span>
     <span class="text"><b>Copie exportée</b>{#if file}&nbsp;: {file}{/if}</span>
-    {#if event.copy_id !== null}
-      {@const id = event.copy_id}
-      <button class="btn sm" onclick={() => show(id)}>Afficher dans la bibliothèque</button>
+    {#if offer !== null}
+      {@const id = offer}
+      <button class="btn sm ghost" onclick={() => show(id)}>Afficher dans la bibliothèque</button>
+      <button class="btn sm pri" disabled={shareBusy} onclick={() => shareCopy(id)}><Icon name="share" size={14} />Partager</button>
     {/if}
     <button class="btn ghost x" aria-label="Fermer" onclick={ondismiss}><Icon name="x" size={14} /></button>
   {:else if event.phase === 'failed'}
@@ -89,6 +126,35 @@
     <button class="btn ghost x" aria-label="Fermer" onclick={ondismiss}><Icon name="x" size={14} /></button>
   {/if}
 </div>
+{#if offer !== null && (shareInfo || line)}
+  <div
+    class="status share"
+    class:danger={!shareInfo && line?.tone === 'ko'}
+    role={!shareInfo && line?.tone === 'ko' ? 'alert' : 'status'}
+    aria-live="polite"
+  >
+    {#if shareInfo}
+      <span class="ok"><Icon name="check" /></span>
+      <span class="text">{shareInfo}</span>
+    {:else if line && share}
+      {@const shareId = share.id}
+      {#if line.tone === 'ok'}
+        <span class="ok"><Icon name="check" /></span>
+      {:else if line.tone === 'ko'}
+        <Icon name="warn" />
+      {:else}
+        <span class="acc"><Icon name="share" /></span>
+      {/if}
+      <span class="text" title={line.text}>{line.text}</span>
+      {#if line.progress !== null}
+        <progress max="100" value={Math.round(line.progress * 100)} aria-label="Progression du partage"></progress>
+      {/if}
+      {#if line.open}
+        <button class="btn sm ghost" onclick={() => cancelShare(shareId)}>Annuler</button>
+      {/if}
+    {/if}
+  </div>
+{/if}
 {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 
 <style>
@@ -116,11 +182,19 @@
     color: var(--danger);
   }
 
+  .status.share {
+    margin-top: 6px;
+  }
+
   .ok {
     display: grid;
     color: var(--ok);
   }
 
+  .acc {
+    display: grid;
+    color: var(--acc);
+  }
   .text {
     flex: 1;
     min-width: 0;
