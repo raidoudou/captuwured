@@ -2,8 +2,9 @@
 //! not depend on Tauri: the edit model ([`EditState`]), the built-in presets,
 //! the export plan ([`plan_export`]), the FFmpeg filters, the export encoder
 //! ([`AmfSoftEncoder`]), the analysis of a clip ([`analyze`],
-//! [`extract_track`], [`waveform`], [`filmstrip`]) and the export of a copy
-//! ([`export`], [`render_audio`], [`Writer`]).
+//! [`extract_track`], [`waveform`], [`filmstrip`]), the export of a copy
+//! ([`export`], [`render_audio`], [`Writer`]) and the preview proxy
+//! ([`make_proxy`]).
 
 mod audio;
 mod encode;
@@ -14,6 +15,7 @@ mod mux;
 mod plan;
 mod presets;
 mod source;
+mod video;
 
 pub use audio::{mix_into, render_audio};
 pub use encode::AmfSoftEncoder;
@@ -27,6 +29,7 @@ pub use mux::Writer;
 pub use plan::{ExportPlan, OutTrack, SourceInfo, SourceTrack, export_stem, plan_export};
 pub use presets::{Preset, PresetAudio, PresetCodec, builtin_preset, builtin_presets};
 pub use source::{analyze, extract_track, filmstrip, waveform};
+pub use video::make_proxy;
 
 /// Errors produced by the editor engine.
 #[derive(Debug, thiserror::Error)]

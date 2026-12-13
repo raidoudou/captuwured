@@ -4,6 +4,9 @@
 //! part from its keyframe, their timestamps shifted so that the parts follow
 //! each other; the sound is rendered apart ([`crate::render_audio`]) and
 //! written between them, in dts order.
+//!
+//! Precise: the pictures of the kept parts are decoded, filtered and encoded
+//! again (`video.rs`); the sound is the same.
 
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
@@ -17,6 +20,7 @@ use ffmpeg_next::{self as ff, Packet, Rescale, codec, ffi};
 use crate::audio::{audio_streams, render_audio_with};
 use crate::mux::Writer;
 use crate::source::{MICROS, VideoStream, failed, invalid, open, video_stream};
+use crate::video::export_precise;
 use crate::{EditError, ExportPlan, Quality, SourceInfo};
 
 /// Share of the progress of a fast export that is the rendering of the
@@ -42,11 +46,11 @@ pub fn export(
 ) -> Result<PathBuf, EditError> {
     match plan.quality {
         Quality::Fast => export_fast(source, info, plan, out_dir, cancel, progress),
-        Quality::Precise => Err(invalid("the precise export is not available")),
+        Quality::Precise => export_precise(source, info, plan, out_dir, cancel, progress),
     }
 }
 
-fn cancelled(cancel: &AtomicBool) -> Result<(), EditError> {
+pub(crate) fn cancelled(cancel: &AtomicBool) -> Result<(), EditError> {
     if cancel.load(Ordering::Relaxed) {
         Err(EditError::Cancelled)
     } else {
@@ -203,7 +207,7 @@ fn seek(input: &mut Input, video: &VideoStream, timestamp: i64) -> Result<(), Ed
 }
 
 /// The rendered sound of a copy, written between its pictures.
-struct Sound<'a> {
+pub(crate) struct Sound<'a> {
     /// `(stream of the copy, packet)`, in dts order.
     packets: Vec<(usize, &'a EncodedPacket)>,
     next: usize,
@@ -212,7 +216,7 @@ struct Sound<'a> {
 impl<'a> Sound<'a> {
     /// `tracks`: the packets of each audio track of the copy, whose streams
     /// follow the video (stream 0).
-    fn new(tracks: &'a [Vec<EncodedPacket>]) -> Sound<'a> {
+    pub(crate) fn new(tracks: &'a [Vec<EncodedPacket>]) -> Sound<'a> {
         let mut packets: Vec<(usize, &EncodedPacket)> = tracks
             .iter()
             .enumerate()

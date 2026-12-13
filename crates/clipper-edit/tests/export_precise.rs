@@ -1,0 +1,538 @@
+//! Precise export (pictures decoded, filtered and re-encoded by AMF) and the
+//! preview proxy. Every test here encodes: they need an AMD GPU.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use clipper_edit::{
+    EditError, EditState, ExportPlan, Format, FormatKind, Quality, Rect, SourceInfo, SourceStamp,
+    analyze, builtin_preset, export, make_proxy, plan_export,
+};
+use common::{ClipSpec, ffprobe, is_faststart, make_clip, tmp};
+
+/// Name of the test clips: one the app gives.
+const STEM: &str = "Jeu 2026-12-12 21-14-03";
+
+/// The 8 s test clip, made once: 1280×720, 30 fps, libx264, one keyframe per
+/// second, the five tracks of a recording.
+fn master() -> &'static Path {
+    static CLIP: OnceLock<PathBuf> = OnceLock::new();
+    CLIP.get_or_init(|| {
+        let path = tmp("precise-master").join("clip.mp4");
+        make_clip(
+            &path,
+            &ClipSpec {
+                width: 1280,
+                height: 720,
+                ..ClipSpec::default()
+            },
+        );
+        path
+    })
+}
+
+/// The ultrawide HEVC test clip, made once: 3440×1440, 30 fps, 2 s, libx265,
+/// a Mix alone.
+fn wide_master() -> &'static Path {
+    static CLIP: OnceLock<PathBuf> = OnceLock::new();
+    CLIP.get_or_init(|| {
+        let path = tmp("precise-wide-master").join("clip.mp4");
+        make_clip(
+            &path,
+            &ClipSpec {
+                width: 3440,
+                height: 1440,
+                seconds: 2,
+                codec: "libx265",
+                tracks: vec![("Mix", 440.0)],
+                ..ClipSpec::default()
+            },
+        );
+        path
+    })
+}
+
+/// A copy of `master`, alone in a new folder.
+fn clip_of(master: &Path, name: &str) -> PathBuf {
+    let path = tmp(name).join(format!("{STEM}.mp4"));
+    std::fs::copy(master, &path).unwrap();
+    path
+}
+
+fn clip(name: &str) -> PathBuf {
+    clip_of(master(), name)
+}
+
+/// The raw edit of the clip described by `info`.
+fn raw(info: &SourceInfo) -> EditState {
+    EditState::new(
+        SourceStamp {
+            bytes: 0,
+            mtime_ms: 0,
+            duration_ms: (info.duration_us / 1000) as u64,
+        },
+        !info.tracks.is_empty(),
+    )
+}
+
+/// The edit of the tests: starts at 1 400 ms, the piece from 3 000 to
+/// 5 200 ms removed, ends at 8 000 ms: 4.4 s, 132 pictures at 30 fps.
+fn cuts(info: &SourceInfo) -> EditState {
+    let mut state = raw(info);
+    state.start_ms = 1_400;
+    state.end_ms = state.end_ms.min(8_000);
+    state.splits_ms = vec![3_000, 5_200];
+    state.removed_ms = vec![3_000];
+    state.quality = Quality::Precise;
+    state
+}
+
+fn plan(state: &EditState, info: &SourceInfo, source: &Path) -> ExportPlan {
+    let stem = source.file_stem().unwrap().to_str().unwrap();
+    let plan = plan_export(state, info, &builtin_preset(state.format.kind()), stem).unwrap();
+    assert_eq!(plan.quality, Quality::Precise);
+    plan
+}
+
+/// Exports `state` of the clip at `source` into its folder, and says how
+/// long it took as `what`.
+fn run(source: &Path, state: &EditState, what: &str) -> PathBuf {
+    let info = analyze(source).unwrap();
+    let plan = plan(state, &info, source);
+    let cancel = AtomicBool::new(false);
+    let mut steps: Vec<f32> = Vec::new();
+    let started = Instant::now();
+    let copy = export(
+        source,
+        &info,
+        &plan,
+        source.parent().unwrap(),
+        &cancel,
+        &mut |p| steps.push(p),
+    )
+    .unwrap();
+    eprintln!("{what}: {:?}", started.elapsed());
+    // Progress goes from 0 to 1 and never back.
+    assert!(steps.len() > 10, "{} steps", steps.len());
+    assert_eq!(steps.first(), Some(&0.0));
+    assert_eq!(steps.last(), Some(&1.0));
+    assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+    copy
+}
+
+/// Names of the files of `dir`, sorted.
+fn files(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Number of pictures of the video of the file at `path`, decoded.
+fn count_frames(path: &Path) -> u32 {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-count_frames"])
+        .args(["-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .expect("failed to run ffprobe (is it on PATH?)");
+    assert!(out.status.success());
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .trim_end_matches(',')
+        .parse()
+        .expect("a number of pictures")
+}
+
+/// What `ffmpeg` says when it decodes the whole file at `path`: empty when
+/// every stream decodes without an error.
+fn decode_errors(path: &Path) -> String {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0", "-f", "null", "-"])
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// The colour tags of the video of the file at `path`: range, matrix.
+fn colours(path: &Path) -> String {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=pix_fmt,color_range,color_space"])
+        .args(["-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .expect("failed to run ffprobe (is it on PATH?)");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// Checks the shape of a vertical copy of the 8 s clip.
+fn assert_vertical(source: &Path, copy: &Path) {
+    assert_eq!(
+        copy,
+        source.with_file_name(format!("{STEM} (vertical).mp4"))
+    );
+    assert_eq!(
+        files(source.parent().unwrap()),
+        vec![format!("{STEM} (vertical).mp4"), format!("{STEM}.mp4")]
+    );
+    let probe = ffprobe(copy);
+    let rows: Vec<(&str, &str, &str, bool)> = probe
+        .streams
+        .iter()
+        .map(|s| {
+            (
+                s.codec_type.as_str(),
+                s.codec_name.as_str(),
+                s.title.as_str(),
+                s.default,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [("video", "h264", "", true), ("audio", "aac", "Mix", true)]
+    );
+    let video = &probe.streams[0];
+    assert_eq!((video.width, video.height), (1080, 1920));
+    assert!((video.avg_fps - 30.0).abs() <= 0.2, "fps {}", video.avg_fps);
+    assert!(is_faststart(copy), "moov is not before mdat");
+    assert!(
+        (probe.duration_s - 8.0).abs() <= 0.05,
+        "duration {}",
+        probe.duration_s
+    );
+    for stream in &probe.streams {
+        assert!(stream.start_time_s.abs() <= 0.03, "{stream:?}");
+        assert!((stream.duration_s - 8.0).abs() <= 0.05, "{stream:?}");
+    }
+    assert_eq!(count_frames(copy), 240);
+    assert_eq!(colours(copy), "yuv420p,tv,bt709");
+    assert_eq!(decode_errors(copy), "");
+    // 10 Mbit/s asked at 30 fps: the copy is in that order of size.
+    assert!(
+        (2_000_000..=16_000_000).contains(&video.bit_rate),
+        "video bitrate {}",
+        video.bit_rate
+    );
+}
+
+#[test]
+#[ignore = "needs AMD GPU"]
+fn vertical_crop_is_1080x1920_h264_one_track_faststart() {
+    let source = clip("vertical-crop");
+    let info = analyze(&source).unwrap();
+    assert_eq!(info.tracks.len(), 4);
+    let mut state = raw(&info);
+    state.format = Format::VerticalCrop { center_x: 0.5 };
+    let copy = run(&source, &state, "vertical crop of the 8 s 1280x720 clip");
+    assert_vertical(&source, &copy);
+}
+
+#[test]
+#[ignore = "needs AMD GPU"]
+fn vertical_blur_has_the_same_shape() {
+    let source = clip("vertical-blur");
+    let info = analyze(&source).unwrap();
+    let mut state = raw(&info);
+    state.format = Format::VerticalBlur;
+    let copy = run(&source, &state, "vertical blur of the 8 s 1280x720 clip");
+    assert_vertical(&source, &copy);
+}
+
+#[test]
+#[ignore = "needs AMD GPU"]
+fn precise_cuts_are_frame_accurate() {
+    let source = clip("precise-cuts");
+    let info = analyze(&source).unwrap();
+    let state = cuts(&info);
+    let plan = plan(&state, &info, &source);
+    assert_eq!(
+        plan.segments_us,
+        vec![(1_400_000, 3_000_000), (5_200_000, 8_000_000)]
+    );
+    let copy = run(&source, &state, "precise export of the 8 s 1280x720 clip");
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).mp4")));
+    assert_eq!(
+        files(source.parent().unwrap()),
+        vec![format!("{STEM} (édité).mp4"), format!("{STEM}.mp4")]
+    );
+
+    let frame = 1.0 / 30.0;
+    let probe = ffprobe(&copy);
+    assert!(
+        (probe.duration_s - 4.4).abs() <= frame + 0.001,
+        "duration {}",
+        probe.duration_s
+    );
+    let frames = count_frames(&copy);
+    assert!((131..=133).contains(&frames), "{frames} pictures");
+    let video = &probe.streams[0];
+    assert_eq!(video.codec_name, "h264");
+    assert_eq!((video.width, video.height), (1280, 720));
+    assert!((video.avg_fps - 30.0).abs() <= 0.2, "fps {}", video.avg_fps);
+    assert!(
+        (video.duration_s - 4.4).abs() <= frame + 0.001,
+        "video lasts {}",
+        video.duration_s
+    );
+    // The same tracks as the fast export, each as long as the pictures.
+    let titles: Vec<&str> = probe.streams[1..]
+        .iter()
+        .map(|s| s.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Mix", "Jeu", "Voix", "Micro"]);
+    for stream in &probe.streams {
+        assert!(stream.start_time_s.abs() <= 0.03, "{stream:?}");
+        assert!((stream.duration_s - 4.4).abs() <= 0.05, "{stream:?}");
+    }
+    // Re-encoded: one keyframe per second of the copy, whatever the source
+    // had there, and no B-frames.
+    let copied = analyze(&copy).unwrap();
+    assert_eq!(
+        copied.keyframes_us,
+        vec![0, 1_000_000, 2_000_000, 3_000_000, 4_000_000]
+    );
+    assert!(!copied.has_b_frames);
+    assert!(!is_faststart(&copy));
+    assert_eq!(colours(&copy), "yuv420p,tv,bt709");
+    assert_eq!(decode_errors(&copy), "");
+}
+
+#[test]
+#[ignore = "needs AMD GPU"]
+fn original_crop_keeps_the_crop_size() {
+    let source = clip("crop");
+    let info = analyze(&source).unwrap();
+    let mut state = raw(&info);
+    state.format = Format::Original {
+        crop: Some(Rect {
+            x: 100,
+            y: 50,
+            w: 640,
+            h: 360,
+        }),
+    };
+    let copy = run(&source, &state, "cropped export of the 8 s 1280x720 clip");
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).mp4")));
+    let probe = ffprobe(&copy);
+    let video = &probe.streams[0];
+    assert_eq!(video.codec_name, "h264");
+    assert_eq!((video.width, video.height), (640, 360));
+    assert_eq!(count_frames(&copy), 240);
+    assert_eq!(probe.streams.len(), 5);
+    assert_eq!(decode_errors(&copy), "");
+}
+
+#[test]
+#[ignore = "needs AMD GPU"]
+fn an_hevc_source_exports_in_hevc() {
+    let source = clip_of(wide_master(), "hevc");
+    let info = analyze(&source).unwrap();
+    let mut state = raw(&info);
+    state.format = Format::Original {
+        crop: Some(Rect {
+            x: 440,
+            y: 0,
+            w: 2560,
+            h: 1440,
+        }),
+    };
+    let copy = run(
+        &source,
+        &state,
+        "cropped export of the 2 s 3440x1440 HEVC clip",
+    );
+    let probe = ffprobe(&copy);
+    let video = &probe.streams[0];
+    assert_eq!(video.codec_name, "hevc");
+    // The tag Apple players and most browsers require.
+    assert_eq!(video.codec_tag_string, "hvc1");
+    assert_eq!((video.width, video.height), (2560, 1440));
+    assert_eq!(count_frames(&copy), 60);
+    assert!(
+        (probe.duration_s - 2.0).abs() <= 0.05,
+        "duration {}",
+        probe.duration_s
+    );
+    assert_eq!(decode_errors(&copy), "");
+}
+
+#[test]
+#[ignore = "needs AMD GPU"]
+fn the_proxy_is_1280_wide_h264_without_audio() {
+    let source = clip_of(wide_master(), "proxy");
+    let info = analyze(&source).unwrap();
+    let dir = tmp("proxy-out");
+    let out = dir.join("proxy.mp4");
+    let cancel = AtomicBool::new(false);
+    let mut steps: Vec<f32> = Vec::new();
+    let started = Instant::now();
+    make_proxy(&source, &info, &out, &cancel, &mut |p| steps.push(p)).unwrap();
+    eprintln!(
+        "proxy of the 2 s 3440x1440 HEVC clip: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(files(&dir), vec!["proxy.mp4".to_string()]);
+    assert_eq!(steps.first(), Some(&0.0));
+    assert_eq!(steps.last(), Some(&1.0));
+    assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+
+    let probe = ffprobe(&out);
+    assert_eq!(probe.streams.len(), 1, "{probe:?}");
+    let video = &probe.streams[0];
+    assert_eq!(
+        (video.codec_type.as_str(), video.codec_name.as_str()),
+        ("video", "h264")
+    );
+    assert_eq!((video.width, video.height), (1280, 536));
+    assert!((video.avg_fps - 30.0).abs() <= 0.2, "fps {}", video.avg_fps);
+    assert!(is_faststart(&out), "moov is not before mdat");
+    // The times of the proxy are those of the clip.
+    assert!(video.start_time_s.abs() <= 0.001, "{video:?}");
+    assert!(
+        (probe.duration_s - 2.0).abs() <= 0.05,
+        "duration {}",
+        probe.duration_s
+    );
+    assert_eq!(count_frames(&out), 60);
+    assert_eq!(decode_errors(&out), "");
+
+    // Asked again: the proxy is replaced, nothing else appears.
+    make_proxy(&source, &info, &out, &cancel, &mut |_| {}).unwrap();
+    assert_eq!(files(&dir), vec!["proxy.mp4".to_string()]);
+
+    // Cancelled while it is written: no file.
+    let cancel = AtomicBool::new(false);
+    let result = make_proxy(&source, &info, &out, &cancel, &mut |p| {
+        if p > 0.5 {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    });
+    assert!(matches!(result, Err(EditError::Cancelled)), "{result:?}");
+    assert_eq!(files(&dir), Vec::<String>::new());
+
+    // A source that is gone: an error, and nothing left.
+    let cancel = AtomicBool::new(false);
+    let gone = dir.join("gone.mp4");
+    let result = make_proxy(&gone, &info, &out, &cancel, &mut |_| {});
+    assert!(matches!(result, Err(EditError::Ffmpeg(_))), "{result:?}");
+    assert_eq!(files(&dir), Vec::<String>::new());
+}
+
+#[test]
+#[ignore = "needs AMD GPU"]
+fn cancel_stops_a_precise_export() {
+    let source = clip("cancel-precise");
+    let dir = source.parent().unwrap();
+    let before = files(dir);
+    let info = analyze(&source).unwrap();
+    let mut state = cuts(&info);
+    state.format = Format::VerticalBlur;
+    assert_eq!(state.format.kind(), FormatKind::VerticalBlur);
+    let plan = plan(&state, &info, &source);
+
+    // Cancelled at once.
+    let cancel = AtomicBool::new(false);
+    let mut calls = 0;
+    let result = export(&source, &info, &plan, dir, &cancel, &mut |_| {
+        calls += 1;
+        cancel.store(true, Ordering::SeqCst);
+    });
+    assert!(matches!(result, Err(EditError::Cancelled)), "{result:?}");
+    assert_eq!(calls, 1, "the export went on after the cancellation");
+    assert_eq!(files(dir), before);
+
+    // Cancelled while the pictures are encoded and the copy written.
+    let cancel = AtomicBool::new(false);
+    let mut after = 0;
+    let result = export(&source, &info, &plan, dir, &cancel, &mut |p| {
+        if cancel.load(Ordering::SeqCst) {
+            after += 1;
+        }
+        if p > 0.5 {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    });
+    assert!(matches!(result, Err(EditError::Cancelled)), "{result:?}");
+    // At most the pictures already inside the encoder are still reported.
+    assert!(after <= 1, "{after} steps after the cancellation");
+    assert_eq!(files(dir), before);
+
+    // A source that is gone: an error, and nothing left.
+    let cancel = AtomicBool::new(false);
+    let gone = dir.join("gone.mp4");
+    let result = export(&gone, &info, &plan, dir, &cancel, &mut |_| {});
+    assert!(matches!(result, Err(EditError::Ffmpeg(_))), "{result:?}");
+    assert_eq!(files(dir), before);
+}
+
+/// Not a check: says how long the exports and the proxy of a clip of your
+/// own take. `CLIPPER_EDIT_TIMING_CLIP`: the clip (it is only read; the
+/// copies go to a temporary folder); `CLIPPER_EDIT_TIMING_WHAT`: `crop`,
+/// `blur`, `original` or `proxy` (all of them when not set).
+#[test]
+#[ignore = "needs AMD GPU"]
+fn timing_of_a_clip_of_your_own() {
+    let Some(source) = std::env::var_os("CLIPPER_EDIT_TIMING_CLIP").map(PathBuf::from) else {
+        return;
+    };
+    let what = std::env::var("CLIPPER_EDIT_TIMING_WHAT").unwrap_or_default();
+    let wanted = |name: &str| what.is_empty() || what == name;
+    let info = analyze(&source).unwrap();
+    eprintln!(
+        "{}x{}, {}/{} fps, {:?}, {:.1} s",
+        info.width,
+        info.height,
+        info.fps.0,
+        info.fps.1,
+        info.codec,
+        info.duration_us as f64 / 1e6
+    );
+    let dir = tmp("timing");
+    let cancel = AtomicBool::new(false);
+    let mut precise = raw(&info);
+    precise.quality = Quality::Precise;
+    for (name, format) in [
+        ("crop", Format::VerticalCrop { center_x: 0.5 }),
+        ("blur", Format::VerticalBlur),
+        ("original", Format::Original { crop: None }),
+    ] {
+        if !wanted(name) {
+            continue;
+        }
+        let mut state = precise.clone();
+        state.format = format;
+        let plan = plan(&state, &info, &source);
+        let started = Instant::now();
+        let copy = export(&source, &info, &plan, &dir, &cancel, &mut |_| {}).unwrap();
+        let took = started.elapsed();
+        eprintln!(
+            "{name}: {took:?} ({:.1} times real time), {} bytes",
+            info.duration_us as f64 / 1e6 / took.as_secs_f64(),
+            std::fs::metadata(&copy).unwrap().len()
+        );
+        std::fs::remove_file(&copy).unwrap();
+    }
+    if wanted("proxy") {
+        let out = dir.join("proxy.mp4");
+        let started = Instant::now();
+        make_proxy(&source, &info, &out, &cancel, &mut |_| {}).unwrap();
+        let took = started.elapsed();
+        eprintln!(
+            "proxy: {took:?} ({:.1} times real time), {} bytes",
+            info.duration_us as f64 / 1e6 / took.as_secs_f64(),
+            std::fs::metadata(&out).unwrap().len()
+        );
+        std::fs::remove_file(&out).unwrap();
+    }
+}

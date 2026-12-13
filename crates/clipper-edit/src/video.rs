@@ -1,0 +1,999 @@
+//! Re-encoded pictures: the precise export and the preview proxy.
+//!
+//! The pictures of the kept parts are decoded in software (two threads), go
+//! through an FFmpeg filter graph that ends in NV12, BT.709, limited range
+//! (what [`AmfSoftEncoder`] says its pictures are), and are encoded by AMF.
+//! Each kept part is read from the keyframe before its start; the pictures
+//! outside the part are decoded and thrown away. In the copy the pictures
+//! follow each other on a grid of `1/fps`.
+//!
+//! The caller chooses the thread (and its priority); the filters run on it.
+
+use std::ffi::c_int;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use clipper_core::mux::StreamParams;
+use clipper_core::replay::StreamKind;
+use clipper_core::settings::Codec;
+use ffmpeg_next::format::Pixel;
+use ffmpeg_next::format::context::Input;
+use ffmpeg_next::{
+    self as ff, Packet, Rational, Rescale, codec, ffi, filter, frame, picture, threading,
+};
+
+use crate::audio::{audio_streams, render_audio_with};
+use crate::encode::AmfSoftEncoder;
+use crate::export::{Sound, cancelled};
+use crate::filters::proxy_filter;
+use crate::mux::Writer;
+use crate::source::{
+    MICROS, VideoStream, failed, invalid, keep_only, next_packet, open, video_stream,
+};
+use crate::{EditError, ExportPlan, SourceInfo};
+
+/// Threads of the video decoder: enough to decode faster than the encoder
+/// takes the pictures, few enough to leave a running game alone.
+const DECODER_THREADS: usize = 2;
+
+/// Threads of the filter graph. One: the filters run on the caller's thread,
+/// at its priority.
+const FILTER_THREADS: c_int = 1;
+
+/// Video bitrate of the preview proxy.
+const PROXY_BITRATE_BPS: u64 = 8_000_000;
+
+/// Share of the progress of a precise export that is the rendering of the
+/// sound, when there is some: the pictures are what takes time.
+const PRECISE_AUDIO_SHARE: f32 = 0.1;
+
+/// How every graph ends: the format of the pictures of [`AmfSoftEncoder`],
+/// and the colours it says they have. The conversion (matrix and range
+/// included) is done by the scaler FFmpeg inserts where the graph needs it,
+/// in the same pass as the change of pixel format.
+const OUTPUT: &str = "format=pix_fmts=nv12:color_spaces=bt709:color_ranges=tv";
+
+/// The filter graph `filter` (a filter of [`crate::video_filter`] or
+/// [`crate::proxy_filter`]) with its end replaced by [`OUTPUT`].
+fn graph_spec(filter: &str) -> String {
+    match filter.strip_suffix("format=nv12") {
+        Some(head) => format!("{head}{OUTPUT}"),
+        None if filter.is_empty() => OUTPUT.to_string(),
+        None => format!("{filter},{OUTPUT}"),
+    }
+}
+
+/// The pictures of a clip, decoded in display order.
+struct Reader {
+    input: Input,
+    video: VideoStream,
+    decoder: ff::decoder::Video,
+    packet: Packet,
+    /// The end of the file was reached: the decoder gives what it holds.
+    drained: bool,
+}
+
+impl Reader {
+    fn open(path: &Path) -> Result<Reader, EditError> {
+        let mut input = open(path)?;
+        let video = video_stream(&input)?;
+        let mut context = codec::Context::from_parameters(video.parameters.clone())
+            .map_err(failed("cannot read the video format"))?;
+        context.set_threading(threading::Config {
+            kind: threading::Type::Frame,
+            count: DECODER_THREADS,
+        });
+        let decoder = context
+            .decoder()
+            .video()
+            .map_err(failed("cannot open the video decoder"))?;
+        keep_only(&mut input, video.index, false);
+        Ok(Reader {
+            input,
+            video,
+            decoder,
+            packet: Packet::empty(),
+            drained: false,
+        })
+    }
+
+    /// Moves the reading to the keyframe at `at_us`, or the one before.
+    fn seek(&mut self, at_us: i64) -> Result<(), EditError> {
+        let stream =
+            c_int::try_from(self.video.index).map_err(|_| invalid("stream index out of range"))?;
+        let timestamp = at_us.rescale(MICROS, self.video.time_base);
+        // SAFETY: the context is valid while `input` lives.
+        let sought = unsafe {
+            ffi::av_seek_frame(
+                self.input.as_mut_ptr(),
+                stream,
+                timestamp,
+                ffi::AVSEEK_FLAG_BACKWARD,
+            )
+        };
+        if sought < 0 {
+            return Err(failed("cannot seek in the clip")(ff::Error::from(sought)));
+        }
+        self.decoder.flush();
+        self.drained = false;
+        Ok(())
+    }
+
+    /// Decodes the next picture into `picture` and returns its time on the
+    /// clock of the clip, in µs; `None` at the end of the clip. A packet the
+    /// decoder refuses (damaged) is skipped, and so is a picture without a
+    /// timestamp.
+    fn read(&mut self, picture: &mut frame::Video) -> Result<Option<i64>, EditError> {
+        loop {
+            if self.decoder.receive_frame(picture).is_ok() {
+                if let Some(pts) = picture.timestamp().or(picture.pts()) {
+                    return Ok(Some(pts.rescale(self.video.time_base, MICROS).max(0)));
+                }
+                continue;
+            }
+            // Nothing ready: the decoder wants more, or has given everything.
+            if self.drained {
+                return Ok(None);
+            }
+            match next_packet(&mut self.input, self.video.index, &mut self.packet)? {
+                Some(()) => {
+                    let _ = self.decoder.send_packet(&self.packet);
+                }
+                None => {
+                    let _ = self.decoder.send_eof();
+                    self.drained = true;
+                }
+            }
+        }
+    }
+}
+
+/// Places the pictures of the copy on its grid of `1/fps`.
+///
+/// The pictures of a clip of constant rate get the slots 0, 1, 2…, across
+/// the cuts too. A picture that would be a whole slot or more late (a hole in
+/// the source, pictures lost by the cuts) jumps to its slot, and one a whole
+/// slot or more early is dropped: the pictures never drift from the sound by
+/// more than one of them.
+struct Pacer {
+    /// Pictures per µs.
+    rate: f64,
+    /// The next free slot.
+    next: i64,
+}
+
+impl Pacer {
+    fn new(fps: Rational) -> Pacer {
+        Pacer {
+            rate: f64::from(fps.numerator()) / f64::from(fps.denominator()) / 1e6,
+            next: 0,
+        }
+    }
+
+    /// The slot of the picture shown `at_us` into the copy; `None`: there is
+    /// no slot for it.
+    fn slot(&mut self, at_us: i64) -> Option<i64> {
+        let wanted = at_us as f64 * self.rate;
+        let early = self.next as f64 - wanted;
+        if early >= 1.0 {
+            return None;
+        }
+        let slot = if early <= -1.0 {
+            wanted.round() as i64
+        } else {
+            self.next
+        };
+        self.next = slot + 1;
+        Some(slot)
+    }
+}
+
+/// What a filter graph was built for: the pictures it accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shape {
+    format: Pixel,
+    width: u32,
+    height: u32,
+}
+
+/// The colours of a picture: its matrix and range, guessed when the clip
+/// does not say them. `None`: not a YUV picture (the scaler knows).
+fn colours(picture: &frame::Video) -> Option<(ffi::AVColorSpace, ffi::AVColorRange)> {
+    use ffi::AVColorRange::*;
+    use ffi::AVColorSpace::*;
+    let format: ffi::AVPixelFormat = picture.format().into();
+    // SAFETY: the descriptor of a pixel format is static; null when unknown.
+    let rgb = unsafe {
+        let descriptor = ffi::av_pix_fmt_desc_get(format);
+        descriptor.is_null() || (*descriptor).flags & ffi::AV_PIX_FMT_FLAG_RGB as u64 != 0
+    };
+    if rgb {
+        return None;
+    }
+    // SAFETY: `picture` holds a valid frame.
+    let (space, range) = unsafe {
+        let raw = picture.as_ptr();
+        ((*raw).colorspace, (*raw).color_range)
+    };
+    let space = match space {
+        // What players assume of a clip that does not say: BT.709 from HD
+        // up (every clip of the app says BT.709), BT.601 below.
+        AVCOL_SPC_UNSPECIFIED | AVCOL_SPC_RESERVED | AVCOL_SPC_RGB => {
+            if picture.width() >= 1280 || picture.height() > 576 {
+                AVCOL_SPC_BT709
+            } else {
+                AVCOL_SPC_SMPTE170M
+            }
+        }
+        space => space,
+    };
+    let range = match range {
+        AVCOL_RANGE_JPEG => AVCOL_RANGE_JPEG,
+        AVCOL_RANGE_MPEG => AVCOL_RANGE_MPEG,
+        _ => match picture.format() {
+            Pixel::YUVJ420P
+            | Pixel::YUVJ422P
+            | Pixel::YUVJ444P
+            | Pixel::YUVJ440P
+            | Pixel::YUVJ411P => AVCOL_RANGE_JPEG,
+            _ => AVCOL_RANGE_MPEG,
+        },
+    };
+    Some((space, range))
+}
+
+/// A filter graph from the pictures of the clip to those of the encoder:
+/// NV12, BT.709, limited range. Timestamps count pictures (`1/fps`) and go
+/// through unchanged.
+struct Filter {
+    graph: filter::Graph,
+    shape: Shape,
+    colours: Option<(ffi::AVColorSpace, ffi::AVColorRange)>,
+    width: u32,
+    height: u32,
+}
+
+impl Filter {
+    /// The graph `spec` (see [`graph_spec`]) for pictures like `first`.
+    fn new(first: &frame::Video, fps: Rational, spec: &str) -> Result<Filter, EditError> {
+        clipper_core::init()?;
+        let shape = Shape {
+            format: first.format(),
+            width: first.width(),
+            height: first.height(),
+        };
+        let colours = colours(first);
+        let format: ffi::AVPixelFormat = shape.format.into();
+        let mut args = format!(
+            "video_size={}x{}:pix_fmt={}:time_base={}/{}:pixel_aspect=1/1",
+            shape.width,
+            shape.height,
+            format as c_int,
+            fps.denominator(),
+            fps.numerator(),
+        );
+        if let Some((space, range)) = colours {
+            // SAFETY: `first` holds a valid frame.
+            let chroma = unsafe { (*first.as_ptr()).chroma_location };
+            args.push_str(&format!(
+                ":colorspace={}:range={}:chroma_location={}",
+                space as c_int, range as c_int, chroma as c_int
+            ));
+        }
+        let find = |name: &str| {
+            filter::find(name)
+                .ok_or_else(|| EditError::Ffmpeg(format!("filter {name} not found in this FFmpeg")))
+        };
+        let mut graph = filter::Graph::new();
+        // SAFETY: the graph is valid; its number of threads may be set until
+        // it is configured.
+        unsafe { (*graph.as_mut_ptr()).nb_threads = FILTER_THREADS };
+        let built = |e| EditError::Ffmpeg(format!("cannot build the filters {spec:?}: {e}"));
+        graph.add(&find("buffer")?, "in", &args).map_err(built)?;
+        graph.add(&find("buffersink")?, "out", "").map_err(built)?;
+        graph
+            .output("in", 0)
+            .and_then(|parser| parser.input("out", 0))
+            .and_then(|parser| parser.parse(spec))
+            .map_err(built)?;
+        graph.validate().map_err(built)?;
+        let sink = graph
+            .get("out")
+            .ok_or_else(|| invalid("the filters have no output"))?;
+        // SAFETY: the sink is a configured `buffersink` of the graph.
+        let (width, height) = unsafe {
+            (
+                ffi::av_buffersink_get_w(sink.as_ptr()),
+                ffi::av_buffersink_get_h(sink.as_ptr()),
+            )
+        };
+        let size = |n: c_int| u32::try_from(n).map_err(|_| invalid("the filters give no size"));
+        Ok(Filter {
+            graph,
+            shape,
+            colours,
+            width: size(width)?,
+            height: size(height)?,
+        })
+    }
+
+    /// Gives `picture` (pts: its slot) to the graph.
+    fn push(&mut self, picture: &mut frame::Video) -> Result<(), EditError> {
+        let shape = Shape {
+            format: picture.format(),
+            width: picture.width(),
+            height: picture.height(),
+        };
+        if shape != self.shape {
+            return Err(invalid(format!(
+                "the pictures of the clip change: {:?} then {shape:?}",
+                self.shape
+            )));
+        }
+        if let Some((space, range)) = self.colours {
+            // SAFETY: `picture` holds a valid frame; these fields only say
+            // how its samples are to be read.
+            unsafe {
+                let raw = picture.as_mut_ptr();
+                (*raw).colorspace = space;
+                (*raw).color_range = range;
+            }
+        }
+        self.graph
+            .get("in")
+            .ok_or_else(|| invalid("the filters have no input"))?
+            .source()
+            .add(picture)
+            .map_err(failed("cannot filter a picture"))
+    }
+
+    /// Tells the graph that no picture follows.
+    fn finish(&mut self) -> Result<(), EditError> {
+        self.graph
+            .get("in")
+            .ok_or_else(|| invalid("the filters have no input"))?
+            .source()
+            .flush()
+            .map_err(failed("cannot end the filters"))
+    }
+
+    /// Takes the next filtered picture into `out`; `false`: none is ready.
+    fn pull(&mut self, out: &mut frame::Video) -> Result<bool, EditError> {
+        let mut sink = self
+            .graph
+            .get("out")
+            .ok_or_else(|| invalid("the filters have no output"))?;
+        match sink.sink().frame(out) {
+            Ok(()) => Ok(true),
+            Err(ff::Error::Eof) => Ok(false),
+            Err(ff::Error::Other { errno }) if errno == ff::util::error::EAGAIN => Ok(false),
+            Err(e) => Err(failed("cannot filter a picture")(e)),
+        }
+    }
+}
+
+/// What to make of the pictures of a clip.
+struct Job<'a> {
+    info: &'a SourceInfo,
+    /// The parts of the clip to keep, in µs, in order.
+    segments: &'a [(i64, i64)],
+    /// See [`graph_spec`].
+    spec: String,
+    codec: Codec,
+    bitrate_bps: u64,
+    /// The size the pictures must have once filtered, when it is known.
+    size: Option<(u32, u32)>,
+}
+
+/// The filters, the encoder and the file of a [`Job`], each opened when the
+/// first picture reaches it.
+struct Pipeline<'a> {
+    job: &'a Job<'a>,
+    cancel: &'a AtomicBool,
+    fps: Rational,
+    /// Length of the copy, in µs.
+    total_us: i64,
+    filter: Option<Filter>,
+    filtered: frame::Video,
+    output: Option<(AmfSoftEncoder, Writer)>,
+    /// Starts the file, given its video stream.
+    create: &'a mut dyn FnMut(StreamParams) -> Result<Writer, EditError>,
+    /// Called before each video packet is written, with its dts in µs and
+    /// how much of the copy is done (0 to 1, never going back).
+    before: &'a mut dyn FnMut(&mut Writer, i64, f32) -> Result<(), EditError>,
+    done: f32,
+}
+
+impl Pipeline<'_> {
+    /// Filters, encodes and writes `picture`, at `slot` of the copy.
+    fn picture(&mut self, picture: &mut frame::Video, slot: i64) -> Result<(), EditError> {
+        picture.set_pts(Some(slot));
+        let filter = match &mut self.filter {
+            Some(filter) => filter,
+            none => none.insert(Filter::new(picture, self.fps, &self.job.spec)?),
+        };
+        filter.push(picture)?;
+        self.drain()
+    }
+
+    /// Encodes and writes the pictures the filters have ready.
+    fn drain(&mut self) -> Result<(), EditError> {
+        loop {
+            let Some(filter) = &mut self.filter else {
+                return Ok(());
+            };
+            if !filter.pull(&mut self.filtered)? {
+                return Ok(());
+            }
+            // The encoder chooses its keyframes: not those of the source.
+            self.filtered.set_kind(picture::Type::None);
+            let (encoder, _) = match &mut self.output {
+                Some(output) => output,
+                none => {
+                    let size = (filter.width, filter.height);
+                    if self.job.size.is_some_and(|wanted| wanted != size) {
+                        return Err(invalid(format!(
+                            "the filters give {size:?} pictures, not {:?}",
+                            self.job.size
+                        )));
+                    }
+                    let encoder = AmfSoftEncoder::new(
+                        self.job.codec,
+                        size.0,
+                        size.1,
+                        self.fps,
+                        self.job.bitrate_bps,
+                    )?;
+                    let writer = (self.create)(StreamParams {
+                        kind: StreamKind::Video,
+                        parameters: encoder.parameters(),
+                        title: None,
+                        default: true,
+                    })?;
+                    none.insert((encoder, writer))
+                }
+            };
+            let packets = encoder.encode(&self.filtered)?;
+            self.write(packets)?;
+        }
+    }
+
+    fn write(&mut self, packets: Vec<Packet>) -> Result<(), EditError> {
+        let Some((encoder, writer)) = &mut self.output else {
+            return Ok(());
+        };
+        let slots = encoder.time_base();
+        for packet in packets {
+            cancelled(self.cancel)?;
+            let pts = packet.pts().unwrap_or(0);
+            let dts_us = packet.dts().unwrap_or(pts).rescale(slots, MICROS);
+            if self.total_us > 0 {
+                let end_us = (pts + 1).rescale(slots, MICROS);
+                let done = (end_us as f64 / self.total_us as f64).clamp(0.0, 1.0) as f32;
+                self.done = self.done.max(done);
+            }
+            (self.before)(writer, dts_us, self.done)?;
+            writer.write(0, packet, slots)?;
+        }
+        Ok(())
+    }
+
+    /// Ends the filters and the encoder; returns the file, every picture
+    /// written, not yet finished.
+    fn finish(mut self) -> Result<Writer, EditError> {
+        let nothing = || invalid("no picture in the kept parts of the clip");
+        self.filter.as_mut().ok_or_else(nothing)?.finish()?;
+        self.drain()?;
+        let packets = match &mut self.output {
+            Some((encoder, _)) => encoder.flush()?,
+            None => return Err(nothing()),
+        };
+        self.write(packets)?;
+        self.output.map(|(_, writer)| writer).ok_or_else(nothing)
+    }
+}
+
+/// Decodes the pictures of the parts `job` keeps of the clip of `reader`,
+/// filters them, encodes them and writes them to the stream 0 of the file
+/// `create` starts. Returns the file, to be finished.
+fn encode_video(
+    mut reader: Reader,
+    job: &Job,
+    cancel: &AtomicBool,
+    create: &mut dyn FnMut(StreamParams) -> Result<Writer, EditError>,
+    before: &mut dyn FnMut(&mut Writer, i64, f32) -> Result<(), EditError>,
+) -> Result<Writer, EditError> {
+    let info = job.info;
+    let (num, den) = info.fps;
+    if num <= 0 || den <= 0 {
+        return Err(invalid(format!("invalid frame rate {num}/{den}")));
+    }
+    let fps = Rational(num, den);
+    let total_us: i64 = job
+        .segments
+        .iter()
+        .map(|&(from, to)| (to.min(info.duration_us.max(from)) - from).max(0))
+        .sum();
+    let mut pipeline = Pipeline {
+        job,
+        cancel,
+        fps,
+        total_us,
+        filter: None,
+        filtered: frame::Video::empty(),
+        output: None,
+        create,
+        before,
+        done: 0.0,
+    };
+
+    // The last keyframe the reading is known to have reached: a part is
+    // sought only when a later keyframe starts it.
+    let mut reached_us = info.keyframes_us.first().copied().unwrap_or(0);
+    let keyframe_to_seek = |reached_us: i64, from_us: i64| {
+        info.keyframes_us
+            .iter()
+            .rev()
+            .copied()
+            .find(|&keyframe| keyframe <= from_us)
+            .filter(|&keyframe| keyframe > reached_us)
+    };
+    let mut pacer = Pacer::new(fps);
+    let mut picture = frame::Video::empty();
+    // The part being read, and where it starts in the copy.
+    let mut part = 0;
+    let mut offset_us = 0i64;
+    if let Some(&(from_us, _)) = job.segments.first()
+        && let Some(keyframe) = keyframe_to_seek(reached_us, from_us)
+    {
+        reader.seek(keyframe)?;
+        reached_us = keyframe;
+    }
+    loop {
+        cancelled(cancel)?;
+        let Some(pts_us) = reader.read(&mut picture)? else {
+            break;
+        };
+        reached_us = reached_us.max(pts_us);
+        let mut moved = false;
+        while let Some(&(from_us, to_us)) = job.segments.get(part)
+            && pts_us >= to_us
+        {
+            offset_us += to_us - from_us;
+            part += 1;
+            moved = true;
+        }
+        let Some(&(from_us, _)) = job.segments.get(part) else {
+            break;
+        };
+        if moved && let Some(keyframe) = keyframe_to_seek(reached_us, from_us) {
+            reader.seek(keyframe)?;
+            reached_us = keyframe;
+            continue;
+        }
+        if pts_us < from_us {
+            continue;
+        }
+        if let Some(slot) = pacer.slot(offset_us + (pts_us - from_us)) {
+            pipeline.picture(&mut picture, slot)?;
+        }
+    }
+    cancelled(cancel)?;
+    pipeline.finish()
+}
+
+/// The precise export: see [`crate::export`].
+pub(crate) fn export_precise(
+    source: &Path,
+    info: &SourceInfo,
+    plan: &ExportPlan,
+    out_dir: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<PathBuf, EditError> {
+    cancelled(cancel)?;
+    let reader = Reader::open(source)?;
+    progress(0.0);
+    cancelled(cancel)?;
+
+    // The sound first, as in the fast export: nothing is written yet.
+    let audio_share = if plan.audio.is_empty() {
+        0.0
+    } else {
+        PRECISE_AUDIO_SHARE
+    };
+    let audio = render_audio_with(source, plan, cancel, &mut |done| {
+        progress(done * audio_share)
+    })?;
+    let audio_streams = audio_streams(plan)?;
+    let mut sound = Sound::new(&audio);
+
+    let job = Job {
+        info,
+        segments: &plan.segments_us,
+        spec: graph_spec(&plan.video_filter),
+        codec: plan.codec,
+        bitrate_bps: plan.video_bitrate_bps,
+        size: Some((plan.width, plan.height)),
+    };
+    let path = out_dir.join(format!("{}.mp4", plan.file_stem));
+    let mut writer = encode_video(
+        reader,
+        &job,
+        cancel,
+        &mut |video| {
+            let mut streams = vec![video];
+            streams.extend(audio_streams.iter().cloned());
+            Writer::create(&path, &streams, plan.faststart)
+        },
+        &mut |writer, dts_us, done| {
+            sound.write_until(writer, dts_us)?;
+            progress(audio_share + (1.0 - audio_share) * done);
+            Ok(())
+        },
+    )?;
+    sound.write_until(&mut writer, i64::MAX)?;
+    cancelled(cancel)?;
+    let path = writer.finish()?;
+    progress(1.0);
+    Ok(path)
+}
+
+/// Makes the preview proxy of the clip at `source` (analysed as `info`): a
+/// copy the editor window can play when it cannot play the clip itself.
+/// H.264, at most 1280 pixels wide, 8 Mbit/s, the frame rate and the times
+/// of the clip, without sound, `moov` first (faststart).
+///
+/// The proxy is written beside `out` as `.part`, then takes its name; an
+/// `out` that exists is replaced. A proxy that fails or is cancelled leaves
+/// no file. `progress` is told how far it is, from 0 to 1, never going back;
+/// `cancel` is checked at every picture, and ends the work with
+/// [`EditError::Cancelled`].
+pub fn make_proxy(
+    source: &Path,
+    info: &SourceInfo,
+    out: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<(), EditError> {
+    cancelled(cancel)?;
+    let reader = Reader::open(source)?;
+    progress(0.0);
+    cancelled(cancel)?;
+    // A file of the editor, of an earlier request: the new one replaces it.
+    match std::fs::remove_file(out) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let job = Job {
+        info,
+        // All of it, on its own clock.
+        segments: &[(0, i64::MAX)],
+        spec: graph_spec(&proxy_filter(info.width)),
+        codec: Codec::H264,
+        bitrate_bps: PROXY_BITRATE_BPS,
+        size: None,
+    };
+    let writer = encode_video(
+        reader,
+        &job,
+        cancel,
+        &mut |video| Writer::create(out, &[video], true),
+        &mut |_, _, done| {
+            progress(done);
+            Ok(())
+        },
+    )?;
+    cancelled(cancel)?;
+    let written = writer.finish()?;
+    if written != out {
+        // The name was taken while the proxy was made: not the file asked.
+        let _ = std::fs::remove_file(&written);
+        return Err(invalid(format!(
+            "{} appeared while the proxy was made",
+            out.display()
+        )));
+    }
+    progress(1.0);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Format, Rect};
+    use crate::video_filter;
+
+    /// A picture of one colour, in a planar 4:2:0 format.
+    fn flat(format: Pixel, width: u32, height: u32, yuv: [u8; 3], pts: i64) -> frame::Video {
+        let mut picture = frame::Video::new(format, width, height);
+        for (plane, value) in yuv.into_iter().enumerate() {
+            picture.data_mut(plane).fill(value);
+        }
+        picture.set_pts(Some(pts));
+        picture
+    }
+
+    /// Sample `(y, u, v)` of the NV12 `picture` at `(x, y)`.
+    fn nv12_at(picture: &frame::Video, x: usize, y: usize) -> [u8; 3] {
+        assert_eq!(picture.format(), Pixel::NV12);
+        let luma = picture.data(0)[y * picture.stride(0) + x];
+        let chroma = &picture.data(1)[(y / 2) * picture.stride(1) + (x / 2) * 2..];
+        [luma, chroma[0], chroma[1]]
+    }
+
+    /// Runs `pictures` through the graph of `filter`; returns its size and
+    /// what comes out.
+    fn run(filter: &str, pictures: Vec<frame::Video>) -> ((u32, u32), Vec<frame::Video>) {
+        let spec = graph_spec(filter);
+        let mut graph = Filter::new(&pictures[0], Rational(30, 1), &spec).unwrap();
+        let mut out = Vec::new();
+        let mut take = |graph: &mut Filter| {
+            let mut filtered = frame::Video::empty();
+            while graph.pull(&mut filtered).unwrap() {
+                out.push(std::mem::replace(&mut filtered, frame::Video::empty()));
+            }
+        };
+        for mut picture in pictures {
+            graph.push(&mut picture).unwrap();
+            take(&mut graph);
+        }
+        graph.finish().unwrap();
+        take(&mut graph);
+        ((graph.width, graph.height), out)
+    }
+
+    fn near(got: [u8; 3], wanted: [u8; 3]) -> bool {
+        got.iter().zip(wanted).all(|(&g, w)| g.abs_diff(w) <= 2)
+    }
+
+    #[test]
+    fn the_end_of_a_graph_is_replaced() {
+        assert_eq!(
+            graph_spec("crop=2:2:0:0,setsar=1,format=nv12"),
+            format!("crop=2:2:0:0,setsar=1,{OUTPUT}")
+        );
+        assert_eq!(graph_spec(""), OUTPUT);
+        assert_eq!(graph_spec("null"), format!("null,{OUTPUT}"));
+        let blur = graph_spec(&video_filter(&Format::VerticalBlur, 1920, 1080));
+        assert!(
+            blur.ends_with(&format!("overlay=0:(H-h)/2,{OUTPUT}")),
+            "{blur}"
+        );
+    }
+
+    /// The blurred vertical layout, really run: the options of `avgblur`,
+    /// `overlay` and the others are read by FFmpeg, not only compared.
+    #[test]
+    fn the_vertical_blur_graph_runs() {
+        // Wide, ultrawide, and taller than 9:16 (the image over the blur is
+        // then cut at the top and the bottom).
+        for (width, height) in [(1280, 720), (3440, 1440), (720, 1600)] {
+            let filter = video_filter(&Format::VerticalBlur, width, height);
+            let pictures = (0..3)
+                .map(|pts| flat(Pixel::YUV420P, width, height, [120, 90, 160], pts))
+                .collect();
+            let (size, out) = run(&filter, pictures);
+            assert_eq!(size, (1080, 1920), "{width}x{height}");
+            assert_eq!(out.len(), 3, "{width}x{height}");
+            for (slot, picture) in out.iter().enumerate() {
+                assert_eq!(picture.format(), Pixel::NV12);
+                assert_eq!((picture.width(), picture.height()), (1080, 1920));
+                assert_eq!(picture.pts(), Some(slot as i64));
+                // One colour in: the same colour out, in the image (the
+                // centre) as in the blur (a corner).
+                for (x, y) in [(540, 960), (10, 10), (1070, 1910)] {
+                    let got = nv12_at(picture, x, y);
+                    assert!(near(got, [120, 90, 160]), "{width}x{height}: {got:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_graph_gives_its_size() {
+        let crop = Format::Original {
+            crop: Some(Rect {
+                x: 101,
+                y: 51,
+                w: 641,
+                h: 361,
+            }),
+        };
+        for (filter, source, wanted) in [
+            (
+                video_filter(&Format::Original { crop: None }, 1280, 720),
+                (1280, 720),
+                (1280, 720),
+            ),
+            (video_filter(&crop, 1280, 720), (1280, 720), (640, 360)),
+            (
+                video_filter(&Format::VerticalCrop { center_x: 0.5 }, 3440, 1440),
+                (3440, 1440),
+                (1080, 1920),
+            ),
+            (proxy_filter(3440), (3440, 1440), (1280, 536)),
+            (proxy_filter(1920), (1920, 1080), (1280, 720)),
+            (proxy_filter(640), (640, 360), (640, 360)),
+        ] {
+            let picture = flat(Pixel::YUV420P, source.0, source.1, [100, 128, 128], 0);
+            let (size, out) = run(&filter, vec![picture]);
+            assert_eq!(size, wanted, "{filter}");
+            assert_eq!(out.len(), 1, "{filter}");
+            assert_eq!((out[0].width(), out[0].height()), wanted, "{filter}");
+            assert_eq!(out[0].format(), Pixel::NV12, "{filter}");
+        }
+    }
+
+    /// The encoder says its pictures are BT.709, limited range: whatever
+    /// the source is, the graph must make them so.
+    #[test]
+    fn every_graph_gives_bt709_limited_pictures() {
+        // Pure red: (81, 90, 240) in BT.601, (63, 102, 240) in BT.709, both
+        // limited; (76, 85, 255) in full-range BT.601.
+        let (red_601, red_709, red_601_full) = ([81, 90, 240], [63, 102, 240], [76, 85, 255]);
+        let tagged = |mut picture: frame::Video, space, range| {
+            picture.set_color_space(space);
+            picture.set_color_range(range);
+            picture
+        };
+        use ff::color::{Range, Space};
+        let formats = [
+            Format::Original { crop: None },
+            Format::VerticalCrop { center_x: 0.5 },
+            Format::VerticalBlur,
+        ];
+        for format in formats {
+            // (what, picture, wanted)
+            let cases = [
+                (
+                    "BT.709 limited goes through",
+                    tagged(
+                        flat(Pixel::YUV420P, 1280, 720, red_709, 0),
+                        Space::BT709,
+                        Range::MPEG,
+                    ),
+                    red_709,
+                ),
+                (
+                    "HD without tags is BT.709 limited",
+                    flat(Pixel::YUV420P, 1280, 720, red_709, 0),
+                    red_709,
+                ),
+                (
+                    "BT.601 is converted",
+                    tagged(
+                        flat(Pixel::YUV420P, 1280, 720, red_601, 0),
+                        Space::SMPTE170M,
+                        Range::MPEG,
+                    ),
+                    red_709,
+                ),
+                (
+                    "SD without tags is BT.601",
+                    flat(Pixel::YUV420P, 640, 360, red_601, 0),
+                    red_709,
+                ),
+                (
+                    "full range is converted",
+                    tagged(
+                        flat(Pixel::YUV420P, 1280, 720, [255, 128, 128], 0),
+                        Space::BT709,
+                        Range::JPEG,
+                    ),
+                    [235, 128, 128],
+                ),
+                (
+                    "full-range black is 16",
+                    flat(Pixel::YUVJ420P, 1280, 720, [0, 128, 128], 0),
+                    [16, 128, 128],
+                ),
+                (
+                    "full-range BT.601 is converted",
+                    tagged(
+                        flat(Pixel::YUVJ420P, 1280, 720, red_601_full, 0),
+                        Space::BT470BG,
+                        Range::JPEG,
+                    ),
+                    red_709,
+                ),
+            ];
+            for (what, picture, wanted) in cases {
+                let filter = video_filter(&format, picture.width(), picture.height());
+                let (_, out) = run(&filter, vec![picture]);
+                assert_eq!(out.len(), 1, "{format:?}, {what}");
+                let (x, y) = (out[0].width() as usize / 2, out[0].height() as usize / 2);
+                let got = nv12_at(&out[0], x, y);
+                assert!(
+                    near(got, wanted),
+                    "{format:?}, {what}: {got:?}, not {wanted:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_of_another_shape_is_refused() {
+        let first = flat(Pixel::YUV420P, 640, 360, [100, 128, 128], 0);
+        let spec = graph_spec(&video_filter(&Format::Original { crop: None }, 640, 360));
+        let mut graph = Filter::new(&first, Rational(30, 1), &spec).unwrap();
+        let mut other = flat(Pixel::YUV420P, 1280, 720, [100, 128, 128], 1);
+        assert!(matches!(graph.push(&mut other), Err(EditError::Invalid(_))));
+        // A graph FFmpeg cannot read is an error, not a panic.
+        let bad = Filter::new(&first, Rational(30, 1), "avgblur=sizeX=ten,format=nv12");
+        assert!(matches!(bad, Err(EditError::Ffmpeg(_))));
+    }
+
+    #[test]
+    fn pictures_of_a_constant_rate_fill_every_slot() {
+        // 30 fps, as the precise test: 48 pictures from 1.4 s, then 84 from
+        // 5.2 s, 1.6 s into the copy.
+        let mut pacer = Pacer::new(Rational(30, 1));
+        let mut slots = Vec::new();
+        for picture in 0..48i64 {
+            slots.push(pacer.slot(picture * 1_000_000 / 30).unwrap());
+        }
+        for picture in 0..84i64 {
+            slots.push(pacer.slot(1_600_000 + picture * 1_000_000 / 30).unwrap());
+        }
+        assert_eq!(slots, (0..132).collect::<Vec<i64>>());
+
+        // 60000/1001 fps, a part that starts almost a picture before its
+        // first picture: no slot is skipped.
+        let mut pacer = Pacer::new(Rational(60_000, 1001));
+        let slots: Vec<i64> = (0..600i64)
+            .map(|picture| pacer.slot(16_000 + picture * 1_001_000 / 60).unwrap())
+            .collect();
+        assert_eq!(slots, (0..600).collect::<Vec<i64>>());
+    }
+
+    #[test]
+    fn pictures_never_drift_by_more_than_one() {
+        // A hole of half a second in the source: the pictures after it are
+        // at their time, not half a second early.
+        let mut pacer = Pacer::new(Rational(30, 1));
+        assert_eq!(pacer.slot(0), Some(0));
+        assert_eq!(pacer.slot(33_333), Some(1));
+        assert_eq!(pacer.slot(533_333), Some(16));
+        assert_eq!(pacer.slot(566_667), Some(17));
+
+        // A first picture that is not at 0 (the proxy keeps the times of the
+        // clip).
+        let mut pacer = Pacer::new(Rational(30, 1));
+        assert_eq!(pacer.slot(1_000_000), Some(30));
+        assert_eq!(pacer.slot(1_033_333), Some(31));
+
+        // Twice as many pictures as slots: one in two is dropped.
+        let mut pacer = Pacer::new(Rational(30, 1));
+        let slots: Vec<Option<i64>> = (0..60i64)
+            .map(|picture| pacer.slot(picture * 1_000_000 / 60))
+            .collect();
+        let kept: Vec<i64> = slots.iter().flatten().copied().collect();
+        assert!((30..=31).contains(&kept.len()), "{slots:?}");
+        assert_eq!(kept, (0..kept.len() as i64).collect::<Vec<i64>>());
+
+        // Every cut keeps a little more than a whole number of pictures:
+        // the extra pictures are dropped before they add up.
+        let mut pacer = Pacer::new(Rational(30, 1));
+        let mut offset_us = 0;
+        let mut last = 0;
+        for _ in 0..40 {
+            // 4 pictures in 0.11 s (3.3 pictures).
+            for picture in 0..4i64 {
+                let at_us = offset_us + picture * 1_000_000 / 30;
+                if let Some(slot) = pacer.slot(at_us) {
+                    last = slot;
+                    let wanted = at_us as f64 * 30.0 / 1e6;
+                    assert!(
+                        (slot as f64 - wanted).abs() < 1.0 + 1e-6,
+                        "{slot} at {at_us}"
+                    );
+                }
+            }
+            offset_us += 110_000;
+        }
+        // 4.4 s: 132 slots, not 160.
+        assert!((130..=133).contains(&last), "{last}");
+    }
+}

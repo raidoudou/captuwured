@@ -64,7 +64,7 @@ fn end_us(input: &Input) -> i64 {
 /// Makes the demuxer skip every stream but `keep`, of which it gives the
 /// keyframes only when `keyframes_only`: what is skipped is not read from
 /// the disk.
-fn keep_only(input: &mut Input, keep: usize, keyframes_only: bool) {
+pub(crate) fn keep_only(input: &mut Input, keep: usize, keyframes_only: bool) {
     // SAFETY: `streams` holds `nb_streams` valid streams while `input` lives,
     // and `discard` is a field the caller of libavformat may set at any time.
     unsafe {
@@ -128,7 +128,7 @@ fn audio_stream(
 
 /// Reads the next packet of the stream `index`; `None` at the end of the
 /// file.
-fn next_packet(
+pub(crate) fn next_packet(
     input: &mut Input,
     index: usize,
     packet: &mut Packet,
