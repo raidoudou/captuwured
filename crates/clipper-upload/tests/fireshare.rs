@@ -4,6 +4,9 @@
 #[path = "common/server.rs"]
 mod server;
 
+#[path = "common/multipart.rs"]
+mod multipart;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -14,7 +17,8 @@ use clipper_upload::fireshare::{
     video_id,
 };
 use clipper_upload::{Control, Http, Throttle, UploadError};
-use server::{Recorded, Reply, Server};
+use multipart::{field, fields, text};
+use server::{Reply, Server};
 
 const MIB: usize = 1024 * 1024;
 
@@ -60,63 +64,6 @@ fn with_ctl<T>(f: impl FnOnce(&mut Control) -> T) -> T {
         progress: &mut progress,
     };
     f(&mut ctl)
-}
-
-/// One field of a recorded multipart body.
-#[derive(Debug)]
-struct Field {
-    name: String,
-    file_name: Option<String>,
-    data: Vec<u8>,
-}
-
-/// The fields of a recorded multipart request.
-fn fields(request: &Recorded) -> Vec<Field> {
-    let content_type = request.header("content-type").expect("content type");
-    let boundary = content_type
-        .split("boundary=")
-        .nth(1)
-        .expect("multipart boundary");
-    let delimiter = format!("--{boundary}");
-    let body = &request.body;
-    let mut starts = Vec::new();
-    let mut at = 0;
-    while let Some(pos) = find(&body[at..], delimiter.as_bytes()) {
-        starts.push(at + pos);
-        at += pos + delimiter.len();
-    }
-    let mut out = Vec::new();
-    for pair in starts.windows(2) {
-        let part = &body[pair[0] + delimiter.len() + 2..pair[1] - 2];
-        let head_end = find(part, b"\r\n\r\n").expect("part head");
-        let head = String::from_utf8_lossy(&part[..head_end]).into_owned();
-        let name = between(&head, "name=\"", "\"").expect("field name");
-        let file_name = between(&head, "filename=\"", "\"");
-        out.push(Field {
-            name,
-            file_name,
-            data: part[head_end + 4..].to_vec(),
-        });
-    }
-    out
-}
-
-fn field<'a>(fields: &'a [Field], name: &str) -> Option<&'a Field> {
-    fields.iter().find(|f| f.name == name)
-}
-
-fn text(fields: &[Field], name: &str) -> Option<String> {
-    field(fields, name).map(|f| String::from_utf8_lossy(&f.data).into_owned())
-}
-
-fn between(text: &str, open: &str, close: &str) -> Option<String> {
-    let start = text.find(open)? + open.len();
-    let end = text[start..].find(close)? + start;
-    Some(text[start..end].to_owned())
-}
-
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 fn chunk_reply(received: u32, total: u32) -> Reply {

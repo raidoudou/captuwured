@@ -1,10 +1,11 @@
 //! Raidtech Clipper uploads: everything the sharing of a clip needs that does
 //! not depend on Tauri: the HTTP transport ([`Http`]: streamed multipart and
 //! binary bodies, [`classify`]), the rate limit ([`Throttle`]) and the
-//! destinations built on them ([`fireshare`]).
+//! destinations built on them ([`fireshare`], ShareX uploaders in [`sxcu`]).
 
 pub mod fireshare;
 mod http;
+pub mod sxcu;
 mod throttle;
 
 use std::time::Duration;
