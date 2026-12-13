@@ -61,6 +61,28 @@ export function sameCuts(a: EditState | null, b: EditState | null): boolean {
   return cuts(a) === cuts(b)
 }
 
+/// Counts the `editor-export` events. The app starts its export thread before
+/// `editor_export` answers, so a quick `done` or `failed` can come first: the
+/// provisional « running » shown at the answer must not cover it.
+export class ExportEvents {
+  #count = 0
+
+  /// An event came.
+  seen(): void {
+    this.#count++
+  }
+
+  /// Before `editor_export` is called.
+  mark(): number {
+    return this.#count
+  }
+
+  /// No event since `mark`: the provisional status may be shown.
+  quietSince(mark: number): boolean {
+    return this.#count === mark
+  }
+}
+
 /// A refusal of the core: a French sentence, then its detail (often English).
 export function refusal(sentence: string, detail: unknown): string {
   return `${sentence} : ${String(detail)}`

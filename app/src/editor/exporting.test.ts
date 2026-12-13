@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import editorView from '../lib/fixtures/editor_view.json'
 import exportPlan from '../lib/fixtures/export_plan.json'
 import type { EditorView, EditState, ExportPlan, Preset } from '../lib/types'
-import { describeTracks, fastGap, fastRefusal, refusal, sameCuts, seconds } from './exporting'
+import { describeTracks, ExportEvents, fastGap, fastRefusal, refusal, sameCuts, seconds } from './exporting'
 
 const view = editorView as unknown as EditorView
 const plan = exportPlan as unknown as ExportPlan
@@ -81,6 +81,31 @@ describe('sameCuts', () => {
     expect(sameCuts(base, { ...base, format: { kind: 'vertical_blur' } })).toBe(false)
     expect(sameCuts(base, { ...base, removed_ms: [] })).toBe(false)
     expect(sameCuts(null, base)).toBe(false)
+  })
+})
+
+describe('ExportEvents', () => {
+  it('shows the provisional status when no event came during the start', () => {
+    const events = new ExportEvents()
+    const mark = events.mark()
+    expect(events.quietSince(mark)).toBe(true)
+  })
+
+  it('keeps a final event that arrived before `editor_export` answered', () => {
+    const events = new ExportEvents()
+    const mark = events.mark()
+    // The worker of the app failed (or finished) at once: its event comes
+    // before the answer of the command.
+    events.seen()
+    expect(events.quietSince(mark)).toBe(false)
+  })
+
+  it('counts from the start asked, not from the first event ever', () => {
+    const events = new ExportEvents()
+    events.seen()
+    events.seen()
+    const mark = events.mark()
+    expect(events.quietSince(mark)).toBe(true)
   })
 })
 

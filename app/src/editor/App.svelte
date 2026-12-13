@@ -38,7 +38,7 @@
   } from './edit'
   import ExportPanel from './ExportPanel.svelte'
   import ExportStatus from './ExportStatus.svelte'
-  import { refusal, sameCuts } from './exporting'
+  import { ExportEvents, refusal, sameCuts } from './exporting'
   import { aspectCrop, cropOrNull } from './frame'
   import FrameOverlay from './FrameOverlay.svelte'
   import { editorKey } from './keys'
@@ -108,6 +108,7 @@
   let exportEvent = $state.raw<ExportEvent | null>(null)
   /// The name of the copy this window started.
   let exportName = $state<string | null>(null)
+  const exportEvents = new ExportEvents()
 
   /// The tracks the player plays (never « Jeu + Voix + Micro »).
   let tracks = $derived(view?.tracks.filter((t) => t.track !== 'gvm') ?? [])
@@ -408,11 +409,13 @@
   async function startExport(name: string): Promise<void> {
     if (!view || !edit) return
     const id = view.item.id
+    const mark = exportEvents.mark()
     await editorExport(id, edit, presetOf(edit), name)
     exportName = name
     exportOpen = false
-    // Shown at once, until the first event of the app.
-    if (!busy) exportEvent = { media_id: id, phase: 'running', progress: 0, path: null, copy_id: null, error: null }
+    // Shown at once, until the first event of the app; never over an event
+    // that came before the answer (a quick `done` or `failed`).
+    if (exportEvents.quietSince(mark)) exportEvent = { media_id: id, phase: 'running', progress: 0, path: null, copy_id: null, error: null }
     exportButton?.focus()
   }
 
@@ -519,7 +522,10 @@
     // « Éditer » on another clip while the window is open.
     void onEditorLoad(({ id }) => void load(id)).then(keep)
     // The export of the app (maybe started before this window opened).
-    void onEditorExport((event) => (exportEvent = event)).then(keep)
+    void onEditorExport((event) => {
+      exportEvents.seen()
+      exportEvent = event
+    }).then(keep)
     // The clip the window was opened for.
     void editorPending()
       .then((id) => {

@@ -42,6 +42,7 @@ describe('editorKey', () => {
       { tagName: 'INPUT', type: 'text' },
       { tagName: 'INPUT' },
       { tagName: 'INPUT', type: 'search' },
+      { tagName: 'INPUT', type: 'number' },
       { tagName: 'TEXTAREA' },
       { tagName: 'SELECT' },
       { tagName: 'DIV', isContentEditable: true },
@@ -53,15 +54,17 @@ describe('editorKey', () => {
     }
   })
 
-  it('leaves Space to the control it would press, not the letters', () => {
+  it('plays with Space on a focused button (a click leaves the focus there)', () => {
+    expect(editorKey(press(' ', { target: { tagName: 'BUTTON' } }))).toBe('play')
+  })
+
+  it('keeps every shortcut on controls that are not text fields', () => {
     const range = { tagName: 'INPUT', type: 'range' }
     const button = { tagName: 'BUTTON' }
     const slider = { tagName: 'DIV', getAttribute: (name: string) => (name === 'role' ? 'slider' : null) }
     const radio = { tagName: 'INPUT', type: 'radio' }
-    for (const target of [range, button, radio]) expect(editorKey(press(' ', { target }))).toBeNull()
-    // A slider of the page (a handle of the timeline) has no use for Space.
-    expect(editorKey(press(' ', { target: slider }))).toBe('play')
     for (const target of [range, button, slider, radio]) {
+      expect(editorKey(press(' ', { target }))).toBe('play')
       expect(editorKey(press('s', { target }))).toBe('split')
       expect(editorKey(press('z', { ctrlKey: true, target }))).toBe('undo')
     }
