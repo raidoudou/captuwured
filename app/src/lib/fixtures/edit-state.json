@@ -1,0 +1,42 @@
+{
+  "audio": {
+    "game": {
+      "gain": 1.5,
+      "muted": false
+    },
+    "mic": {
+      "gain": 1.0,
+      "muted": false
+    },
+    "mix": {
+      "gain": 1.0,
+      "muted": false
+    },
+    "mode": "separate",
+    "voice": {
+      "gain": 0.5,
+      "muted": true
+    }
+  },
+  "end_ms": 120000,
+  "format": {
+    "center_x": 0.625,
+    "kind": "vertical_crop"
+  },
+  "preset": "Vertical · rognage",
+  "quality": "fast",
+  "removed_ms": [
+    48000
+  ],
+  "source": {
+    "bytes": 742000000,
+    "duration_ms": 120000,
+    "mtime_ms": 1765569873000
+  },
+  "splits_ms": [
+    48000,
+    65000
+  ],
+  "start_ms": 12000,
+  "version": 1
+}

@@ -1,0 +1,677 @@
+//! The export plan: what an export of an edit writes, computed by the core
+//! alone. The front shows it as is (fast-mode cuts, warnings) and never moves
+//! cuts to keyframes itself.
+
+use clipper_core::settings::{Codec, Track};
+use serde::Serialize;
+
+use crate::EditError;
+use crate::filters::{VERTICAL_HEIGHT, VERTICAL_WIDTH, fit_crop, video_filter};
+use crate::model::{AudioMode, EditState, Format, FormatKind, Quality, Rect};
+use crate::presets::{Preset, PresetAudio, PresetCodec};
+
+/// What the export needs to know of its source (read by the clip analysis).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SourceInfo {
+    pub duration_us: i64,
+    pub width: u32,
+    pub height: u32,
+    /// Frame rate, `(numerator, denominator)`.
+    pub fps: (i32, i32),
+    /// `None`: a codec the app does not encode.
+    pub codec: Option<Codec>,
+    pub video_bitrate_bps: u64,
+    pub has_b_frames: bool,
+    /// Times of the video keyframes, sorted.
+    pub keyframes_us: Vec<i64>,
+    /// The recognized audio tracks ([`Track::GameVoiceMic`] is never listed).
+    pub tracks: Vec<SourceTrack>,
+}
+
+/// One audio track of the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SourceTrack {
+    pub stream_index: usize,
+    pub track: Track,
+}
+
+/// Everything an export writes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExportPlan {
+    /// The quality used: [`Quality::Precise`] whenever fast is not allowed.
+    pub quality: Quality,
+    /// Whether this edit can be exported without re-encoding the video.
+    pub fast_allowed: bool,
+    /// Parts of the source written, in µs; in fast mode, with their starts
+    /// moved back to keyframes.
+    pub segments_us: Vec<(i64, i64)>,
+    /// How much earlier than asked the copy starts (fast mode), in ms.
+    pub start_extra_ms: u64,
+    /// Removed passages kept anyway by the fast mode (too short).
+    pub removals_dropped: u32,
+    /// Length of the copy.
+    pub duration_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    pub codec: Codec,
+    pub video_bitrate_bps: u64,
+    /// FFmpeg video filter of the precise export; empty in fast mode.
+    pub video_filter: String,
+    /// Audio tracks of the copy, in order.
+    pub audio: Vec<OutTrack>,
+    /// `moov` at the start of the file.
+    pub faststart: bool,
+    /// File name of the copy, without ` (2)` and without extension.
+    pub file_stem: String,
+    pub warnings: Vec<String>,
+}
+
+/// One audio track of the copy: the sum of `sources` (`(stream_index, gain)`,
+/// gain 0 when muted).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OutTrack {
+    pub title: String,
+    pub track: Track,
+    pub sources: Vec<(usize, f32)>,
+    /// Whether the track has the « default » disposition (the Mix only).
+    pub default: bool,
+}
+
+/// The plan of the export of `state` (validated first) from `info`, with
+/// `preset` (one of `state`'s format). `source_stem`: name of the original
+/// without extension.
+pub fn plan_export(
+    state: &EditState,
+    info: &SourceInfo,
+    preset: &Preset,
+    source_stem: &str,
+) -> Result<ExportPlan, EditError> {
+    let state = state.clone().validate()?;
+    let kind = state.format.kind();
+    if preset.format != kind {
+        return Err(EditError::Invalid(format!(
+            "preset {:?} is for {:?}, not {kind:?}",
+            preset.name, preset.format
+        )));
+    }
+    let vertical = kind.is_vertical();
+    let fast_allowed = state.format == (Format::Original { crop: None })
+        && !info.has_b_frames
+        && info.codec.is_some()
+        && !info.keyframes_us.is_empty()
+        && preset.codec == PresetCodec::Same
+        && preset.width.is_none()
+        && preset.height.is_none()
+        && preset.video_bitrate_bps.is_none();
+    let quality = if fast_allowed {
+        state.quality
+    } else {
+        Quality::Precise
+    };
+    let fast = quality == Quality::Fast;
+
+    let kept = state.kept_ranges();
+    let exact: Vec<(i64, i64)> = kept
+        .iter()
+        .map(|&(from, to)| (ms_to_us(from), ms_to_us(to)))
+        .collect();
+    let mut warnings = Vec::new();
+    let (segments_us, removals_dropped) = if fast {
+        to_keyframes(&exact, &info.keyframes_us)
+    } else {
+        (exact.clone(), 0)
+    };
+    if removals_dropped == 1 {
+        warnings.push(
+            "1 passage retiré est trop court pour l'export rapide : il sera gardé. Choisissez Précis pour le retirer."
+                .to_string(),
+        );
+    } else if removals_dropped > 1 {
+        warnings.push(format!(
+            "{removals_dropped} passages retirés sont trop courts pour l'export rapide : ils seront gardés. Choisissez Précis pour les retirer."
+        ));
+    }
+    let start_extra_ms = match (exact.first(), segments_us.first()) {
+        (Some(asked), Some(written)) => ((asked.0 - written.0).max(0) / 1000) as u64,
+        _ => 0,
+    };
+    let duration_ms = if fast {
+        let total: i64 = segments_us.iter().map(|(from, to)| to - from).sum();
+        (total / 1000) as u64
+    } else {
+        state.kept_ms()
+    };
+
+    let (width, height, codec, video_bitrate_bps) = if vertical {
+        let (num, den) = info.fps;
+        let fps = if den > 0 {
+            f64::from(num) / f64::from(den)
+        } else {
+            0.0
+        };
+        let computed = if fps > 30.0 { 16_000_000 } else { 10_000_000 };
+        (
+            VERTICAL_WIDTH,
+            VERTICAL_HEIGHT,
+            Codec::H264,
+            preset.video_bitrate_bps.unwrap_or(computed),
+        )
+    } else if fast {
+        let codec = info.codec.expect("fast export needs a known codec");
+        (info.width, info.height, codec, info.video_bitrate_bps)
+    } else {
+        let full = Rect {
+            x: 0,
+            y: 0,
+            w: info.width,
+            h: info.height,
+        };
+        let crop = match state.format {
+            Format::Original { crop } => crop.unwrap_or(full),
+            _ => full,
+        };
+        let area = fit_crop(crop, info.width, info.height);
+        let codec = match preset.codec {
+            PresetCodec::Same => info.codec.unwrap_or(Codec::H264),
+            PresetCodec::H264 => Codec::H264,
+            PresetCodec::Hevc => Codec::Hevc,
+        };
+        let source_area = u128::from(info.width) * u128::from(info.height);
+        let kept_area = u128::from(area.w) * u128::from(area.h);
+        let scaled = (u128::from(info.video_bitrate_bps) * kept_area)
+            .checked_div(source_area)
+            .unwrap_or(0);
+        let computed = u64::try_from(scaled)
+            .unwrap_or(u64::MAX)
+            .max(MIN_PRECISE_BITRATE_BPS);
+        (
+            area.w,
+            area.h,
+            codec,
+            preset.video_bitrate_bps.unwrap_or(computed),
+        )
+    };
+
+    let video_filter = if fast {
+        String::new()
+    } else {
+        video_filter(&state.format, info.width, info.height)
+    };
+    let mix_only = vertical || preset.audio == PresetAudio::MixOnly;
+
+    Ok(ExportPlan {
+        quality,
+        fast_allowed,
+        segments_us,
+        start_extra_ms,
+        removals_dropped,
+        duration_ms,
+        width,
+        height,
+        codec,
+        video_bitrate_bps,
+        video_filter,
+        audio: out_tracks(&state, info, mix_only),
+        faststart: vertical,
+        file_stem: export_stem(source_stem, kind),
+        warnings,
+    })
+}
+
+/// Lowest video bitrate of a precise export in the original format.
+const MIN_PRECISE_BITRATE_BPS: u64 = 4_000_000;
+
+fn ms_to_us(ms: u64) -> i64 {
+    i64::try_from(ms).unwrap_or(i64::MAX / 1000) * 1000
+}
+
+/// The kept parts with their starts moved back to the keyframe before them
+/// (no B-frames: a part may end on any frame). Parts that then touch or
+/// overlap are merged: the removed passage between them is kept anyway, and
+/// counted.
+fn to_keyframes(kept: &[(i64, i64)], keyframes: &[i64]) -> (Vec<(i64, i64)>, u32) {
+    let mut segments: Vec<(i64, i64)> = Vec::new();
+    let mut dropped = 0;
+    for &(from, to) in kept {
+        let start = keyframes
+            .iter()
+            .copied()
+            .take_while(|&k| k <= from)
+            .last()
+            .unwrap_or(0);
+        match segments.last_mut() {
+            Some(last) if start <= last.1 => {
+                last.1 = last.1.max(to);
+                dropped += 1;
+            }
+            _ => segments.push((start, to)),
+        }
+    }
+    (segments, dropped)
+}
+
+/// The audio tracks of the copy: the Mix first (the source's in « Son
+/// d'origine », else the sum of Game, Voice and Mic), then, unless
+/// `mix_only`, Game, Voice and Mic when present.
+fn out_tracks(state: &EditState, info: &SourceInfo, mix_only: bool) -> Vec<OutTrack> {
+    let find = |track| {
+        info.tracks
+            .iter()
+            .find(|source| source.track == track)
+            .map(|source| source.stream_index)
+    };
+    let audio = &state.audio;
+    let separate: Vec<(Track, usize, f32)> = [
+        (Track::Game, audio.game),
+        (Track::Voice, audio.voice),
+        (Track::Mic, audio.mic),
+    ]
+    .into_iter()
+    .filter_map(|(track, gain)| find(track).map(|index| (track, index, gain.effective())))
+    .collect();
+
+    let mix_sources = match (audio.mode, find(Track::Mix)) {
+        (AudioMode::Original, Some(index)) => vec![(index, audio.mix.effective())],
+        _ => separate
+            .iter()
+            .map(|&(_, index, gain)| (index, gain))
+            .collect(),
+    };
+    let mut tracks = Vec::new();
+    if !mix_sources.is_empty() {
+        tracks.push(OutTrack {
+            title: Track::Mix.title().into(),
+            track: Track::Mix,
+            sources: mix_sources,
+            default: true,
+        });
+    }
+    if !mix_only {
+        tracks.extend(separate.into_iter().map(|(track, index, gain)| OutTrack {
+            title: track.title().into(),
+            track,
+            sources: vec![(index, gain)],
+            default: false,
+        }));
+    }
+    tracks
+}
+
+const EDITED: &str = " (édité)";
+const VERTICAL: &str = " (vertical)";
+
+/// Name of a copy of `source_stem` in format `kind`, without ` (2)` and
+/// without extension: `<name> (édité)` or `<name> (vertical)`. A copy of a
+/// copy is named after the original (no nesting).
+pub fn export_stem(source_stem: &str, kind: FormatKind) -> String {
+    let mut stem = source_stem;
+    loop {
+        let unnumbered = strip_number(stem);
+        match unnumbered
+            .strip_suffix(EDITED)
+            .or_else(|| unnumbered.strip_suffix(VERTICAL))
+        {
+            Some(original) => stem = original,
+            None => break,
+        }
+    }
+    let suffix = if kind.is_vertical() { VERTICAL } else { EDITED };
+    format!("{stem}{suffix}")
+}
+
+/// `stem` without a final ` (<number>)`.
+fn strip_number(stem: &str) -> &str {
+    let Some(inner) = stem.strip_suffix(')') else {
+        return stem;
+    };
+    let Some(open) = inner.rfind(" (") else {
+        return stem;
+    };
+    let digits = &inner[open + 2..];
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        &inner[..open]
+    } else {
+        stem
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::tests::state;
+    use crate::presets::builtin_preset;
+
+    const MIX: usize = 1;
+    const GAME: usize = 2;
+    const VOICE: usize = 3;
+    const MIC: usize = 4;
+
+    fn info() -> SourceInfo {
+        SourceInfo {
+            duration_us: 120_000_000,
+            width: 3440,
+            height: 1440,
+            fps: (60, 1),
+            codec: Some(Codec::Hevc),
+            video_bitrate_bps: 50_000_000,
+            has_b_frames: false,
+            keyframes_us: (0..120).map(|s| s * 1_000_000).collect(),
+            tracks: vec![
+                SourceTrack {
+                    stream_index: MIX,
+                    track: Track::Mix,
+                },
+                SourceTrack {
+                    stream_index: GAME,
+                    track: Track::Game,
+                },
+                SourceTrack {
+                    stream_index: VOICE,
+                    track: Track::Voice,
+                },
+                SourceTrack {
+                    stream_index: MIC,
+                    track: Track::Mic,
+                },
+            ],
+        }
+    }
+
+    fn plan(state: &EditState, info: &SourceInfo) -> ExportPlan {
+        let preset = builtin_preset(state.format.kind());
+        plan_export(state, info, &preset, "Star Citizen 2026-12-12 21-14-03").unwrap()
+    }
+
+    fn cuts(quality: Quality) -> EditState {
+        let mut state = state(120_000, 12_400, 120_000, &[48_000, 65_300], &[48_000]);
+        state.quality = quality;
+        state
+    }
+
+    /// `(title, sources, default)` of one output track.
+    type Row<'a> = (&'a str, Vec<(usize, f32)>, bool);
+
+    fn tracks(plan: &ExportPlan) -> Vec<Row<'_>> {
+        plan.audio
+            .iter()
+            .map(|t| (t.title.as_str(), t.sources.clone(), t.default))
+            .collect()
+    }
+
+    #[test]
+    fn fast_moves_segment_starts_back_to_keyframes() {
+        let plan = plan(&cuts(Quality::Fast), &info());
+        assert!(plan.fast_allowed);
+        assert_eq!(plan.quality, Quality::Fast);
+        assert_eq!(
+            plan.segments_us,
+            vec![(12_000_000, 48_000_000), (65_000_000, 120_000_000)]
+        );
+        assert_eq!(plan.start_extra_ms, 400);
+        assert_eq!(plan.removals_dropped, 0);
+        assert_eq!(plan.duration_ms, 36_000 + 55_000);
+        assert!(plan.warnings.is_empty());
+        assert_eq!(plan.codec, Codec::Hevc);
+        assert_eq!((plan.width, plan.height), (3440, 1440));
+        assert_eq!(plan.video_filter, "");
+        assert!(!plan.faststart);
+        assert_eq!(plan.file_stem, "Star Citizen 2026-12-12 21-14-03 (édité)");
+    }
+
+    #[test]
+    fn precise_keeps_exact_cuts() {
+        let plan = plan(&cuts(Quality::Precise), &info());
+        assert!(plan.fast_allowed);
+        assert_eq!(plan.quality, Quality::Precise);
+        assert_eq!(
+            plan.segments_us,
+            vec![(12_400_000, 48_000_000), (65_300_000, 120_000_000)]
+        );
+        assert_eq!(plan.start_extra_ms, 0);
+        assert_eq!(plan.duration_ms, 35_600 + 54_700);
+        assert_eq!(plan.video_filter, "setsar=1,format=nv12");
+    }
+
+    #[test]
+    fn a_removal_shorter_than_the_keyframe_gap_is_dropped_and_counted() {
+        let mut info = info();
+        info.keyframes_us = vec![0, 10_000_000];
+        let one = state(120_000, 0, 20_000, &[3_000, 4_000], &[3_000]);
+        let fast = plan(&one, &info);
+        assert_eq!(fast.segments_us, vec![(0, 20_000_000)]);
+        assert_eq!(fast.removals_dropped, 1);
+        assert_eq!(fast.duration_ms, 20_000);
+        assert_eq!(
+            fast.warnings,
+            vec![
+                "1 passage retiré est trop court pour l'export rapide : il sera gardé. Choisissez Précis pour le retirer."
+            ]
+        );
+        // Two of them: the plural.
+        let two = state(
+            120_000,
+            0,
+            20_000,
+            &[3_000, 4_000, 5_000, 6_000],
+            &[3_000, 5_000],
+        );
+        let fast = plan(&two, &info);
+        assert_eq!(fast.removals_dropped, 2);
+        assert_eq!(
+            fast.warnings,
+            vec![
+                "2 passages retirés sont trop courts pour l'export rapide : ils seront gardés. Choisissez Précis pour les retirer."
+            ]
+        );
+        // In precise mode, nothing is dropped.
+        let mut precise = two;
+        precise.quality = Quality::Precise;
+        let exact = plan(&precise, &info);
+        assert_eq!(exact.removals_dropped, 0);
+        assert!(exact.warnings.is_empty());
+        assert_eq!(exact.segments_us.len(), 3);
+    }
+
+    #[test]
+    fn fast_is_not_allowed_with_crop_vertical_or_b_frames() {
+        let mut cropped = cuts(Quality::Fast);
+        cropped.format = Format::Original {
+            crop: Some(Rect {
+                x: 0,
+                y: 0,
+                w: 1720,
+                h: 720,
+            }),
+        };
+        let mut vertical = cuts(Quality::Fast);
+        vertical.format = Format::VerticalCrop { center_x: 0.5 };
+        let mut b_frames = info();
+        b_frames.has_b_frames = true;
+        for plan in [
+            plan(&cropped, &info()),
+            plan(&vertical, &info()),
+            plan(&cuts(Quality::Fast), &b_frames),
+        ] {
+            assert!(!plan.fast_allowed);
+            assert_eq!(plan.quality, Quality::Precise);
+            assert_eq!(plan.start_extra_ms, 0);
+            assert_eq!(plan.segments_us[0], (12_400_000, 48_000_000));
+        }
+    }
+
+    #[test]
+    fn vertical_has_one_mix_track_h264_1080x1920_faststart() {
+        for format in [Format::VerticalCrop { center_x: 0.5 }, Format::VerticalBlur] {
+            let mut state = cuts(Quality::Fast);
+            state.format = format;
+            let mut info = info();
+            let plan60 = plan(&state, &info);
+            info.fps = (30, 1);
+            let plan30 = plan(&state, &info);
+            for plan in [&plan60, &plan30] {
+                assert_eq!((plan.width, plan.height), (1080, 1920));
+                assert_eq!(plan.codec, Codec::H264);
+                assert!(plan.faststart);
+                assert_eq!(plan.audio.len(), 1);
+                assert_eq!(plan.audio[0].title, "Mix");
+                assert_eq!(plan.audio[0].track, Track::Mix);
+                assert_eq!(plan.audio[0].sources, vec![(MIX, 1.0)]);
+                assert!(plan.audio[0].default);
+                assert_eq!(
+                    plan.file_stem,
+                    "Star Citizen 2026-12-12 21-14-03 (vertical)"
+                );
+            }
+            assert_eq!(plan60.video_bitrate_bps, 16_000_000);
+            assert_eq!(plan30.video_bitrate_bps, 10_000_000);
+        }
+        // 29.97 fps is not above 30.
+        let mut state = cuts(Quality::Fast);
+        state.format = Format::VerticalBlur;
+        let mut info = info();
+        info.fps = (30_000, 1_001);
+        assert_eq!(plan(&state, &info).video_bitrate_bps, 10_000_000);
+    }
+
+    #[test]
+    fn original_tracks_by_audio_mode() {
+        let mut state = cuts(Quality::Fast);
+        state.audio.mix.gain = 0.5;
+        let plan1 = plan(&state, &info());
+        assert_eq!(
+            tracks(&plan1),
+            vec![
+                ("Mix", vec![(MIX, 0.5)], true),
+                ("Jeu", vec![(GAME, 1.0)], false),
+                ("Voix", vec![(VOICE, 1.0)], false),
+                ("Micro", vec![(MIC, 1.0)], false),
+            ]
+        );
+
+        state.audio.mode = AudioMode::Separate;
+        state.audio.game.gain = 1.5;
+        state.audio.voice.muted = true;
+        state.audio.mic.gain = 0.25;
+        let plan2 = plan(&state, &info());
+        assert_eq!(
+            tracks(&plan2),
+            vec![
+                ("Mix", vec![(GAME, 1.5), (VOICE, 0.0), (MIC, 0.25)], true),
+                ("Jeu", vec![(GAME, 1.5)], false),
+                ("Voix", vec![(VOICE, 0.0)], false),
+                ("Micro", vec![(MIC, 0.25)], false),
+            ]
+        );
+        assert_eq!(plan2.audio[0].track, Track::Mix);
+        assert_eq!(plan2.audio[3].track, Track::Mic);
+
+        // A source without voice: no Voice track, nor in the Mix.
+        let mut no_voice = info();
+        no_voice.tracks.retain(|t| t.track != Track::Voice);
+        let plan3 = plan(&state, &no_voice);
+        assert_eq!(
+            tracks(&plan3),
+            vec![
+                ("Mix", vec![(GAME, 1.5), (MIC, 0.25)], true),
+                ("Jeu", vec![(GAME, 1.5)], false),
+                ("Micro", vec![(MIC, 0.25)], false),
+            ]
+        );
+
+        // A source without a Mix in « Son d'origine »: the Mix is recomputed.
+        let mut no_mix = info();
+        no_mix.tracks.retain(|t| t.track != Track::Mix);
+        state.audio.mode = AudioMode::Original;
+        assert_eq!(
+            tracks(&plan(&state, &no_mix))[0],
+            ("Mix", vec![(GAME, 1.5), (VOICE, 0.0), (MIC, 0.25)], true)
+        );
+
+        // A source without audio.
+        let mut silent = info();
+        silent.tracks.clear();
+        assert!(plan(&state, &silent).audio.is_empty());
+        let mut vertical = state.clone();
+        vertical.format = Format::VerticalBlur;
+        assert!(plan(&vertical, &silent).audio.is_empty());
+    }
+
+    #[test]
+    fn original_precise_bitrate_follows_the_kept_area() {
+        let mut state = cuts(Quality::Precise);
+        let crop = |w, h| Format::Original {
+            crop: Some(Rect { x: 0, y: 0, w, h }),
+        };
+        state.format = crop(1720, 720);
+        let plan1 = plan(&state, &info());
+        assert_eq!(plan1.video_bitrate_bps, 12_500_000);
+        assert_eq!((plan1.width, plan1.height), (1720, 720));
+        assert_eq!(plan1.codec, Codec::Hevc);
+        assert_eq!(plan1.video_filter, "crop=1720:720:0:0,setsar=1,format=nv12");
+        state.format = crop(688, 144);
+        assert_eq!(plan(&state, &info()).video_bitrate_bps, 4_000_000);
+        // Without crop: the source's bitrate.
+        state.format = Format::Original { crop: None };
+        assert_eq!(plan(&state, &info()).video_bitrate_bps, 50_000_000);
+    }
+
+    #[test]
+    fn a_source_codec_the_app_does_not_encode_exports_precise_in_h264() {
+        let mut info = info();
+        info.codec = None;
+        let plan = plan(&cuts(Quality::Fast), &info);
+        assert!(!plan.fast_allowed);
+        assert_eq!(plan.quality, Quality::Precise);
+        assert_eq!(plan.codec, Codec::H264);
+    }
+
+    #[test]
+    fn invalid_states_and_presets_are_refused() {
+        let state = state(120_000, 0, 120_000, &[60_000], &[0, 60_000]);
+        assert!(matches!(
+            plan_export(&state, &info(), &builtin_preset(FormatKind::Original), "x"),
+            Err(EditError::Invalid(_))
+        ));
+        let state = cuts(Quality::Fast);
+        assert!(matches!(
+            plan_export(
+                &state,
+                &info(),
+                &builtin_preset(FormatKind::VerticalBlur),
+                "x"
+            ),
+            Err(EditError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn export_stems() {
+        assert_eq!(
+            export_stem("Star Citizen 2026-12-12 21-14-03", FormatKind::Original),
+            "Star Citizen 2026-12-12 21-14-03 (édité)"
+        );
+        assert_eq!(
+            export_stem("Star Citizen 2026-12-12 21-14-03", FormatKind::VerticalBlur),
+            "Star Citizen 2026-12-12 21-14-03 (vertical)"
+        );
+        assert_eq!(
+            export_stem("Star Citizen 2026-12-12 21-14-03", FormatKind::VerticalCrop),
+            "Star Citizen 2026-12-12 21-14-03 (vertical)"
+        );
+        assert_eq!(export_stem("X (édité)", FormatKind::Original), "X (édité)");
+        assert_eq!(
+            export_stem("X (édité) (2)", FormatKind::Original),
+            "X (édité)"
+        );
+        assert_eq!(
+            export_stem("X (vertical)", FormatKind::Original),
+            "X (édité)"
+        );
+        assert_eq!(
+            export_stem("X (édité) (3)", FormatKind::VerticalCrop),
+            "X (vertical)"
+        );
+        // A number that is not a copy's is part of the name.
+        assert_eq!(export_stem("X (2)", FormatKind::Original), "X (2) (édité)");
+    }
+}

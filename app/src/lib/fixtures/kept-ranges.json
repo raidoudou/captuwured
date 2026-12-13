@@ -1,0 +1,360 @@
+[
+  {
+    "kept": [
+      [
+        12000,
+        48000
+      ],
+      [
+        65000,
+        120000
+      ]
+    ],
+    "state": {
+      "audio": {
+        "game": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mic": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mix": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mode": "original",
+        "voice": {
+          "gain": 1.0,
+          "muted": false
+        }
+      },
+      "end_ms": 120000,
+      "format": {
+        "crop": null,
+        "kind": "original"
+      },
+      "preset": null,
+      "quality": "fast",
+      "removed_ms": [
+        48000
+      ],
+      "source": {
+        "bytes": 742000000,
+        "duration_ms": 120000,
+        "mtime_ms": 1765569873000
+      },
+      "splits_ms": [
+        48000,
+        65000
+      ],
+      "start_ms": 12000,
+      "version": 1
+    }
+  },
+  {
+    "kept": [
+      [
+        0,
+        120000
+      ]
+    ],
+    "state": {
+      "audio": {
+        "game": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mic": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mix": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mode": "original",
+        "voice": {
+          "gain": 1.0,
+          "muted": false
+        }
+      },
+      "end_ms": 120000,
+      "format": {
+        "crop": null,
+        "kind": "original"
+      },
+      "preset": null,
+      "quality": "fast",
+      "removed_ms": [],
+      "source": {
+        "bytes": 742000000,
+        "duration_ms": 120000,
+        "mtime_ms": 1765569873000
+      },
+      "splits_ms": [],
+      "start_ms": 0,
+      "version": 1
+    }
+  },
+  {
+    "kept": [
+      [
+        10000,
+        60000
+      ]
+    ],
+    "state": {
+      "audio": {
+        "game": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mic": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mix": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mode": "original",
+        "voice": {
+          "gain": 1.0,
+          "muted": false
+        }
+      },
+      "end_ms": 60000,
+      "format": {
+        "crop": null,
+        "kind": "original"
+      },
+      "preset": null,
+      "quality": "fast",
+      "removed_ms": [
+        0
+      ],
+      "source": {
+        "bytes": 742000000,
+        "duration_ms": 60000,
+        "mtime_ms": 1765569873000
+      },
+      "splits_ms": [
+        10000
+      ],
+      "start_ms": 0,
+      "version": 1
+    }
+  },
+  {
+    "kept": [
+      [
+        0,
+        50000
+      ]
+    ],
+    "state": {
+      "audio": {
+        "game": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mic": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mix": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mode": "original",
+        "voice": {
+          "gain": 1.0,
+          "muted": false
+        }
+      },
+      "end_ms": 60000,
+      "format": {
+        "crop": null,
+        "kind": "original"
+      },
+      "preset": null,
+      "quality": "fast",
+      "removed_ms": [
+        50000
+      ],
+      "source": {
+        "bytes": 742000000,
+        "duration_ms": 60000,
+        "mtime_ms": 1765569873000
+      },
+      "splits_ms": [
+        50000
+      ],
+      "start_ms": 0,
+      "version": 1
+    }
+  },
+  {
+    "kept": [
+      [
+        5000,
+        20000
+      ],
+      [
+        30000,
+        55000
+      ]
+    ],
+    "state": {
+      "audio": {
+        "game": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mic": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mix": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mode": "original",
+        "voice": {
+          "gain": 1.0,
+          "muted": false
+        }
+      },
+      "end_ms": 55000,
+      "format": {
+        "crop": null,
+        "kind": "original"
+      },
+      "preset": null,
+      "quality": "fast",
+      "removed_ms": [
+        20000
+      ],
+      "source": {
+        "bytes": 742000000,
+        "duration_ms": 60000,
+        "mtime_ms": 1765569873000
+      },
+      "splits_ms": [
+        10000,
+        20000,
+        30000,
+        40000
+      ],
+      "start_ms": 5000,
+      "version": 1
+    }
+  },
+  {
+    "kept": [
+      [
+        0,
+        10000
+      ],
+      [
+        30000,
+        60000
+      ]
+    ],
+    "state": {
+      "audio": {
+        "game": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mic": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mix": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mode": "original",
+        "voice": {
+          "gain": 1.0,
+          "muted": false
+        }
+      },
+      "end_ms": 60000,
+      "format": {
+        "crop": null,
+        "kind": "original"
+      },
+      "preset": null,
+      "quality": "fast",
+      "removed_ms": [
+        10000,
+        20000
+      ],
+      "source": {
+        "bytes": 742000000,
+        "duration_ms": 60000,
+        "mtime_ms": 1765569873000
+      },
+      "splits_ms": [
+        10000,
+        20000,
+        30000
+      ],
+      "start_ms": 0,
+      "version": 1
+    }
+  },
+  {
+    "kept": [
+      [
+        59900,
+        60000
+      ]
+    ],
+    "state": {
+      "audio": {
+        "game": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mic": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mix": {
+          "gain": 1.0,
+          "muted": false
+        },
+        "mode": "original",
+        "voice": {
+          "gain": 1.0,
+          "muted": false
+        }
+      },
+      "end_ms": 60000,
+      "format": {
+        "crop": null,
+        "kind": "original"
+      },
+      "preset": null,
+      "quality": "fast",
+      "removed_ms": [
+        0
+      ],
+      "source": {
+        "bytes": 742000000,
+        "duration_ms": 60000,
+        "mtime_ms": 1765569873000
+      },
+      "splits_ms": [
+        59900
+      ],
+      "start_ms": 0,
+      "version": 1
+    }
+  }
+]

@@ -1,0 +1,216 @@
+//! FFmpeg filter graphs of the precise export and of the preview proxy. Every
+//! size handed to the encoder is even, and every crop stays inside the image.
+
+use crate::model::{Format, Rect};
+
+/// Size of the vertical formats.
+pub const VERTICAL_WIDTH: u32 = 1080;
+pub const VERTICAL_HEIGHT: u32 = 1920;
+
+/// Widest preview proxy.
+pub const PROXY_MAX_WIDTH: u32 = 1280;
+
+/// `n` rounded down to an even number.
+pub fn even(n: u32) -> u32 {
+    n & !1
+}
+
+/// Background of the blurred vertical layout: the image filling 270 × 480,
+/// blurred (`avgblur` twice: the LGPL match of `boxblur=10:2`), enlarged to
+/// 1080 × 1920; over it, the image 1080 wide, centred vertically.
+const VERTICAL_BLUR: &str = "split=2[bg][fg];[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,avgblur=sizeX=10,avgblur=sizeX=10,scale=1080:1920,setsar=1[b];[fg]scale=1080:-2,setsar=1[f];[b][f]overlay=0:(H-h)/2,format=nv12";
+
+const TAIL: &str = "setsar=1,format=nv12";
+
+/// Video filter turning a `width` × `height` source image into the NV12 image
+/// of the export, for `format`.
+pub fn video_filter(format: &Format, width: u32, height: u32) -> String {
+    match *format {
+        Format::Original { crop } => {
+            let full = Rect {
+                x: 0,
+                y: 0,
+                w: width,
+                h: height,
+            };
+            let area = fit_crop(crop.unwrap_or(full), width, height);
+            if area == full {
+                TAIL.to_string()
+            } else {
+                format!("{},{TAIL}", crop_filter(area))
+            }
+        }
+        Format::VerticalCrop { center_x } => {
+            let area = vertical_frame(center_x, width, height);
+            format!(
+                "{},scale={VERTICAL_WIDTH}:{VERTICAL_HEIGHT},{TAIL}",
+                crop_filter(area)
+            )
+        }
+        Format::VerticalBlur => VERTICAL_BLUR.to_string(),
+    }
+}
+
+/// Video filter of the preview proxy: at most [`PROXY_MAX_WIDTH`] wide.
+pub fn proxy_filter(width: u32) -> String {
+    if width > PROXY_MAX_WIDTH {
+        format!("scale={PROXY_MAX_WIDTH}:-2,{TAIL}")
+    } else {
+        TAIL.to_string()
+    }
+}
+
+fn crop_filter(area: Rect) -> String {
+    format!("crop={}:{}:{}:{}", area.w, area.h, area.x, area.y)
+}
+
+/// `crop` brought inside a `width` × `height` image, on even coordinates and
+/// sizes (at least 2 × 2).
+pub fn fit_crop(crop: Rect, width: u32, height: u32) -> Rect {
+    fn axis(pos: u32, size: u32, image: u32) -> (u32, u32) {
+        let image = even(image).max(2);
+        let pos = even(pos.min(image - 2));
+        let size = even(size.min(image - pos)).max(2);
+        (pos, size)
+    }
+    let (x, w) = axis(crop.x, crop.w, width);
+    let (y, h) = axis(crop.y, crop.h, height);
+    Rect { x, y, w, h }
+}
+
+/// The fixed 9:16 frame of [`Format::VerticalCrop`]: the full height, centred
+/// on `center_x` (0 to 1) across the width and kept inside the image. On an
+/// image narrower than 9:16, the full width, centred vertically.
+fn vertical_frame(center_x: f64, width: u32, height: u32) -> Rect {
+    let (width, height) = (even(width).max(2), even(height).max(2));
+    let w = even((u64::from(height) * 9 / 16) as u32).max(2);
+    if w > width {
+        let h = even((u64::from(width) * 16 / 9) as u32).min(height);
+        return Rect {
+            x: 0,
+            y: even((height - h) / 2),
+            w: width,
+            h,
+        };
+    }
+    let center_x = if center_x.is_finite() {
+        center_x.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let left = (center_x * f64::from(width) - f64::from(w) / 2.0).floor();
+    let x = left.clamp(0.0, f64::from(width - w)) as u32;
+    Rect {
+        x: even(x),
+        y: 0,
+        w,
+        h: height,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn crop_width(filter: &str) -> u32 {
+        let size = filter.strip_prefix("crop=").unwrap();
+        size.split(':').next().unwrap().parse().unwrap()
+    }
+
+    #[test]
+    fn video_filters() {
+        assert_eq!(
+            video_filter(&Format::Original { crop: None }, 3440, 1440),
+            "setsar=1,format=nv12"
+        );
+        let crop = Rect {
+            x: 101,
+            y: 51,
+            w: 1001,
+            h: 701,
+        };
+        assert_eq!(
+            video_filter(&Format::Original { crop: Some(crop) }, 1920, 1080),
+            "crop=1000:700:100:50,setsar=1,format=nv12"
+        );
+        let vertical = |center_x| Format::VerticalCrop { center_x };
+        assert_eq!(
+            video_filter(&vertical(0.5), 3440, 1440),
+            "crop=810:1440:1314:0,scale=1080:1920,setsar=1,format=nv12"
+        );
+        assert_eq!(
+            video_filter(&vertical(0.5), 1920, 1080),
+            "crop=606:1080:656:0,scale=1080:1920,setsar=1,format=nv12"
+        );
+        assert_eq!(
+            video_filter(&vertical(0.0), 1920, 1080),
+            "crop=606:1080:0:0,scale=1080:1920,setsar=1,format=nv12"
+        );
+        assert_eq!(
+            video_filter(&vertical(1.0), 1920, 1080),
+            "crop=606:1080:1314:0,scale=1080:1920,setsar=1,format=nv12"
+        );
+        for (width, height) in [(2560, 1080), (1280, 720)] {
+            let filter = video_filter(&vertical(0.5), width, height);
+            assert_eq!(crop_width(&filter), even(height * 9 / 16), "{filter}");
+        }
+        assert_eq!(
+            video_filter(&Format::VerticalBlur, 3440, 1440),
+            "split=2[bg][fg];[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,avgblur=sizeX=10,avgblur=sizeX=10,scale=1080:1920,setsar=1[b];[fg]scale=1080:-2,setsar=1[f];[b][f]overlay=0:(H-h)/2,format=nv12"
+        );
+        assert_eq!(proxy_filter(3440), "scale=1280:-2,setsar=1,format=nv12");
+        assert_eq!(proxy_filter(1280), "setsar=1,format=nv12");
+    }
+
+    #[test]
+    fn every_size_is_even_and_inside_the_image() {
+        assert_eq!((even(0), even(1), even(2), even(607)), (0, 0, 2, 606));
+        // An odd source is cropped to even sizes even without a crop asked.
+        assert_eq!(
+            video_filter(&Format::Original { crop: None }, 1281, 721),
+            "crop=1280:720:0:0,setsar=1,format=nv12"
+        );
+        // A crop past the edges is brought back inside.
+        let crop = Rect {
+            x: 1900,
+            y: 1070,
+            w: 500,
+            h: 500,
+        };
+        let fitted = fit_crop(crop, 1920, 1080);
+        assert_eq!(
+            fitted,
+            Rect {
+                x: 1900,
+                y: 1070,
+                w: 20,
+                h: 10
+            }
+        );
+        let fitted = fit_crop(
+            Rect {
+                x: 5000,
+                y: 5000,
+                w: 1,
+                h: 1,
+            },
+            1920,
+            1080,
+        );
+        assert_eq!(
+            fitted,
+            Rect {
+                x: 1918,
+                y: 1078,
+                w: 2,
+                h: 2
+            }
+        );
+        // A source narrower than 9:16: the frame takes all the width and is
+        // centred vertically.
+        assert_eq!(
+            video_filter(&Format::VerticalCrop { center_x: 0.5 }, 720, 1600),
+            "crop=720:1280:0:160,scale=1080:1920,setsar=1,format=nv12"
+        );
+    }
+}
