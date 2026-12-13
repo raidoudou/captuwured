@@ -7,6 +7,7 @@ pub use ffmpeg_next;
 
 pub mod audio;
 pub mod capture;
+pub mod clipboard;
 pub mod clock;
 pub mod config;
 pub mod d3d;
@@ -51,6 +52,9 @@ pub enum CoreError {
     Hotkey(String),
     #[error("screenshot error: {0}")]
     Screenshot(String),
+    /// The clipboard refused a copy (text, files, image).
+    #[error("clipboard: {0}")]
+    Clipboard(String),
     /// A hotsampling screenshot that could not be taken.
     #[error("hotsampling: {0}")]
     Hotsample(String),

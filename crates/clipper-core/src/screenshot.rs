@@ -4,20 +4,12 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, SYSTEMTIME};
+use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
-};
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-use windows::Win32::System::Ole::CF_DIB;
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
-};
-use windows::core::{PCWSTR, w};
 
 use crate::CoreError;
 use crate::capture::{CaptureSession, CaptureTarget, CapturedFrame};
+use crate::clipboard;
 use crate::d3d;
 use crate::library::{local_now, media_file_name, reserve_path};
 use crate::readback::StagedFrame;
@@ -234,45 +226,16 @@ pub fn capture_once(target: CaptureTarget) -> Result<BgraImage, CoreError> {
     FrameGrabber::start(target)?.grab(CAPTURE_ONCE_TIMEOUT, |_| true)
 }
 
-/// Attempts at opening the clipboard while another program holds it.
-const CLIPBOARD_ATTEMPTS: u32 = 5;
-/// Wait between two attempts.
-const CLIPBOARD_RETRY_DELAY: Duration = Duration::from_millis(20);
-
-/// Puts the screenshot on the clipboard twice: as a 24-bit `CF_DIB` (what
-/// every program pastes) and as the `png` bytes under the registered `"PNG"`
-/// format (what browsers and chat apps prefer, lossless).
-///
-/// Works from any thread: a message-only window is created for the duration
-/// of the call to own the clipboard (with no owner, `SetClipboardData` fails
-/// after `EmptyClipboard`). The data stays on the clipboard after the window
-/// is gone.
+/// Puts the screenshot on the clipboard: see [`clipboard::copy_image`].
 pub fn copy_to_clipboard(image: &BgraImage, png: &[u8]) -> Result<(), CoreError> {
-    check_layout(image)?;
-    let dib = dib_bytes(image);
-    let clipboard_error = |what: &str, e: windows::core::Error| {
-        CoreError::Screenshot(format!("clipboard: {what}: {e}"))
-    };
-    // SAFETY: no precondition (static string).
-    let png_format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
-    if png_format == 0 {
-        return Err(clipboard_error(
-            "cannot register the PNG format",
-            windows::core::Error::from_thread(),
-        ));
-    }
-
-    let owner = MessageWindow::create().map_err(|e| clipboard_error("no owner window", e))?;
-    let _clipboard = OpenedClipboard::open(owner.0).map_err(|e| clipboard_error("busy", e))?;
-    // SAFETY: the clipboard is open by this thread.
-    unsafe { EmptyClipboard() }.map_err(|e| clipboard_error("cannot empty it", e))?;
-    set_clipboard_data(CF_DIB.0 as u32, &dib).map_err(|e| clipboard_error("DIB", e))?;
-    set_clipboard_data(png_format, png).map_err(|e| clipboard_error("PNG", e))?;
-    Ok(())
+    clipboard::copy_image(image, png).map_err(|e| match e {
+        CoreError::Clipboard(message) => CoreError::Screenshot(format!("clipboard: {message}")),
+        other => other,
+    })
 }
 
 /// Checks that `data` holds exactly `width × height` BGRA pixels, at least one.
-fn check_layout(image: &BgraImage) -> Result<(), CoreError> {
+pub(crate) fn check_layout(image: &BgraImage) -> Result<(), CoreError> {
     if image.width == 0 || image.height == 0 {
         return Err(CoreError::Screenshot(format!(
             "empty image ({}x{})",
@@ -301,7 +264,7 @@ const DIB_HEADER_LEN: usize = 40;
 /// `image` (already checked) as a packed DIB: a `BITMAPINFOHEADER`
 /// (24 bits, `BI_RGB`, positive height = bottom-up), then the BGR rows from
 /// the bottom one up, each padded to a multiple of 4 bytes.
-fn dib_bytes(image: &BgraImage) -> Vec<u8> {
+pub(crate) fn dib_bytes(image: &BgraImage) -> Vec<u8> {
     let (width, height) = (image.width as usize, image.height as usize);
     let stride = (width * 3 + 3) & !3;
     let pixels_len = stride * height;
@@ -325,93 +288,6 @@ fn dib_bytes(image: &BgraImage) -> Vec<u8> {
         dib.extend(std::iter::repeat_n(0, padding));
     }
     dib
-}
-
-/// A message-only window, destroyed on drop (on the thread that created it).
-struct MessageWindow(HWND);
-
-impl MessageWindow {
-    fn create() -> windows::core::Result<Self> {
-        // SAFETY: "STATIC" is a system class; HWND_MESSAGE makes the window
-        // message-only (never shown, no input).
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                w!("STATIC"),
-                PCWSTR::null(),
-                WINDOW_STYLE(0),
-                0,
-                0,
-                0,
-                0,
-                Some(HWND_MESSAGE),
-                None,
-                None,
-                None,
-            )
-        }?;
-        Ok(Self(hwnd))
-    }
-}
-
-impl Drop for MessageWindow {
-    fn drop(&mut self) {
-        // SAFETY: the window was created by this thread (the guard is not Send).
-        let _ = unsafe { DestroyWindow(self.0) };
-    }
-}
-
-/// The clipboard opened by this thread, closed on drop.
-struct OpenedClipboard;
-
-impl OpenedClipboard {
-    /// Opens the clipboard for `owner`, retrying while another program has it.
-    fn open(owner: HWND) -> windows::core::Result<Self> {
-        let mut attempt = 1;
-        loop {
-            // SAFETY: `owner` is a live window of this thread.
-            match unsafe { OpenClipboard(Some(owner)) } {
-                Ok(()) => return Ok(Self),
-                Err(e) if attempt >= CLIPBOARD_ATTEMPTS => return Err(e),
-                Err(_) => {
-                    attempt += 1;
-                    std::thread::sleep(CLIPBOARD_RETRY_DELAY);
-                }
-            }
-        }
-    }
-}
-
-impl Drop for OpenedClipboard {
-    fn drop(&mut self) {
-        // SAFETY: the clipboard is open by this thread.
-        let _ = unsafe { CloseClipboard() };
-    }
-}
-
-/// Copies `bytes` into a movable global block and hands it to the clipboard
-/// (open, emptied by this thread), which then owns it.
-fn set_clipboard_data(format: u32, bytes: &[u8]) -> windows::core::Result<()> {
-    // SAFETY: plain allocation.
-    let block: HGLOBAL = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) }?;
-    // SAFETY: `block` is a live movable block of `bytes.len()` bytes; it is
-    // locked while written, and freed here unless the clipboard took it.
-    unsafe {
-        let ptr = GlobalLock(block).cast::<u8>();
-        if ptr.is_null() {
-            let error = windows::core::Error::from_thread();
-            let _ = GlobalFree(Some(block));
-            return Err(error);
-        }
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
-        // Fails with "no error" once the lock count is back to 0.
-        let _ = GlobalUnlock(block);
-        if let Err(e) = SetClipboardData(format, Some(HANDLE(block.0))) {
-            let _ = GlobalFree(Some(block));
-            return Err(e);
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -575,41 +451,31 @@ mod tests {
     #[ignore = "needs desktop"]
     fn clipboard_holds_dib_and_png() {
         use windows::Win32::System::DataExchange::{
-            CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-            RegisterClipboardFormatW,
+            IsClipboardFormatAvailable, RegisterClipboardFormatW,
         };
-        use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
         use windows::Win32::System::Ole::CF_DIB;
         use windows::core::w;
 
+        use crate::clipboard::testing::{Reading, lock};
+
+        let _lock = lock();
         let image = sample();
         let png = encode_png(&image).unwrap();
         copy_to_clipboard(&image, &png).unwrap();
 
-        // SAFETY: plain clipboard calls; the clipboard is closed before returning.
+        // SAFETY: no precondition (static string, plain queries).
+        let png_format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+        assert_ne!(png_format, 0);
+        // SAFETY: as above.
         unsafe {
-            let png_format = RegisterClipboardFormatW(w!("PNG"));
-            assert_ne!(png_format, 0);
             IsClipboardFormatAvailable(CF_DIB.0 as u32).expect("CF_DIB present");
             IsClipboardFormatAvailable(png_format).expect("PNG present");
-            // Clipboard listeners (history, cloud sync…) open it right
-            // after a change: retry like `copy_to_clipboard` does.
-            let mut attempts = 0;
-            while let Err(e) = OpenClipboard(None) {
-                attempts += 1;
-                assert!(attempts < 50, "cannot open the clipboard: {e}");
-                std::thread::sleep(CLIPBOARD_RETRY_DELAY);
-            }
-            let handle = GetClipboardData(CF_DIB.0 as u32).unwrap();
-            let global = windows::Win32::Foundation::HGLOBAL(handle.0);
-            let header = GlobalLock(global) as *const u8;
-            assert!(!header.is_null());
-            let header = std::slice::from_raw_parts(header, 12);
-            let width = i32::from_le_bytes(header[4..8].try_into().unwrap());
-            let height = i32::from_le_bytes(header[8..12].try_into().unwrap());
-            let _ = GlobalUnlock(global);
-            CloseClipboard().unwrap();
-            assert_eq!((width, height), (3, 2));
         }
+        let clipboard = Reading::open();
+        let header = clipboard.bytes(CF_DIB.0 as u32);
+        let width = i32::from_le_bytes(header[4..8].try_into().unwrap());
+        let height = i32::from_le_bytes(header[8..12].try_into().unwrap());
+        assert_eq!((width, height), (3, 2));
+        assert_eq!(clipboard.bytes(png_format)[..png.len()], png);
     }
 }

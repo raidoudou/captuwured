@@ -10,6 +10,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 ureq.workspace = true
+# The Credential Manager (secrets).
+windows.workspace = true
 # Used by the Fireshare client (media id).
 xxhash-rust.workspace = true
 
