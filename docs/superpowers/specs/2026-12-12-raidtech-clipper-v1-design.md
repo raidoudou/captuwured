@@ -169,6 +169,12 @@ la partie riche en fonctionnalités.
 - Pistes envoyées (*mon choix*) : par défaut le mix complet, tel que l'utilisateur l'entend ; option par profil
   « retirer voix/micro » → le mix de la copie est recalculé sans ces pistes.
 - Lien copié dans le presse-papier + notification ; lien enregistré dans la bibliothèque.
+- Le partage (Plan 6) est détaillé dans `docs/superpowers/specs/2026-12-13-plan-6-partage-design.md`, qui complète cette
+  section et la remplace là où elles divergent : trois destinations (Fireshare, Copier pour Discord, uploaders ShareX
+  `.sxcu` avec catbox.moe), visibilité Fireshare publique ou privée, moment de l'envoi pendant le jeu. Écart notable :
+  « retirer voix/micro » envoie la piste **Jeu** seule (le Mix ne se recalcule pas proprement), et refuse le partage
+  d'un clip sans piste Jeu. Choix d'implémentation : `docs/superpowers/plans/2026-12-13-plan-6-partage.md`,
+  « Décisions de ce plan » ; suivi : `docs/superpowers/plans/2026-12-13-plan-6-suivi.md`.
 
 ### Configuration et distribution
 - Réglages en TOML dans `%APPDATA%\Raidtech Clipper\`. Démarrage avec Windows (option).
