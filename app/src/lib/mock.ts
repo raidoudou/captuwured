@@ -262,14 +262,24 @@ const commands: Record<string, (args: Args) => unknown> = {
     profiles.profiles.push(profile)
     return profile
   },
-  profile_save: (args): GameProfile => {
+  profile_save: async (args): Promise<GameProfile> => {
+    await new Promise((resolve) => setTimeout(resolve, 400))
     const sent = args.profile as GameProfile
     const found = findProfile(sent.exe)
+    // The game being recorded: as the engine, once it reads the file again.
+    const current = status.buffer && status.game_exe?.toLowerCase() === found.exe.toLowerCase()
+    const RECORDING = ['buffer_seconds', 'resolution', 'fps', 'bitrate_mbps', 'codec', 'tracks', 'mic', 'voice'] as const
+    const recording = (o: ProfileOverrides) => JSON.stringify(RECORDING.map((key) => o[key] ?? null))
+    if (current && recording(found.overrides) !== recording(sent.overrides)) {
+      status.pending_settings = true
+      emit('engine-status', status)
+    }
     found.name = sent.name
     found.overrides = sent.overrides
     return found
   },
-  profile_delete: (args) => {
+  profile_delete: async (args) => {
+    await new Promise((resolve) => setTimeout(resolve, 300))
     const found = findProfile(String(args.exe))
     profiles.profiles.splice(profiles.profiles.indexOf(found), 1)
   },
@@ -310,5 +320,9 @@ export const mockBackend: Backend = {
   /// No dialog in a browser: always the same folder.
   async pickFolder(): Promise<string | null> {
     return 'D:\\Vidéos\\Raidtech Clipper'
+  },
+  /// No dialog in a browser: always the same game.
+  async pickExe(): Promise<string | null> {
+    return 'D:\\Jeux\\Helldivers 2\\bin\\helldivers2.exe'
   },
 }

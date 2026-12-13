@@ -27,6 +27,7 @@
   import General from './General.svelte'
   import Hotkeys from './Hotkeys.svelte'
   import MoveLibrary from './MoveLibrary.svelte'
+  import Profiles from './Profiles.svelte'
   import Recording from './Recording.svelte'
 
   let {
@@ -46,7 +47,13 @@
     { id: 'general', label: 'Général', icon: 'home' },
     { id: 'hotkeys', label: 'Raccourcis', icon: 'kbd', note: 'Ils fonctionnent aussi en jeu, même en plein écran.' },
     { id: 'recording', label: 'Enregistrement', icon: 'vid', note: 'Profil par défaut, hérité par tous les jeux.' },
-    { id: 'detection', label: 'Détection', icon: 'game' },
+    {
+      id: 'games',
+      label: 'Jeux et profils',
+      icon: 'game',
+      note: 'Chaque jeu hérite du profil par défaut ; seul ce qui est modifié change.',
+    },
+    { id: 'detection', label: 'Détection', icon: 'search' },
   ]
 
   // The settings as the core gives them, as saved (form), as edited.
@@ -312,6 +319,8 @@
               <Hotkeys bind:hotkeys={form.hotkeys} />
             {:else if section.id === 'recording'}
               <Recording bind:form {saved} {errors} {estimate} />
+            {:else if section.id === 'games'}
+              <Profiles base={view.config?.profile ?? {}} {status} ondefault={() => void goTo('recording')} />
             {:else}
               <Detection bind:exclude={form.exclude} />
             {/if}

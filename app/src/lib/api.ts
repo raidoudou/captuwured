@@ -40,6 +40,8 @@ export interface Backend {
   thumbUrl(item: MediaItem): string
   /// The folder picker of Windows; `null` when cancelled.
   pickFolder(title: string, start: string | null): Promise<string | null>
+  /// The file picker of Windows, `.exe` only; `null` when cancelled.
+  pickExe(title: string): Promise<string | null>
 }
 
 /// Whether the page runs in a Tauri window.
@@ -61,6 +63,15 @@ const tauriBackend: Backend = {
   /// Dialog plugin (`dialog:allow-open`).
   async pickFolder(title: string, start: string | null): Promise<string | null> {
     const picked = await open({ directory: true, multiple: false, title, defaultPath: start ?? undefined })
+    return typeof picked === 'string' ? picked : null
+  },
+  async pickExe(title: string): Promise<string | null> {
+    const picked = await open({
+      directory: false,
+      multiple: false,
+      title,
+      filters: [{ name: 'Programmes', extensions: ['exe'] }],
+    })
     return typeof picked === 'string' ? picked : null
   },
 }
@@ -165,6 +176,11 @@ export const onMoveDone = (callback: (report: MoveReport) => void) =>
 /// The folder picker of Windows, opened on `start`; `null` when cancelled.
 export async function pickFolder(title: string, start: string | null = null): Promise<string | null> {
   return (await backend()).pickFolder(title, start)
+}
+
+/// The file picker of Windows for a game's `.exe`; `null` when cancelled.
+export async function pickExe(title: string): Promise<string | null> {
+  return (await backend()).pickExe(title)
 }
 
 /// URL of the thumbnail of `item` (`thumb` protocol). The items come from
