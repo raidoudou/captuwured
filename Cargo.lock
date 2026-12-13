@@ -626,6 +626,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "clipper-edit"
+version = "0.1.0"
+dependencies = [
+ "clipper-core",
+ "ffmpeg-next",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "clipper-library"
 version = "0.1.0"
 dependencies = [
