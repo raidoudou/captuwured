@@ -162,7 +162,8 @@
   }
 
   onDestroy(() => {
-    // The window closing lifts the suspension too (core side).
+    // Another page, or the settings left: the hotkeys come back. The window
+    // closing lifts the suspension too (core side).
     if (listening) suspend(false)
   })
 </script>

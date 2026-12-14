@@ -14,6 +14,20 @@ d'installation depuis Microsoft. Configuration : Windows 10 22H2 x64 ou Windows 
 L'app vit dans la zone de notification. L'option « Démarrer avec Windows » (réglages, Général) la lance à l'ouverture de
 session, sans fenêtre.
 
+Tout se passe dans **une seule fenêtre** : la colonne de gauche mène à la Bibliothèque et à ses vues (Tout, Clips,
+Screenshots, Jeux), à l'Éditeur et aux Réglages (dont les sections s'affichent sous l'entrée quand on y est). La
+bibliothèque garde sa liste, sa sélection et son défilement quand on change de page ; « Éditer » ouvre la page Éditeur,
+« Fermer » ramène à la bibliothèque. Quitter les Réglages avec des modifications non enregistrées demande confirmation.
+Un clic sur l'icône de la zone de notification remet la fenêtre telle qu'on l'a laissée ; la fermer la détruit (WebView2
+est libéré), l'app continue dans la zone de notification.
+
+Les clips et screenshots sont rangés par jeu (un dossier par jeu). « Attribuer à un jeu… » (menu d'un média, barre de
+sélection) déplace les médias choisis dans le dossier d'un autre jeu, existant ou nouveau : les noms par défaut
+(« Bureau 2026-12-14 10-00-00 ») prennent le nom du jeu, un nom changé par l'utilisateur est gardé ; un fichier ouvert
+ailleurs reste où il est et est signalé. La page **Jeux** montre une tuile par jeu : l'image choisie par l'utilisateur
+(« Changer l'image… », PNG, JPEG ou WebP de 10 Mo au plus), sinon la miniature du dernier clip ; un clic ouvre la
+bibliothèque sur ce jeu.
+
 Désinstaller : Paramètres Windows → Applications → Raidtech Clipper. Les réglages, les profils et l'index de la
 bibliothèque restent, sauf si la case de suppression des données est cochée : seuls les fichiers de l'app sont alors
 supprimés (réglages, profils, index, miniatures, journaux), jamais les clips et screenshots. Les réglages refusent pour
@@ -28,8 +42,9 @@ la bibliothèque un dossier situé dans `%APPDATA%\Raidtech Clipper` ou `%LOCALA
 | Profils par jeu | `%APPDATA%\Raidtech Clipper\profiles\<exe>.toml` |
 | Index de la bibliothèque (SQLite), réglages de l'éditeur par clip | `%APPDATA%\Raidtech Clipper\library.db` |
 | Préréglages d'export de l'utilisateur | `%APPDATA%\Raidtech Clipper\presets\*.toml` |
+| Images des jeux (page Jeux) | `%APPDATA%\Raidtech Clipper\covers\` |
 | Miniatures (cache, reconstructible) | `%LOCALAPPDATA%\Raidtech Clipper\thumbs\` |
-| Fichiers temporaires de l'éditeur | `%LOCALAPPDATA%\Raidtech Clipper\editor\` (vidés à la fermeture de l'éditeur) |
+| Fichiers temporaires de l'éditeur | `%LOCALAPPDATA%\Raidtech Clipper\editor\` (vidés quand on quitte l'éditeur) |
 | Uploaders ShareX importés (sans leurs secrets) | `%APPDATA%\Raidtech Clipper\uploaders\<nom>.sxcu` |
 | Copies de partage (le temps de l'envoi) | `%LOCALAPPDATA%\Raidtech Clipper\shares\<id du partage>\` |
 | Jeton, mot de passe et clés des uploaders | Gestionnaire d'identification Windows, `Raidtech Clipper/<clé>` |
