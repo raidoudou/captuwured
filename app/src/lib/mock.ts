@@ -36,6 +36,7 @@ import type {
   Move,
   MoveProgress,
   MoveReport,
+  Page,
   Preset,
   ProfileOverrides,
   ProfilesView,
@@ -154,6 +155,8 @@ const staleConfig = params.get('config') === 'stale'
 const refuseSave = params.get('save') === 'refused'
 const refuseDelete = params.get('delete') === 'refused'
 const editorId = Number(params.get('id'))
+const pageParam = params.get('page')
+const PAGES: readonly Page[] = ['library', 'games', 'editor', 'settings']
 const editorEdit = params.get('edit')
 const editorTracks = params.get('tracks')
 const exportCase = params.get('export')
@@ -212,6 +215,16 @@ function fakeMove(from: string, to: string): void {
       }
     }, 500 * (i + 1))
   })
+}
+
+/// The page asked before the window listened (`?page=`), as
+/// `app_pending_page` gives it once.
+let pendingPage: Page | null = PAGES.find((page) => page === pageParam) ?? null
+
+/// The window shows `page`, as the core asks it.
+function navigate(page: Page): void {
+  pendingPage = page
+  emit('app-navigate', { page })
 }
 
 /// The clip the editor page is to show, and the edit settings saved.
@@ -494,16 +507,22 @@ const commands: Record<string, (args: Args) => unknown> = {
   hotkeys_suspend: () => undefined,
   engine_request: () => undefined,
   engine_status: () => status,
-  open_window: (args) => {
-    window.open(`${String(args.kind)}.html`, '_blank')
+  open_window: (args) => navigate(args.page as Page),
+  app_pending_page: () => {
+    const page = pendingPage
+    pendingPage = null
+    return page
   },
   editor_open: (args) => {
     const item = editedClip(args.id)
     editorPending = item.id
+    navigate('editor')
     emit('editor-load', { id: item.id })
-    window.open(`editor.html?id=${item.id}`, '_blank')
   },
   editor_pending: () => editorPending,
+  editor_leave: (args) => {
+    if (editorPending === (args.id as number | null)) editorPending = null
+  },
   editor_load: async (args): Promise<EditorView> => {
     const item = editedClip(args.id)
     await new Promise((resolve) => setTimeout(resolve, 300))
@@ -572,6 +591,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   library_show: (args) => {
     const item = media.find((m) => m.id === args.id)
     if (!item) throw "Ce média n'est plus dans la bibliothèque"
+    navigate('library')
     emit('library-select', { id: item.id })
   },
   library_pending_select: () => null,

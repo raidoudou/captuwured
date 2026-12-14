@@ -2,12 +2,14 @@
   import type { IconName } from './Icon.svelte'
 
   /// An entry of the navigation column. `bottom`: at the foot of the column.
+  /// `children`: shown under it, set in.
   export type NavEntry = {
     label: string
     icon: IconName
     active?: boolean
     bottom?: boolean
     onclick?: () => void
+    children?: NavEntry[]
   }
 </script>
 
@@ -17,16 +19,39 @@
   import Icon from './Icon.svelte'
   import Logo from './Logo.svelte'
 
-  // The frame of the library and settings windows (mockup B): a bar of
+  // The frame of the window (mockup B): a bar of
   // 48 px (logo, name, `top` in the middle), the navigation column, and
   // the main area with its rounded corner.
   let { nav, top, children }: { nav: NavEntry[]; top?: Snippet; children: Snippet } = $props()
 </script>
 
 {#snippet entry(item: NavEntry)}
-  <button class="nav" class:on={item.active} aria-current={item.active ? 'page' : undefined} onclick={item.onclick}>
+  <!-- A parent whose child is active is only marked by its text: the bar
+       goes to the child. -->
+  {@const inChild = !!item.children?.some((child) => child.active)}
+  <button
+    class="nav"
+    class:on={item.active && !inChild}
+    class:parent={item.active && inChild}
+    aria-current={item.active && !inChild ? 'page' : undefined}
+    onclick={item.onclick}
+  >
     <Icon name={item.icon} />{item.label}
   </button>
+  {#if item.children?.length}
+    <div class="children" role="group" aria-label={item.label}>
+      {#each item.children as child (child.label)}
+        <button
+          class="nav child"
+          class:on={child.active}
+          aria-current={child.active ? 'page' : undefined}
+          onclick={child.onclick}
+        >
+          <Icon name={child.icon} size={14} />{child.label}
+        </button>
+      {/each}
+    </div>
+  {/if}
 {/snippet}
 
 <div class="frame">
@@ -134,6 +159,24 @@
 
   .nav :global(.ic) {
     color: var(--mut);
+  }
+
+  .nav.parent {
+    font-weight: 600;
+  }
+
+  .children {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin-bottom: 4px;
+  }
+
+  .nav.child {
+    height: 32px;
+    padding-left: 32px;
+    gap: 12px;
+    font-size: 13px;
   }
 
   .main {

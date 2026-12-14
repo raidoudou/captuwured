@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
 
-  import AppFrame from '../lib/AppFrame.svelte'
   import Icon from '../lib/Icon.svelte'
   import StatusBanner from '../lib/StatusBanner.svelte'
   import {
@@ -23,7 +22,7 @@
     onMoveDone,
     onMoveProgress,
     onShareChanged,
-    openWindow,
+    openPage,
     settingsGet,
     shareAcceptPublic,
     shareCancel,
@@ -54,6 +53,7 @@
     HotkeyConfig,
     LibraryChange,
     MediaItem,
+    MediaKind,
     MoveProgress,
     ShareItem,
   } from '../lib/types'
@@ -102,6 +102,16 @@
   /// Shares the « Partages » panel lists.
   const SHARES_SHOWN = 50
 
+  // The page of the library, always mounted (hidden while another page is
+  // shown: its list, selection and scroll stay). `kind`: the Type filter,
+  // which the entries « Clips » and « Screenshots » of the column set;
+  // `search`: the field of the bar of the window.
+  let {
+    active,
+    kind = $bindable(null),
+    search: searchText = $bindable(''),
+  }: { active: boolean; kind?: MediaKind | null; search?: string } = $props()
+
   // The list, as `library_list` answers it (most recent first), and how it
   // is shown.
   let items = $state.raw<MediaItem[]>([])
@@ -110,7 +120,6 @@
   let sort = $state<SortKey>('newest')
   /// Cards of a size, list or details; kept for the next session.
   let view = $state<View>(loadView())
-  let searchText = $state('')
   let today = $state(localDay())
   let query = $derived(toQuery(filters, today))
   let groups = $derived(groupByGame(sortItems(items, sort)))
@@ -285,6 +294,20 @@
     view = direction === 0 ? { ...DEFAULT_VIEW } : step(view, direction)
     await restoreFocus()
   }
+
+  // The Type filter and the column, both ways.
+  $effect(() => {
+    const next = kind
+    untrack(() => {
+      if (filters.kind !== next) filters.kind = next
+    })
+  })
+  $effect(() => {
+    const next = filters.kind
+    untrack(() => {
+      if (kind !== next) kind = next
+    })
+  })
 
   $effect(() => {
     const text = searchText
@@ -604,6 +627,7 @@
   }
 
   function keydown(event: KeyboardEvent) {
+    if (!active) return
     if (menu || renaming || deleting || confirming || assigning) return
     const target = event.target as HTMLElement
     // Ctrl + / Ctrl − / Ctrl 0: the size of the view, from anywhere. The 0
@@ -643,14 +667,7 @@
     }
   }
 
-  const goToSettings = () => attempt(() => openWindow('settings'))
-
-  /// « Éditeur »: on the clip selected alone, else the editor as it is
-  /// (empty when it was closed).
-  function goToEditor() {
-    const id = editTarget(selection)
-    void (id !== null ? edit(id) : attempt(() => openWindow('editor')))
-  }
+  const goToSettings = () => attempt(() => openPage('settings'))
 
   let notices = $derived.by(() => {
     const list: Notice[] = []
@@ -685,29 +702,11 @@
     return list
   })
 
-  const nav = [
-    { label: 'Bibliothèque', icon: 'lib', active: true },
-    { label: 'Éditeur', icon: 'scissors', onclick: goToEditor },
-    { label: 'Réglages', icon: 'gear', bottom: true, onclick: () => void goToSettings() },
-  ] as const
 </script>
 
 <svelte:window onkeydown={keydown} />
 
-<AppFrame nav={[...nav]}>
-  {#snippet top()}
-    <label class="search">
-      <Icon name="search" size={14} />
-      <input
-        type="search"
-        placeholder="Rechercher par nom"
-        aria-label="Rechercher par nom"
-        bind:value={searchText}
-        onkeydown={(e) => e.key === 'Escape' && (searchText = '')}
-      />
-    </label>
-  {/snippet}
-
+<div class="page" class:off={!active}>
   <div class="ph">
     <h1 class="display">Bibliothèque</h1>
     <button
@@ -823,7 +822,7 @@
       </div>
     {/if}
   {/if}
-</AppFrame>
+</div>
 
 {#if panelOpen}
   <SharesPanel
@@ -892,39 +891,15 @@
 {/if}
 
 <style>
-  .search {
-    height: 32px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 12px;
-    background: var(--field);
-    border: 1px solid var(--line);
-    border-bottom-color: var(--line-strong);
-    border-radius: 5px;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
-
-  .search:has(input:focus-visible) {
-    border-bottom: 2px solid var(--acc);
-  }
-
-  .search input {
+  .page {
     flex: 1;
-    min-width: 0;
-    border: 0;
-    background: transparent;
-    color: var(--tx);
-    font-size: 13.5px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
 
-  .search input:focus-visible {
-    outline: 2px solid transparent;
-  }
-
-  .search input::placeholder {
-    color: var(--mut);
+  .off {
+    display: none;
   }
 
   .ph {

@@ -11,8 +11,9 @@ import { listen } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
 
 import type {
-  Config,
+  AppNavigate,
   AssignResult,
+  Config,
   DeleteResult,
   EditorLoad,
   EditorView,
@@ -32,6 +33,7 @@ import type {
   MediaItem,
   MoveProgress,
   MoveReport,
+  Page,
   Preset,
   ProfileOverrides,
   ProfilesView,
@@ -44,7 +46,6 @@ import type {
   ShareStartResult,
   SxcuPreview,
   UploaderView,
-  WindowKind,
 } from './types'
 
 /// Stops listening to an event.
@@ -195,7 +196,10 @@ export const hotkeysSuspend = (suspended: boolean) => call<void>('hotkeys_suspen
 
 export const engineRequest = (action: EngineRequest) => call<void>('engine_request', { action })
 export const engineStatus = () => call<EngineStatus>('engine_status')
-export const openWindow = (kind: WindowKind) => call<void>('open_window', { kind })
+/// Shows the window on `page` (every page asks through the core: the`n/// window follows `onAppNavigate`, whoever asked).
+export const openPage = (page: Page) => call<void>('open_window', { page })
+/// For the window when it mounts: the page asked before it listened, once.
+export const appPendingPage = () => call<Page | null>('app_pending_page')
 
 // Editor.
 
@@ -204,6 +208,9 @@ export const openWindow = (kind: WindowKind) => call<void>('open_window', { kind
 export const editorOpen = (id: number) => call<void>('editor_open', { id })
 /// For the editor page when it loads: the clip it was opened for.
 export const editorPending = () => call<number | null>('editor_pending')
+/// The editor page is left (« Fermer », another page) while it showed the
+/// clip `id`: its session closes, unless another clip was asked meanwhile.
+export const editorLeave = (id: number | null) => call<void>('editor_leave', { id })
 /// Loads the clip in the editor (a few hundred milliseconds). The files of
 /// the clip loaded before are deleted and its URLs answer 404.
 export const editorLoad = (id: number) => call<EditorView>('editor_load', { id })
@@ -289,6 +296,9 @@ export const shareAcceptPublic = (name: string) => call<void>('share_accept_publ
 // Events.
 
 export const onEditorLoad = (callback: (load: EditorLoad) => void) => on<EditorLoad>('editor-load', callback)
+/// The window is asked to show a page (tray, « Éditer », a link of a page…).
+export const onAppNavigate = (callback: (navigate: AppNavigate) => void) =>
+  on<AppNavigate>('app-navigate', callback)
 export const onEditorProxyProgress = (callback: (progress: ProxyProgress) => void) =>
   on<ProxyProgress>('editor-proxy-progress', callback)
 export const onEditorExport = (callback: (event: ExportEvent) => void) =>

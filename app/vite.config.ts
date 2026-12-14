@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config'
 
 const root = import.meta.dirname
 
-// Three pages, one per Tauri window. Port 1420 is the `build.devUrl` of tauri.conf.json.
+// One page, the window of the app (its pages are Svelte components). Port 1420 is the `build.devUrl` of tauri.conf.json.
 export default defineConfig({
   plugins: [svelte()],
   clearScreen: false,
@@ -15,11 +15,7 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
-      input: {
-        library: resolve(root, 'library.html'),
-        settings: resolve(root, 'settings.html'),
-        editor: resolve(root, 'editor.html'),
-      },
+      input: { main: resolve(root, 'index.html') },
     },
   },
   test: {

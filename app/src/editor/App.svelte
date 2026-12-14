@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { getCurrentWindow } from '@tauri-apps/api/window'
   import { onMount } from 'svelte'
 
   import {
     editorExport,
     editorExportCancel,
     editorImportPreset,
+    editorLeave,
     editorLoad,
     editorPauseBuffer,
     editorPending,
@@ -13,9 +13,8 @@
     editorReset,
     editorSave,
     editorShare,
-    isTauri,
     libraryShow,
-    openWindow,
+    openPage,
     onEditorExport,
     onEditorLoad,
     onShareChanged,
@@ -27,7 +26,6 @@
   import ConfirmPublic from '../library/ConfirmPublic.svelte'
   import { requestShare } from '../library/share'
   import Icon from '../lib/Icon.svelte'
-  import Logo from '../lib/Logo.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import type {
     EditFormat,
@@ -69,7 +67,7 @@
   import { formatClock, outputMsIn, planRanges, totalMs } from './timeline'
   import Toolbar from './Toolbar.svelte'
 
-  // The editor window (mockup B): the tools, the preview, the play bar, the
+  // The editor page (mockup B): the tools, the preview, the play bar, the
   // timeline, the tracks. The edit lives here: every change made (end of a
   // drag, a click) goes through `commit`, which keeps it for Annuler /
   // Rétablir and saves it (`editor_save`, in order). The steps of one arrow
@@ -418,17 +416,10 @@
     }
   }
 
-  async function closeWindow(): Promise<void> {
-    await flushSave()
-    if (isTauri()) {
-      try {
-        await getCurrentWindow().close()
-        return
-      } catch {
-        // Not allowed to this window: the page asks the webview instead.
-      }
-    }
-    window.close()
+  /// « Fermer »: back to the library. Leaving the page saves the last
+  /// change and closes the session (`onMount`).
+  function close(): void {
+    openPage('library').catch((e) => (actionError = refusal('La bibliothèque ne s’est pas ouverte', e)))
   }
 
   // Export.
@@ -492,7 +483,7 @@
       shareInfo = shareAnswer(result)
       // Its destination is not configured: the share settings open.
       if (result?.kind === 'needs_setup') {
-        await openWindow('settings').catch((e) => (actionError = refusal('Les réglages ne se sont pas ouverts', e)))
+        await openPage('settings').catch((e) => (actionError = refusal('Les réglages ne se sont pas ouverts', e)))
       }
       // A share already going on (or whose events came first): read it, its
       // next event may be far.
@@ -611,9 +602,9 @@
       if (gone) stop()
       else stops.push(stop)
     }
-    // « Éditer » on another clip while the window is open.
+    // « Éditer » on another clip while the page is shown.
     void onEditorLoad(({ id }) => void load(id)).then(keep)
-    // The export of the app (maybe started before this window opened).
+    // The export of the app (maybe started before this page was shown).
     void onEditorExport((event) => {
       exportEvents.seen()
       // Another export: the share of the copy before is no longer shown.
@@ -626,7 +617,7 @@
       if (item.media_id === copy) shareInfo = null
       share = followShare(share, item, copy)
     }).then(keep)
-    // The clip the window was opened for.
+    // The clip the page was shown for.
     void editorPending()
       .then((id) => {
         if (id !== null && wanted === null) void load(id)
@@ -636,9 +627,15 @@
     const leave = () => void flushSave()
     window.addEventListener('pagehide', leave)
     return () => {
+      // Another page: the last change is saved, then the session closes
+      // (its proxy stops, its files go; an export goes on).
+      const shown = wanted
       gone = true
       window.removeEventListener('pagehide', leave)
       void flushSave()
+        .catch(() => {})
+        .then(() => editorLeave(shown))
+        .catch((e) => console.warn('editor_leave:', e))
       stops.forEach((stop) => stop())
       player?.destroy()
     }
@@ -649,9 +646,8 @@
 
 <div class="win">
   <header class="tb">
-    <span class="logo"><Logo /></span>
-    <span class="t">Éditeur —</span>
-    <span class="file">{view?.item.name ?? ''}</span>
+    <h1 class="display t">Éditeur</h1>
+    {#if view}<span class="sep" aria-hidden="true">—</span><span class="file">{view.item.name}</span>{/if}
   </header>
 
   {#if view && edit && player}
@@ -679,7 +675,7 @@
         onundo={undo}
         onredo={redo}
         onreset={() => void resetAll()}
-        onclose={() => void closeWindow()}
+        onclose={close}
         onexport={toggleExport}
       />
 
@@ -799,7 +795,7 @@
       {/if}
     </div>
   {:else}
-    <main class="empty">
+    <div class="empty">
       {#if error}
         <p class="error" role="alert">{error}</p>
       {:else if loading}
@@ -807,7 +803,7 @@
       {:else}
         <p class="muted">Choisissez un clip dans la bibliothèque, puis Éditer.</p>
       {/if}
-    </main>
+    </div>
   {/if}
 </div>
 {#if confirming}
@@ -817,34 +813,33 @@
 
 <style>
   .win {
-    height: 100%;
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    background: var(--mica);
     color: var(--tx);
     font-size: 13px;
   }
 
   .tb {
-    height: 44px;
+    height: 52px;
     flex: none;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     padding: 0 14px;
-    font-size: 12px;
+    font-size: 14px;
     user-select: none;
     min-width: 0;
   }
 
-  .logo {
-    width: 16px;
-    height: 16px;
-    margin-right: 2px;
-    flex: none;
+  .t {
+    margin: 0;
+    font-size: 20px;
+    line-height: 28px;
   }
 
-  .t {
+  .sep {
     color: var(--mut);
   }
 

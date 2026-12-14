@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
 
-  import AppFrame, { type NavEntry } from '../lib/AppFrame.svelte'
+  import type { NavEntry } from '../lib/AppFrame.svelte'
   import type { IconName } from '../lib/Icon.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import StatusBanner from '../lib/StatusBanner.svelte'
@@ -13,7 +13,6 @@
     onMoveDone,
     onMoveProgress,
     openConfigFile,
-    openWindow,
     settingsReload,
     settingsGet,
     settingsReset,
@@ -41,14 +40,21 @@
   import Recording from './Recording.svelte'
   import Sharing from './Sharing.svelte'
 
+  // The page of the settings, mounted while it is shown. Its sections are
+  // the children of « Réglages » in the column (`sections`); `dirty` tells
+  // the window that leaving would lose changes.
   let {
     theme,
     initial,
+    sections = $bindable(null),
+    dirty = $bindable(false),
   }: {
-    /// The theme of the page (`startTheme` of `main.ts`).
+    /// The theme of the window (`startTheme` of `main.ts`).
     theme: { set(setting: Theme): void }
     /// `settings_get`, or why it failed.
     initial: SettingsView | string
+    sections?: NavEntry[] | null
+    dirty?: boolean
   } = $props()
 
   /// Wait after the last change before asking the core for the estimate.
@@ -76,11 +82,14 @@
   let loadError = $state<string | null>(null)
 
   let errors = $derived(form ? validate(form) : {})
-  let dirty = $derived(!!form && !!saved && isDirty(form, saved))
+  let changed = $derived(!!form && !!saved && isDirty(form, saved))
+  $effect(() => {
+    dirty = changed
+  })
   let saving = $state(false)
   /// Not while `config.toml` waits to be read again (`stale`): the core
   /// would refuse.
-  let canSave = $derived(dirty && !saving && !view?.stale && Object.keys(errors).length === 0)
+  let canSave = $derived(changed && !saving && !view?.stale && Object.keys(errors).length === 0)
   /// An action of the broken-file state is running.
   let busy = $state(false)
   let saveError = $state<string | null>(null)
@@ -160,7 +169,7 @@
     // The core took these settings from the file or wrote them to it.
     view = { ...view, config, error: null, stale: false }
     const next = toForm(config, saved?.autostart ?? view.autostart)
-    form = form && saved && dirty ? rebase($state.snapshot(form), saved, next) : structuredClone(next)
+    form = form && saved && changed ? rebase($state.snapshot(form), saved, next) : structuredClone(next)
     saved = next
     // The address, the warnings accepted: what is usable may have changed.
     loadShare()
@@ -182,7 +191,11 @@
       .then((next) => (status = next))
       .catch(() => {})
     loadShare()
-    return () => subscriptions.forEach((s) => s.then((unlisten) => unlisten()))
+    return () => {
+      subscriptions.forEach((s) => s.then((unlisten) => unlisten()))
+      // A theme tried but not saved goes away with the page.
+      theme.set(view?.config?.ui.theme ?? 'system')
+    }
   })
 
   async function save() {
@@ -288,24 +301,11 @@
     }
   }
 
-  let nav = $derived<NavEntry[]>([
-    ...(form
+  $effect(() => {
+    sections = form
       ? SECTIONS.map((s) => ({ label: s.label, icon: s.icon, active: active === s.id, onclick: () => void goTo(s.id) }))
-      : []),
-    {
-      label: 'Bibliothèque',
-      icon: 'lib',
-      bottom: true,
-      onclick: () => void openWindow('library').catch((e) => (actionError = String(e))),
-    },
-    {
-      label: 'Éditeur',
-      icon: 'scissors',
-      bottom: true,
-      // No selection here: the editor as it is, empty when it was closed.
-      onclick: () => void openWindow('editor').catch((e) => (actionError = String(e))),
-    },
-  ])
+      : null
+  })
 
   let notices = $derived.by(() => {
     const list: Notice[] = []
@@ -329,7 +329,7 @@
         dismiss: () => (saveError = null),
       })
     if (actionError) list.push({ key: 'action', tone: 'danger', text: actionError, dismiss: () => (actionError = null) })
-    if (savedNotice && !dirty)
+    if (savedNotice && !changed)
       list.push({ key: 'saved', tone: 'info', text: 'Réglages enregistrés.', dismiss: () => (savedNotice = false) })
     return list
   })
@@ -337,16 +337,16 @@
 
 <svelte:window onkeydown={keydown} />
 
-<AppFrame {nav}>
+<div class="page">
   <div class="ph">
     <h1 class="display" tabindex="-1" bind:this={title}>Réglages</h1>
     {#if form}
       {#if Object.keys(errors).length}
         <span class="state danger">Corrigez les champs en rouge</span>
-      {:else if dirty}
+      {:else if changed}
         <span class="state">Modifications non enregistrées</span>
       {/if}
-      <button class="btn ghost" disabled={!dirty || saving} onclick={discard}>Annuler les modifications</button>
+      <button class="btn ghost" disabled={!changed || saving} onclick={discard}>Annuler les modifications</button>
       <button class="btn pri" disabled={!canSave} aria-busy={saving} onclick={save} title="Enregistrer (Ctrl+S)">
         {saving ? 'Enregistrement…' : 'Enregistrer'}
       </button>
@@ -409,9 +409,16 @@
       </fieldset>
     </div>
   {/if}
-</AppFrame>
+</div>
 
 <style>
+  .page {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
   .ph {
     display: flex;
     align-items: center;
