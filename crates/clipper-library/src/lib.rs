@@ -31,6 +31,7 @@
 //!   upload status and link kept, game = new folder), removed otherwise;
 //! - new file: added.
 
+mod assign;
 mod db;
 mod model;
 mod probe;
@@ -41,6 +42,7 @@ mod thumbs;
 
 use std::path::PathBuf;
 
+pub use assign::{AssignReport, reassigned_name};
 pub use db::{Library, ProbeCache, RescanPlan};
 pub use model::{
     GameCount, LibraryQuery, MediaItem, MediaKind, RescanReport, Share, ShareStage, UploadStatus,

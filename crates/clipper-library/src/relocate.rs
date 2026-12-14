@@ -202,7 +202,7 @@ pub(crate) fn move_one(from: &Path, to: &Path, same_volume: bool) -> Result<Move
 }
 
 /// Renames `from` to the first free name among `to`, `to (2)`…
-fn rename_to_free_name(from: &Path, to: &Path) -> io::Result<PathBuf> {
+pub(crate) fn rename_to_free_name(from: &Path, to: &Path) -> io::Result<PathBuf> {
     for n in 1u32.. {
         let candidate = numbered(to, n);
         if candidate.exists() || part_path(&candidate).exists() {
