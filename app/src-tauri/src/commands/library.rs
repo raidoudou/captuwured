@@ -4,9 +4,11 @@
 use std::path::{Path, PathBuf};
 
 use clipper_library::{
-    GameCount, LibraryError, LibraryQuery, MediaItem, RecycleReport, RescanReport,
+    GameCount, LibraryError, LibraryQuery, MediaItem, MediaKind, RecycleReport, RescanReport,
     move_to_recycle_bin,
 };
+
+use crate::covers::{self, Cover};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -55,6 +57,77 @@ pub(crate) fn library_games_impl(state: &AppState) -> Result<Vec<GameCount>, Str
     state
         .with_library(|library| library.games())?
         .map_err(read_failed)
+}
+
+/// A tile of the page Jeux.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GameTile {
+    pub game: String,
+    pub count: u64,
+    pub bytes: u64,
+    /// The latest clip of the game, else its latest screenshot: its
+    /// thumbnail is the image of the tile without a cover.
+    pub latest: Option<MediaItem>,
+    pub cover: Option<Cover>,
+}
+
+/// The tiles of `items`, one per game (case ignored, as the folders of
+/// Windows), by name.
+pub(crate) fn game_tiles(
+    items: Vec<MediaItem>,
+    cover: impl Fn(&str) -> Option<Cover>,
+) -> Vec<GameTile> {
+    let mut tiles: std::collections::BTreeMap<String, GameTile> = std::collections::BTreeMap::new();
+    for item in items {
+        let tile = tiles
+            .entry(item.game.to_lowercase())
+            .or_insert_with(|| GameTile {
+                game: item.game.clone(),
+                count: 0,
+                bytes: 0,
+                latest: None,
+                cover: None,
+            });
+        tile.count += 1;
+        tile.bytes += item.bytes;
+        // A clip wins over any screenshot; then the most recent.
+        let rank = |m: &MediaItem| (m.kind == MediaKind::Clip, m.taken_at.clone(), m.id);
+        if tile
+            .latest
+            .as_ref()
+            .is_none_or(|best| rank(&item) > rank(best))
+        {
+            tile.latest = Some(item);
+        }
+    }
+    tiles
+        .into_values()
+        .map(|mut tile| {
+            tile.cover = cover(&tile.game);
+            tile
+        })
+        .collect()
+}
+
+pub(crate) fn library_game_tiles_impl(state: &AppState) -> Result<Vec<GameTile>, String> {
+    let items = state
+        .with_library(|library| library.list(&LibraryQuery::default()))?
+        .map_err(read_failed)?;
+    let dir = crate::protocol::covers_dir(state);
+    Ok(game_tiles(items, |game| covers::cover_of(&dir, game)))
+}
+
+/// The image `path` becomes the cover of `game` (a copy).
+pub(crate) fn library_set_cover_impl(
+    state: &AppState,
+    game: &str,
+    path: &Path,
+) -> Result<Cover, String> {
+    covers::set_cover(&crate::protocol::covers_dir(state), game, path)
+}
+
+pub(crate) fn library_clear_cover_impl(state: &AppState, game: &str) -> Result<(), String> {
+    covers::clear_cover(&crate::protocol::covers_dir(state), game)
 }
 
 /// Renames the file of `id` to `name` (cleaned, its extension kept). The
@@ -267,6 +340,31 @@ pub async fn library_games(app: AppHandle) -> Result<Vec<GameCount>, String> {
 }
 
 #[tauri::command]
+pub async fn library_game_tiles(app: AppHandle) -> Result<Vec<GameTile>, String> {
+    blocking(app, |app| library_game_tiles_impl(&app.state::<AppState>())).await
+}
+
+#[tauri::command]
+pub async fn library_set_cover(
+    app: AppHandle,
+    game: String,
+    path: PathBuf,
+) -> Result<Cover, String> {
+    blocking(app, move |app| {
+        library_set_cover_impl(&app.state::<AppState>(), &game, &path)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn library_clear_cover(app: AppHandle, game: String) -> Result<(), String> {
+    blocking(app, move |app| {
+        library_clear_cover_impl(&app.state::<AppState>(), &game)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn library_rename(app: AppHandle, id: i64, name: String) -> Result<MediaItem, String> {
     blocking(app, move |app| {
         library_rename_impl(&app.state::<AppState>(), id, &name)
@@ -396,6 +494,69 @@ mod tests {
     use crate::commands::testing::{Recorder, indexed, state_with_library, write_png};
 
     const IN_USE: &str = "the file is open in another program";
+
+    #[test]
+    fn game_tiles_prefer_the_latest_clip() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Bureau").join("shot.png"));
+        let state = state_with_library(temp.path(), &root);
+        let base = indexed(&state).remove(0);
+        let media = |id: i64, game: &str, kind: MediaKind, taken_at: &str, bytes: u64| MediaItem {
+            id,
+            game: game.into(),
+            kind,
+            taken_at: taken_at.into(),
+            bytes,
+            ..base.clone()
+        };
+        let items = vec![
+            media(
+                1,
+                "Elden Ring",
+                MediaKind::Screenshot,
+                "2026-12-14 12:00:00",
+                10,
+            ),
+            media(2, "Elden Ring", MediaKind::Clip, "2026-12-13 12:00:00", 100),
+            media(3, "Elden Ring", MediaKind::Clip, "2026-12-12 12:00:00", 200),
+            media(4, "bureau", MediaKind::Screenshot, "2026-12-01 08:00:00", 5),
+            media(5, "Bureau", MediaKind::Screenshot, "2026-12-02 08:00:00", 6),
+        ];
+        let cover = Cover {
+            key: "6162".into(),
+            mtime_ms: 7,
+        };
+        let tiles = game_tiles(items, |game| (game == "Elden Ring").then(|| cover.clone()));
+
+        assert_eq!(tiles.len(), 2, "one tile per game, case ignored");
+        assert_eq!(tiles[0].game, "bureau");
+        assert_eq!((tiles[0].count, tiles[0].bytes), (2, 11));
+        // No clip: the latest screenshot.
+        assert_eq!(tiles[0].latest.as_ref().map(|m| m.id), Some(5));
+        assert_eq!(tiles[0].cover, None);
+        assert_eq!(tiles[1].game, "Elden Ring");
+        assert_eq!((tiles[1].count, tiles[1].bytes), (3, 310));
+        // A newer screenshot does not win over the latest clip.
+        assert_eq!(tiles[1].latest.as_ref().map(|m| m.id), Some(2));
+        assert_eq!(tiles[1].cover, Some(cover));
+    }
+
+    #[test]
+    fn a_cover_is_set_and_cleared_through_the_commands() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Bureau").join("shot.png"));
+        let state = state_with_library(temp.path(), &root);
+        let png = temp.path().join("cover.png");
+        fs::write(&png, b"png").unwrap();
+
+        let cover = library_set_cover_impl(&state, "bureau", &png).unwrap();
+        let tiles = library_game_tiles_impl(&state).unwrap();
+        assert_eq!(tiles[0].cover, Some(cover));
+        library_clear_cover_impl(&state, "Bureau").unwrap();
+        assert_eq!(library_game_tiles_impl(&state).unwrap()[0].cover, None);
+    }
 
     #[test]
     fn assign_game_moves_and_tells_the_library() {

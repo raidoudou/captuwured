@@ -102,6 +102,22 @@ export interface AssignResult {
   kept: KeptMedia[]
 }
 
+/// `Cover`: the image the user picked for a game (`coverUrl`).
+export interface Cover {
+  key: string
+  mtime_ms: number
+}
+
+/// `GameTile` of `library_game_tiles`: a tile of the page Jeux. `latest`:
+/// its latest clip, else its latest screenshot.
+export interface GameTile {
+  game: string
+  count: number
+  bytes: number
+  latest: MediaItem | null
+  cover: Cover | null
+}
+
 /// `DeleteResult` of `library_delete`.
 export interface DeleteResult {
   deleted: number[]

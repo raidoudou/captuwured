@@ -105,12 +105,14 @@
   // The page of the library, always mounted (hidden while another page is
   // shown: its list, selection and scroll stay). `kind`: the Type filter,
   // which the entries « Clips » and « Screenshots » of the column set;
-  // `search`: the field of the bar of the window.
+  // `game`: the Jeu filter, which a tile of the page Jeux sets; `search`:
+  // the field of the bar of the window.
   let {
     active,
     kind = $bindable(null),
+    game = $bindable(null),
     search: searchText = $bindable(''),
-  }: { active: boolean; kind?: MediaKind | null; search?: string } = $props()
+  }: { active: boolean; kind?: MediaKind | null; game?: string | null; search?: string } = $props()
 
   // The list, as `library_list` answers it (most recent first), and how it
   // is shown.
@@ -294,6 +296,20 @@
     view = direction === 0 ? { ...DEFAULT_VIEW } : step(view, direction)
     await restoreFocus()
   }
+
+  // The Jeu filter and the page Jeux, both ways.
+  $effect(() => {
+    const next = game
+    untrack(() => {
+      if (filters.game !== next) filters.game = next
+    })
+  })
+  $effect(() => {
+    const next = filters.game
+    untrack(() => {
+      if (game !== next) game = next
+    })
+  })
 
   // The Type filter and the column, both ways.
   $effect(() => {

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
 
   import EditorPage from '../editor/App.svelte'
+  import GamesPage from '../games/GamesPage.svelte'
   import LibraryPage from '../library/App.svelte'
   import SettingsPage from '../settings/App.svelte'
   import AppFrame, { type NavEntry } from '../lib/AppFrame.svelte'
@@ -21,6 +22,8 @@
   let route = $state<Route>({ page: 'library', kind: null })
   /// The Type filter of the library (`null`: all), the field of the bar.
   let kind = $state<MediaKind | null>(null)
+  /// The Jeu filter of the library (a tile of the page Jeux sets it).
+  let game = $state<string | null>(null)
   let search = $state('')
   let settingsSections = $state<NavEntry[] | null>(null)
   let settingsDirty = $state(false)
@@ -45,12 +48,13 @@
   function go(next: Route) {
     navError = null
     if (next.page === 'library' && route.page === 'library') return show(next)
-    pendingKind = next.page === 'library' ? next.kind : null
+    pendingKind = next.page === 'library' ? next.kind : undefined
     openPage(next.page).catch((e) => (navError = String(e)))
   }
 
-  /// The view of the library asked with the page, until it shows.
-  let pendingKind: MediaKind | null = null
+  /// The view of the library asked with the page, until it shows
+  /// (`undefined`: none asked, the library keeps its own).
+  let pendingKind: MediaKind | null | undefined = undefined
 
   onMount(() => {
     let stop: Unlisten | null = null
@@ -70,8 +74,8 @@
   })
 
   function arrive(page: Page) {
-    const next: Route = { page, kind: page === 'library' ? (pendingKind ?? kind) : null }
-    pendingKind = null
+    const next: Route = { page, kind: page === 'library' ? (pendingKind === undefined ? kind : pendingKind) : null }
+    pendingKind = undefined
     // Already there: the library keeps its view.
     if (page === route.page && page !== 'library') return
     show(page === 'library' && route.page === 'library' ? { page, kind } : next)
@@ -97,8 +101,17 @@
   {/snippet}
 
   {#if navError}<p class="nav-error" role="alert">{navError}</p>{/if}
-  <LibraryPage active={route.page === 'library'} bind:kind bind:search />
-  {#if route.page === 'editor'}
+  <LibraryPage active={route.page === 'library'} bind:kind bind:game bind:search />
+  {#if route.page === 'games'}
+    <GamesPage
+      onopen={(name) => {
+        // The whole library of the game: « Tout », no search.
+        game = name
+        search = ''
+        go({ page: 'library', kind: null })
+      }}
+    />
+  {:else if route.page === 'editor'}
     <EditorPage />
   {:else if route.page === 'settings'}
     {#await settingsGet().catch((e: unknown) => String(e)) then initial}

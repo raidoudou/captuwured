@@ -11,6 +11,9 @@
 //! The URL carries the modification time: a file changed since the page
 //! got its item is another URL, so the answer can be cached for good. A
 //! media unknown, or whose `mtime_ms` is no longer that of the URL: `404`.
+//!
+//! `/cover/<key>-<mtime_ms>` is the cover of a game ([`crate::covers`]),
+//! same rule.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
@@ -76,14 +79,54 @@ pub(crate) fn thumb_response(state: &AppState, id: i64, mtime_ms: i64) -> Respon
     response
 }
 
+/// `(key, mtime_ms)` of the path `/cover/<key>-<mtime_ms>` (a key is
+/// hexadecimal, [`crate::covers::cover_key`]).
+pub(crate) fn parse_cover_path(path: &str) -> Option<(&str, i64)> {
+    let (key, mtime_ms) = path.strip_prefix("/cover/")?.rsplit_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_hexdigit()) || !digits(mtime_ms) {
+        return None;
+    }
+    Some((key, mtime_ms.parse().ok()?))
+}
+
+/// Where the covers of the games are kept.
+pub(crate) fn covers_dir(state: &AppState) -> std::path::PathBuf {
+    state.paths.dir.join("covers")
+}
+
+/// The answer to `/cover/<key>-<mtime_ms>`: the image, cached for good (a
+/// new image is a new URL); `404` when absent or replaced since.
+pub(crate) fn cover_response(state: &AppState, key: &str, mtime_ms: i64) -> Response<Vec<u8>> {
+    let Some((file, mime)) = crate::covers::cover_file(&covers_dir(state), key, mtime_ms) else {
+        return empty(StatusCode::NOT_FOUND);
+    };
+    let Ok(bytes) = std::fs::read(file) else {
+        return empty(StatusCode::NOT_FOUND);
+    };
+    let mut response = Response::new(bytes);
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, mime.parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, CACHE_FOREVER.parse().unwrap());
+    response
+}
+
 /// The handler of the protocol: the request is queued for the pool, never
-/// served on the thread that received it.
+/// served on the thread that received it. A cover is a file read: served
+/// on a thread of its own.
 pub fn handle(
     ctx: UriSchemeContext<'_, tauri::Wry>,
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
     let app = ctx.app_handle();
+    if let Some((key, mtime_ms)) = parse_cover_path(request.uri().path()) {
+        let (app, key) = (app.clone(), key.to_owned());
+        crate::spawn("clipper-app-cover", move || {
+            responder.respond(cover_response(&app.state::<AppState>(), &key, mtime_ms));
+        });
+        return;
+    }
     let (Some((id, mtime_ms)), Some(pool)) = (
         parse_path(request.uri().path()),
         app.try_state::<ThumbPool>(),
@@ -198,6 +241,54 @@ mod tests {
         ] {
             assert_eq!(parse_path(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn the_path_of_a_cover() {
+        assert_eq!(
+            parse_cover_path("/cover/61626c-1765540800123"),
+            Some(("61626c", 1765540800123))
+        );
+        for bad in [
+            "/cover/",
+            "/cover/61-",
+            "/cover/-1",
+            "/covers/61-1",
+            "/61-1",
+            "/cover/6 1-1",
+        ] {
+            assert_eq!(parse_cover_path(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn serves_a_cover() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_library(temp.path(), &temp.path().join("lib"));
+        let png = temp.path().join("cover.png");
+        std::fs::write(&png, b"png").unwrap();
+        let cover = crate::covers::set_cover(&covers_dir(&state), "Elden Ring", &png).unwrap();
+
+        let response = cover_response(&state, &cover.key, cover.mtime_ms);
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], CACHE_FOREVER);
+        assert_eq!(response.body(), b"png");
+    }
+
+    #[test]
+    fn a_stale_cover_is_404() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_library(temp.path(), &temp.path().join("lib"));
+        let png = temp.path().join("cover.png");
+        std::fs::write(&png, b"png").unwrap();
+        let cover = crate::covers::set_cover(&covers_dir(&state), "Elden Ring", &png).unwrap();
+        let not_found =
+            |response: Response<Vec<u8>>| assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        not_found(cover_response(&state, &cover.key, cover.mtime_ms - 1));
+        not_found(cover_response(&state, "616263", cover.mtime_ms));
+        crate::covers::clear_cover(&covers_dir(&state), "Elden Ring").unwrap();
+        not_found(cover_response(&state, &cover.key, cover.mtime_ms));
     }
 
     #[test]

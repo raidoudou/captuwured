@@ -4,6 +4,7 @@
 //! ([`windows`]). With no window open, only the engine works.
 
 pub mod commands;
+pub mod covers;
 pub mod edit_protocol;
 pub mod editor;
 pub mod exports;
@@ -249,6 +250,9 @@ pub fn run() {
             commands::library::library_rename,
             commands::library::library_delete,
             commands::library::library_assign_game,
+            commands::library::library_game_tiles,
+            commands::library::library_set_cover,
+            commands::library::library_clear_cover,
             commands::library::library_reveal,
             commands::library::library_open,
             commands::library::library_rescan,

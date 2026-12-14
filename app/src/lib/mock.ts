@@ -18,8 +18,9 @@ import shareEventFixture from './fixtures/share_event.json'
 import shareItemFixture from './fixtures/share_item.json'
 import shareSettingsFixture from './fixtures/share_settings.json'
 import type {
-  Config,
   AssignResult,
+  Config,
+  Cover,
   DeleteResult,
   EditorView,
   EditState,
@@ -29,6 +30,7 @@ import type {
   FireshareTest,
   GameCount,
   GameProfile,
+  GameTile,
   HotkeyConfig,
   LibraryQuery,
   LibraryRescan,
@@ -217,6 +219,9 @@ function fakeMove(from: string, to: string): void {
   })
 }
 
+/// The covers of the games, by name in lower case; Star Citizen has one.
+const covers = new Map<string, Cover>([['star citizen', { key: 'star citizen', mtime_ms: 1 }]])
+
 /// The page asked before the window listened (`?page=`), as
 /// `app_pending_page` gives it once.
 let pendingPage: Page | null = PAGES.find((page) => page === pageParam) ?? null
@@ -370,6 +375,31 @@ const commands: Record<string, (args: Args) => unknown> = {
     [...new Set(media.map((item) => item.game))]
       .sort((a, b) => a.localeCompare(b))
       .map((game) => ({ game, count: media.filter((item) => item.game === game).length })),
+  library_game_tiles: (): GameTile[] =>
+    [...new Set(media.map((item) => item.game))]
+      .sort((a, b) => a.localeCompare(b))
+      .map((game) => {
+        const items = media.filter((item) => item.game === game)
+        const rank = (m: MediaItem) => `${m.kind === 'clip' ? 1 : 0} ${m.taken_at}`
+        const latest = items.reduce<MediaItem | null>((best, m) => (!best || rank(m) > rank(best) ? m : best), null)
+        return {
+          game,
+          count: items.length,
+          bytes: items.reduce((sum, m) => sum + m.bytes, 0),
+          latest: latest && clone(latest),
+          cover: covers.get(game.toLowerCase()) ?? null,
+        }
+      }),
+  library_set_cover: (args): Cover => {
+    const game = String(args.game)
+    if (!/\.(png|jpe?g|webp)$/i.test(String(args.path))) throw 'Choisissez une image PNG, JPEG ou WebP.'
+    const cover = { key: game.toLowerCase(), mtime_ms: Date.now() }
+    covers.set(game.toLowerCase(), cover)
+    return cover
+  },
+  library_clear_cover: (args) => {
+    covers.delete(String(args.game).toLowerCase())
+  },
   library_rename: (args): MediaItem => {
     const item = media.find((m) => m.id === args.id)
     if (!item) throw "Ce média n'est plus dans la bibliothèque"
@@ -893,6 +923,17 @@ function fakeExport(item: MediaItem, name: string, precise: boolean): void {
 
 /// Thumbnail of a fake media: a plain color per game, lighter or darker
 /// per media.
+/// A fake cover: a diagonal of two colours, the key written on it.
+function mockCoverUrl(cover: Cover): string {
+  const hue = (cover.key.length * 47) % 360
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270">` +
+    `<defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="hsl(${hue} 70% 45%)"/>` +
+    `<stop offset="1" stop-color="hsl(${(hue + 140) % 360} 70% 25%)"/></linearGradient></defs>` +
+    `<rect width="480" height="270" fill="url(#g)"/></svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+
 function mockThumbUrl(item: MediaItem): string {
   const hue = (GAMES.indexOf(item.game) * 67 + 200) % 360
   const light = 30 + (item.id % 5) * 6
@@ -916,6 +957,11 @@ export const mockBackend: Backend = {
     return () => set.delete(listener)
   },
   thumbUrl: mockThumbUrl,
+  coverUrl: mockCoverUrl,
+  /// No dialog in a browser: always the same image.
+  async pickImage(): Promise<string | null> {
+    return 'D:\\Images\\jaquette.png'
+  },
   /// No dialog in a browser: always the same folder.
   async pickFolder(): Promise<string | null> {
     return 'D:\\Vidéos\\Raidtech Clipper'

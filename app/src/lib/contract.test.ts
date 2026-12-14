@@ -13,6 +13,7 @@ import deleteResult from './fixtures/delete_result.json'
 import editState from './fixtures/edit-state.json'
 import editorView from './fixtures/editor_view.json'
 import exportPlan from './fixtures/export_plan.json'
+import gameTiles from './fixtures/game_tiles.json'
 import engineStatus from './fixtures/engine_status.json'
 import gameCount from './fixtures/game_count.json'
 import libraryChange from './fixtures/library_change.json'
@@ -34,6 +35,7 @@ import type {
   AudioMode,
   Codec,
   Config,
+  Cover,
   DeleteResult,
   EditorView,
   EditState,
@@ -41,6 +43,7 @@ import type {
   ExportPlan,
   FormatKind,
   GameCount,
+  GameTile,
   LibraryChange,
   MediaItem,
   MediaKind,
@@ -86,6 +89,7 @@ const fixtures = {
   // Written by the tests of `clipper-edit`, not by `commands::contract`.
   editState: editState satisfies Loose<EditState>,
   editorView: editorView satisfies Loose<EditorView>,
+  gameTiles: gameTiles satisfies Loose<GameTile[]>,
   exportPlan: exportPlan satisfies Loose<ExportPlan>,
   engineStatus: engineStatus satisfies Loose<EngineStatus>,
   gameCount: gameCount satisfies Loose<GameCount[]>,
@@ -306,6 +310,12 @@ describe('fixtures of the core', () => {
     expectKeys<AssignResult>(fixtures.assignResult, { moved: true, kept: true })
     for (const item of fixtures.assignResult.moved) expectMedia(item)
     expect(fixtures.assignResult.kept[0]).toEqual({ id: 43, reason: 'the file is open in another program' })
+    for (const tile of fixtures.gameTiles) {
+      expectKeys<GameTile>(tile, { game: true, count: true, bytes: true, latest: true, cover: true })
+      if (tile.latest) expectMedia(tile.latest)
+    }
+    expectKeys<Cover>(fixtures.gameTiles[0].cover!, { key: true, mtime_ms: true })
+    expect(fixtures.gameTiles[1]).toMatchObject({ latest: null, cover: null })
     expect(fixtures.moveProgress.moved?.id).toBe(42)
     expect(fixtures.moveReport.failed[0]).toHaveLength(2)
     expectKeys<LibraryRescan>(fixtures.libraryRescan, {

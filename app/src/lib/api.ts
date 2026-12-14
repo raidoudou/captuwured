@@ -14,6 +14,7 @@ import type {
   AppNavigate,
   AssignResult,
   Config,
+  Cover,
   DeleteResult,
   EditorLoad,
   EditorView,
@@ -25,6 +26,7 @@ import type {
   FireshareTest,
   GameCount,
   GameProfile,
+  GameTile,
   HotkeyConfig,
   LibraryChange,
   LibraryQuery,
@@ -56,12 +58,16 @@ export interface Backend {
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>
   listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten>
   thumbUrl(item: MediaItem): string
+  coverUrl(cover: Cover): string
   /// The folder picker of Windows; `null` when cancelled.
   pickFolder(title: string, start: string | null): Promise<string | null>
   /// The file picker of Windows, `.exe` only; `null` when cancelled.
   pickExe(title: string): Promise<string | null>
   /// The file picker of Windows, `.sxcu` only; `null` when cancelled.
   pickSxcu(title: string): Promise<string | null>
+  /// The file picker of Windows, PNG, JPEG and WebP images; `null` when
+  /// cancelled.
+  pickImage(title: string): Promise<string | null>
 }
 
 /// Whether the page runs in a Tauri window.
@@ -79,6 +85,19 @@ const tauriBackend: Backend = {
   /// `http://thumb.localhost/<id>-<mtime_ms>` under WebView2.
   thumbUrl(item: MediaItem): string {
     return convertFileSrc(`${item.id}-${item.mtime_ms}`, 'thumb')
+  },
+  /// `http://thumb.localhost/cover/<key>-<mtime_ms>`.
+  coverUrl(cover: Cover): string {
+    return convertFileSrc(`cover/${cover.key}-${cover.mtime_ms}`, 'thumb')
+  },
+  async pickImage(title: string): Promise<string | null> {
+    const picked = await open({
+      directory: false,
+      multiple: false,
+      title,
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+    })
+    return typeof picked === 'string' ? picked : null
   },
   /// Dialog plugin (`dialog:allow-open`).
   async pickFolder(title: string, start: string | null): Promise<string | null> {
@@ -136,6 +155,12 @@ async function on<T>(event: string, callback: (payload: T) => void): Promise<Unl
 
 export const libraryList = (query: LibraryQuery = {}) => call<MediaItem[]>('library_list', { query })
 export const libraryGames = () => call<GameCount[]>('library_games')
+/// The tiles of the page Jeux, by name.
+export const libraryGameTiles = () => call<GameTile[]>('library_game_tiles')
+/// The image `path` (PNG, JPEG, WebP, 10 Mo at most) becomes the cover of`n/// `game` (a copy). Rejects with the French reason.
+export const librarySetCover = (game: string, path: string) => call<Cover>('library_set_cover', { game, path })
+/// The tile of `game` shows its latest media again.
+export const libraryClearCover = (game: string) => call<void>('library_clear_cover', { game })
 export const libraryRename = (id: number, name: string) => call<MediaItem>('library_rename', { id, name })
 /// To the recycle bin, never deleted for good.
 export const libraryDelete = (ids: number[]) => call<DeleteResult>('library_delete', { ids })
@@ -336,6 +361,14 @@ export async function pickSxcu(title: string): Promise<string | null> {
 
 /// URL of the thumbnail of `item` (`thumb` protocol). The items come from
 /// the backend, which is loaded by then.
+export function coverUrl(cover: Cover): string {
+  return isTauri() ? tauriBackend.coverUrl(cover) : (fakeBackend?.coverUrl(cover) ?? '')
+}
+
+export async function pickImage(title: string): Promise<string | null> {
+  return (await backend()).pickImage(title)
+}
+
 export function thumbUrl(item: MediaItem): string {
   return isTauri() ? tauriBackend.thumbUrl(item) : (fakeBackend?.thumbUrl(item) ?? '')
 }

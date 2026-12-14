@@ -25,9 +25,10 @@ use clipper_edit::{
 };
 
 use super::editor::{EditorView, TrackView};
-use super::library::{AssignResult, DeleteResult, KeptMedia, LibraryRescan};
+use super::library::{AssignResult, DeleteResult, GameTile, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
 use super::share::{ShareSettingsView, ShareStartResult, SxcuPreview, UploaderView};
+use crate::covers::Cover;
 use crate::exports::{ExportEvent, ExportPhase};
 use crate::shares::{ShareItem, ShareRequest};
 use crate::state::LibraryChange;
@@ -371,6 +372,28 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
                     reason: "the file is open in another program".into(),
                 }],
             }),
+        ),
+        (
+            "game_tiles",
+            json(vec![
+                GameTile {
+                    game: "Star Citizen".into(),
+                    count: 12,
+                    bytes: 3_200_000_000,
+                    latest: Some(clip()),
+                    cover: Some(Cover {
+                        key: "7374617220636974697a656e".into(),
+                        mtime_ms: 1_765_540_000_000,
+                    }),
+                },
+                GameTile {
+                    game: "Bureau".into(),
+                    count: 0,
+                    bytes: 0,
+                    latest: None,
+                    cover: None,
+                },
+            ]),
         ),
         (
             "move_progress",
