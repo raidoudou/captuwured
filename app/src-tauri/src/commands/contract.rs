@@ -13,7 +13,8 @@ use clipper_core::config::Config;
 use clipper_core::config::profile::{Bitrate, GameProfile, ProfileOverrides, Resolution};
 use clipper_core::settings::Codec;
 use clipper_library::{
-    GameCount, MediaItem, MediaKind, Move, MoveProgress, MoveReport, RescanReport, UploadStatus,
+    GameCount, MediaItem, MediaKind, Move, MoveProgress, MoveReport, RescanReport, ShareStage,
+    UploadStatus,
 };
 use serde::Serialize;
 
@@ -26,7 +27,9 @@ use clipper_edit::{
 use super::editor::{EditorView, TrackView};
 use super::library::{DeleteResult, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
+use super::share::{ShareSettingsView, ShareStartResult, SxcuPreview, UploaderView};
 use crate::exports::{ExportEvent, ExportPhase};
+use crate::shares::{ShareItem, ShareRequest};
 use crate::state::LibraryChange;
 use crate::status::{BufferStatus, EngineStatus};
 
@@ -118,6 +121,7 @@ fn clip_info() -> SourceInfo {
                 track,
             })
             .collect(),
+        gvm_stream: None,
     }
 }
 
@@ -177,6 +181,84 @@ fn export_plan() -> clipper_edit::ExportPlan {
         "Star Citizen 2026-12-12 21-04-33",
     )
     .unwrap()
+}
+
+/// A share of [`clip`] to Fireshare, done, the video left private: a line
+/// of the « Partages » panel.
+fn share_done() -> ShareItem {
+    ShareItem {
+        id: 12,
+        media_id: 42,
+        media_name: clip().name,
+        destination: "fireshare".into(),
+        destination_label: "Fireshare".into(),
+        stage: ShareStage::Done,
+        progress: 1.0,
+        error: None,
+        note: Some("la vidéo est restée privée (double authentification activée)".into()),
+        url: Some("https://clips.example.com/w/0123456789abcdef0123456789abcdef".into()),
+        attempts: 1,
+        next_try_ms: None,
+        updated_ms: 1_765_570_500_000,
+        // Asked public, it stayed private.
+        public: false,
+        waits_for_game: false,
+    }
+}
+
+/// A share of [`screenshot`] to catbox.moe being sent, after a failed try:
+/// the payload of `share-changed`.
+fn share_uploading() -> ShareItem {
+    ShareItem {
+        id: 13,
+        media_id: 43,
+        media_name: screenshot().name,
+        destination: "sxcu:catbox.moe".into(),
+        destination_label: "catbox.moe".into(),
+        stage: ShareStage::Uploading,
+        progress: 0.5,
+        error: Some("Serveur injoignable : nouvel essai dans 30 s".into()),
+        note: None,
+        url: None,
+        attempts: 2,
+        next_try_ms: Some(1_765_570_530_000),
+        updated_ms: 1_765_570_502_000,
+        public: false,
+        waits_for_game: false,
+    }
+}
+
+/// The « Partage » section of the settings: Fireshare configured, one
+/// uploader imported.
+fn share_settings() -> ShareSettingsView {
+    let mut config = Config::default().share;
+    config.fireshare_url = Some("https://clips.example.com".into());
+    config.fireshare_user = Some("admin".into());
+    config.public_ok = vec!["catbox.moe".into()];
+    ShareSettingsView {
+        config,
+        fireshare_token_set: true,
+        fireshare_password_set: false,
+        uploaders: vec![UploaderView {
+            name: "Zipline".into(),
+            url: "https://zipline.example.com/api/upload".into(),
+            secrets: vec!["Authorization".into()],
+            secrets_saved: vec!["Authorization".into()],
+        }],
+    }
+}
+
+/// `share_preview_sxcu` of a `.sxcu` with a secret header.
+fn sxcu_preview() -> SxcuPreview {
+    SxcuPreview {
+        name: "Zipline".into(),
+        host: "https://zipline.example.com".into(),
+        method: "POST".into(),
+        body: "multipart",
+        secrets: vec!["Authorization".into()],
+        builtin: false,
+        replaces: false,
+    }
 }
 
 /// `(file name, JSON)` of every fixture.
@@ -305,6 +387,18 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
         ("editor_view", json(editor_view())),
         ("export_plan", json(export_plan())),
         ("presets", json(builtin_presets())),
+        // The shares.
+        ("share_item", json(share_done())),
+        ("share_event", json(share_uploading())),
+        ("share_settings", json(share_settings())),
+        ("sxcu_preview", json(sxcu_preview())),
+        // « Partager » to catbox.moe before its public warning is accepted.
+        (
+            "share_start",
+            json(ShareStartResult::from(ShareRequest::NeedsPublicOk(
+                "catbox.moe".into(),
+            ))),
+        ),
         (
             "export_event",
             json(ExportEvent {
@@ -409,6 +503,25 @@ fn the_values_the_front_relies_on() {
     );
     assert_eq!(plan["audio"][0]["sources"], serde_json::json!([[1, 1.0]]));
     assert_eq!(plan["audio"][0]["default"], true);
+
+    assert_eq!(all["share_item"]["stage"], "done");
+    assert_eq!(all["share_event"]["stage"], "uploading");
+    assert_eq!(all["share_event"]["destination"], "sxcu:catbox.moe");
+    assert_eq!(all["share_start"]["kind"], "needs_public_ok");
+    assert_eq!(all["share_start"]["name"], "catbox.moe");
+    let sharing = &all["share_settings"];
+    assert_eq!(sharing["fireshare_token_set"], true);
+    let keys = |value: &serde_json::Value| {
+        let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    // The `[share]` of the settings, as `config-changed` carries it.
+    assert_eq!(keys(&sharing["config"]), keys(&all["config"]["share"]));
+    assert_eq!(
+        sharing["uploaders"][0]["secrets"],
+        serde_json::json!(["Authorization"])
+    );
 
     let event = &all["export_event"];
     assert_eq!(event["phase"], "done");

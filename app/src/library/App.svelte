@@ -21,8 +21,16 @@
     onLibrarySelect,
     onMoveDone,
     onMoveProgress,
+    onShareChanged,
     openWindow,
     settingsGet,
+    shareAcceptPublic,
+    shareCancel,
+    shareCopyLink,
+    shareDestinations,
+    shareRetry,
+    shareStart,
+    sharesList,
     type Unlisten,
   } from '../lib/api'
   import {
@@ -38,9 +46,31 @@
     type SortKey,
   } from '../lib/filters'
   import { formatCount, hotkeyKeys, stem } from '../lib/format'
-  import type { EngineStatus, GameCount, HotkeyConfig, LibraryChange, MediaItem, MoveProgress } from '../lib/types'
+  import type {
+    Config,
+    EngineStatus,
+    GameCount,
+    HotkeyConfig,
+    LibraryChange,
+    MediaItem,
+    MoveProgress,
+    ShareItem,
+  } from '../lib/types'
   import { actionsFor, editShortcut, editTarget, type Action } from './actions'
   import ConfirmDelete from './ConfirmDelete.svelte'
+  import ConfirmPublic from './ConfirmPublic.svelte'
+  import SharesPanel from './SharesPanel.svelte'
+  import {
+    badgeFor,
+    defaultDestination,
+    destinationIcon,
+    isOpen,
+    menuFor,
+    mergeShare,
+    requestShare,
+    setupNotice,
+    shareShortcut,
+  } from './share'
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte'
   import Filters from './Filters.svelte'
   import Grid from './Grid.svelte'
@@ -65,6 +95,8 @@
   const SEARCH_DELAY_MS = 200
   /// How often the day of the date filters is checked (past midnight).
   const DAY_CHECK_MS = 60_000
+  /// Shares the « Partages » panel lists.
+  const SHARES_SHOWN = 50
 
   // The list, as `library_list` answers it (most recent first), and how it
   // is shown.
@@ -100,6 +132,15 @@
   let status = $state<EngineStatus | null>(null)
   let hotkeys = $state<HotkeyConfig | null>(null)
   let libraryDir = $state('')
+  let config = $state.raw<Config | null>(null)
+
+  // Shares: the last ones (most recent first), the panel, the « fichier
+  // public » warning, and what a share or a copy put on the clipboard.
+  let shares = $state.raw<ShareItem[]>([])
+  let panelOpen = $state(false)
+  let openShares = $derived(shares.filter((s) => isOpen(s.stage)).length)
+  let confirming = $state<{ name: string; answer: (yes: boolean) => void } | null>(null)
+  let shareInfo = $state<string | null>(null)
 
   // Selection, keyboard focus, menu, dialogs.
   let sel = $state.raw<Selection>(NONE)
@@ -180,9 +221,21 @@
     try {
       const view = await settingsGet()
       hotkeys = view.config?.hotkeys ?? null
+      config = view.config
       libraryDir = view.library_dir
     } catch {
       hotkeys = null
+      config = null
+    }
+  }
+
+  async function loadShares() {
+    try {
+      const list = await sharesList(SHARES_SHOWN)
+      // Events received meanwhile are newer than the list.
+      shares = shares.reduce((acc, item) => mergeShare(acc, item, SHARES_SHOWN), list)
+    } catch {
+      // The badges fall back on the media; the panel stays empty.
     }
   }
 
@@ -225,6 +278,7 @@
       onConfigChanged(() => void readSettings()),
       onMoveProgress((progress) => (moving = progress)),
       onMoveDone(() => (moving = null)),
+      onShareChanged((item) => (shares = mergeShare(shares, item, SHARES_SHOWN))),
     ]
     // « Afficher dans la bibliothèque »: listened to before asking what was
     // sent before (a window created by it was not listening yet).
@@ -238,6 +292,7 @@
       .catch(() => {})
     started = true
     void readSettings()
+    void loadShares()
     engineStatus()
       .then((next) => (status = next))
       .catch(() => {})
@@ -381,13 +436,102 @@
     })
   }
 
+  // Sharing.
+
+  /// The « fichier public » dialog: answered once (`true`: share).
+  function confirmPublic(name: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      confirming = {
+        name,
+        answer: (yes) => {
+          if (!confirming) return
+          confirming = null
+          resolve(yes)
+        },
+      }
+    })
+  }
+
+  /// « Partager » `id` to `destination` (`null`: that of its profile),
+  /// `publicVideo` for Fireshare (`null`: as its profile says). The core
+  /// says when a ShareX host must be accepted first, and when the
+  /// destination is to be configured (the share settings open).
+  async function startShare(id: number, destination: string | null, publicVideo: boolean | null = null) {
+    shareInfo = null
+    await attempt(async () => {
+      const result = await requestShare(
+        id,
+        destination,
+        {
+          start: shareStart,
+          acceptPublic: shareAcceptPublic,
+          confirmPublic,
+        },
+        publicVideo,
+      )
+      if (result?.kind === 'already_done') {
+        // Nothing sent again: the link (Discord: the copy) is on the clipboard.
+        shareInfo = result.url ? `Lien copié : ${result.url}` : 'Copie remise dans le presse-papier'
+      } else if (result?.kind === 'in_progress') {
+        panelOpen = true
+      } else if (result?.kind === 'needs_setup') {
+        shareInfo = setupNotice(result.name)
+        await goToSettings()
+      }
+    })
+  }
+
+  async function copyLink(id: number) {
+    shareInfo = null
+    await attempt(async () => {
+      const url = await shareCopyLink(id)
+      shareInfo = `Lien copié : ${url}`
+    })
+  }
+
+  /// « Partager » with the destination of its profile.
+  const shareDefault = (item: MediaItem) => void startShare(item.id, null)
+
+  const hasLink = (item: MediaItem) =>
+    Boolean(item.share_url) || shares.some((s) => s.media_id === item.id && s.stage === 'done' && s.url)
+
+  /// The entries of « Partager vers… » once the destinations are read.
+  async function fillShareMenu(item: MediaItem, entry: NonNullable<MenuEntry>) {
+    try {
+      const list = await shareDestinations(item.id)
+      entry.submenu = [
+        ...menuFor(list, defaultDestination(config), config?.profile.fireshare_public ?? false).map(
+          (d): MenuEntry => ({
+            label: d.label,
+            icon: destinationIcon(d.id),
+            hint: d.hint ?? undefined,
+            checked: d.done,
+            run: () => void startShare(item.id, d.id, d.public),
+          }),
+        ),
+        null,
+        { label: 'Ajouter un uploader… (Réglages)', icon: 'plus', dim: true, run: () => void goToSettings() },
+      ]
+    } catch (e) {
+      entry.submenu = [{ label: String(e), icon: 'warn', dim: true }]
+    }
+  }
+
   function showMenu(item: MediaItem, x: number, y: number) {
     if (!sel.ids.has(item.id)) sel = { ids: new Set([item.id]), anchor: item.id }
     focused = item.id
     const targets = selectedIn(sel, order)
+    const shareTo: MenuEntry = { label: 'Partager vers…', icon: 'share', submenu: null }
     const entry: Record<Action, MenuEntry[]> = {
       open: [{ label: 'Ouvrir', icon: 'open', shortcut: 'Entrée', run: () => open(item) }],
       edit: [{ label: 'Éditer', icon: 'scissors', shortcut: 'E', run: () => edit(item.id) }],
+      share: [
+        null,
+        { label: 'Partager', icon: 'share', shortcut: 'P', run: () => shareDefault(item) },
+        shareTo,
+        ...(hasLink(item) ? [{ label: 'Copier le lien', icon: 'link', run: () => void copyLink(item.id) } as const] : []),
+        null,
+      ],
       rename: [{ label: 'Renommer', icon: 'rename', shortcut: 'F2', run: () => (renaming = item) }],
       reveal: [{ label: 'Ouvrir le dossier', icon: 'folder', run: () => reveal(item) }],
       delete: [
@@ -396,7 +540,11 @@
       ],
     }
     const media = targets.flatMap((id) => byId.get(id) ?? [])
-    menu = { x, y, entries: actionsFor(media).flatMap((action) => entry[action]) }
+    const actions = actionsFor(media)
+    menu = { x, y, entries: actions.flatMap((action) => entry[action]) }
+    // Through the state of the menu, so that the submenu shows once read.
+    const proxied = menu.entries.find((e) => e?.submenu !== undefined)
+    if (proxied) void fillShareMenu(item, proxied)
   }
 
   async function closeMenu() {
@@ -404,7 +552,7 @@
     await tick()
     // An entry that opens a dialog: the dialog takes the focus, then gives
     // it back to the card when it closes.
-    if (!renaming && !deleting) await restoreFocus()
+    if (!renaming && !deleting && !confirming) await restoreFocus()
   }
 
   function clearFilters() {
@@ -413,14 +561,22 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (menu || renaming || deleting) return
+    if (menu || renaming || deleting || confirming) return
     const target = event.target as HTMLElement
-    if (target.closest('input, select, textarea')) return
+    // The panel has its own keys (Escape closes it).
+    if (target.closest('input, select, textarea, .shares-panel')) return
     const toEdit = editShortcut(event, selection)
+    const toShare = shareShortcut(event, selection)
     if (toEdit !== null) {
       event.preventDefault()
       focused = toEdit
       void edit(toEdit)
+    } else if (toShare !== null) {
+      event.preventDefault()
+      focused = toShare
+      shareDefault(selection[0])
+    } else if (event.key === 'Escape' && panelOpen) {
+      panelOpen = false
     } else if (event.key === 'F2' && selection.length === 1) {
       event.preventDefault()
       focused = selection[0].id
@@ -473,6 +629,7 @@
         lines: kept,
         dismiss: () => (kept = []),
       })
+    if (shareInfo) list.push({ key: 'share', tone: 'info', text: shareInfo, dismiss: () => (shareInfo = null) })
     if (actionError) list.push({ key: 'error', tone: 'danger', text: actionError, dismiss: () => (actionError = null) })
     return list
   })
@@ -502,6 +659,14 @@
 
   <div class="ph">
     <h1 class="display">Bibliothèque</h1>
+    <button
+      class="btn"
+      class:on={panelOpen}
+      aria-expanded={panelOpen}
+      aria-label={openShares ? `Partages, ${openShares} en cours` : 'Partages'}
+      onclick={() => (panelOpen = !panelOpen)}
+      ><Icon name="share" size={14} />Partages{#if openShares}<span class="count" aria-hidden="true">{openShares}</span>{/if}</button
+    >
     <button class="btn" onclick={() => reveal(null)}><Icon name="folder" size={14} />Ouvrir le dossier de la bibliothèque</button>
   </div>
 
@@ -560,6 +725,7 @@
       <Grid
         bind:this={grid}
         {groups}
+        badge={(item) => badgeFor(item, shares)}
         {folded}
         selected={sel.ids}
         {tabStop}
@@ -594,6 +760,34 @@
   {/if}
 </AppFrame>
 
+{#if panelOpen}
+  <SharesPanel
+    {shares}
+    media={byId}
+    oncancel={(s) => void attempt(() => shareCancel(s.id))}
+    onretry={(s) => void attempt(() => shareRetry(s.id))}
+    oncopy={(s) => void (s.destination === 'discord' ? startShare(s.media_id, 'discord') : copyLink(s.media_id))}
+    onshow={(s) => {
+      panelOpen = false
+      void showMedia(s.media_id)
+    }}
+    onclose={() => {
+      panelOpen = false
+      void restoreFocus()
+    }}
+  />
+{/if}
+{#if confirming}
+  {@const { name, answer } = confirming}
+  <ConfirmPublic
+    {name}
+    onconfirm={() => answer(true)}
+    onclose={() => {
+      answer(false)
+      void restoreFocus()
+    }}
+  />
+{/if}
 {#if menu}
   <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onclose={closeMenu} />
 {/if}
@@ -668,6 +862,23 @@
     font-size: 28px;
     line-height: 36px;
     flex: 1;
+  }
+
+  .btn.on {
+    background: var(--sub);
+  }
+
+  .count {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    display: inline-grid;
+    place-items: center;
+    background: var(--acc);
+    color: var(--on-acc);
+    font-size: 11px;
+    font-weight: 700;
   }
 
   .icon {

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ConfigPaths, describe_toml_error};
 use crate::CoreError;
+use crate::game::lists::GameLists;
 use crate::library::sanitize_name;
 use crate::scale::output_size;
 use crate::settings::{AudioSettings, Codec, Track, VideoSettings, default_bitrate_bps};
@@ -147,9 +148,61 @@ pub struct ProfileOverrides {
     pub hotsampling: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotsampling_factor: Option<u32>,
-    /// Reserved for the automatic upload (Plan 6): read, then ignored.
+    /// Share every saved clip automatically.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upload_auto: Option<bool>,
+    /// Share every screenshot automatically.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload_screenshots: Option<bool>,
+    /// Where the automatic shares go (`fireshare`, `discord`, `sxcu:<name>`).
+    /// Unset everywhere: `[share] default_destination`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_destination: Option<String>,
+    /// How an upload behaves while the game runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload_when: Option<UploadWhen>,
+    /// Fireshare videos made public once sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fireshare_public: Option<bool>,
+    /// Share copies without the voice and the mic: the game track only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_strip_voice: Option<bool>,
+}
+
+/// What an upload does while a game is detected. Written `limited`,
+/// `after_game` or `now`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UploadWhen {
+    /// At most `[share] upload_limit_mbps`.
+    #[default]
+    Limited,
+    /// Waits for the game to end.
+    AfterGame,
+    /// Full speed.
+    Now,
+}
+
+/// Checks a share destination: `fireshare`, `discord` or `sxcu:<name>`.
+/// The name is a file name under `uploaders\`: not blank, no space around
+/// it, no `/`, `\` or `..`. The error names `key`.
+pub(crate) fn validate_destination(key: &str, destination: &str) -> Result<(), String> {
+    let valid = match destination {
+        "fireshare" | "discord" => true,
+        other => other.strip_prefix("sxcu:").is_some_and(|name| {
+            !name.is_empty()
+                && name.trim() == name
+                && !name.contains(['/', '\\'])
+                && !name.contains("..")
+        }),
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(format!(
+            "{key} = \"{destination}\": expected fireshare, discord or sxcu:<name>"
+        ))
+    }
 }
 
 impl ProfileOverrides {
@@ -188,6 +241,9 @@ impl ProfileOverrides {
                 "resolution = {height}p: the height must be at least {MIN_OUTPUT_HEIGHT}"
             ));
         }
+        if let Some(destination) = &self.share_destination {
+            validate_destination("share_destination", destination)?;
+        }
         Ok(())
     }
 }
@@ -206,8 +262,13 @@ pub struct Profile {
     pub voice: bool,
     pub hotsampling: bool,
     pub hotsampling_factor: u32,
-    /// Reserved (Plan 6).
     pub upload_auto: bool,
+    pub upload_screenshots: bool,
+    /// `None`: `[share] default_destination`.
+    pub share_destination: Option<String>,
+    pub upload_when: UploadWhen,
+    pub fireshare_public: bool,
+    pub share_strip_voice: bool,
 }
 
 impl Profile {
@@ -227,12 +288,17 @@ impl Profile {
             hotsampling: false,
             hotsampling_factor: 2,
             upload_auto: false,
+            upload_screenshots: false,
+            share_destination: None,
+            upload_when: UploadWhen::Limited,
+            fireshare_public: false,
+            share_strip_voice: false,
         }
     }
 
     /// Whether a recorder started with `other` would record the same way:
     /// same buffer length, video and audio settings. The other values
-    /// (`auto_buffer`, hotsampling, upload) are not a recorder's.
+    /// (`auto_buffer`, hotsampling, sharing) are not a recorder's.
     pub fn same_recording(&self, other: &Profile) -> bool {
         // No `..`: a new field must be placed on one side or the other.
         let Profile {
@@ -248,6 +314,11 @@ impl Profile {
             hotsampling: _,
             hotsampling_factor: _,
             upload_auto: _,
+            upload_screenshots: _,
+            share_destination: _,
+            upload_when: _,
+            fireshare_public: _,
+            share_strip_voice: _,
         } = self;
         *buffer_seconds == other.buffer_seconds
             && *resolution == other.resolution
@@ -275,6 +346,11 @@ impl Profile {
             hotsampling,
             hotsampling_factor,
             upload_auto,
+            upload_screenshots,
+            share_destination,
+            upload_when,
+            fireshare_public,
+            share_strip_voice,
         } = overrides;
         if let Some(v) = auto_buffer {
             self.auto_buffer = *v;
@@ -311,6 +387,21 @@ impl Profile {
         }
         if let Some(v) = upload_auto {
             self.upload_auto = *v;
+        }
+        if let Some(v) = upload_screenshots {
+            self.upload_screenshots = *v;
+        }
+        if let Some(v) = share_destination {
+            self.share_destination = Some(v.clone());
+        }
+        if let Some(v) = upload_when {
+            self.upload_when = *v;
+        }
+        if let Some(v) = fireshare_public {
+            self.fireshare_public = *v;
+        }
+        if let Some(v) = share_strip_voice {
+            self.share_strip_voice = *v;
         }
     }
 
@@ -375,6 +466,11 @@ struct GameFile {
     hotsampling: Option<bool>,
     hotsampling_factor: Option<u32>,
     upload_auto: Option<bool>,
+    upload_screenshots: Option<bool>,
+    share_destination: Option<String>,
+    upload_when: Option<UploadWhen>,
+    fireshare_public: Option<bool>,
+    share_strip_voice: Option<bool>,
 }
 
 impl GameFile {
@@ -396,6 +492,11 @@ impl GameFile {
             hotsampling,
             hotsampling_factor,
             upload_auto,
+            upload_screenshots,
+            share_destination,
+            upload_when,
+            fireshare_public,
+            share_strip_voice,
         } = self;
         let overrides = ProfileOverrides {
             auto_buffer,
@@ -410,6 +511,11 @@ impl GameFile {
             hotsampling,
             hotsampling_factor,
             upload_auto,
+            upload_screenshots,
+            share_destination,
+            upload_when,
+            fireshare_public,
+            share_strip_voice,
         };
         (exe, name, overrides)
     }
@@ -539,6 +645,40 @@ pub fn find_profile<'a>(profiles: &'a [GameProfile], exe: &str) -> Option<&'a Ga
     profiles.iter().find(|p| p.exe.to_lowercase() == exe)
 }
 
+/// The profile of the game whose library folder is `game`, case-insensitive.
+/// A profile's folder is its display name ([`GameLists::display_name`]: its
+/// `name`, else the built-in name, else the executable without `.exe`) made
+/// a file name ([`sanitize_name`]). Failing that, a profile also matches
+/// the folder it had before it was named (built-in name) and its executable
+/// stem. Its own folder wins over an older one.
+pub fn find_profile_by_game<'a>(
+    profiles: &'a [GameProfile],
+    game: &str,
+) -> Option<&'a GameProfile> {
+    if game.trim().is_empty() {
+        return None;
+    }
+    let wanted = sanitize_name(game).to_lowercase();
+    let folder = |name: &str| sanitize_name(name).to_lowercase();
+    let unnamed = GameLists::default();
+    let unnamed_folder = |p: &GameProfile| folder(&unnamed.display_name(&p.exe));
+    profiles
+        .iter()
+        .find(|p| match &p.name {
+            Some(name) => folder(name) == wanted,
+            None => unnamed_folder(p) == wanted,
+        })
+        .or_else(|| {
+            profiles.iter().find(|p| {
+                let stem = Path::new(p.exe.trim())
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or(&p.exe);
+                unnamed_folder(p) == wanted || folder(stem) == wanted
+            })
+        })
+}
+
 /// Creates `profiles\<exe without .exe>.toml` with `exe` and `name`. A path
 /// (from a file picker) is reduced to its file name. Refused when `exe`
 /// already has a profile, or the file exists.
@@ -627,6 +767,11 @@ mod tests {
                 hotsampling: false,
                 hotsampling_factor: 2,
                 upload_auto: false,
+                upload_screenshots: false,
+                share_destination: None,
+                upload_when: UploadWhen::Limited,
+                fireshare_public: false,
+                share_strip_voice: false,
             }
         );
         // The model's [profile] gives the same profile.
@@ -665,7 +810,9 @@ mod tests {
         let game = overrides(
             "auto_buffer = false\nbuffer_seconds = 30\nresolution = \"1440p\"\nfps = 144\n\
              bitrate_mbps = 80\ncodec = \"h264\"\ntracks = [\"gvm\", \"mix\"]\nmic = false\n\
-             voice = false\nhotsampling = true\nhotsampling_factor = 4\nupload_auto = true\n",
+             voice = false\nhotsampling = true\nhotsampling_factor = 4\nupload_auto = true\n\
+             upload_screenshots = true\nshare_destination = \"discord\"\nupload_when = \"now\"\n\
+             fireshare_public = true\nshare_strip_voice = true\n",
         )
         .unwrap();
         assert_eq!(
@@ -683,8 +830,165 @@ mod tests {
                 hotsampling: true,
                 hotsampling_factor: 4,
                 upload_auto: true,
+                upload_screenshots: true,
+                share_destination: Some("discord".into()),
+                upload_when: UploadWhen::Now,
+                fireshare_public: true,
+                share_strip_voice: true,
             }
         );
+    }
+
+    #[test]
+    fn profile_share_keys_inherit() {
+        let builtin = Profile::builtin();
+        assert!(!builtin.upload_auto && !builtin.upload_screenshots);
+        assert_eq!(builtin.share_destination, None);
+        assert_eq!(builtin.upload_when, UploadWhen::Limited);
+        assert!(!builtin.fireshare_public && !builtin.share_strip_voice);
+
+        let default = overrides(
+            "upload_auto = true\nshare_destination = \"discord\"\nupload_when = \"after_game\"\n\
+             fireshare_public = true\n",
+        )
+        .unwrap();
+        let game = overrides(
+            "upload_screenshots = true\nshare_destination = \"sxcu:catbox.moe\"\n\
+             upload_when = \"now\"\nshare_strip_voice = true\n",
+        )
+        .unwrap();
+        assert_eq!(
+            resolve(&default, None),
+            Profile {
+                upload_auto: true,
+                share_destination: Some("discord".into()),
+                upload_when: UploadWhen::AfterGame,
+                fireshare_public: true,
+                ..Profile::builtin()
+            }
+        );
+        assert_eq!(
+            resolve(&default, Some(&game)),
+            Profile {
+                upload_auto: true,
+                upload_screenshots: true,
+                share_destination: Some("sxcu:catbox.moe".into()),
+                upload_when: UploadWhen::Now,
+                fireshare_public: true,
+                share_strip_voice: true,
+                ..Profile::builtin()
+            }
+        );
+        // A game file with the share keys loads.
+        let (_temp, paths) = temp_paths();
+        write_profile(
+            &paths,
+            "g.toml",
+            "exe = \"g.exe\"\nupload_auto = true\nupload_when = \"after_game\"\n\
+             share_destination = \"fireshare\"\n",
+        );
+        let (profiles, warnings) = load_game_profiles(&paths);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(profiles[0].overrides.upload_auto, Some(true));
+        assert_eq!(
+            profiles[0].overrides.upload_when,
+            Some(UploadWhen::AfterGame)
+        );
+        // Unknown values are refused.
+        assert!(
+            overrides("upload_when = \"later\"")
+                .unwrap_err()
+                .contains("after_game")
+        );
+        let error = overrides("share_destination = \"youtube\"")
+            .unwrap()
+            .validate()
+            .unwrap_err();
+        assert!(error.contains("share_destination"), "{error}");
+        for bad in ["", "sxcu:", "sxcu:  ", "Discord"] {
+            let profile = ProfileOverrides {
+                share_destination: Some(bad.into()),
+                ..ProfileOverrides::default()
+            };
+            assert!(profile.validate().is_err(), "{bad:?}");
+        }
+        // JSON (IPC): snake_case.
+        let json = serde_json::to_value(&game).unwrap();
+        assert_eq!(json["upload_when"], "now");
+    }
+
+    #[test]
+    fn find_profile_by_game_matches_name_or_exe() {
+        let (_temp, paths) = temp_paths();
+        write_profile(
+            &paths,
+            "sc.toml",
+            "exe = \"StarCitizen.exe\"\nname = \"Star Citizen\"\n",
+        );
+        write_profile(&paths, "elden.toml", "exe = \"eldenring.exe\"\n");
+        let (profiles, _) = load_game_profiles(&paths);
+        let exe = |game: &str| find_profile_by_game(&profiles, game).map(|p| p.exe.as_str());
+        assert_eq!(exe("Star Citizen"), Some("StarCitizen.exe"));
+        assert_eq!(exe("star citizen"), Some("StarCitizen.exe"));
+        assert_eq!(exe("EldenRing"), Some("eldenring.exe"));
+        assert_eq!(exe("eldenring"), Some("eldenring.exe"));
+        // A named profile also matches its exe stem (folders from before it
+        // was named).
+        assert_eq!(exe("StarCitizen"), Some("StarCitizen.exe"));
+        assert_eq!(exe("eldenring.exe"), None);
+        assert_eq!(exe("Other"), None);
+        assert_eq!(exe(""), None);
+    }
+
+    #[test]
+    fn find_profile_by_game_follows_the_library_folder_names() {
+        let (_temp, paths) = temp_paths();
+        // No name: the built-in name is the folder.
+        write_profile(&paths, "sc.toml", "exe = \"StarCitizen.exe\"\n");
+        write_profile(&paths, "hd.toml", "exe = \"HELLDIVERS2.exe\"\n");
+        // A name with characters Windows refuses: the sanitized folder.
+        write_profile(
+            &paths,
+            "w.toml",
+            "exe = \"witcher3.exe\"\nname = \"The Witcher 3: Wild Hunt\"\n",
+        );
+        let (profiles, warnings) = load_game_profiles(&paths);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let exe = |game: &str| find_profile_by_game(&profiles, game).map(|p| p.exe.as_str());
+        assert_eq!(exe("Star Citizen"), Some("StarCitizen.exe"));
+        assert_eq!(exe("StarCitizen"), Some("StarCitizen.exe"));
+        assert_eq!(exe("Helldivers 2"), Some("HELLDIVERS2.exe"));
+        assert_eq!(exe("The Witcher 3 Wild Hunt"), Some("witcher3.exe"));
+        assert_eq!(exe("the witcher 3 wild hunt"), Some("witcher3.exe"));
+        assert_eq!(exe("The Witcher 3: Wild Hunt"), Some("witcher3.exe"));
+        assert_eq!(exe("witcher3"), Some("witcher3.exe"));
+        assert_eq!(exe("Jeu"), None);
+    }
+
+    #[test]
+    fn an_sxcu_destination_is_a_plain_file_name() {
+        for good in [
+            "fireshare",
+            "discord",
+            "sxcu:catbox.moe",
+            "sxcu:Mon uploader",
+        ] {
+            assert_eq!(validate_destination("d", good), Ok(()), "{good}");
+        }
+        for bad in [
+            "sxcu:../evil",
+            "sxcu:..",
+            "sxcu:a/b",
+            "sxcu:a\\b",
+            "sxcu: catbox.moe",
+            "sxcu:catbox.moe ",
+            "sxcu:",
+            "sxcu:   ",
+            "sxcu:a..b",
+        ] {
+            let error = validate_destination("share_destination", bad).unwrap_err();
+            assert!(error.contains("share_destination"), "{bad}: {error}");
+        }
     }
 
     #[test]
@@ -881,6 +1185,11 @@ mod tests {
             hotsampling: true,
             hotsampling_factor: 4,
             upload_auto: true,
+            upload_screenshots: true,
+            share_destination: Some("discord".into()),
+            upload_when: UploadWhen::Now,
+            fireshare_public: true,
+            share_strip_voice: true,
             ..base.clone()
         };
         assert!(base.same_recording(&other));

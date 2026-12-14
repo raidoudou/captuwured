@@ -4,7 +4,7 @@
   import Icon from '../lib/Icon.svelte'
   import { pickExe, profileAdd, profileDelete, profileSave, profilesList } from '../lib/api'
   import { chips, displayName, effective, findProfile, initials, sameOverrides, splitWarning } from '../lib/profileForm'
-  import type { EngineStatus, GameProfile, ProfileOverrides, ProfilesView } from '../lib/types'
+  import type { EngineStatus, GameProfile, ProfileOverrides, ProfilesView, ShareConfig } from '../lib/types'
   import ProfileEditor, { type ProfileDraft } from './ProfileEditor.svelte'
 
   // Jeux et profils (mockup B): the default profile, then one line per game
@@ -13,11 +13,17 @@
   // file again by itself.
   let {
     base,
+    share,
+    uploaders,
     status,
     ondefault,
   }: {
     /// `[profile]` of `config.toml` as saved: what the games inherit.
     base: ProfileOverrides
+    /// `[share]` as saved: the destination inherited, the warnings accepted.
+    share: ShareConfig | null
+    /// The ShareX uploaders imported, by name.
+    uploaders: string[]
     status: EngineStatus | null
     /// Go to the default profile (section Enregistrement).
     ondefault: () => void
@@ -286,6 +292,8 @@
         uid={uid(profile)}
         {profile}
         {base}
+        {share}
+        {uploaders}
         bind:draft={drafts[key(profile)]}
         dirty={isDirty(profile)}
         {current}

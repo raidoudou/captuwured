@@ -10,6 +10,7 @@ pub mod exports;
 pub mod host;
 pub mod logging;
 pub mod protocol;
+pub mod shares;
 pub mod state;
 pub mod status;
 pub mod tray;
@@ -33,6 +34,10 @@ pub const AUTOSTART_ARG: &str = "--autostart";
 
 /// How long an export cancelled when the app exits is waited for.
 const EXPORT_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long the shares are waited for when the app exits (an upload that
+/// is cut goes on at the next launch).
+const SHARES_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Title of the message box of an app that cannot start.
 const FATAL_TITLE: &str = "Raidtech Clipper ne peut pas démarrer";
@@ -125,6 +130,8 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         editor::default_editor_dir().map_err(|e| format!("Dossier de l'éditeur : {e}"))?;
     // What an editor that was not closed (crash, power cut) left behind.
     editor::clean_leftovers(&editor_dir);
+    let shares_dir =
+        shares::default_shares_dir().map_err(|e| format!("Dossier des partages : {e}"))?;
     app.manage(AppState {
         paths: paths.clone(),
         config: Mutex::new(config.clone()),
@@ -136,6 +143,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         editor: Default::default(),
         editor_dir,
         exports: Default::default(),
+        shares: shares::ShareQueue::new(shares_dir),
         library_select: Default::default(),
     });
     app.manage(protocol::ThumbPool::default());
@@ -184,10 +192,35 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         });
     }
 
+    // The shares left open by the last run go on; without an index there
+    // is none.
+    state.shares.start(std::sync::Arc::new(app.clone()));
+
     if !autostart {
         windows::open_or_report(app, WindowKind::Library);
     }
     Ok(())
+}
+
+/// What runs stops when the app exits, in this order:
+/// 1. the shares are told first: a copy cut from now on stays where it was
+///    and is not asked again;
+/// 2. the exports are cancelled, so that they stop while the engine stops
+///    (an export cancelled deletes its `.part`);
+/// 3. the shares stop (the upload that runs is cut) and are waited for;
+/// 4. the engine finishes its files;
+/// 5. the exports are waited for, and take nothing any more.
+///
+/// A share whose copy or upload is cut stays open: it goes on at the next
+/// launch. `false`: something was still running after its timeout (the
+/// process ends anyway).
+pub(crate) fn stop_work(state: &AppState) -> bool {
+    state.shares.closing();
+    state.exports.cancel_all();
+    let shares = state.shares.stop(SHARES_STOP_TIMEOUT);
+    state.host.shutdown();
+    let exports = state.exports.stop(EXPORT_STOP_TIMEOUT);
+    shares && exports
 }
 
 /// Runs the app until it exits.
@@ -245,6 +278,20 @@ pub fn run() {
             commands::editor::editor_pause_buffer,
             commands::library::library_show,
             commands::library::library_pending_select,
+            commands::share::share_start,
+            commands::share::editor_share,
+            commands::share::share_cancel,
+            commands::share::share_retry,
+            commands::share::shares_list,
+            commands::share::share_copy_link,
+            commands::share::share_destinations,
+            commands::share::share_settings,
+            commands::share::share_set_secret,
+            commands::share::share_test_fireshare,
+            commands::share::share_preview_sxcu,
+            commands::share::share_import_sxcu,
+            commands::share::share_remove_uploader,
+            commands::share::share_accept_public,
         ])
         .on_window_event(windows::on_window_event)
         .setup(|app| {
@@ -267,11 +314,7 @@ pub fn run() {
         // Whatever the way out, the engine finishes its files.
         RunEvent::Exit => {
             if let Some(state) = app.try_state::<AppState>() {
-                // Asked first, so that it stops while the engine stops; an
-                // export cancelled deletes its `.part`.
-                state.exports.cancel();
-                state.host.shutdown();
-                state.exports.stop(EXPORT_STOP_TIMEOUT);
+                stop_work(&state);
                 // The session of the editor (its proxy cancelled, its
                 // temporary folder deleted): not left to the next launch.
                 editor::window_closed(&state);

@@ -26,6 +26,11 @@ pub struct SourceInfo {
     pub keyframes_us: Vec<i64>,
     /// The recognized audio tracks ([`Track::GameVoiceMic`] is never listed).
     pub tracks: Vec<SourceTrack>,
+    /// Stream of the « Jeu + Voix + Micro » track, kept apart from `tracks`
+    /// (the editor does not show it): the sound of a share copy of a clip
+    /// without Mix. Not shown to the front.
+    #[serde(skip)]
+    pub gvm_stream: Option<usize>,
 }
 
 /// One audio track of the source.
@@ -55,6 +60,10 @@ pub struct ExportPlan {
     pub height: u32,
     pub codec: Codec,
     pub video_bitrate_bps: u64,
+    /// Frame rate of the copy, `(numerator, denominator)`: the source's, or
+    /// lower for a share copy. Not shown to the front.
+    #[serde(skip)]
+    pub fps: (i32, i32),
     /// FFmpeg video filter of the precise export; empty in fast mode.
     pub video_filter: String,
     /// Audio tracks of the copy, in order.
@@ -75,6 +84,10 @@ pub struct OutTrack {
     pub sources: Vec<(usize, f32)>,
     /// Whether the track has the « default » disposition (the Mix only).
     pub default: bool,
+    /// AAC bitrate: [`Track::bitrate_bps`], lower for a Discord copy. Not
+    /// shown to the front.
+    #[serde(skip)]
+    pub bitrate_bps: u64,
 }
 
 /// The plan of the export of `state` (validated first) from `info`, with
@@ -213,6 +226,7 @@ pub fn plan_export(
         height,
         codec,
         video_bitrate_bps,
+        fps: info.fps,
         video_filter,
         audio: out_tracks(&state, info, mix_only),
         faststart: vertical,
@@ -297,6 +311,7 @@ fn out_tracks(state: &EditState, info: &SourceInfo, mix_only: bool) -> Vec<OutTr
             track: Track::Mix,
             sources: mix_sources,
             default: true,
+            bitrate_bps: Track::Mix.bitrate_bps(),
         });
     }
     if !mix_only {
@@ -305,6 +320,7 @@ fn out_tracks(state: &EditState, info: &SourceInfo, mix_only: bool) -> Vec<OutTr
             track,
             sources: vec![(index, gain)],
             default: false,
+            bitrate_bps: track.bitrate_bps(),
         }));
     }
     tracks
@@ -312,24 +328,37 @@ fn out_tracks(state: &EditState, info: &SourceInfo, mix_only: bool) -> Vec<OutTr
 
 const EDITED: &str = " (édité)";
 const VERTICAL: &str = " (vertical)";
+/// Suffix of the name of the Discord copy of a clip.
+pub const DISCORD: &str = " (Discord)";
 
 /// Name of a copy of `source_stem` in format `kind`, without ` (2)` and
 /// without extension: `<name> (édité)` or `<name> (vertical)`. A copy of a
-/// copy is named after the original (no nesting).
+/// copy (a Discord copy too) is named after the original (no nesting).
 pub fn export_stem(source_stem: &str, kind: FormatKind) -> String {
-    let mut stem = source_stem;
+    let suffix = if kind.is_vertical() { VERTICAL } else { EDITED };
+    format!("{}{suffix}", original_stem(source_stem))
+}
+
+/// Name of the Discord copy of `source_stem`, without ` (2)` and without
+/// extension: `<name> (Discord)`, named after the original as
+/// [`export_stem`].
+pub fn discord_stem(source_stem: &str) -> String {
+    format!("{}{DISCORD}", original_stem(source_stem))
+}
+
+/// `stem` without the suffixes of the copies (and their ` (2)`): the name
+/// of the original.
+fn original_stem(mut stem: &str) -> &str {
     loop {
         let unnumbered = strip_number(stem);
-        match unnumbered
-            .strip_suffix(EDITED)
-            .or_else(|| unnumbered.strip_suffix(VERTICAL))
+        match [EDITED, VERTICAL, DISCORD]
+            .into_iter()
+            .find_map(|suffix| unnumbered.strip_suffix(suffix))
         {
             Some(original) => stem = original,
-            None => break,
+            None => return stem,
         }
     }
-    let suffix = if kind.is_vertical() { VERTICAL } else { EDITED };
-    format!("{stem}{suffix}")
 }
 
 /// `stem` without a final ` (<number>)`.
@@ -387,6 +416,7 @@ mod tests {
                     track: Track::Mic,
                 },
             ],
+            gvm_stream: None,
         }
     }
 

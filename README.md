@@ -30,6 +30,9 @@ la bibliothèque un dossier situé dans `%APPDATA%\Raidtech Clipper` ou `%LOCALA
 | Préréglages d'export de l'utilisateur | `%APPDATA%\Raidtech Clipper\presets\*.toml` |
 | Miniatures (cache, reconstructible) | `%LOCALAPPDATA%\Raidtech Clipper\thumbs\` |
 | Fichiers temporaires de l'éditeur | `%LOCALAPPDATA%\Raidtech Clipper\editor\` (vidés à la fermeture de l'éditeur) |
+| Uploaders ShareX importés (sans leurs secrets) | `%APPDATA%\Raidtech Clipper\uploaders\<nom>.sxcu` |
+| Copies de partage (le temps de l'envoi) | `%LOCALAPPDATA%\Raidtech Clipper\shares\<id du partage>\` |
+| Jeton, mot de passe et clés des uploaders | Gestionnaire d'identification Windows, `Raidtech Clipper/<clé>` |
 | Journal de l'app (7 jours) | `%LOCALAPPDATA%\Raidtech Clipper\logs\` |
 | Clips et screenshots | `%USERPROFILE%\Videos\Raidtech Clipper\<Jeu>\` (modifiable dans les réglages) |
 
@@ -342,7 +345,8 @@ hotsampling_factor = 2   # 2 à 4
 ```
 
 Clés d'un profil : `auto_buffer`, `buffer_seconds`, `resolution`, `fps`, `bitrate_mbps` (`"auto"` ou un nombre),
-`codec`, `tracks`, `mic`, `voice`, `hotsampling`, `hotsampling_factor` (voir les commentaires de `config.toml`).
+`codec`, `tracks`, `mic`, `voice`, `hotsampling`, `hotsampling_factor` (voir les commentaires de `config.toml`), et
+celles du partage (voir « Partage »).
 
 ## Éditeur
 
@@ -415,7 +419,8 @@ ne laisse aucun fichier.
 L'export tourne en arrière-plan, en priorité minimale, et ne gêne pas le replay buffer : sur une RX 7900 XT, un export
 AMF et l'enregistrement tournent ensemble sans perte d'image (`docs/benchmarks/2026-12-plan-5.md`). Fermer l'éditeur ne
 l'arrête pas ; un toast « Copie exportée : <nom> » annonce la fin, et l'éditeur, s'il est ouvert, propose « Afficher
-dans la bibliothèque ». Un seul export à la fois.
+dans la bibliothèque », puis « Partager » (voir « Partage »). Un seul export de l'éditeur à la fois ; il passe devant
+les copies de partage en attente, sans interrompre celle en cours.
 
 ### Préréglages d'export
 
@@ -444,3 +449,109 @@ Seuls `name` et `format` sont obligatoires ; une clé absente prend la valeur du
 Les formats verticaux n'ont que le Mix (`audio = "all"` est refusé). Au-delà de `max_duration_s`, l'export n'est pas
 bloqué : le panneau affiche « Plus long que 60 s : la plateforme refusera peut-être la copie. ». Un préréglage qui
 fixe le codec (autre que `same`), la taille ou le débit exporte toujours en mode Précis.
+
+## Partage
+
+Un clip ou un screenshot se partage d'un geste vers trois destinations : **Fireshare** (votre serveur), **Copier pour
+Discord** et les **uploaders ShareX** (`.sxcu`), avec catbox.moe fourni. **L'original n'est jamais modifié** : ce qui
+part est une copie, ou le fichier lu tel quel.
+
+### Partager
+
+- Bibliothèque, menu d'une carte :
+  - « Partager » (touche `P` sur la sélection) : vers la destination par défaut du profil du jeu. Si elle n'est pas
+    configurée, les Réglages s'ouvrent (rien n'est partagé) ;
+  - « Partager vers… » : Fireshare (si configuré) en « Fireshare · publique » ou « Fireshare · privée », Copier pour
+    Discord, catbox.moe et vos uploaders ;
+  - « Copier le lien » quand le média est déjà partagé.
+- Éditeur : « Partager » dans le bandeau d'état une fois l'export fini. La copie exportée part telle que vous l'avez
+  réglée, sans nouvelle copie si elle est déjà en H.264 avec une piste au plus et 1080 de haut au plus.
+- Panneau « Partages » de la bibliothèque : partages en cours et récents, avec progression, « Annuler », « Réessayer »
+  et « Copier le lien ». Un envoi automatique retenu par « Après la partie » affiche « En attente de la fin de la
+  partie » ; une vidéo Fireshare rendue publique, « Partagé · publique ».
+- Réussi : le lien est copié dans le presse-papier, avec la notification `Lien copié : <url>`, et la carte affiche
+  « Partagé ». Un média déjà partagé vers une destination n'est jamais renvoyé : le lien est recopié (pour Discord, la
+  copie est remise dans le presse-papier). Un partage échoué ou annulé se relance.
+
+La copie envoyée (Fireshare, `.sxcu`) est un MP4 H.264 faststart : 1080 de haut au plus (format d'image gardé), 60 fps
+au plus, environ 12 Mbit/s en 1080p60 (4 Mbit/s au moins), une piste AAC. Le son est le Mix ; sans Mix, la piste
+« Jeu + Voix + Micro », sinon la piste Jeu, sinon pas de son. Elle est fabriquée dans la file des exports, en
+priorité minimale, puis supprimée une fois le partage fini. Un screenshot part en PNG tel quel.
+
+Un partage coupé (réseau, arrêt du PC) reprend tout seul, y compris au lancement suivant. Les erreurs passagères
+sont réessayées (30 s, 2 min, 10 min, puis toutes les 30 min, 8 essais au plus), les autres passent en échec avec la
+raison en français.
+
+### Fireshare
+
+Réglages → Partage : adresse du serveur, **jeton d'envoi** (créé dans Fireshare : Settings → Security → Upload
+Tokens), et, pour rendre les vidéos publiques, l'identifiant et le mot de passe du compte. « Tester » vérifie le jeton
+et le compte, et dit si le serveur accepte les images.
+
+- Le jeton et le mot de passe sont rangés dans le **Gestionnaire d'identification Windows**, jamais dans
+  `config.toml` ni dans le journal : `Raidtech Clipper/fireshare/token` et `Raidtech Clipper/fireshare/password`. La
+  fenêtre affiche seulement « enregistré ».
+- Une adresse en `http://` est acceptée avec un avertissement : le jeton et le mot de passe passent en clair. Le
+  `https` utilise les certificats de Windows : un serveur signé par votre propre autorité marche si elle est installée
+  dans Windows.
+- Au-delà de 64 Mio, l'envoi se fait par morceaux de 8 Mio et reprend au dernier morceau reçu.
+- Le lien n'est copié qu'une fois que Fireshare a la vidéo (interrogé pendant 10 min au plus).
+- Visibilité : **privée** par défaut (la vidéo est cachée des listes, le lien marche quand même sans compte), à
+  changer par profil (`fireshare_public`) ou au moment de partager (« Fireshare · publique » / « Fireshare · privée »
+  dans « Partager vers… »). En « publique », l'app ouvre une session avec le compte et rend la vidéo publique. Avec la
+  double authentification, elle reste privée et la notification le dit.
+- Un jeu inconnu de Fireshare est renvoyé sans le champ `game`. Un Fireshare trop ancien donne « Mettez Fireshare à
+  jour ». Un serveur sans dossier d'images refuse les screenshots (une seule notification).
+
+### Copier pour Discord
+
+« Copier pour Discord » encode une copie qui tient sous la limite de Discord et la met dans le presse-papier comme
+fichier : la coller avec `Ctrl+V` dans un salon ou un message privé. Rien n'est envoyé sur le réseau.
+
+- Limite : `discord_limit_mib`, par défaut **20 Mio** (limite gratuite, docs.discord.com, décembre 2026). Les
+  réglages proposent aussi 50 (Nitro Basic, boost niveau 2), 100 (boost niveau 3) et 500 Mio (Nitro).
+- La copie vise 95 % de la limite. Elle passe en 720p à 30 fps quand le débit manque pour du 1080p à 60 fps ; trop
+  longue même ainsi, elle est refusée avant tout encodage (« Trop long pour Discord, coupez-le dans l'éditeur ou
+  partagez vers Fireshare »). Si elle dépasse quand même, un second essai part à 85 % du débit.
+- Elle reste à côté de l'original, `<nom> (Discord).mp4` (` (2)`… si le nom est pris), et apparaît dans la
+  bibliothèque. Un screenshot est copié comme image (en JPEG seulement si le PNG dépasse la limite).
+
+### Uploaders ShareX (`.sxcu`) et catbox.moe
+
+- **catbox.moe** est fourni : envoi anonyme, sans compte, fichiers de 200 Mo au plus.
+- « Importer un .sxcu… » (Réglages → Partage) montre d'abord le service, l'adresse et les champs envoyés. L'uploader
+  est gardé dans `%APPDATA%\Raidtech Clipper\uploaders\<nom>.sxcu` **sans ses secrets** : chaque valeur d'en-tête, et
+  chaque argument dont le nom contient `key`, `token`, `auth`, `secret`, `pass` ou `hash`, va dans le Gestionnaire
+  d'identification (`Raidtech Clipper/uploader/<nom>/<champ>`).
+- Sous-ensemble pris en charge : `POST` ou `PUT`, corps `MultipartFormData` ou `Binary`, `Headers`, `Arguments`,
+  `Parameters`, `URL` et `ErrorMessage` en `{response}` ou `{json:…}` (et `$json:…$`). Le reste (regex, XML, autres
+  corps…) est refusé à l'import avec la raison, comme un fichier de plus de 64 Kio, une adresse qui contient un
+  identifiant ou le nom `catbox.moe`.
+- **Fichier public** : avant le premier envoi vers un uploader, l'app prévient une fois que le fichier devient public
+  chez un hébergeur tiers (accord gardé dans `share.public_ok`). Un profil ne peut choisir cet uploader pour l'envoi
+  automatique qu'une fois l'avertissement accepté. Retirer un uploader, ou en importer un sous le même nom, efface son
+  accord : l'avertissement revient. Un import qui échoue laisse l'ancien uploader et ses secrets intacts.
+
+### Réglages de profil et envoi automatique
+
+Section `[share]` de `config.toml` : `default_destination` (`fireshare`, `discord` ou `sxcu:<nom>`), `fireshare_url`,
+`fireshare_user`, `discord_limit_mib`, `upload_limit_mbps` (débit des envois en jeu, 5 Mo/s par défaut), `public_ok`.
+
+Clés de profil (fenêtre Réglages, profil du jeu, groupe « Partage ») :
+
+| Clé | Défaut | Effet |
+|---|---|---|
+| `upload_auto` | `false` | partager chaque clip sauvegardé |
+| `upload_screenshots` | `false` | partager aussi chaque screenshot |
+| `share_destination` | celle de `[share]` | destination du profil |
+| `upload_when` | `limited` | pendant le jeu : `limited` (débit plafonné), `after_game` (envoi à la fin du jeu), `now` (plein débit) |
+| `fireshare_public` | `false` | vidéos Fireshare publiques |
+| `share_strip_voice` | `false` | copies sans voix ni micro : la piste Jeu seule ; sans piste Jeu, le partage est refusé |
+
+Le profil d'un média est celui du jeu en cours, sinon celui dont le nom correspond au dossier du média, sinon le
+profil par défaut. L'envoi automatique ne vaut que pour les clips et screenshots pris en jeu, jamais pour un rescan
+ou un export. `upload_when` ne s'applique qu'aux envois automatiques pendant qu'un jeu est détecté : hors jeu, et pour
+tout partage lancé à la main, l'envoi part à plein débit. `after_game` est celui du partage, au moment de la demande :
+l'envoi ne démarre qu'une fois le jeu quitté. Le débit d'un envoi qui part suit le profil du **jeu en cours**, à
+chaque changement de jeu : plafonné pour `limited`, et pour `after_game` (un envoi lancé n'est jamais mis en pause),
+plein débit pour `now`. « Retirer voix/micro » ne s'applique pas à un export de l'éditeur partagé depuis l'éditeur.

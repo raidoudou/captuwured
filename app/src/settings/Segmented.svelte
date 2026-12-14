@@ -1,11 +1,21 @@
 <script lang="ts" generics="T extends string | number">
   // A segmented picker of mockup B: radio buttons (arrows move between the
   // choices), labelled by the title of its `Row` (same `id`).
-  let { id, value = $bindable(), options }: { id: string; value: T; options: readonly { value: T; label: string }[] } =
-    $props()
+  let {
+    id,
+    value = $bindable(),
+    options,
+    describedby,
+  }: {
+    id: string
+    value: T
+    options: readonly { value: T; label: string }[]
+    /// Default: `<id>-d <id>-e` (those of its `Row`).
+    describedby?: string
+  } = $props()
 </script>
 
-<div class="seg" role="radiogroup" {id} aria-labelledby="{id}-t" aria-describedby="{id}-d {id}-e">
+<div class="seg" role="radiogroup" {id} aria-labelledby="{id}-t" aria-describedby={describedby ?? `${id}-d ${id}-e`}>
   {#each options as option (option.value)}
     <label class:on={value === option.value}>
       <input class="visually-hidden" type="radio" name={id} value={option.value} bind:group={value} />{option.label}

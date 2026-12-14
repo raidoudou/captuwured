@@ -12,12 +12,20 @@
     editorPlan,
     editorReset,
     editorSave,
+    editorShare,
     isTauri,
     libraryShow,
+    openWindow,
     onEditorExport,
     onEditorLoad,
+    onShareChanged,
+    shareAcceptPublic,
+    shareCancel,
+    sharesList,
     type Unlisten,
   } from '../lib/api'
+  import ConfirmPublic from '../library/ConfirmPublic.svelte'
+  import { requestShare } from '../library/share'
   import Icon from '../lib/Icon.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import type {
@@ -29,6 +37,7 @@
     FormatKind,
     Preset,
     Rect,
+    ShareItem,
   } from '../lib/types'
   import {
     History,
@@ -48,7 +57,7 @@
   } from './edit'
   import ExportPanel from './ExportPanel.svelte'
   import ExportStatus from './ExportStatus.svelte'
-  import { ExportEvents, refusal, sameCuts } from './exporting'
+  import { ExportEvents, followShare, refusal, sameCuts, shareAnswer, shareOffer } from './exporting'
   import { aspectCrop, cropOrNull } from './frame'
   import FrameOverlay from './FrameOverlay.svelte'
   import { editorKey } from './keys'
@@ -122,6 +131,12 @@
   /// The name of the copy this window started.
   let exportName = $state<string | null>(null)
   const exportEvents = new ExportEvents()
+  /// The share of the copy exported (`share-changed`), what « Partager »
+  /// said when nothing was sent, and the « fichier public » dialog open.
+  let share = $state.raw<ShareItem | null>(null)
+  let shareInfo = $state<string | null>(null)
+  let sharing = $state(false)
+  let confirming = $state<{ name: string; answer: (yes: boolean) => void } | null>(null)
 
   /// The tracks the player plays (never « Jeu + Voix + Micro »).
   let tracks = $derived(view?.tracks.filter((t) => t.track !== 'gvm') ?? [])
@@ -445,6 +460,59 @@
     editorExportCancel().catch((e) => (actionError = refusal('L’export n’a pas été annulé', e)))
   }
 
+  // Sharing the copy exported.
+
+  /// The « fichier public » dialog: answered once (`true`: share).
+  function confirmPublic(name: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      confirming = {
+        name,
+        answer: (yes) => {
+          if (!confirming) return
+          confirming = null
+          resolve(yes)
+        },
+      }
+    })
+  }
+
+  /// « Partager » the copy `copyId` as exported, to the destination of its
+  /// profile. The core says when a ShareX host must be accepted first: the
+  /// dialog asks, and the share is asked again once accepted.
+  async function shareCopy(copyId: number): Promise<void> {
+    sharing = true
+    shareInfo = null
+    try {
+      const result = await requestShare(copyId, null, {
+        start: (id) => editorShare(id),
+        acceptPublic: shareAcceptPublic,
+        confirmPublic,
+      })
+      shareInfo = shareAnswer(result)
+      // Its destination is not configured: the share settings open.
+      if (result?.kind === 'needs_setup') {
+        await openWindow('settings').catch((e) => (actionError = refusal('Les réglages ne se sont pas ouverts', e)))
+      }
+      // A share already going on (or whose events came first): read it, its
+      // next event may be far.
+      const id = result?.share_id ?? null
+      if (id !== null && share?.id !== id) {
+        const found = await sharesList().then(
+          (list) => list.find((s) => s.id === id) ?? null,
+          () => null,
+        )
+        if (found) share = followShare(share, found, exportEvent ? shareOffer(exportEvent) : null)
+      }
+    } finally {
+      sharing = false
+    }
+  }
+
+  function dropShare(): void {
+    share = null
+    shareInfo = null
+  }
+
   // Keyboard.
 
   function onKey(event: KeyboardEvent): void {
@@ -547,7 +615,15 @@
     // The export of the app (maybe started before this window opened).
     void onEditorExport((event) => {
       exportEvents.seen()
+      // Another export: the share of the copy before is no longer shown.
+      if (!exportEvent || shareOffer(event) !== shareOffer(exportEvent)) dropShare()
       exportEvent = event
+    }).then(keep)
+    // The share of the copy exported, as it goes.
+    void onShareChanged((item) => {
+      const copy = exportEvent ? shareOffer(exportEvent) : null
+      if (item.media_id === copy) shareInfo = null
+      share = followShare(share, item, copy)
     }).then(keep)
     // The clip the window was opened for.
     void editorPending()
@@ -634,9 +710,15 @@
             onpause={editorPauseBuffer}
             oncancel={cancelExport}
             onshow={libraryShow}
+            {share}
+            {shareInfo}
+            {sharing}
+            onshare={shareCopy}
+            onsharecancel={shareCancel}
             ondismiss={() => {
               exportEvent = null
               exportName = null
+              dropShare()
             }}
           />
         </div>
@@ -729,6 +811,10 @@
     </main>
   {/if}
 </div>
+{#if confirming}
+  {@const { name, answer } = confirming}
+  <ConfirmPublic {name} onconfirm={() => answer(true)} onclose={() => answer(false)} />
+{/if}
 
 <style>
   .win {

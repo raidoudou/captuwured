@@ -180,7 +180,8 @@ pub(crate) const CONFIG_UNREADABLE: &str =
 pub(crate) const RESERVED_ROOT: &str = "Ce dossier est réservé à l'application : choisissez un autre emplacement pour la bibliothèque.";
 
 /// The app's own folders: `%APPDATA%\Raidtech Clipper` (settings, profiles,
-/// index) and `%LOCALAPPDATA%\Raidtech Clipper` (program, thumbnails, logs).
+/// `uploaders`, index) and `%LOCALAPPDATA%\Raidtech Clipper` (program,
+/// thumbnails, logs, `shares`: the share copies, deleted by the app).
 /// The uninstaller clears them when asked to delete the app's data, so the
 /// library never goes there. `config_dir` is the first one.
 pub(crate) fn app_dirs(config_dir: &Path) -> Vec<PathBuf> {
@@ -1150,6 +1151,21 @@ mod tests {
         assert!(!is_reserved(&temp.path().join("config2"), &dirs));
         assert!(!is_reserved(&temp.path().join("Clips"), &dirs));
         assert!(is_reserved(&temp.path().join("CONFIG").join("x"), &dirs));
+    }
+
+    /// The share copies are deleted by the app, the uploaders hold the
+    /// names of secrets: the library never goes in either folder.
+    #[test]
+    fn the_folders_of_the_shares_and_of_the_uploaders_are_reserved() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = app_dirs(&temp.path().join("config"));
+        assert!(is_reserved(
+            &temp.path().join("config").join("uploaders"),
+            &dirs
+        ));
+        let shares = crate::shares::default_shares_dir().unwrap();
+        assert!(is_reserved(&shares, &dirs));
+        assert!(is_reserved(&shares.join("12"), &dirs));
     }
 
     #[test]

@@ -154,8 +154,36 @@ export interface ProfileOverrides {
   voice?: boolean
   hotsampling?: boolean
   hotsampling_factor?: number
-  /// Plan 6.
+  /// Share every saved clip automatically.
   upload_auto?: boolean
+  /// Share every screenshot automatically.
+  upload_screenshots?: boolean
+  /// `fireshare`, `discord` or `sxcu:<name>`; unset everywhere: `share.default_destination`.
+  share_destination?: string
+  upload_when?: UploadWhen
+  /// Fireshare videos made public once sent.
+  fireshare_public?: boolean
+  /// Share copies without the voice and the mic (game track only).
+  share_strip_voice?: boolean
+}
+
+/// `UploadWhen`: what an upload does while a game runs (capped, waits for
+/// the end of the game, full speed).
+export type UploadWhen = 'limited' | 'after_game' | 'now'
+
+/// `ShareConfig`: `[share]` of `config.toml`. Never a secret.
+export interface ShareConfig {
+  /// `fireshare`, `discord` or `sxcu:<name>`.
+  default_destination: string
+  /// `http(s)://…`.
+  fireshare_url: string | null
+  fireshare_user: string | null
+  /// Discord's file size limit, MiB (1 to 2048).
+  discord_limit_mib: number
+  /// Upload cap while a game runs, MB/s (0.1 to 1000).
+  upload_limit_mbps: number
+  /// `.sxcu` uploaders whose "public file" warning was accepted.
+  public_ok: string[]
 }
 
 /// `HotkeyConfig`, in the form `Alt+F10`.
@@ -175,6 +203,7 @@ export interface Config {
   detection: { exclude: string[] }
   /// The default profile, inherited by every game.
   profile: ProfileOverrides
+  share: ShareConfig
   ui: { theme: Theme }
 }
 
@@ -430,3 +459,139 @@ export interface ExportEvent {
 export interface LibrarySelect {
   id: number
 }
+
+// The shares (commands `share_*`, `shares_list`, `editor_share`).
+
+/// `ShareStage`: `pending` (asked), `copying` (its share copy waits or is
+/// written), `uploading`, `linking` (Fireshare: waiting for the server to
+/// publish it), `publishing` (Fireshare: made public), then `done`, `failed`
+/// or `cancelled`.
+export type ShareStage =
+  | 'pending'
+  | 'copying'
+  | 'uploading'
+  | 'linking'
+  | 'publishing'
+  | 'done'
+  | 'failed'
+  | 'cancelled'
+
+/// `ShareItem`: a line of the « Partages » panel; payload of `share-changed`.
+export interface ShareItem {
+  id: number
+  media_id: number
+  /// File name of the media, extension included.
+  media_name: string
+  /// `fireshare`, `discord` or `sxcu:<name>`.
+  destination: string
+  /// As shown: `Fireshare`, `Discord` or the name of the uploader.
+  destination_label: string
+  stage: ShareStage
+  /// From 0 to 1, within the stage.
+  progress: number
+  /// Why it failed, or why it waits for another try (French).
+  error: string | null
+  /// What to tell beside the link (the video stayed private…).
+  note: string | null
+  url: string | null
+  attempts: number
+  /// When it is tried again, ms since the Unix epoch.
+  next_try_ms: number | null
+  updated_ms: number
+  /// A Fireshare video asked public that did not stay private.
+  public: boolean
+  /// Held until the game ends (`after_game`): its upload has not started.
+  waits_for_game: boolean
+}
+
+/// `StartKind` of a `ShareStartResult`.
+export type ShareStartKind = 'queued' | 'already_done' | 'in_progress' | 'needs_public_ok' | 'needs_setup'
+
+/// `ShareStartResult` of `share_start` and `editor_share`. `already_done`:
+/// nothing was sent, the link (Discord: the copy) is on the clipboard again.
+/// `needs_public_ok`: nothing asked, a ShareX host whose « fichier public »
+/// warning is to be accepted first (`shareAcceptPublic(name)`), then the
+/// share asked again. `needs_setup`: nothing asked, « Partager » goes to a
+/// destination not configured (`name`): the share settings are opened.
+export interface ShareStartResult {
+  kind: ShareStartKind
+  /// The share queued or in progress; `null` when already done or refused.
+  share_id: number | null
+  /// The link copied again (`already_done`, not Discord).
+  url: string | null
+  /// The uploader whose warning is to be accepted (`needs_public_ok`), or
+  /// the destination to configure (`needs_setup`).
+  name: string | null
+}
+
+/// `DestinationView`: a destination of the share menu.
+export interface ShareDestination {
+  /// `fireshare`, `discord` or `sxcu:<name>`.
+  id: string
+  label: string
+  /// Usable now (Fireshare: address and token saved; uploader: its secrets).
+  configured: boolean
+  /// The media asked about is already shared there.
+  done: boolean
+  /// A ShareX uploader whose « fichier public » warning is to be accepted
+  /// first (`shareAcceptPublic`).
+  needs_public_ok: boolean
+}
+
+/// `UploaderView`: a ShareX uploader imported. Never a secret value.
+export interface UploaderView {
+  name: string
+  /// Where it sends, without its query.
+  url: string
+  /// Names of its secret fields (`shareSetSecret('uploader/<name>/<field>', …)`).
+  secrets: string[]
+  /// Those of `secrets` saved in the Credential Manager now (names only).
+  secrets_saved: string[]
+}
+
+/// `SxcuPreview` of `share_preview_sxcu`: what importing a `.sxcu` would
+/// do, read without writing anything. Never a secret value.
+export interface SxcuPreview {
+  name: string
+  /// Scheme and host only (`https://host[:port]`).
+  host: string
+  /// `POST` or `PUT`.
+  method: string
+  body: 'multipart' | 'binary'
+  /// Names of the secret fields its import would save.
+  secrets: string[]
+  /// Named like the built-in catbox.moe: the import is refused.
+  builtin: boolean
+  /// An uploader of that name is imported already: replaced.
+  replaces: boolean
+}
+
+/// `ShareSettingsView` of `share_settings`: whether each secret is saved,
+/// never its value.
+export interface ShareSettingsView {
+  config: ShareConfig
+  fireshare_token_set: boolean
+  fireshare_password_set: boolean
+  /// Imported, by name (catbox.moe is built in and not listed).
+  uploaders: UploaderView[]
+}
+
+/// `TokenCheck`: what the check of the Fireshare token found.
+export type TokenCheck =
+  | { status: 'ok'; username: string; images_enabled: boolean }
+  | { status: 'error'; message: string }
+
+/// `LoginCheck`: the Fireshare account (`skipped`: no account, password or address).
+export type LoginCheck = 'ok' | 'mfa' | 'bad' | 'skipped' | 'error'
+
+/// `FireshareTest` of `share_test_fireshare`.
+export interface FireshareTest {
+  token: TokenCheck
+  login: LoginCheck
+  /// Why the login is not `ok` (French), when it was checked.
+  message: string | null
+}
+
+/// Keys `shareSetSecret` takes: the Fireshare token and password, and the
+/// secret fields of an imported uploader.
+export type SecretKey = 'fireshare/token' | 'fireshare/password' | `uploader/${string}/${string}`

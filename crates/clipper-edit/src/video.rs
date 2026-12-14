@@ -501,6 +501,9 @@ impl Filter {
 /// What to make of the pictures of a clip.
 struct Job<'a> {
     info: &'a SourceInfo,
+    /// Frame rate of the copy, `(numerator, denominator)`: the clip's, or
+    /// lower (pictures dropped).
+    fps: (i32, i32),
     /// The parts of the clip to keep, in µs, in order.
     segments: &'a [(i64, i64)],
     /// See [`graph_spec`].
@@ -630,7 +633,7 @@ fn encode_video(
     before: &mut dyn FnMut(&mut Writer, i64, f32) -> Result<(), EditError>,
 ) -> Result<Writer, EditError> {
     let info = job.info;
-    let (num, den) = info.fps;
+    let (num, den) = job.fps;
     if num <= 0 || den <= 0 {
         return Err(invalid(format!("invalid frame rate {num}/{den}")));
     }
@@ -715,6 +718,7 @@ pub(crate) fn export_precise(
 
     let job = Job {
         info,
+        fps: plan.fps,
         segments: &plan.segments_us,
         spec: graph_spec(&plan.video_filter),
         codec: plan.codec,
@@ -773,6 +777,7 @@ pub fn make_proxy(
     }
     let job = Job {
         info,
+        fps: info.fps,
         // All of it, on its own clock.
         segments: &[(0, i64::MAX)],
         spec: graph_spec(&proxy_filter(info.width)),

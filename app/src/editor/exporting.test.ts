@@ -2,8 +2,21 @@ import { describe, expect, it } from 'vitest'
 
 import editorView from '../lib/fixtures/editor_view.json'
 import exportPlan from '../lib/fixtures/export_plan.json'
-import type { EditorView, EditState, ExportPlan, Preset } from '../lib/types'
-import { describeTracks, ExportEvents, fastGap, fastRefusal, refusal, sameCuts, seconds } from './exporting'
+import shareEvent from '../lib/fixtures/share_event.json'
+import type { EditorView, EditState, ExportEvent, ExportPlan, Preset, ShareItem, ShareStartResult } from '../lib/types'
+import {
+  describeTracks,
+  ExportEvents,
+  fastGap,
+  fastRefusal,
+  followShare,
+  refusal,
+  sameCuts,
+  seconds,
+  shareAnswer,
+  shareLine,
+  shareOffer,
+} from './exporting'
 
 const view = editorView as unknown as EditorView
 const plan = exportPlan as unknown as ExportPlan
@@ -106,6 +119,113 @@ describe('ExportEvents', () => {
     events.seen()
     const mark = events.mark()
     expect(events.quietSince(mark)).toBe(true)
+  })
+})
+
+describe('sharing the copy', () => {
+  const done: ExportEvent = { media_id: 7, phase: 'done', progress: 1, path: 'C:\\clips\\a.mp4', copy_id: 42, error: null }
+  const share: ShareItem = {
+    ...(shareEvent as unknown as ShareItem),
+    id: 5,
+    media_id: 42,
+    destination: 'fireshare',
+    destination_label: 'Fireshare',
+    stage: 'uploading',
+    progress: 0.63,
+    error: null,
+    next_try_ms: null,
+    updated_ms: 1000,
+  }
+
+  it('share_is_offered_only_after_a_done_export_with_a_copy', () => {
+    expect(shareOffer(done)).toBe(42)
+    // Done, but the copy is not in the library yet: nothing to share.
+    expect(shareOffer({ ...done, copy_id: null })).toBeNull()
+    for (const phase of ['waiting', 'running', 'failed', 'cancelled'] as const) {
+      expect(shareOffer({ ...done, phase })).toBeNull()
+    }
+  })
+
+  it('follows the shares of the copy, the last one changed', () => {
+    expect(followShare(null, share, 42)).toBe(share)
+    // Another media, or no copy shown: ignored.
+    expect(followShare(null, { ...share, media_id: 41 }, 42)).toBeNull()
+    expect(followShare(share, share, null)).toBeNull()
+    // An older event of the same share does not go back.
+    const later = { ...share, progress: 0.8, updated_ms: 2000 }
+    expect(followShare(later, share, 42)).toBe(later)
+    expect(followShare(share, later, 42)).toBe(later)
+    // Another share of the copy, more recent, takes its place.
+    const other = { ...share, id: 6, destination: 'discord', destination_label: 'Discord', updated_ms: 3000 }
+    expect(followShare(later, other, 42)).toBe(other)
+    // A share followed of an older copy is dropped for the new one.
+    expect(followShare({ ...share, media_id: 41 }, share, 42)).toBe(share)
+  })
+
+  it('says where the share is', () => {
+    expect(shareLine(share)).toEqual({ tone: null, text: 'Partage vers Fireshare : envoi 63 %', progress: 0.63, open: true })
+    expect(shareLine({ ...share, stage: 'pending', progress: 0 })).toEqual({
+      tone: null,
+      text: 'Partage vers Fireshare : en attente',
+      progress: null,
+      open: true,
+    })
+    expect(
+      shareLine({ ...share, error: 'Serveur injoignable', next_try_ms: new Date(2026, 11, 13, 21, 5).getTime(), attempts: 2 }),
+    ).toEqual({
+      tone: null,
+      text: 'Partage vers Fireshare : Serveur injoignable · nouvel essai à 21:05 (2/8)',
+      progress: null,
+      open: true,
+    })
+    expect(shareLine({ ...share, stage: 'done', progress: 1, url: 'https://f.example/w/1' })).toEqual({
+      tone: 'ok',
+      text: 'Lien copié : https://f.example/w/1',
+      progress: null,
+      open: false,
+    })
+    expect(
+      shareLine({ ...share, stage: 'done', url: 'https://f.example/w/1', note: 'la vidéo est restée privée (403)' }).text,
+    ).toBe('Lien copié : https://f.example/w/1 · la vidéo est restée privée (403)')
+    expect(shareLine({ ...share, stage: 'done', destination: 'discord', destination_label: 'Discord', url: null }).text).toBe(
+      'Copie pour Discord prête à coller',
+    )
+    expect(shareLine({ ...share, stage: 'failed', error: 'Jeton refusé' })).toEqual({
+      tone: 'ko',
+      text: 'Échec du partage vers Fireshare : Jeton refusé',
+      progress: null,
+      open: false,
+    })
+    expect(shareLine({ ...share, stage: 'failed', error: null }).text).toBe('Échec du partage vers Fireshare')
+    expect(shareLine({ ...share, stage: 'cancelled' }).text).toBe('Partage vers Fireshare annulé')
+    // Held until the game ends: said, no bar.
+    expect(shareLine({ ...share, progress: 0, waits_for_game: true })).toEqual({
+      tone: null,
+      text: 'Partage vers Fireshare : en attente de la fin de la partie',
+      progress: null,
+      open: true,
+    })
+    expect(shareLine({ ...share, stage: 'done', url: 'https://f.example/w/1', public: true }).text).toBe(
+      'Lien copié : https://f.example/w/1 · publique',
+    )
+  })
+
+  it('says what an answer without a share did', () => {
+    const result = (change: Partial<ShareStartResult>): ShareStartResult => ({
+      kind: 'already_done',
+      share_id: null,
+      url: null,
+      name: null,
+      ...change,
+    })
+    expect(shareAnswer(result({ url: 'https://f.example/w/1' }))).toBe('Lien copié : https://f.example/w/1')
+    expect(shareAnswer(result({}))).toBe('Copie remise dans le presse-papier')
+    expect(shareAnswer(result({ kind: 'queued', share_id: 3 }))).toBeNull()
+    expect(shareAnswer(result({ kind: 'in_progress', share_id: 3 }))).toBeNull()
+    expect(shareAnswer(result({ kind: 'needs_setup', name: 'Fireshare' }))).toBe(
+      'Destination « Fireshare » non configurée : renseignez-la dans les réglages de partage',
+    )
+    expect(shareAnswer(null)).toBeNull()
   })
 })
 

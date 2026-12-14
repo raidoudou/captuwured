@@ -6,15 +6,15 @@ const clip = (id: number) => ({ id, kind: 'clip' as const })
 const shot = (id: number) => ({ id, kind: 'screenshot' as const })
 
 describe('actions of the selection', () => {
-  it('a clip alone can be opened, edited, renamed, revealed and deleted', () => {
-    expect(actionsFor([clip(1)])).toEqual(['open', 'edit', 'rename', 'reveal', 'delete'])
+  it('a clip alone can be opened, edited, shared, renamed, revealed and deleted', () => {
+    expect(actionsFor([clip(1)])).toEqual(['open', 'edit', 'share', 'rename', 'reveal', 'delete'])
   })
 
-  it('a screenshot is never edited', () => {
-    expect(actionsFor([shot(2)])).toEqual(['open', 'rename', 'reveal', 'delete'])
+  it('a screenshot is never edited, but shared', () => {
+    expect(actionsFor([shot(2)])).toEqual(['open', 'share', 'rename', 'reveal', 'delete'])
   })
 
-  it('two media, clips or not, are only revealed or deleted', () => {
+  it('two media, clips or not, are only revealed or deleted (shared one by one)', () => {
     expect(actionsFor([clip(1), clip(3)])).toEqual(['reveal', 'delete'])
     expect(actionsFor([clip(1), shot(2)])).toEqual(['reveal', 'delete'])
   })

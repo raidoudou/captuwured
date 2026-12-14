@@ -18,10 +18,20 @@
     settingsGet,
     settingsReset,
     settingsSave,
+    shareSettings,
     type Unlisten,
   } from '../lib/api'
   import { fromForm, isDirty, rebase, toForm, validate, type SettingsForm } from '../lib/settingsForm'
-  import type { Config, EngineStatus, MoveProgress, MoveReport, ProfileOverrides, SettingsView, Theme } from '../lib/types'
+  import type {
+    Config,
+    EngineStatus,
+    MoveProgress,
+    MoveReport,
+    ProfileOverrides,
+    SettingsView,
+    ShareSettingsView,
+    Theme,
+  } from '../lib/types'
   import ConfigError from './ConfigError.svelte'
   import Detection from './Detection.svelte'
   import General from './General.svelte'
@@ -29,6 +39,7 @@
   import MoveLibrary from './MoveLibrary.svelte'
   import Profiles from './Profiles.svelte'
   import Recording from './Recording.svelte'
+  import Sharing from './Sharing.svelte'
 
   let {
     theme,
@@ -54,6 +65,7 @@
       note: 'Chaque jeu hérite du profil par défaut ; seul ce qui est modifié change.',
     },
     { id: 'detection', label: 'Détection', icon: 'search' },
+    { id: 'sharing', label: 'Partage', icon: 'share' },
   ]
 
   // The settings as the core gives them, as saved (form), as edited.
@@ -78,6 +90,23 @@
   let status = $state<EngineStatus | null>(null)
   let estimate = $state<number | null>(null)
   let move = $state<{ from: string | null; progress: MoveProgress | null; report: MoveReport | null } | null>(null)
+
+  // Partage: whether each secret is saved (field by field for the
+  // uploaders), the uploaders. Never a secret value.
+  let share = $state.raw<ShareSettingsView | null>(null)
+  let shareError = $state<string | null>(null)
+  let shareToken = 0
+
+  function loadShare() {
+    const token = ++shareToken
+    shareSettings()
+      .then((next) => {
+        if (token !== shareToken) return
+        share = next
+        shareError = null
+      })
+      .catch((e) => token === shareToken && (shareError = String(e)))
+  }
 
   let active = $state(SECTIONS[0].id)
   let scroller = $state<HTMLElement>()
@@ -133,6 +162,8 @@
     const next = toForm(config, saved?.autostart ?? view.autostart)
     form = form && saved && dirty ? rebase($state.snapshot(form), saved, next) : structuredClone(next)
     saved = next
+    // The address, the warnings accepted: what is usable may have changed.
+    loadShare()
     settingsGet()
       .then((fresh) => {
         if (fresh.config && JSON.stringify(fresh.config) === JSON.stringify(view?.config)) view = fresh
@@ -150,6 +181,7 @@
     engineStatus()
       .then((next) => (status = next))
       .catch(() => {})
+    loadShare()
     return () => subscriptions.forEach((s) => s.then((unlisten) => unlisten()))
   })
 
@@ -352,9 +384,25 @@
             {:else if section.id === 'recording'}
               <Recording bind:form {saved} {errors} {estimate} />
             {:else if section.id === 'games'}
-              <Profiles base={view.config?.profile ?? {}} {status} ondefault={() => void goTo('recording')} />
-            {:else}
+              <Profiles
+                base={view.config?.profile ?? {}}
+                share={view.config?.share ?? null}
+                uploaders={share?.uploaders.map((u) => u.name) ?? []}
+                {status}
+                ondefault={() => void goTo('recording')}
+              />
+            {:else if section.id === 'detection'}
               <Detection bind:exclude={form.exclude} />
+            {:else}
+              <Sharing
+                bind:form={form.share}
+                saved={saved.share}
+                {errors}
+                view={share}
+                viewError={shareError}
+                publicOk={view.config?.share.public_ok ?? []}
+                onchanged={loadShare}
+              />
             {/if}
           </section>
         {/each}

@@ -247,3 +247,35 @@ describe('estimateWarning', () => {
     expect(estimateWarning(2e9)).toBeNull()
   })
 })
+
+describe('the share settings in the form', () => {
+  it('go with the rest: read, written, checked, dirty', () => {
+    const config = defaults()
+    const saved = toForm(config)
+    expect(saved.share.discord_limit_mib).toBe(20)
+    const form = structuredClone(saved)
+    form.share.discord_limit_mib = 100
+    form.share.fireshare_public = true
+    expect(isDirty(form, saved)).toBe(true)
+    const written = fromForm(form, config)
+    expect(written.share).toEqual({ ...config.share, discord_limit_mib: 100 })
+    expect(written.profile).toEqual({ ...config.profile, fireshare_public: true })
+    form.share.fireshare_url = 'clips.example.com'
+    expect(validate(form)).toEqual({ fireshare_url: 'Une adresse en https:// (ou http://).' })
+  })
+
+  it('are rebased field by field', () => {
+    const before = toForm(defaults())
+    const form = structuredClone(before)
+    form.share.upload_limit_mbps = 2
+    const changed = defaults()
+    changed.share.public_ok = ['catbox.moe']
+    changed.share.fireshare_url = 'https://clips.example.com'
+    const after = toForm(changed)
+    const next = rebase(form, before, after)
+    expect(next.share.upload_limit_mbps).toBe(2)
+    expect(next.share.fireshare_url).toBe('https://clips.example.com')
+    // The warnings accepted meanwhile stay: they are not in the form.
+    expect(fromForm(next, changed).share.public_ok).toEqual(['catbox.moe'])
+  })
+})

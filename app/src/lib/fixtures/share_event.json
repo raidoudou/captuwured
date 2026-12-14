@@ -1,0 +1,17 @@
+{
+  "attempts": 2,
+  "destination": "sxcu:catbox.moe",
+  "destination_label": "catbox.moe",
+  "error": "Serveur injoignable : nouvel essai dans 30 s",
+  "id": 13,
+  "media_id": 43,
+  "media_name": "Bureau 2026-12-12 21-10-02.png",
+  "next_try_ms": 1765570530000,
+  "note": null,
+  "progress": 0.5,
+  "public": false,
+  "stage": "uploading",
+  "updated_ms": 1765570502000,
+  "url": null,
+  "waits_for_game": false
+}

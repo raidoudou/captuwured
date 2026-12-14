@@ -25,6 +25,11 @@
 //! - `editor` is held alone, for a few statements: never with another lock
 //!   of this list, never while a file is read or written (see
 //!   [`crate::editor`]). So is the slot of [`ExportJobs`].
+//! - The state of the [`ShareQueue`] is held for a few statements, never
+//!   with `library` nor across a call to [`ExportJobs`] (the end of a copy
+//!   cancelled while it waits is told on the cancelling thread, and takes
+//!   that state). Its threads take `library` and `config` on their own,
+//!   for a few statements.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,6 +44,7 @@ use serde::Serialize;
 use crate::editor::EditorSlot;
 use crate::exports::ExportJobs;
 use crate::host::EngineHost;
+use crate::shares::ShareQueue;
 
 /// Name of the event that carries a [`LibraryChange`].
 pub const LIBRARY_CHANGED: &str = "library-changed";
@@ -67,8 +73,11 @@ pub struct AppState {
     /// Where the editing sessions keep their temporary files, one folder
     /// each (`%LOCALAPPDATA%\Raidtech Clipper\editor`).
     pub editor_dir: PathBuf,
-    /// The export of the editor that runs, if any: see [`crate::exports`].
+    /// The exports of the editor and the share copies that run or wait:
+    /// see [`crate::exports`].
     pub exports: ExportJobs,
+    /// The shares: see [`crate::shares`].
+    pub shares: ShareQueue,
     /// The media `library_show` last asked the library window to select,
     /// for a window it had to create (its page takes it once mounted,
     /// `library_pending_select`); forgotten when the window closes.
@@ -240,6 +249,7 @@ impl AppState {
             editor: Mutex::default(),
             editor_dir: dir.join("editor"),
             exports: ExportJobs::default(),
+            shares: ShareQueue::new(dir.join("shares")),
             library_select: Mutex::default(),
         }
     }
@@ -258,6 +268,7 @@ mod tests {
             host: EngineHost::default(),
             library: Mutex::new(library),
             editor_dir: thumbs.with_file_name("editor"),
+            shares: ShareQueue::new(thumbs.with_file_name("shares")),
             thumbs: Thumbnailer::new(thumbs),
             moving: Arc::default(),
             saving: Mutex::default(),

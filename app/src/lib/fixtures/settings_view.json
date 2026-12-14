@@ -33,6 +33,14 @@
     "screenshots": {
       "clipboard": false
     },
+    "share": {
+      "default_destination": "fireshare",
+      "discord_limit_mib": 20,
+      "fireshare_url": null,
+      "fireshare_user": null,
+      "public_ok": [],
+      "upload_limit_mbps": 5.0
+    },
     "ui": {
       "theme": "system"
     }

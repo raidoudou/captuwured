@@ -15,6 +15,7 @@ pub mod editor;
 pub mod engine;
 pub mod library;
 pub mod settings;
+pub mod share;
 
 #[cfg(test)]
 mod contract;

@@ -10,7 +10,9 @@
 //!   of the host and, for a saved file, the library lock, one at a time and
 //!   each for an instant: never the engine lock nor the `config` lock of
 //!   the [`AppState`], which may be held for as long as a recorder start. A
-//!   toast never waits for settings being applied;
+//!   toast never waits for settings being applied. What the shares do with
+//!   a file saved ([`auto_share`]) or a game change reads the settings: it
+//!   runs on a short thread of its own;
 //! - what is told of the state (tooltip, menu, `engine-status`) is told
 //!   under the `publishing` lock, state read included: whoever publishes
 //!   last publishes the latest state. Two threads publish (the event thread
@@ -43,11 +45,14 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use clipper_core::config::profile::{GameProfile, find_profile, resolve};
 use clipper_core::config::{Config, ConfigPaths, HotkeyConfig};
 use clipper_core::engine::{Engine, EngineAction, EngineEvent};
+use clipper_library::{MediaItem, MediaKind};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
+use crate::shares::{Destination, ShareEnv};
 use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
 use crate::status::{EngineStatus, Toast, media_path, toast_for};
 use crate::tray;
@@ -67,6 +72,9 @@ const ENGINE_RESTARTED: &str = "Le moteur a redémarré après une erreur";
 /// An engine that dies this soon after it was restarted is not restarted
 /// again.
 const RESTART_WINDOW: Duration = Duration::from_secs(60);
+
+/// Title of the toast of an automatic share that could not be asked.
+const AUTO_SHARE_FAILED: &str = "Envoi automatique impossible";
 
 /// What the host needs of an engine ([`Engine`], or a fake one in tests).
 pub(crate) trait EngineHandle: Send {
@@ -105,8 +113,12 @@ pub(crate) trait EventSink: Clone + Send + 'static {
     fn toast(&self, toast: Toast);
     /// The `engine-status` event.
     fn status(&self, status: &EngineStatus);
-    /// A file was saved: library index, then `library-changed`.
+    /// A file was saved: library index, then `library-changed`, then its
+    /// automatic share, if its profile asks for one ([`auto_share`]).
     fn media(&self, path: &Path);
+    /// A game started or stopped: the shares follow
+    /// ([`crate::shares::ShareQueue::game_changed`]).
+    fn game_changed(&self);
 }
 
 /// What to do with an engine whose thread died.
@@ -166,9 +178,22 @@ impl EventSink for AppSink {
         let added = state.with_library(|library| library.add_file(path));
         match added {
             Ok(Ok(Some(item))) => {
-                if let Err(e) = self.0.emit(LIBRARY_CHANGED, LibraryChange::added(item)) {
+                if let Err(e) = self
+                    .0
+                    .emit(LIBRARY_CHANGED, LibraryChange::added(item.clone()))
+                {
                     tracing::warn!("{LIBRARY_CHANGED} not sent: {e}");
                 }
+                // The game that runs as the file is saved, not as the
+                // thread below starts: the profile is that of the game the
+                // file comes from.
+                let game_exe = state.host.status().game_exe;
+                // Off this thread: a share reads the settings (the `config`
+                // lock), the Credential Manager and an uploader's file.
+                let app = self.0.clone();
+                crate::spawn("clipper-app-auto-share", move || {
+                    auto_share(&app, &item, game_exe.as_deref());
+                });
             }
             // Not a media file of the library folder.
             Ok(Ok(None)) => {}
@@ -176,6 +201,77 @@ impl EventSink for AppSink {
             Ok(Err(e)) => tracing::warn!("{} not indexed: {e}", path.display()),
             // No index (told once at startup).
             Err(_) => {}
+        }
+    }
+
+    fn game_changed(&self) {
+        // Off this thread: the rate of an upload follows the profile, read
+        // under the `config` lock. Whichever runs last reads the game as it
+        // is then.
+        let app = self.0.clone();
+        crate::spawn("clipper-app-game-change", move || {
+            app.state::<AppState>().shares.game_changed();
+        });
+    }
+}
+
+/// Where the media of kind `kind` just saved goes on its own, if anywhere:
+/// the profile of the game that runs (`game_exe`; none: the default
+/// profile) asks for it (`upload_auto` for a clip, `upload_screenshots` for
+/// a screenshot), to its destination (else `[share] default_destination`).
+/// Never to a ShareX uploader whose « fichier public » warning was not
+/// accepted (`public_ok`), nor a screenshot to a Fireshare known to refuse
+/// images (`images_refused`).
+pub(crate) fn auto_destination(
+    config: &Config,
+    profiles: &[GameProfile],
+    game_exe: Option<&str>,
+    kind: MediaKind,
+    images_refused: bool,
+) -> Option<String> {
+    let game = game_exe.and_then(|exe| find_profile(profiles, exe));
+    let profile = resolve(&config.profile, game.map(|game| &game.overrides));
+    let wanted = match kind {
+        MediaKind::Clip => profile.upload_auto,
+        MediaKind::Screenshot => profile.upload_screenshots,
+    };
+    if !wanted {
+        return None;
+    }
+    let destination = profile
+        .share_destination
+        .unwrap_or_else(|| config.share.default_destination.clone());
+    match Destination::parse(&destination)? {
+        Destination::Sxcu(name) if !config.share.public_ok.contains(&name) => None,
+        Destination::Fireshare if kind == MediaKind::Screenshot && images_refused => None,
+        _ => Some(destination),
+    }
+}
+
+/// Starts the automatic share of `item`, a clip or a screenshot just saved
+/// by the engine, if its profile asks for one ([`auto_destination`]): that
+/// of `game_exe`, the game that ran when the file was saved. Media added by
+/// a rescan or an export never go on their own. A share that cannot be
+/// asked (Fireshare not configured…) is told in a toast.
+pub(crate) fn auto_share(env: &dyn ShareEnv, item: &MediaItem, game_exe: Option<&str>) {
+    let Ok(config) = env.config() else {
+        return;
+    };
+    let queue = &env.app_state().shares;
+    let Some(destination) = auto_destination(
+        &config,
+        &env.profiles(),
+        game_exe,
+        item.kind,
+        queue.images_refused(),
+    ) else {
+        return;
+    };
+    match queue.request(env, item.id, Some(&destination), false, false, None) {
+        Ok(asked) => tracing::info!("automatic share of {}: {asked:?}", item.name),
+        Err(message) => {
+            tracing::warn!("automatic share of {} not asked: {message}", item.name);
+            env.toast(Toast::error(format!("{AUTO_SHARE_FAILED} : {message}")));
         }
     }
 }
@@ -284,6 +380,13 @@ impl EngineHost {
         }
         if let Some(toast) = toast_for(event) {
             sink.toast(toast);
+        }
+        // After the state: the shares read the game from it.
+        if matches!(
+            event,
+            EngineEvent::GameStarted { .. } | EngineEvent::GameStopped { .. }
+        ) {
+            sink.game_changed();
         }
         if let Some(path) = media_path(event) {
             sink.media(path);
@@ -619,6 +722,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::mpsc::{SyncSender, sync_channel};
 
+    use clipper_core::config::profile::ProfileOverrides;
     use clipper_core::engine::{NO_BUFFER, SETTINGS_PENDING, StopReason};
     use clipper_core::mux::ClipInfo;
     use clipper_core::settings::Codec;
@@ -686,6 +790,10 @@ mod tests {
 
         fn media(&self, path: &Path) {
             self.note(format!("media {}", path.display()));
+        }
+
+        fn game_changed(&self) {
+            self.note("game changed");
         }
     }
 
@@ -793,6 +901,10 @@ mod tests {
                 .unwrap()
                 .push(format!("media {}", path.display()));
         }
+
+        fn game_changed(&self) {
+            self.0.lock().unwrap().push("shares game".into());
+        }
     }
 
     fn dispatched(host: &EngineHost, event: EngineEvent) -> Vec<String> {
@@ -841,6 +953,8 @@ mod tests {
         }
 
         fn media(&self, _path: &Path) {}
+
+        fn game_changed(&self) {}
     }
 
     #[test]
@@ -950,6 +1064,159 @@ mod tests {
                 r"media C:\lib\Bureau\a.mp4",
             ]
         );
+    }
+
+    #[test]
+    fn a_game_change_is_told_to_the_shares_after_the_state() {
+        let host = Fake::default().host();
+        let started = EngineEvent::GameStarted {
+            name: "Star Citizen".into(),
+            exe: "StarCitizen.exe".into(),
+            pid: 4,
+        };
+        assert_eq!(
+            dispatched(&host, started),
+            ["tray buffer=false", "status pending=false", "shares game"]
+        );
+        assert_eq!(host.status().game_exe.as_deref(), Some("StarCitizen.exe"));
+        let stopped = EngineEvent::GameStopped {
+            name: "Star Citizen".into(),
+        };
+        assert_eq!(
+            dispatched(&host, stopped),
+            ["tray buffer=false", "status pending=false", "shares game"]
+        );
+        // Nothing else changes the game.
+        assert_eq!(
+            dispatched(&host, buffer_started()),
+            ["tray buffer=true", "status pending=false"]
+        );
+    }
+
+    /// The settings of the automatic shares: the default profile shares
+    /// nothing; `StarCitizen.exe` shares its clips to Discord, `Game.exe`
+    /// its screenshots too, to the default destination.
+    fn share_profiles() -> (Config, Vec<GameProfile>) {
+        let mut config = Config::default();
+        config.share.default_destination = "fireshare".into();
+        let profile = |exe: &str, overrides: ProfileOverrides| GameProfile {
+            exe: exe.into(),
+            name: None,
+            overrides,
+            file: PathBuf::from(format!(r"C:\profiles\{exe}.toml")),
+        };
+        let profiles = vec![
+            profile(
+                "StarCitizen.exe",
+                ProfileOverrides {
+                    upload_auto: Some(true),
+                    share_destination: Some("discord".into()),
+                    ..ProfileOverrides::default()
+                },
+            ),
+            profile(
+                "Game.exe",
+                ProfileOverrides {
+                    upload_auto: Some(true),
+                    upload_screenshots: Some(true),
+                    ..ProfileOverrides::default()
+                },
+            ),
+        ];
+        (config, profiles)
+    }
+
+    #[test]
+    fn auto_upload_follows_the_profile_of_the_running_game() {
+        let (mut config, profiles) = share_profiles();
+        let auto = |config: &Config, exe: Option<&str>| {
+            auto_destination(config, &profiles, exe, MediaKind::Clip, false)
+        };
+        // No game, or a game without a profile: the default profile.
+        assert_eq!(auto(&config, None), None);
+        assert_eq!(auto(&config, Some("Other.exe")), None);
+        // The profile of the game, case ignored.
+        assert_eq!(
+            auto(&config, Some("starcitizen.EXE")).as_deref(),
+            Some("discord")
+        );
+        // No destination of its own: the default one.
+        assert_eq!(
+            auto(&config, Some("Game.exe")).as_deref(),
+            Some("fireshare")
+        );
+        // The default profile asks for it: every game without a profile.
+        config.profile.upload_auto = Some(true);
+        config.share.default_destination = "discord".into();
+        assert_eq!(auto(&config, None).as_deref(), Some("discord"));
+        assert_eq!(auto(&config, Some("Other.exe")).as_deref(), Some("discord"));
+        // A game profile can say no.
+        let mut quiet = profiles.clone();
+        quiet[0].overrides.upload_auto = Some(false);
+        assert_eq!(
+            auto_destination(
+                &config,
+                &quiet,
+                Some("StarCitizen.exe"),
+                MediaKind::Clip,
+                false
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn screenshots_go_only_with_upload_screenshots() {
+        let (config, profiles) = share_profiles();
+        let auto = |exe: &str, kind| auto_destination(&config, &profiles, Some(exe), kind, false);
+        // Clips only.
+        assert_eq!(
+            auto("StarCitizen.exe", MediaKind::Clip).as_deref(),
+            Some("discord")
+        );
+        assert_eq!(auto("StarCitizen.exe", MediaKind::Screenshot), None);
+        // Screenshots too.
+        assert_eq!(
+            auto("Game.exe", MediaKind::Screenshot).as_deref(),
+            Some("fireshare")
+        );
+        // Screenshots alone: their own key, without `upload_auto`.
+        let mut shots = profiles.clone();
+        shots[1].overrides.upload_auto = Some(false);
+        let only = |kind| auto_destination(&config, &shots, Some("Game.exe"), kind, false);
+        assert_eq!(only(MediaKind::Clip), None);
+        assert_eq!(only(MediaKind::Screenshot).as_deref(), Some("fireshare"));
+    }
+
+    #[test]
+    fn an_sxcu_without_public_ok_is_never_auto() {
+        let (mut config, mut profiles) = share_profiles();
+        profiles[1].overrides.share_destination = Some("sxcu:catbox.moe".into());
+        let auto = |config: &Config, kind| {
+            auto_destination(config, &profiles, Some("Game.exe"), kind, false)
+        };
+        assert_eq!(auto(&config, MediaKind::Clip), None);
+        assert_eq!(auto(&config, MediaKind::Screenshot), None);
+        // Another uploader accepted is not this one.
+        config.share.public_ok = vec!["0x0.st".into()];
+        assert_eq!(auto(&config, MediaKind::Clip), None);
+        config.share.public_ok.push("catbox.moe".into());
+        assert_eq!(
+            auto(&config, MediaKind::Clip).as_deref(),
+            Some("sxcu:catbox.moe")
+        );
+        assert_eq!(
+            auto(&config, MediaKind::Screenshot).as_deref(),
+            Some("sxcu:catbox.moe")
+        );
+    }
+
+    #[test]
+    fn a_fireshare_that_refuses_images_still_takes_the_clips() {
+        let (config, profiles) = share_profiles();
+        let auto = |kind| auto_destination(&config, &profiles, Some("Game.exe"), kind, true);
+        assert_eq!(auto(MediaKind::Screenshot), None);
+        assert_eq!(auto(MediaKind::Clip).as_deref(), Some("fireshare"));
     }
 
     #[test]

@@ -62,7 +62,7 @@ impl ConfigPaths {
 /// The content of `config.toml`. A missing key takes its value from
 /// [`Config::default`] (the model), except in `[profile]`, where a missing
 /// key falls back to [`profile::Profile::builtin`] (same values).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Root of the clips and screenshots. `None`:
@@ -75,7 +75,123 @@ pub struct Config {
     pub detection: DetectionConfig,
     /// The default profile, inherited by every game.
     pub profile: ProfileOverrides,
+    pub share: ShareConfig,
     pub ui: UiConfig,
+}
+
+/// `[share]`: where shares go and how. Never a secret: the Fireshare token
+/// and password, and the `.sxcu` header values, are in the Windows
+/// Credential Manager.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShareConfig {
+    /// `fireshare`, `discord` or `sxcu:<name>`, when the profile sets none.
+    pub default_destination: String,
+    /// The Fireshare server, `http(s)://…`.
+    pub fireshare_url: Option<String>,
+    pub fireshare_user: Option<String>,
+    /// Discord's file size limit, in MiB.
+    pub discord_limit_mib: u32,
+    /// Upload cap while a game runs (`upload_when = "limited"`), in MB/s.
+    #[serde(serialize_with = "serialize_short_f32")]
+    pub upload_limit_mbps: f32,
+    /// The `.sxcu` uploaders whose "public file" warning was accepted.
+    pub public_ok: Vec<String>,
+}
+
+/// Discord's free file size limit, in MiB: "The default limit is 20 MiB for
+/// all users" (docs.discord.com, Reference > Uploading Files, 2026-12-13).
+pub const DISCORD_FREE_LIMIT_MIB: u32 = 20;
+
+impl Default for ShareConfig {
+    fn default() -> Self {
+        ShareConfig {
+            default_destination: "fireshare".into(),
+            fireshare_url: None,
+            fireshare_user: None,
+            discord_limit_mib: DISCORD_FREE_LIMIT_MIB,
+            upload_limit_mbps: 5.0,
+            public_ok: Vec::new(),
+        }
+    }
+}
+
+impl ShareConfig {
+    /// Checks the values: an `http(s)://` address with a host, a Discord
+    /// limit of 1 to 2048 MiB, an upload cap of 0.1 to 1000 MB/s, a
+    /// destination `fireshare`, `discord` or `sxcu:<name>`. The error names
+    /// the key.
+    pub fn validate(&self) -> Result<(), String> {
+        profile::validate_destination("default_destination", &self.default_destination)?;
+        if let Some(url) = &self.fireshare_url {
+            check_fireshare_url(url)?;
+        }
+        if !(1..=2048).contains(&self.discord_limit_mib) {
+            return Err(format!(
+                "discord_limit_mib = {}: expected 1 to 2048",
+                self.discord_limit_mib
+            ));
+        }
+        if !(0.1..=1000.0).contains(&self.upload_limit_mbps) {
+            return Err(format!(
+                "upload_limit_mbps = {}: expected 0.1 to 1000",
+                self.upload_limit_mbps
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Checks the Fireshare address: `http://` or `https://`, a host, no user
+/// name or password (`user:pass@`), no whitespace. The error never quotes
+/// the address: at most its scheme and host, since a mistyped one may hold
+/// a secret (user info, query).
+fn check_fireshare_url(url: &str) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    let scheme = ["https://", "http://"]
+        .into_iter()
+        .find(|scheme| lower.starts_with(scheme));
+    let Some(scheme) = scheme else {
+        return Err("fireshare_url: expected an http:// or https:// address".into());
+    };
+    let rest = &url[scheme.len()..];
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (user_info, host_port) = match authority.rsplit_once('@') {
+        Some((user_info, host_port)) => (Some(user_info), host_port),
+        None => (None, authority),
+    };
+    let host = host_port
+        .rsplit_once(':')
+        .map_or(host_port, |(host, _port)| host);
+    let host_shown: String = host
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '[' | ']'))
+        .collect();
+    let shown = format!("{scheme}{host_shown}");
+    if user_info.is_some() {
+        return Err(format!(
+            "fireshare_url ({shown}): no user name or password in the address"
+        ));
+    }
+    if url.chars().any(char::is_whitespace) {
+        return Err(format!(
+            "fireshare_url ({shown}): the address contains spaces"
+        ));
+    }
+    if host.is_empty() {
+        return Err(format!("fireshare_url ({shown}): the address has no host"));
+    }
+    Ok(())
+}
+
+/// An `f32` written with its shortest decimal form (`5.1`, not the
+/// `5.099999904632568` of its `f64` widening).
+fn serialize_short_f32<S: serde::Serializer>(
+    value: &f32,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let short: f64 = value.to_string().parse().unwrap_or(f64::from(*value));
+    serializer.serialize_f64(short)
 }
 
 /// `[ui]`: how the windows look.
@@ -153,7 +269,13 @@ impl Default for Config {
                 hotsampling: Some(false),
                 hotsampling_factor: Some(2),
                 upload_auto: None,
+                upload_screenshots: None,
+                share_destination: None,
+                upload_when: None,
+                fireshare_public: None,
+                share_strip_voice: None,
             },
+            share: ShareConfig::default(),
             ui: UiConfig::default(),
         }
     }
@@ -222,6 +344,10 @@ pub(crate) fn parse_config(file: &Path, text: &str) -> Result<Config, CoreError>
         .profile
         .validate()
         .map_err(|message| CoreError::Config(format!("{}: [profile] {message}", file.display())))?;
+    config
+        .share
+        .validate()
+        .map_err(|message| CoreError::Config(format!("{}: [share] {message}", file.display())))?;
     config.hotkeys()?;
     Ok(config)
 }
@@ -316,6 +442,13 @@ mod tests {
         config.profile.resolution = Some(Resolution::Height(1440));
         config.profile.bitrate_mbps = Some(Bitrate::Mbps(80));
         config.profile.upload_auto = Some(false);
+        config.profile.upload_when = Some(profile::UploadWhen::AfterGame);
+        config.share.fireshare_url = Some("https://clips.example.com".into());
+        config.share.upload_limit_mbps = 5.1;
+        config.share.public_ok = vec!["catbox.moe".into()];
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(json["share"]["upload_limit_mbps"], 5.1);
+        assert_eq!(json["profile"]["upload_when"], "after_game");
         for config in [Config::default(), config] {
             let json = serde_json::to_value(&config).unwrap();
             let back: Config = serde_json::from_value(json).unwrap();
@@ -327,6 +460,8 @@ mod tests {
         assert_eq!(json["profile"]["codec"], "hevc");
         assert_eq!(json["profile"]["tracks"][4], "gvm");
         assert_eq!(json["ui"]["theme"], "system");
+        assert_eq!(json["share"]["default_destination"], "fireshare");
+        assert_eq!(json["share"]["upload_limit_mbps"], 5.0);
         // Unset profile keys are left out, not null.
         assert!(json["profile"].get("upload_auto").is_none(), "{json}");
         let mut config = Config::default();
@@ -404,10 +539,93 @@ mod tests {
     }
 
     #[test]
-    fn upload_auto_is_accepted_and_kept_for_later() {
+    fn upload_auto_is_read() {
         let (_temp, paths) = temp_paths();
         write_config(&paths, "[profile]\nupload_auto = true\n");
-        assert_eq!(load_config(&paths).unwrap().profile.upload_auto, Some(true));
+        let config = load_config(&paths).unwrap();
+        assert_eq!(config.profile.upload_auto, Some(true));
+        assert!(profile::resolve(&config.profile, None).upload_auto);
+        assert!(!profile::resolve(&Config::default().profile, None).upload_auto);
+    }
+
+    #[test]
+    fn a_config_without_share_takes_the_defaults() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "feedback_sound = false\n");
+        let share = load_config(&paths).unwrap().share;
+        assert_eq!(share, ShareConfig::default());
+        assert_eq!(share.default_destination, "fireshare");
+        assert_eq!(share.fireshare_url, None);
+        assert_eq!(share.fireshare_user, None);
+        assert_eq!(share.discord_limit_mib, 20);
+        assert_eq!(share.upload_limit_mbps, 5.0);
+        assert!(share.public_ok.is_empty());
+        // A whole number of Mo/s reads as well.
+        write_config(&paths, "[share]\nupload_limit_mbps = 3\n");
+        assert_eq!(load_config(&paths).unwrap().share.upload_limit_mbps, 3.0);
+    }
+
+    #[test]
+    fn invalid_share_values_are_refused() {
+        let invalid = [
+            ("fireshare_url = \"fireshare.example.com\"", "fireshare_url"),
+            (
+                "fireshare_url = \"ftp://fireshare.example.com\"",
+                "fireshare_url",
+            ),
+            ("fireshare_url = \"https://\"", "fireshare_url"),
+            ("discord_limit_mib = 0", "discord_limit_mib"),
+            ("discord_limit_mib = 2049", "discord_limit_mib"),
+            ("upload_limit_mbps = 0.05", "upload_limit_mbps"),
+            ("upload_limit_mbps = 1001", "upload_limit_mbps"),
+            ("upload_limit_mbps = nan", "upload_limit_mbps"),
+            ("default_destination = \"youtube\"", "default_destination"),
+            ("default_destination = \"sxcu:\"", "default_destination"),
+        ];
+        for (line, key) in invalid {
+            let message = config_error(&format!("[share]\n{line}\n"));
+            assert!(message.contains("[share]"), "{line}: {message}");
+            assert!(message.contains(key), "{line}: {message}");
+        }
+        for line in [
+            "fireshare_url = \"https://admin:hunter2secret@clips.example.com/?k=v\"",
+            "fireshare_url = \"https://hunter2secret@clips.example.com\"",
+            "fireshare_url = \"https://clips.example.com/a b?hunter2secret\"",
+            "fireshare_url = \" https://clips.example.com?token=hunter2secret\"",
+            "fireshare_url = \"https://clips.example.com\\t?hunter2secret\"",
+            "fireshare_url = \"clips.example.com?token=hunter2secret\"",
+        ] {
+            let message = config_error(&format!("[share]\n{line}\n"));
+            assert!(message.contains("fireshare_url"), "{line}: {message}");
+            assert!(!message.contains("hunter2secret"), "{line}: {message}");
+            assert!(!message.contains("admin"), "{line}: {message}");
+        }
+        let message =
+            config_error("[share]\nfireshare_url = \"https://u:p@clips.example.com:8443/x\"\n");
+        assert!(message.contains("https://clips.example.com"), "{message}");
+        let message = config_error("[share]\ntoken = \"x\"\n");
+        assert!(
+            message.contains("token") && message.contains("line 2"),
+            "{message}"
+        );
+        let message = config_error("[profile]\nshare_destination = \"s3\"\n");
+        assert!(message.contains("share_destination"), "{message}");
+
+        let valid = [
+            "fireshare_url = \"https://fireshare.example.com\"",
+            "fireshare_url = \"HTTP://192.168.1.10:8080/\"",
+            "discord_limit_mib = 1",
+            "discord_limit_mib = 2048",
+            "upload_limit_mbps = 0.1",
+            "upload_limit_mbps = 1000",
+            "default_destination = \"discord\"",
+            "default_destination = \"sxcu:catbox.moe\"",
+        ];
+        for line in valid {
+            let (_temp, paths) = temp_paths();
+            write_config(&paths, &format!("[share]\n{line}\n"));
+            assert!(load_config(&paths).is_ok(), "{line}");
+        }
     }
 
     #[test]

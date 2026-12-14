@@ -4,6 +4,7 @@ members = [
     "crates/clipper-core",
     "crates/clipper-library",
     "crates/clipper-edit",
+    "crates/clipper-upload",
     "crates/clipper-cli",
     "app/src-tauri",
 ]
@@ -38,6 +39,12 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 clap = { version = "4", features = ["derive"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ctrlc = { version = "3", features = ["termination"] }
+# Blocking HTTP client of the uploads. TLS through SChannel (native-tls) and the Windows
+# certificate store: a self-hosted Fireshare behind a private authority is accepted, and
+# no C toolchain is needed. `native-tls-no-default` leaves the bundled webpki roots out.
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
+# Fireshare media id (xxh3_128 of the head of the file).
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 # The `#[implement]` macro of windows names this crate.
 windows-core = "0.101"
 windows = { version = "0.101", features = [
@@ -61,6 +68,8 @@ windows = { version = "0.101", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Performance",
     "Win32_Security",
+    # Uploads: secrets kept in the Credential Manager.
+    "Win32_Security_Credentials",
     "Win32_System_Console",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

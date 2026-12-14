@@ -2,7 +2,8 @@
 // how much more the fast copy keeps, the tracks of the copy. The front never
 // moves cuts to keyframes itself: the gap is read from the plan.
 
-import type { Codec, EditState, ExportPlan, Preset } from '../lib/types'
+import type { Codec, EditState, ExportEvent, ExportPlan, Preset, ShareItem, ShareStartResult } from '../lib/types'
+import { isOpen, setupNotice, shareStatus } from '../library/share'
 import { keptMs } from './edit'
 
 /// Below this, a gap is not worth saying (the plan rounds µs down to ms).
@@ -81,6 +82,72 @@ export class ExportEvents {
   quietSince(mark: number): boolean {
     return this.#count === mark
   }
+}
+
+/// The copy « Partager » shares (`editor_share`): that of an export done,
+/// once in the library; else `null` (nothing offered).
+export function shareOffer(event: ExportEvent): number | null {
+  return event.phase === 'done' ? event.copy_id : null
+}
+
+/// The share the banner follows after `share-changed` brought `item`: the
+/// last changed of the copy `copyId` (that of the banner). An older event of
+/// the share followed is ignored; a share of another copy is dropped.
+export function followShare(current: ShareItem | null, item: ShareItem, copyId: number | null): ShareItem | null {
+  if (copyId === null) return null
+  const kept = current?.media_id === copyId ? current : null
+  if (item.media_id !== copyId) return kept
+  if (kept && kept.updated_ms > item.updated_ms) return kept
+  return item
+}
+
+/// The line of the share under the banner: its text, its color (`ok`, `ko`,
+/// or `null`: the muted text), the progress of its copy or upload (`null`:
+/// no bar), and whether it can still be cancelled.
+export interface ShareLine {
+  tone: 'ok' | 'ko' | null
+  text: string
+  progress: number | null
+  open: boolean
+}
+
+export function shareLine(share: ShareItem): ShareLine {
+  const label = share.destination_label
+  if (isOpen(share.stage)) {
+    const waiting = share.error !== null && share.next_try_ms !== null
+    const status = shareStatus(share).text
+    const moving = !waiting && !share.waits_for_game && (share.stage === 'copying' || share.stage === 'uploading')
+    return {
+      tone: null,
+      text: `Partage vers ${label} : ${waiting ? status : status.charAt(0).toLowerCase() + status.slice(1)}`,
+      progress: moving ? share.progress : null,
+      open: true,
+    }
+  }
+  if (share.stage === 'done') {
+    const text =
+      share.destination === 'discord'
+        ? 'Copie pour Discord prête à coller'
+        : share.url
+          ? [`Lien copié : ${share.url}`, share.public ? 'publique' : null, share.note].filter(Boolean).join(' · ')
+          : `Partagé vers ${label}`
+    return { tone: 'ok', text, progress: null, open: false }
+  }
+  if (share.stage === 'failed') {
+    const text = share.error ? `Échec du partage vers ${label} : ${share.error}` : `Échec du partage vers ${label}`
+    return { tone: 'ko', text, progress: null, open: false }
+  }
+  return { tone: null, text: `Partage vers ${label} annulé`, progress: null, open: false }
+}
+
+/// What « Partager » says when nothing was sent (`already_done`: the link,
+/// for Discord the copy, is on the clipboard again; `needs_setup`: the
+/// destination is to be configured, the share settings open); `null`
+/// otherwise (the share is followed by its events, or the user declined).
+export function shareAnswer(result: ShareStartResult | null): string | null {
+  if (result?.kind === 'needs_setup') return setupNotice(result.name)
+  if (result?.kind !== 'already_done') return null
+  return result.url ? `Lien copié : ${result.url}` : 'Copie remise dans le presse-papier'
 }
 
 /// A refusal of the core: a French sentence, then its detail (often English).

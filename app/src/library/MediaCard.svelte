@@ -11,15 +11,18 @@
   import { formatBytes, formatDuration, formatResolution, formatTakenAt, stem } from '../lib/format'
   import type { MediaItem } from '../lib/types'
   import { nearScreen } from './nearScreen'
+  import type { Badge } from './share'
   import { ThumbRetry } from './thumbRetry'
 
   // A card of the grid (mockup B): thumbnail with the duration (or PNG)
-  // and the « Partagé » badge, name, date and size. On hover: the box to
+  // and the badge of its share (« Partagé », « Envoi… », « Échec »), name,
+  // date and size. On hover: the box to
   // select it and the « … » button of its menu (mouse only: the keyboard
   // has Space and the menu key). The whole card is one button, the one
   // focus stop of the grid when `tabbable` (roving tabindex).
   let {
     item,
+    badge,
     selected,
     tabbable,
     onpick,
@@ -29,6 +32,8 @@
     onkey,
   }: {
     item: MediaItem
+    /// Its share (`badgeFor`), if any.
+    badge: Badge | null
     selected: boolean
     tabbable: boolean
     /// A click on the card, with its modifiers (Ctrl, Maj).
@@ -55,7 +60,6 @@
   let failedFor = $state<number | null>(null)
   let failed = $derived(failedFor === item.mtime_ms)
 
-  let shared = $derived(item.upload_status === 'done')
   let date = $derived(formatTakenAt(item.taken_at))
   let tooltip = $derived(
     [item.name, date, item.width && item.height ? formatResolution(item.width, item.height) : null]
@@ -126,7 +130,16 @@
     {:else if near}
       <img src={source} alt="" loading="lazy" decoding="async" draggable="false" onerror={thumbFailed} />
     {/if}
-    {#if shared}<span class="up"><Icon name="check" size={12} weight={1.8} />Partagé</span>{/if}
+    {#if badge}
+      <span class="badge {badge.tone}">
+        {#if badge.tone === 'ok'}<Icon name="check" size={12} weight={1.8} />{:else if badge.tone === 'ko'}<Icon
+            name="warn"
+            size={12}
+            weight={1.8}
+          />{/if}{badge.label}
+        {#if badge.tone === 'up'}<i class="bar"><i style:width="{Math.round((badge.progress ?? 0) * 100)}%"></i></i>{/if}
+      </span>
+    {/if}
     <span class="pill">{item.kind === 'clip' && item.duration_ms !== null ? formatDuration(item.duration_ms) : item.kind === 'clip' ? 'MP4' : 'PNG'}</span>
     <button
       class="ck"
@@ -218,19 +231,47 @@
     border-radius: 4px;
   }
 
-  .up {
+  .badge {
     position: absolute;
     left: 6px;
     top: 6px;
     display: flex;
     align-items: center;
-    gap: 4px;
-    background: var(--card);
-    color: var(--acc);
+    gap: 5px;
     font-size: 11.5px;
     font-weight: 600;
-    padding: 2px 7px 2px 5px;
+    padding: 2px 7px;
     border-radius: 10px;
+  }
+
+  .badge.ok {
+    background: var(--ok-bg);
+    color: var(--ok);
+  }
+
+  .badge.ko {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+
+  .badge.up {
+    background: var(--scrim);
+    color: var(--on-scrim);
+  }
+
+  .bar {
+    display: block;
+    width: 34px;
+    height: 4px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--on-scrim) 25%, transparent);
+    overflow: hidden;
+  }
+
+  .bar i {
+    display: block;
+    height: 100%;
+    background: var(--acc);
   }
 
   .ck,
@@ -274,9 +315,14 @@
     color: var(--on-acc);
   }
 
-  .card:hover .up,
-  .card:has(.hit:focus-visible) .up,
-  .card.sel .up {
+  /* Selected: beside the box. Under the pointer or the keyboard focus, the
+     « … » button may cover it. */
+  .card.sel .badge {
+    left: 32px;
+  }
+
+  .card:hover .badge,
+  .card:has(.hit:focus-visible) .badge {
     display: none;
   }
 

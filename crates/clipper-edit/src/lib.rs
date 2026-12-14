@@ -14,6 +14,7 @@ mod model;
 mod mux;
 mod plan;
 mod presets;
+mod share;
 mod source;
 mod video;
 
@@ -26,11 +27,14 @@ pub use model::{
     Rect, SourceStamp, TrackGain,
 };
 pub use mux::Writer;
-pub use plan::{ExportPlan, OutTrack, SourceInfo, SourceTrack, export_stem, plan_export};
+pub use plan::{
+    DISCORD, ExportPlan, OutTrack, SourceInfo, SourceTrack, discord_stem, export_stem, plan_export,
+};
 pub use presets::{
     Preset, PresetAudio, PresetCodec, builtin_preset, builtin_presets, import_preset, load_presets,
     parse_preset,
 };
+pub use share::{ShareAudio, ShareCopy, ShareRefusal, fits_as_is, share_plan};
 pub use source::{analyze, extract_track, filmstrip, waveform};
 pub use video::make_proxy;
 

@@ -14,6 +14,9 @@ import exportPlanFixture from './fixtures/export_plan.json'
 import mediaItemFixture from './fixtures/media_item.json'
 import profilesViewFixture from './fixtures/profiles_view.json'
 import settingsViewFixture from './fixtures/settings_view.json'
+import shareEventFixture from './fixtures/share_event.json'
+import shareItemFixture from './fixtures/share_item.json'
+import shareSettingsFixture from './fixtures/share_settings.json'
 import type {
   Config,
   DeleteResult,
@@ -22,6 +25,7 @@ import type {
   EngineStatus,
   ExportEvent,
   ExportPlan,
+  FireshareTest,
   GameCount,
   GameProfile,
   HotkeyConfig,
@@ -35,7 +39,15 @@ import type {
   ProfileOverrides,
   ProfilesView,
   SettingsView,
+  ShareConfig,
+  ShareDestination,
+  ShareItem,
+  ShareSettingsView,
+  ShareStage,
+  ShareStartResult,
+  SxcuPreview,
   TrackView,
+  UploaderView,
 } from './types'
 
 /// Number of media of the fake library.
@@ -390,6 +402,8 @@ const commands: Record<string, (args: Args) => unknown> = {
       status.pending_settings = true
       emit('engine-status', status)
     }
+    // `[share]` changed in the window: `share_settings` reads it from then on.
+    if (JSON.stringify(config.share) !== JSON.stringify(settings.config.share)) shareSettings.config = clone(config.share)
     settings = { ...settings, config, autostart: Boolean(args.autostart), library_dir: to }
     emit('config-changed', config)
     if (relocating && args.moveFiles) fakeMove(from, to)
@@ -538,6 +552,248 @@ const commands: Record<string, (args: Args) => unknown> = {
     emit('library-select', { id: item.id })
   },
   library_pending_select: () => null,
+  share_start: (args): ShareStartResult =>
+    startShare(mediaById(args.id), (args.destination as string | null) ?? null, (args.public as boolean | null) ?? null),
+  editor_share: (args): ShareStartResult => startShare(mediaById(args.copyId), null, null),
+  share_cancel: (args) => {
+    const share = shares.find((s) => s.id === args.shareId)
+    if (!share || !OPEN_STAGES.includes(share.stage)) return
+    updateShare(share, { stage: 'cancelled', progress: 0, error: null, next_try_ms: null })
+  },
+  share_retry: (args) => {
+    const share = shares.find((s) => s.id === args.shareId)
+    if (!share) throw "Ce partage n'existe plus"
+    if (share.stage === 'failed' || share.stage === 'cancelled') runShare(share)
+    else if (OPEN_STAGES.includes(share.stage)) updateShare(share, { next_try_ms: null })
+  },
+  shares_list: (args): ShareItem[] =>
+    [...shares].sort((a, b) => b.updated_ms - a.updated_ms).slice(0, Math.min(Number(args.limit ?? 100), 500)),
+  share_copy_link: (args): string => {
+    const item = mediaById(args.id)
+    const done = shares.filter((s) => s.media_id === item.id && s.stage === 'done' && s.url)
+    const url = done.at(-1)?.url ?? item.share_url
+    if (!url) throw "Ce média n'a pas encore de lien"
+    return url
+  },
+  share_destinations: (args): ShareDestination[] => {
+    const id = args.id as number | null
+    const share = shareConfig()
+    const done = (dest: string) =>
+      id !== null && shares.some((s) => s.media_id === id && s.destination === dest && s.stage === 'done')
+    const row = (dest: string, label: string, configured: boolean): ShareDestination => {
+      const name = dest.startsWith('sxcu:') ? dest.slice(5) : null
+      return { id: dest, label, configured, done: done(dest), needs_public_ok: name !== null && !share.public_ok.includes(name) }
+    }
+    return [
+      row('fireshare', 'Fireshare', Boolean(share.fireshare_url) && shareSettings.fireshare_token_set),
+      row('discord', 'Discord', true),
+      row('sxcu:catbox.moe', 'catbox.moe', true),
+      ...shareSettings.uploaders.map((u) =>
+        row(`sxcu:${u.name}`, u.name, u.secrets.every((field) => uploaderSecrets.has(`uploader/${u.name}/${field}`))),
+      ),
+    ]
+  },
+  share_settings: (): ShareSettingsView => ({
+    ...shareSettings,
+    config: shareConfig(),
+    uploaders: shareSettings.uploaders.map(withSaved),
+  }),
+  share_set_secret: (args) => {
+    const key = String(args.key)
+    const set = typeof args.value === 'string' && args.value !== ''
+    if (key === 'fireshare/token') shareSettings.fireshare_token_set = set
+    else if (key === 'fireshare/password') shareSettings.fireshare_password_set = set
+    else {
+      const [, name, field] = key.match(/^uploader\/([^/]+)\/(.+)$/) ?? []
+      const uploader = shareSettings.uploaders.find((u) => u.name === name)
+      if (!uploader?.secrets.includes(field)) throw `Secret inconnu : ${key}`
+      if (set) uploaderSecrets.add(key)
+      else uploaderSecrets.delete(key)
+    }
+  },
+  share_test_fireshare: async (): Promise<FireshareTest> => {
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    const share = shareConfig()
+    const token: FireshareTest['token'] = !share.fireshare_url
+      ? { status: 'error', message: "Renseignez l'adresse du serveur Fireshare" }
+      : !shareSettings.fireshare_token_set
+        ? { status: 'error', message: 'Aucun jeton Fireshare enregistré' }
+        : { status: 'ok', username: share.fireshare_user ?? 'admin', images_enabled: true }
+    const login = share.fireshare_url && share.fireshare_user && shareSettings.fireshare_password_set ? 'ok' : 'skipped'
+    return { token, login, message: null }
+  },
+  share_preview_sxcu: (args): SxcuPreview => {
+    const name = String(args.path).split(/[\\/]/).pop()!.replace(/\.sxcu$/i, '')
+    const builtin = name.toLowerCase() === 'catbox.moe'
+    return {
+      name,
+      host: `https://${name.toLowerCase()}.example.com`,
+      method: 'POST',
+      body: 'multipart',
+      secrets: ['Authorization'],
+      builtin,
+      replaces: !builtin && shareSettings.uploaders.some((u) => u.name === name),
+    }
+  },
+  share_import_sxcu: (args): UploaderView => {
+    const name = String(args.path).split(/[\\/]/).pop()!.replace(/\.sxcu$/i, '')
+    if (name.toLowerCase() === 'catbox.moe') {
+      throw "L'uploader n'a pas été importé : catbox.moe est déjà fourni par l'application (changez le champ Name du fichier .sxcu pour l'importer sous un autre nom)"
+    }
+    const uploader: UploaderView = {
+      name,
+      url: `https://${name.toLowerCase()}.example.com/api/upload`,
+      secrets: ['Authorization'],
+      secrets_saved: [],
+    }
+    // As the app: a host imported (again) is warned about again.
+    forgetPublicOk(name)
+    shareSettings.uploaders = [...shareSettings.uploaders.filter((u) => u.name !== name), uploader].sort((a, b) =>
+      a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
+    )
+    return uploader
+  },
+  share_remove_uploader: (args) => {
+    const name = String(args.name)
+    if (!shareSettings.uploaders.some((u) => u.name === name)) {
+      throw `L'uploader n'a pas été retiré : ${name} n'est pas importé`
+    }
+    forgetPublicOk(name)
+    shareSettings.uploaders = shareSettings.uploaders.filter((u) => u.name !== name)
+    for (const key of [...uploaderSecrets]) if (key.startsWith(`uploader/${name}/`)) uploaderSecrets.delete(key)
+  },
+  share_accept_public: (args) => {
+    const name = String(args.name)
+    if (name !== 'catbox.moe' && !shareSettings.uploaders.some((u) => u.name === name)) {
+      throw `L'uploader ${name} n'est pas configuré`
+    }
+    const share = shareConfig()
+    if (share.public_ok.includes(name)) return
+    setPublicOk([...share.public_ok, name])
+  },
+}
+
+/// Saves `[share] public_ok` as the app does (`config-changed`).
+function setPublicOk(public_ok: string[]): void {
+  shareSettings.config = { ...shareConfig(), public_ok }
+  if (!settings.config) return
+  settings = { ...settings, config: { ...settings.config, share: { ...settings.config.share, public_ok } } }
+  emit('config-changed', settings.config)
+}
+
+/// The « fichier public » warning of `name` forgotten (an uploader removed
+/// or imported again), the case of its name ignored; nothing to forget:
+/// nothing saved.
+function forgetPublicOk(name: string): void {
+  const same = (known: string) => known.toLowerCase() === name.toLowerCase()
+  const public_ok = shareConfig().public_ok
+  if (public_ok.some(same)) setPublicOk(public_ok.filter((known) => !same(known)))
+}
+
+/// `[share]` of the share fixture (a Fireshare set up) until the settings
+/// are saved: then that of `config.toml`, as the app reads it.
+const shareConfig = (): ShareConfig => shareSettings.config
+
+/// `uploader` with the names of its secrets saved now.
+const withSaved = (uploader: UploaderView): UploaderView => ({
+  ...uploader,
+  secrets_saved: uploader.secrets.filter((field) => uploaderSecrets.has(`uploader/${uploader.name}/${field}`)),
+})
+
+// The shares: those of the fixtures, then those asked, which go through
+// their stages in a few seconds (`share-changed`) and end with a link
+// (Discord: no link).
+
+const OPEN_STAGES: ShareStage[] = ['pending', 'copying', 'uploading', 'linking', 'publishing']
+const shares: ShareItem[] = [clone(shareItemFixture as ShareItem), clone(shareEventFixture as ShareItem)]
+const shareSettings = clone(shareSettingsFixture as ShareSettingsView)
+/// Secrets of the uploaders saved (`uploader/<name>/<field>`): an uploader
+/// is configured once all of its are. Those of the fixture are; one
+/// imported has none yet, as in the app.
+const uploaderSecrets = new Set(shareSettings.uploaders.flatMap((u) => u.secrets.map((field) => `uploader/${u.name}/${field}`)))
+/// The last run of each share started.
+const runs = new Map<number, number>()
+
+function mediaById(id: unknown): MediaItem {
+  const item = media.find((m) => m.id === id)
+  if (!item) throw "Ce média n'est plus dans la bibliothèque"
+  return item
+}
+
+function updateShare(share: ShareItem, change: Partial<ShareItem>): void {
+  Object.assign(share, change, { updated_ms: Date.now() })
+  emit('share-changed', share)
+}
+
+function startShare(item: MediaItem, asked: string | null, publicVideo: boolean | null): ShareStartResult {
+  const destination = asked ?? settings.config?.profile.share_destination ?? shareConfig().default_destination
+  const label = destination === 'fireshare' ? 'Fireshare' : destination === 'discord' ? 'Discord' : destination.slice(5)
+  // As the app: « Partager » to a Fireshare not configured opens the settings.
+  const fireshareSet = Boolean(shareConfig().fireshare_url) && shareSettings.fireshare_token_set
+  if (asked === null && destination === 'fireshare' && !fireshareSet) {
+    return { kind: 'needs_setup', share_id: null, url: null, name: label }
+  }
+  // As the app: a ShareX host asks its « fichier public » warning first.
+  if (destination.startsWith('sxcu:') && !shareConfig().public_ok.includes(label)) {
+    return { kind: 'needs_public_ok', share_id: null, url: null, name: label }
+  }
+  const existing = shares.find((s) => s.media_id === item.id && s.destination === destination && s.stage !== 'failed' && s.stage !== 'cancelled')
+  if (existing?.stage === 'done') return { kind: 'already_done', share_id: null, url: existing.url, name: null }
+  if (existing) return { kind: 'in_progress', share_id: existing.id, url: null, name: null }
+  const share: ShareItem = {
+    id: shares.reduce((max, s) => Math.max(max, s.id), 0) + 1,
+    media_id: item.id,
+    media_name: item.name,
+    destination,
+    destination_label: label,
+    stage: 'pending',
+    progress: 0,
+    error: null,
+    note: null,
+    url: null,
+    attempts: 0,
+    next_try_ms: null,
+    updated_ms: Date.now(),
+    public:
+      destination === 'fireshare' &&
+      item.kind === 'clip' &&
+      (publicVideo ?? settings.config?.profile.fireshare_public ?? false),
+    waits_for_game: false,
+  }
+  shares.push(share)
+  runShare(share)
+  return { kind: 'queued', share_id: share.id, url: null, name: null }
+}
+
+/// Copy, upload, link: about 3 s.
+function runShare(share: ShareItem): void {
+  const run = (runs.get(share.id) ?? 0) + 1
+  runs.set(share.id, run)
+  updateShare(share, { stage: 'pending', progress: 0, error: null, url: null })
+  void (async () => {
+    const steps: [ShareStage, number][] = [
+      ['copying', 5],
+      ['uploading', 10],
+      ['linking', 2],
+    ]
+    for (const [stage, count] of steps) {
+      if (share.destination === 'discord' && stage !== 'copying') continue
+      for (let step = 0; step < count; step++) {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        // Cancelled, or started again (another run goes on).
+        if (share.stage === 'cancelled' || runs.get(share.id) !== run) return
+        updateShare(share, { stage, progress: step / count })
+      }
+    }
+    const url = share.destination === 'discord' ? null : `https://clips.example.com/w/${share.media_id}`
+    updateShare(share, { stage: 'done', progress: 1, url })
+    const item = media.find((m) => m.id === share.media_id)
+    if (item && url) {
+      item.upload_status = 'done'
+      item.share_url = url
+      emit('library-changed', { added: [], updated: [item], removed: [], reset: false, root_missing: null })
+    }
+  })()
 }
 
 /// The fake export that runs, if any.
@@ -624,5 +880,9 @@ export const mockBackend: Backend = {
   /// No dialog in a browser: always the same game.
   async pickExe(): Promise<string | null> {
     return 'D:\\Jeux\\Helldivers 2\\bin\\helldivers2.exe'
+  },
+  /// No dialog in a browser: always the same uploader.
+  async pickSxcu(): Promise<string | null> {
+    return 'D:\\Téléchargements\\Zipline.sxcu'
   },
 }
