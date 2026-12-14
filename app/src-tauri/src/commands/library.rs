@@ -406,7 +406,8 @@ mod tests {
         let a = indexed(&state).remove(0);
         let events = Recorder::default();
 
-        let result = library_assign_game_impl(&state, &events, &[a.id, 999], "ARC Raiders").unwrap();
+        let result =
+            library_assign_game_impl(&state, &events, &[a.id, 999], "ARC Raiders").unwrap();
         assert_eq!(result.moved.len(), 1);
         assert_eq!(result.moved[0].game, "ARC Raiders");
         assert_eq!(result.moved[0].name, "ARC Raiders 2026-12-14 10-00-00.png");
