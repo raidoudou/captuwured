@@ -158,14 +158,12 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         tracing::error!("{message}");
         notify(app, Toast::error(message.clone()));
     }
+    let config_ok = config.is_ok();
     match config {
         Ok(config) => state.host.start(app, config, paths),
-        Err(message) => {
-            // The app stays, the library works; the settings page tells
-            // what to fix.
-            state.host.fail(app, message);
-            windows::open_or_report(app, Some(Page::Settings));
-        }
+        // The app stays, the library works; the settings page tells what
+        // to fix (startup_page).
+        Err(message) => state.host.fail(app, message),
     }
 
     if library_error.is_none() {
@@ -198,10 +196,21 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     // is none.
     state.shares.start(std::sync::Arc::new(app.clone()));
 
-    if !autostart {
-        windows::open_or_report(app, Some(Page::Library));
+    if let Some(page) = startup_page(autostart, config_ok) {
+        windows::open_or_report(app, Some(page));
     }
     Ok(())
+}
+
+/// The page the window opens on at start: the settings when `config.toml`
+/// cannot be read (they tell what to fix), even at an automatic start;
+/// else the library, or no window at an automatic start.
+fn startup_page(autostart: bool, config_ok: bool) -> Option<Page> {
+    match (config_ok, autostart) {
+        (false, _) => Some(Page::Settings),
+        (true, false) => Some(Page::Library),
+        (true, true) => None,
+    }
 }
 
 /// What runs stops when the app exits, in this order:
@@ -335,6 +344,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_broken_config_opens_on_the_settings() {
+        assert_eq!(startup_page(false, false), Some(Page::Settings));
+        assert_eq!(startup_page(true, false), Some(Page::Settings));
+        assert_eq!(startup_page(false, true), Some(Page::Library));
+        assert_eq!(startup_page(true, true), None);
+    }
 
     #[test]
     fn the_autostart_argument_is_recognized_among_others() {

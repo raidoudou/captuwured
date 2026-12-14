@@ -78,10 +78,19 @@ pub(crate) fn set_cover(dir: &Path, game: &str, source: &Path) -> Result<Cover, 
     // Copied beside, then put in place: a copy cut halfway leaves the old
     // cover as it was.
     let part = dir.join(format!("{key}.{extension}.part"));
-    std::fs::copy(source, &part).map_err(|e| {
-        let _ = std::fs::remove_file(&part);
-        failed(e)
-    })?;
+    // Windows keeps the date of the source in the copy: dated now, so that a
+    // new image is a new URL (the old one is cached for good).
+    std::fs::copy(source, &part)
+        .and_then(|_| {
+            std::fs::File::options()
+                .write(true)
+                .open(&part)?
+                .set_modified(std::time::SystemTime::now())
+        })
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            failed(e)
+        })?;
     for old in copies(dir, &key) {
         if old != target {
             let _ = std::fs::remove_file(old);
@@ -163,6 +172,30 @@ mod tests {
         assert_eq!(cover_file(&covers, &next.key, next.mtime_ms), None);
         // Nothing to clear: not an error.
         clear_cover(&covers, "Elden Ring").unwrap();
+    }
+
+    #[test]
+    fn a_new_image_of_the_same_date_is_a_new_url() {
+        let temp = tempfile::tempdir().unwrap();
+        let covers = temp.path().join("covers");
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let a = image(temp.path(), "a.png", b"a");
+        let b = image(temp.path(), "b.png", b"b");
+        for path in [&a, &b] {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        let first = set_cover(&covers, "Elden Ring", &a).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let second = set_cover(&covers, "Elden Ring", &b).unwrap();
+        assert_ne!(
+            first.mtime_ms, second.mtime_ms,
+            "the cached image would stay"
+        );
     }
 
     #[test]

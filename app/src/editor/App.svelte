@@ -61,6 +61,7 @@
   import FrameOverlay from './FrameOverlay.svelte'
   import { editorKey } from './keys'
   import Lanes from './Lanes.svelte'
+  import { leaving } from './leaving'
   import { Player } from './player'
   import Preview from './Preview.svelte'
   import Timeline from './Timeline.svelte'
@@ -618,7 +619,10 @@
       share = followShare(share, item, copy)
     }).then(keep)
     // The clip the page was shown for.
-    void editorPending()
+    // Asked once the leave of the page shown before is done.
+    void leaving
+      .settled()
+      .then(() => editorPending())
       .then((id) => {
         if (id !== null && wanted === null) void load(id)
       })
@@ -632,10 +636,7 @@
       const shown = wanted
       gone = true
       window.removeEventListener('pagehide', leave)
-      void flushSave()
-        .catch(() => {})
-        .then(() => editorLeave(shown))
-        .catch((e) => console.warn('editor_leave:', e))
+      leaving.leave(() => flushSave().catch(() => {}).then(() => editorLeave(shown)))
       stops.forEach((stop) => stop())
       player?.destroy()
     }

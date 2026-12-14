@@ -297,6 +297,21 @@
     await restoreFocus()
   }
 
+  // Another page shown (tray, « Éditer », a link): what floats over the
+  // library (the « Partages » panel, a menu, a dialog) closes with it, a
+  // public share asked is answered « no ».
+  $effect(() => {
+    if (active) return
+    untrack(() => {
+      panelOpen = false
+      menu = null
+      renaming = null
+      assigning = null
+      deleting = null
+      confirming?.answer(false)
+    })
+  })
+
   // The Jeu filter and the page Jeux, both ways.
   $effect(() => {
     const next = game
