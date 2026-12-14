@@ -18,7 +18,7 @@ export type FilterState = {
 }
 
 /// The order of the grid, done on the loaded list.
-export type SortKey = 'newest' | 'oldest' | 'largest'
+export type SortKey = 'newest' | 'oldest' | 'largest' | 'smallest' | 'name' | 'name-desc' | 'longest' | 'shortest'
 
 export const NO_FILTERS: FilterState = { game: null, kind: null, date: 'all', search: '' }
 
@@ -125,6 +125,24 @@ const ORDERS: Record<SortKey, (a: MediaItem, b: MediaItem) => number> = {
   newest: newestFirst,
   oldest: (a, b) => -newestFirst(a, b),
   largest: (a, b) => b.bytes - a.bytes || b.id - a.id,
+  smallest: (a, b) => a.bytes - b.bytes || a.id - b.id,
+  name: (a, b) => byName.compare(a.name, b.name) || a.id - b.id,
+  'name-desc': (a, b) => byName.compare(b.name, a.name) || b.id - a.id,
+  longest: (a, b) => byDuration(a, b, -1) || newestFirst(a, b),
+  shortest: (a, b) => byDuration(a, b, 1) || newestFirst(a, b),
+}
+
+/// Names as a person reads them: case and accents aside, "clip 2" before
+/// "clip 10".
+const byName = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' })
+
+/// By duration, `direction` 1 for the shortest first; what has none (the
+/// screenshots) last either way.
+function byDuration(a: MediaItem, b: MediaItem, direction: 1 | -1): number {
+  if (a.duration_ms === null || b.duration_ms === null) {
+    return (a.duration_ms === null ? 1 : 0) - (b.duration_ms === null ? 1 : 0)
+  }
+  return direction * (a.duration_ms - b.duration_ms)
 }
 
 /// A sorted copy of `items`; a tie goes by id.

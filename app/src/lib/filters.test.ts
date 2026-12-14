@@ -237,6 +237,26 @@ describe('sortItems', () => {
     expect(ids('largest')).toEqual([3, 2, 1])
   })
 
+  it('puts the smallest first, then the lowest id', () => {
+    expect(ids('smallest')).toEqual([1, 2, 3])
+  })
+
+  it('sorts names as read, case and numbers aside', () => {
+    const named = [media(1, { name: 'clip 10.mp4' }), media(2, { name: 'Clip 2.mp4' }), media(3, { name: 'Écran.png' })]
+    expect(sortItems(named, 'name').map((i) => i.id)).toEqual([2, 1, 3])
+    expect(sortItems(named, 'name-desc').map((i) => i.id)).toEqual([3, 1, 2])
+  })
+
+  it('sorts by duration, the screenshots last either way', () => {
+    const timed = [
+      media(1, { duration_ms: 30_000 }),
+      media(2, { duration_ms: null, kind: 'screenshot' }),
+      media(3, { duration_ms: 90_000 }),
+    ]
+    expect(sortItems(timed, 'longest').map((i) => i.id)).toEqual([3, 1, 2])
+    expect(sortItems(timed, 'shortest').map((i) => i.id)).toEqual([1, 3, 2])
+  })
+
   it('does not change the list it is given', () => {
     sortItems(items, 'newest')
     expect(items.map((i) => i.id)).toEqual([1, 2, 3])

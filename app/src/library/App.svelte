@@ -76,6 +76,8 @@
   import Grid from './Grid.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import RenameDialog from './RenameDialog.svelte'
+  import { DEFAULT_VIEW, loadView, saveView, step, type View } from './view'
+  import ViewMenu from './ViewMenu.svelte'
   import {
     MOVE_KEYS,
     NONE,
@@ -104,6 +106,8 @@
   let games = $state.raw<GameCount[]>([])
   let filters = $state<FilterState>({ ...NO_FILTERS })
   let sort = $state<SortKey>('newest')
+  /// Cards of a size, list or details; kept for the next session.
+  let view = $state<View>(loadView())
   let searchText = $state('')
   let today = $state(localDay())
   let query = $derived(toQuery(filters, today))
@@ -264,6 +268,16 @@
     JSON.stringify(query)
     if (started) void load()
   })
+
+  $effect(() => saveView({ mode: view.mode, size: view.size }))
+
+  /// Ctrl + wheel, Ctrl + / Ctrl −: one step along the scale of the view
+  /// (`0`: back to the default view). The card or row that had the focus
+  /// keeps it (it is drawn anew).
+  async function zoom(direction: 1 | -1 | 0) {
+    view = direction === 0 ? { ...DEFAULT_VIEW } : step(view, direction)
+    await restoreFocus()
+  }
 
   $effect(() => {
     const text = searchText
@@ -563,6 +577,14 @@
   function keydown(event: KeyboardEvent) {
     if (menu || renaming || deleting || confirming) return
     const target = event.target as HTMLElement
+    // Ctrl + / Ctrl − / Ctrl 0: the size of the view, from anywhere. The 0
+    // by its place (« à » on an AZERTY keyboard), + and − by their sign.
+    const reset = event.code === 'Digit0' || event.code === 'Numpad0'
+    if (event.ctrlKey && !event.altKey && (reset || ['+', '=', '-'].includes(event.key))) {
+      event.preventDefault()
+      void zoom(reset ? 0 : event.key === '-' ? -1 : 1)
+      return
+    }
     // The panel has its own keys (Escape closes it).
     if (target.closest('input, select, textarea, .shares-panel')) return
     const toEdit = editShortcut(event, selection)
@@ -718,12 +740,17 @@
         {:else}
           {formatCount(items.length, 'élément', 'éléments')}
         {/if}
+        <ViewMenu bind:view />
       {/snippet}
     </Filters>
 
     {#if items.length}
       <Grid
         bind:this={grid}
+        {view}
+        {sort}
+        onsort={(next) => (sort = next)}
+        onzoom={(direction) => void zoom(direction)}
         {groups}
         badge={(item) => badgeFor(item, shares)}
         {folded}

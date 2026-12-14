@@ -1,18 +1,16 @@
 <script lang="ts" module>
   /// The year left out of the dates of the cards.
   const THIS_YEAR = new Date().getFullYear()
-  /// Waits before asking a thumbnail again (see `ThumbRetry`).
-  const RETRY_MS = [2000, 6000]
 </script>
 
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
-  import { thumbUrl } from '../lib/api'
   import { formatBytes, formatDuration, formatResolution, formatTakenAt, stem } from '../lib/format'
   import type { MediaItem } from '../lib/types'
+  import { itemKeydown } from './itemKeys'
   import { nearScreen } from './nearScreen'
   import type { Badge } from './share'
-  import { ThumbRetry } from './thumbRetry'
+  import Thumb from './Thumb.svelte'
 
   // A card of the grid (mockup B): thumbnail with the duration (or PNG)
   // and the badge of its share (« Partagé », « Envoi… », « Échec »), name,
@@ -47,18 +45,8 @@
     onkey: (event: KeyboardEvent) => void
   } = $props()
 
-  /// The card has come near the screen once: its thumbnail is asked for.
+  /// The card is near the screen (`nearScreen`).
   let near = $state(false)
-  /// Version of the URL: a retry asks again under a new one.
-  let attempt = $state(0)
-  /// Failures of this version of the file (`mtime_ms`) since the last time
-  /// the card came near the screen.
-  const retry = new ThumbRetry(RETRY_MS)
-  let timer: ReturnType<typeof setTimeout> | undefined
-  /// The thumbnail of this `mtime_ms` could not be had: the icon of the
-  /// type instead (a new file, a new try).
-  let failedFor = $state<number | null>(null)
-  let failed = $derived(failedFor === item.mtime_ms)
 
   let date = $derived(formatTakenAt(item.taken_at))
   let tooltip = $derived(
@@ -66,43 +54,8 @@
       .filter(Boolean)
       .join(' · '),
   )
-  let source = $derived(thumbUrl(item) + (attempt ? `?r=${attempt}` : ''))
 
-  function nearChanged(isNear: boolean) {
-    if (!isNear) return
-    near = true
-    if (failed) {
-      // Back near the screen after a failure: one more round.
-      failedFor = null
-      retry.reset()
-      attempt++
-    }
-  }
-
-  function thumbFailed() {
-    clearTimeout(timer)
-    const wait = retry.failed(item.mtime_ms)
-    if (wait === null) failedFor = item.mtime_ms
-    else timer = setTimeout(() => attempt++, wait)
-  }
-
-  $effect(() => () => clearTimeout(timer))
-
-  function keydown(event: KeyboardEvent) {
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      onopen()
-    } else if (event.key === ' ') {
-      event.preventDefault()
-      ontoggle()
-    } else if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
-      event.preventDefault()
-      const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
-      onmenu(box.left + box.width / 2, box.top + 30)
-    } else {
-      onkey(event)
-    }
-  }
+  const keydown = (event: KeyboardEvent) => itemKeydown(event, { onopen, ontoggle, onmenu, onkey })
 
   function more(event: MouseEvent) {
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
@@ -110,7 +63,7 @@
   }
 </script>
 
-<div class="card" class:sel={selected} data-id={item.id} title={tooltip} use:nearScreen={nearChanged}>
+<div class="card" class:sel={selected} data-id={item.id} title={tooltip} use:nearScreen={(isNear) => (near = isNear)}>
   <button
     class="hit"
     tabindex={tabbable ? 0 : -1}
@@ -125,11 +78,7 @@
     onkeydown={keydown}
   ></button>
   <div class="th">
-    {#if failed}
-      <span class="fallback"><Icon name={item.kind === 'clip' ? 'clip' : 'cam'} size={28} weight={1.2} /></span>
-    {:else if near}
-      <img src={source} alt="" loading="lazy" decoding="async" draggable="false" onerror={thumbFailed} />
-    {/if}
+    <Thumb {item} {near} />
     {#if badge}
       <span class="badge {badge.tone}">
         {#if badge.tone === 'ok'}<Icon name="check" size={12} weight={1.8} />{:else if badge.tone === 'ko'}<Icon
@@ -166,7 +115,7 @@
     cursor: default;
     user-select: none;
     content-visibility: auto;
-    contain-intrinsic-size: auto 190px;
+    contain-intrinsic-size: auto calc(var(--card-size, 160px) * 9 / 16 + 52px);
     transition: box-shadow 0.12s, background-color 0.12s;
   }
 
@@ -202,21 +151,6 @@
     overflow: hidden;
     border-radius: 7px 7px 0 0;
     background: var(--sub);
-  }
-
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-
-  .fallback {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    color: var(--dim);
   }
 
   .pill {

@@ -1,0 +1,276 @@
+<script lang="ts" module>
+  /// The year left out of the dates of the list.
+  const THIS_YEAR = new Date().getFullYear()
+</script>
+
+<script lang="ts">
+  import Icon from '../lib/Icon.svelte'
+  import { formatBytes, formatDuration, formatResolution, formatTakenAt, stem } from '../lib/format'
+  import type { MediaItem } from '../lib/types'
+  import { itemKeydown } from './itemKeys'
+  import { nearScreen } from './nearScreen'
+  import type { Badge } from './share'
+  import Thumb from './Thumb.svelte'
+
+  // A row of the list (small thumbnail, name over date · duration · size)
+  // or of the details (one column each, under the headers of `Grid`). It
+  // behaves as a card: the whole row is one button, the box and « … » show
+  // on hover, the keys are those of `itemKeydown`.
+  let {
+    item,
+    details,
+    badge,
+    selected,
+    tabbable,
+    onpick,
+    ontoggle,
+    onopen,
+    onmenu,
+    onkey,
+  }: {
+    item: MediaItem
+    /// One column per field (else the list).
+    details: boolean
+    badge: Badge | null
+    selected: boolean
+    tabbable: boolean
+    onpick: (event: MouseEvent) => void
+    ontoggle: () => void
+    onopen: () => void
+    onmenu: (x: number, y: number) => void
+    onkey: (event: KeyboardEvent) => void
+  } = $props()
+
+  let near = $state(false)
+  let date = $derived(formatTakenAt(item.taken_at, details ? undefined : THIS_YEAR))
+  let duration = $derived(
+    item.kind === 'clip' ? (item.duration_ms !== null ? formatDuration(item.duration_ms) : 'MP4') : 'PNG',
+  )
+  let resolution = $derived(item.width && item.height ? formatResolution(item.width, item.height) : '')
+
+  const keydown = (event: KeyboardEvent) => itemKeydown(event, { onopen, ontoggle, onmenu, onkey })
+
+  function more(event: MouseEvent) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    onmenu(box.left, box.bottom + 4)
+  }
+</script>
+
+<div
+  class="row"
+  class:details
+  class:sel={selected}
+  data-id={item.id}
+  title={details ? item.name : [item.name, resolution].filter(Boolean).join(' · ')}
+  use:nearScreen={(isNear) => (near = isNear)}
+>
+  <button
+    class="hit"
+    tabindex={tabbable ? 0 : -1}
+    aria-pressed={selected}
+    aria-label="{stem(item.name)}, {formatTakenAt(item.taken_at)}"
+    onclick={onpick}
+    ondblclick={onopen}
+    oncontextmenu={(e) => {
+      e.preventDefault()
+      onmenu(e.clientX, e.clientY)
+    }}
+    onkeydown={keydown}
+  ></button>
+  <span class="cell box">
+    <button
+      class="ck"
+      tabindex="-1"
+      aria-label={selected ? 'Retirer de la sélection' : 'Ajouter à la sélection'}
+      onclick={ontoggle}
+      ondblclick={(e) => e.stopPropagation()}>{#if selected}<Icon name="check" size={12} weight={2} />{/if}</button
+    >
+  </span>
+  <span class="th"><Thumb {item} {near} icon={details ? 14 : 18} /></span>
+  {#if details}
+    <span class="cell n">{stem(item.name)}</span>
+    <span class="cell m">{date}</span>
+    <span class="cell m num">{duration}</span>
+    <span class="cell m num opt">{resolution}</span>
+    <span class="cell m num">{formatBytes(item.bytes)}</span>
+    <span class="cell share opt">{#if badge}<span class="badge {badge.tone}">{badge.label}</span>{/if}</span>
+  {:else}
+    <span class="cell tx">
+      <span class="n">{stem(item.name)}</span>
+      <span class="m">{date} · {duration} · {formatBytes(item.bytes)}</span>
+    </span>
+    <span class="cell share">{#if badge}<span class="badge {badge.tone}">{badge.label}</span>{/if}</span>
+  {/if}
+  <span class="cell end">
+    <button class="more" tabindex="-1" aria-label="Actions" onclick={more} ondblclick={(e) => e.stopPropagation()}
+      ><Icon name="more" /></button
+    >
+  </span>
+</div>
+
+<style>
+  .row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 28px 72px minmax(0, 1fr) auto 36px;
+    align-items: center;
+    gap: 0 10px;
+    height: 52px;
+    padding: 0 4px 0 6px;
+    border-radius: 6px;
+    cursor: default;
+    user-select: none;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 52px;
+  }
+
+  .row.details {
+    grid-template-columns: var(--details-columns);
+    height: 36px;
+    contain-intrinsic-size: auto 36px;
+  }
+
+  .row:hover,
+  .row:has(.hit:focus-visible) {
+    background: var(--hover);
+  }
+
+  .row.sel {
+    background: var(--acc-bg);
+    box-shadow: inset 0 0 0 1px var(--acc);
+  }
+
+  .hit {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: 6px;
+    cursor: default;
+  }
+
+  .hit:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: -2px;
+  }
+
+  .cell {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .th {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    overflow: hidden;
+    border-radius: 4px;
+    background: var(--sub);
+  }
+
+  .box,
+  .end {
+    display: grid;
+    place-items: center;
+  }
+
+  .ck,
+  .more {
+    position: relative;
+    z-index: 2;
+    visibility: hidden;
+    display: grid;
+    place-items: center;
+    color: var(--tx);
+  }
+
+  .ck {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    border: 1px solid var(--mut);
+    background: var(--card);
+  }
+
+  .more {
+    width: 28px;
+    height: 28px;
+    border-radius: 5px;
+  }
+
+  .more:hover {
+    background: var(--sub);
+  }
+
+  .row:hover .ck,
+  .row:has(.hit:focus-visible) .ck,
+  .row.sel .ck,
+  .row:hover .more,
+  .row:has(.hit:focus-visible) .more {
+    visibility: visible;
+  }
+
+  .row.sel .ck {
+    background: var(--acc);
+    border-color: var(--acc);
+    color: var(--on-acc);
+  }
+
+  .tx {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .n,
+  .m {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .n {
+    font-weight: 600;
+    font-size: 13px;
+  }
+
+  .m {
+    color: var(--mut);
+    font-size: 12px;
+  }
+
+  .details .n {
+    font-weight: 400;
+  }
+
+  .details .m {
+    font-size: 12.5px;
+  }
+
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .badge {
+    display: inline-block;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
+
+  .badge.ok {
+    background: var(--ok-bg);
+    color: var(--ok);
+  }
+
+  .badge.ko {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+
+  .badge.up {
+    background: var(--sub);
+    color: var(--tx);
+  }
+</style>

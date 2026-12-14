@@ -2,18 +2,25 @@
   import { tick } from 'svelte'
 
   import Icon from '../lib/Icon.svelte'
-  import type { GameGroup } from '../lib/filters'
+  import type { GameGroup, SortKey } from '../lib/filters'
   import { formatBytes, formatCount } from '../lib/format'
   import type { MediaItem } from '../lib/types'
   import MediaCard from './MediaCard.svelte'
+  import MediaRow from './MediaRow.svelte'
   import type { Badge } from './share'
+  import { columnSort, sortByColumn, type SortColumn, type View } from './view'
 
-  // The grid, grouped by game (mockup B). Every card is in the page (no
-  // virtualisation): off screen, `content-visibility: auto` skips their
-  // layout and paint, and their thumbnails are only asked for near the
-  // screen (`nearScreen`, then `loading="lazy"`). One card is the focus
-  // stop (`tabStop`); the page moves it with the arrows.
+  // The media grouped by game (mockup B), as `view` says: cards of its
+  // size, a list, or details under headers that sort. Every card or row
+  // is in the page (no virtualisation): off screen, `content-visibility:
+  // auto` skips their layout and paint, and their thumbnails are only
+  // asked for near the screen (`nearScreen`, then `loading="lazy"`). One
+  // is the focus stop (`tabStop`); the page moves it with the arrows.
   let {
+    view,
+    sort,
+    onsort,
+    onzoom,
     groups,
     badge,
     folded,
@@ -27,6 +34,12 @@
     onkey,
     onclear,
   }: {
+    view: View
+    sort: SortKey
+    /// A header of the details clicked.
+    onsort: (sort: SortKey) => void
+    /// Ctrl + wheel: `1` larger, `-1` smaller.
+    onzoom: (direction: 1 | -1) => void
     groups: GameGroup[]
     /// The share badge of a card (`badgeFor`).
     badge: (item: MediaItem) => Badge | null
@@ -46,7 +59,34 @@
 
   let scroller: HTMLDivElement
 
-  /// Cards per row (all groups have the same width).
+  const COLUMNS: { key: SortColumn | null; label: string }[] = [
+    { key: 'name', label: 'Nom' },
+    { key: 'date', label: 'Date' },
+    { key: 'duration', label: 'Durée' },
+    { key: null, label: 'Résolution' },
+    { key: 'size', label: 'Taille' },
+    { key: null, label: 'Partage' },
+  ]
+
+  // Ctrl + wheel resizes instead of scrolling (a listener that is not
+  // passive, to stop the scroll). A touchpad sends many small deltas: one
+  // step per notch-sized move.
+  let wheelDelta = 0
+  $effect(() => {
+    const node = scroller
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return
+      event.preventDefault()
+      wheelDelta += event.deltaY
+      if (Math.abs(wheelDelta) < 50) return
+      onzoom(wheelDelta < 0 ? 1 : -1)
+      wheelDelta = 0
+    }
+    node.addEventListener('wheel', wheel, { passive: false })
+    return () => node.removeEventListener('wheel', wheel)
+  })
+
+  /// Cards per row (all groups have the same width); 1 for the rows.
   export function columns(): number {
     const grid = scroller?.querySelector<HTMLElement>('.grid')
     if (!grid) return 1
@@ -62,7 +102,32 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="scroll" data-near-root bind:this={scroller} onclick={(e) => e.target === e.currentTarget && onclear()}>
+<div
+  class="scroll"
+  data-near-root
+  bind:this={scroller}
+  style:--card-size="{view.size}px"
+  onclick={(e) => e.target === e.currentTarget && onclear()}
+>
+  {#if view.mode === 'details'}
+    <div class="heads">
+      <span></span><span></span>
+      {#each COLUMNS as column (column.label)}
+        {#if column.key}
+          {@const key = column.key}
+          {@const way = columnSort(sort, key)}
+          <button class="head" class:on={way !== 'none'} title="Trier par {column.label.toLowerCase()}" onclick={() => onsort(sortByColumn(sort, key))}
+            >{column.label}{#if way !== 'none'}<Icon name={way === 'ascending' ? 'chevu' : 'chev'} size={12} /><span class="sr"
+                >, {way === 'ascending' ? 'croissant' : 'décroissant'}</span
+              >{/if}</button
+          >
+        {:else}
+          <span class="head opt">{column.label}</span>
+        {/if}
+      {/each}
+      <span></span>
+    </div>
+  {/if}
   {#each groups as group (group.game)}
     <section>
       <h2 class="gh">
@@ -75,21 +140,40 @@
       {#if !folded.has(group.game)}
         <!-- A click beside the cards clears the selection (Escape does it from the keyboard). -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-        <div class="grid" role="group" aria-label={group.game} onclick={(e) => e.target === e.currentTarget && onclear()}>
-          {#each group.items as item (item.id)}
-            <MediaCard
-              {item}
-              badge={badge(item)}
-              selected={selected.has(item.id)}
-              tabbable={item.id === tabStop}
-              onpick={(event) => onpick(item, event)}
-              ontoggle={() => ontoggle(item)}
-              onopen={() => onopen(item)}
-              onmenu={(x, y) => onmenu(item, x, y)}
-              onkey={(event) => onkey(item, event)}
-            />
-          {/each}
-        </div>
+        {#if view.mode === 'grid'}
+          <div class="grid" role="group" aria-label={group.game} onclick={(e) => e.target === e.currentTarget && onclear()}>
+            {#each group.items as item (item.id)}
+              <MediaCard
+                {item}
+                badge={badge(item)}
+                selected={selected.has(item.id)}
+                tabbable={item.id === tabStop}
+                onpick={(event) => onpick(item, event)}
+                ontoggle={() => ontoggle(item)}
+                onopen={() => onopen(item)}
+                onmenu={(x, y) => onmenu(item, x, y)}
+                onkey={(event) => onkey(item, event)}
+              />
+            {/each}
+          </div>
+        {:else}
+          <div class="rows" role="group" aria-label={group.game}>
+            {#each group.items as item (item.id)}
+              <MediaRow
+                {item}
+                details={view.mode === 'details'}
+                badge={badge(item)}
+                selected={selected.has(item.id)}
+                tabbable={item.id === tabStop}
+                onpick={(event) => onpick(item, event)}
+                ontoggle={() => ontoggle(item)}
+                onopen={() => onopen(item)}
+                onmenu={(x, y) => onmenu(item, x, y)}
+                onkey={(event) => onkey(item, event)}
+              />
+            {/each}
+          </div>
+        {/if}
       {/if}
     </section>
   {/each}
@@ -142,7 +226,91 @@
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(var(--card-size), 100%), 1fr));
     gap: 12px;
+  }
+
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  /* The columns of the details, shared by the headers and the rows; when
+     narrow, without the resolution and the share. */
+  .scroll {
+    container-type: inline-size;
+  }
+
+  .heads,
+  .rows {
+    --details-columns: 28px 48px minmax(160px, 1fr) minmax(0, 150px) minmax(0, 64px) minmax(0, 92px) minmax(0, 80px)
+      minmax(0, 96px) 36px;
+  }
+
+  @container (max-width: 760px) {
+    .heads,
+    .rows {
+      --details-columns: 28px 48px minmax(100px, 1fr) minmax(0, 140px) minmax(0, 56px) minmax(0, 72px) 36px;
+    }
+
+    .heads .opt,
+    .rows :global(.opt) {
+      display: none;
+    }
+  }
+
+  .heads {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    display: grid;
+    grid-template-columns: var(--details-columns);
+    gap: 0 10px;
+    align-items: center;
+    height: 34px;
+    margin: 0 -32px;
+    padding: 0 36px 0 38px;
+    background: var(--main);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    height: 26px;
+    padding: 0;
+    color: var(--mut);
+    font-size: 12.5px;
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  button.head:hover,
+  button.head:focus-visible {
+    color: var(--tx);
+  }
+
+  button.head:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+
+  .head.on {
+    color: var(--tx);
+  }
+
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 </style>
