@@ -247,6 +247,7 @@ pub fn run() {
             commands::library::library_games,
             commands::library::library_rename,
             commands::library::library_delete,
+            commands::library::library_assign_game,
             commands::library::library_reveal,
             commands::library::library_open,
             commands::library::library_rescan,

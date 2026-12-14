@@ -25,7 +25,7 @@ use clipper_edit::{
 };
 
 use super::editor::{EditorView, TrackView};
-use super::library::{DeleteResult, KeptMedia, LibraryRescan};
+use super::library::{AssignResult, DeleteResult, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
 use super::share::{ShareSettingsView, ShareStartResult, SxcuPreview, UploaderView};
 use crate::exports::{ExportEvent, ExportPhase};
@@ -356,6 +356,16 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
             "delete_result",
             json(DeleteResult {
                 deleted: vec![42],
+                kept: vec![KeptMedia {
+                    id: 43,
+                    reason: "the file is open in another program".into(),
+                }],
+            }),
+        ),
+        (
+            "assign_result",
+            json(AssignResult {
+                moved: vec![clip()],
                 kept: vec![KeptMedia {
                     id: 43,
                     reason: "the file is open in another program".into(),

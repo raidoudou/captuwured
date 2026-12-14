@@ -95,6 +95,13 @@ export interface KeptMedia {
   reason: string
 }
 
+/// `AssignResult` of `library_assign_game`: the media now in the game, and
+/// those left where they were.
+export interface AssignResult {
+  moved: MediaItem[]
+  kept: KeptMedia[]
+}
+
 /// `DeleteResult` of `library_delete`.
 export interface DeleteResult {
   deleted: number[]

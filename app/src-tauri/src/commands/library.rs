@@ -127,6 +127,69 @@ pub(crate) fn library_delete_impl(
     Ok(result)
 }
 
+/// What `library_assign_game` did.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AssignResult {
+    /// The media now in the game, as indexed.
+    pub moved: Vec<MediaItem>,
+    /// The media left where they were.
+    pub kept: Vec<KeptMedia>,
+}
+
+/// « Attribuer à un jeu » ([`clipper_library::Library::assign_game`]): the
+/// media moved are sent to the windows as updated.
+pub(crate) fn library_assign_game_impl(
+    state: &AppState,
+    events: &dyn Events,
+    ids: &[i64],
+    game: &str,
+) -> Result<AssignResult, String> {
+    let report = state
+        .with_library(|library| library.assign_game(ids, game))?
+        .map_err(|e| match e {
+            LibraryError::InvalidName => "Ce nom de jeu n'est pas valide".into(),
+            other => titled("Le déplacement a échoué", other),
+        })?;
+    let kept = report
+        .kept
+        .into_iter()
+        .map(|(id, reason)| KeptMedia {
+            id,
+            reason: if reason.starts_with("no media with id") {
+                NOT_IN_LIBRARY.into()
+            } else {
+                reason
+            },
+        })
+        .collect();
+    if !report.moved.is_empty() {
+        let change = LibraryChange {
+            added: Vec::new(),
+            updated: report.moved.clone(),
+            removed: Vec::new(),
+            reset: false,
+            root_missing: None,
+        };
+        send(events, LIBRARY_CHANGED, &change);
+    }
+    Ok(AssignResult {
+        moved: report.moved,
+        kept,
+    })
+}
+
+#[tauri::command]
+pub async fn library_assign_game(
+    app: AppHandle,
+    ids: Vec<i64>,
+    game: String,
+) -> Result<AssignResult, String> {
+    blocking(app, move |app| {
+        library_assign_game_impl(&app.state::<AppState>(), app, &ids, &game)
+    })
+    .await
+}
+
 /// What `library_rescan` answers: the [`RescanReport`], and whether the
 /// rescan was skipped because the library is moving to another folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -333,6 +396,45 @@ mod tests {
     use crate::commands::testing::{Recorder, indexed, state_with_library, write_png};
 
     const IN_USE: &str = "the file is open in another program";
+
+    #[test]
+    fn assign_game_moves_and_tells_the_library() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Bureau").join("Bureau 2026-12-14 10-00-00.png"));
+        let state = state_with_library(temp.path(), &root);
+        let a = indexed(&state).remove(0);
+        let events = Recorder::default();
+
+        let result = library_assign_game_impl(&state, &events, &[a.id, 999], "ARC Raiders").unwrap();
+        assert_eq!(result.moved.len(), 1);
+        assert_eq!(result.moved[0].game, "ARC Raiders");
+        assert_eq!(result.moved[0].name, "ARC Raiders 2026-12-14 10-00-00.png");
+        assert_eq!(
+            result.kept,
+            [KeptMedia {
+                id: 999,
+                reason: NOT_IN_LIBRARY.into()
+            }]
+        );
+        assert_eq!(events.names(), [LIBRARY_CHANGED]);
+        let change = &events.payloads(LIBRARY_CHANGED)[0];
+        assert_eq!(change["updated"][0]["game"], "ARC Raiders");
+        assert_eq!(change["reset"], false);
+    }
+
+    #[test]
+    fn assign_game_refuses_an_invalid_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Bureau").join("a.png"));
+        let state = state_with_library(temp.path(), &root);
+        let a = indexed(&state).remove(0);
+        let events = Recorder::default();
+        let error = library_assign_game_impl(&state, &events, &[a.id], " ").unwrap_err();
+        assert_eq!(error, "Ce nom de jeu n'est pas valide");
+        assert!(events.names().is_empty());
+    }
 
     /// Sends `a.png` to the "recycle bin" (deleted here) and keeps the rest,
     /// as for a file open in a player.

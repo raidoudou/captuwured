@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest'
 
 import * as api from './api'
+import assignResult from './fixtures/assign_result.json'
 import config from './fixtures/config.json'
 import deleteResult from './fixtures/delete_result.json'
 import editState from './fixtures/edit-state.json'
@@ -29,6 +30,7 @@ import shareStartFixture from './fixtures/share_start.json'
 import sxcuPreviewFixture from './fixtures/sxcu_preview.json'
 import { MOCK_MEDIA_COUNT } from './mock'
 import type {
+  AssignResult,
   AudioMode,
   Codec,
   Config,
@@ -78,6 +80,7 @@ type Loose<T> = T extends string
 // Type-level part: a missing field, a wrong type or a misnamed field of a
 // fixture fails `npm run check`.
 const fixtures = {
+  assignResult: assignResult satisfies Loose<AssignResult>,
   config: config satisfies Loose<Config>,
   deleteResult: deleteResult satisfies Loose<DeleteResult>,
   // Written by the tests of `clipper-edit`, not by `commands::contract`.
@@ -300,6 +303,9 @@ describe('fixtures of the core', () => {
 
   it('deleting, moving, rescanning', () => {
     expect(fixtures.deleteResult.kept[0]).toEqual({ id: 43, reason: 'the file is open in another program' })
+    expectKeys<AssignResult>(fixtures.assignResult, { moved: true, kept: true })
+    for (const item of fixtures.assignResult.moved) expectMedia(item)
+    expect(fixtures.assignResult.kept[0]).toEqual({ id: 43, reason: 'the file is open in another program' })
     expect(fixtures.moveProgress.moved?.id).toBe(42)
     expect(fixtures.moveReport.failed[0]).toHaveLength(2)
     expectKeys<LibraryRescan>(fixtures.libraryRescan, {

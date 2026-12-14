@@ -19,6 +19,7 @@ import shareItemFixture from './fixtures/share_item.json'
 import shareSettingsFixture from './fixtures/share_settings.json'
 import type {
   Config,
+  AssignResult,
   DeleteResult,
   EditorView,
   EditState,
@@ -371,6 +372,28 @@ const commands: Record<string, (args: Args) => unknown> = {
     const deleted = ids.filter((id) => media.some((m) => m.id === id))
     for (const id of deleted) media.splice(media.findIndex((m) => m.id === id), 1)
     return { deleted, kept: [] }
+  },
+  library_assign_game: (args): AssignResult => {
+    const game = String(args.game).trim()
+    if (!game) throw "Ce nom de jeu n'est pas valide"
+    const folder = media.find((m) => m.game.toLowerCase() === game.toLowerCase())?.game ?? game
+    const moved: MediaItem[] = []
+    const kept: AssignResult['kept'] = []
+    for (const id of args.ids as number[]) {
+      const item = media.find((m) => m.id === id)
+      if (!item) {
+        kept.push({ id, reason: "ce média n'est plus dans la bibliothèque" })
+        continue
+      }
+      const prefix = `${item.game} `
+      if (item.name.toLowerCase().startsWith(prefix.toLowerCase()) && /^\d{4}-\d{2}-\d{2} /.test(item.name.slice(prefix.length)))
+        item.name = `${folder} ${item.name.slice(prefix.length)}`
+      item.game = folder
+      item.path = `${LIBRARY_DIR}\\${folder}\\${item.name}`
+      moved.push(item)
+    }
+    if (moved.length) emit('library-changed', { added: [], updated: moved, removed: [], reset: false, root_missing: null })
+    return { moved, kept }
   },
   library_reveal: () => undefined,
   library_open: () => undefined,

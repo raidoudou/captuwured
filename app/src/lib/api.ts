@@ -12,6 +12,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 
 import type {
   Config,
+  AssignResult,
   DeleteResult,
   EditorLoad,
   EditorView,
@@ -137,6 +138,9 @@ export const libraryGames = () => call<GameCount[]>('library_games')
 export const libraryRename = (id: number, name: string) => call<MediaItem>('library_rename', { id, name })
 /// To the recycle bin, never deleted for good.
 export const libraryDelete = (ids: number[]) => call<DeleteResult>('library_delete', { ids })
+/// « Attribuer à un jeu » (moved to its folder; see `AssignResult`).
+export const libraryAssignGame = (ids: number[], game: string) =>
+  call<AssignResult>('library_assign_game', { ids, game })
 /// The file selected in the Explorer; without `id`, the library folder.
 export const libraryReveal = (id: number | null = null) => call<void>('library_reveal', { id })
 /// The file in its default application.
