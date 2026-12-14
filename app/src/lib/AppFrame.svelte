@@ -121,7 +121,7 @@
   }
 
   .center {
-    width: 420px;
+    width: 560px;
     display: flex;
     align-items: center;
   }

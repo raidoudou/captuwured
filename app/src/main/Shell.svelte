@@ -135,7 +135,8 @@
 
 <style>
   .search {
-    height: 32px;
+    flex: 1;
+    height: 36px;
     display: flex;
     align-items: center;
     gap: 8px;
