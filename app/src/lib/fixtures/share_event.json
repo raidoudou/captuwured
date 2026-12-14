@@ -9,7 +9,9 @@
   "next_try_ms": 1765570530000,
   "note": null,
   "progress": 0.5,
+  "public": false,
   "stage": "uploading",
   "updated_ms": 1765570502000,
-  "url": null
+  "url": null,
+  "waits_for_game": false
 }

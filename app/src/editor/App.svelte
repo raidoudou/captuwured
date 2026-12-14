@@ -15,6 +15,7 @@
     editorShare,
     isTauri,
     libraryShow,
+    openWindow,
     onEditorExport,
     onEditorLoad,
     onShareChanged,
@@ -488,6 +489,10 @@
         confirmPublic,
       })
       shareInfo = shareAnswer(result)
+      // Its destination is not configured: the share settings open.
+      if (result?.kind === 'needs_setup') {
+        await openWindow('settings').catch((e) => (actionError = refusal('Les réglages ne se sont pas ouverts', e)))
+      }
       // A share already going on (or whose events came first): read it, its
       // next event may be far.
       const id = result?.share_id ?? null

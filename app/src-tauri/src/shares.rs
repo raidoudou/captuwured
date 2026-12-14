@@ -25,11 +25,16 @@
 //! - `clipper-app-upload`, one per upload, sends a file, waits for its link
 //!   and makes it public.
 //!
-//! While a game runs, an automatic share follows its `upload_when`:
-//! `limited` caps the rate (set when the upload starts, at every game
-//! change and every second), `after_game` does not start the upload (one
-//! that runs is never paused: servers drop an idle request body). A share
-//! asked by hand ignores the game.
+//! While a game runs, an automatic share follows `upload_when`:
+//! - `after_game` (its own, frozen when it was asked) does not start its
+//!   upload (it « waits for the game to end », [`ShareItem::waits_for_game`]);
+//! - the rate of the upload that runs follows the profile of the game that
+//!   runs now, whatever the share froze: capped for `limited`, and for
+//!   `after_game` too (an upload that runs is never paused: servers drop an
+//!   idle request body), free for `now`. It is set when the upload starts,
+//!   at every game change and every second.
+//!
+//! A share asked by hand ignores the game.
 //!
 //! A transient error is tried again after 30 s, 2 min, 10 min, then every
 //! 30 min (`Retry-After` when longer), [`MAX_ATTEMPTS`] times at most.
@@ -185,6 +190,10 @@ pub enum ShareRequest {
     /// Nothing asked: a share by hand to the ShareX uploader of this name,
     /// whose « fichier public » warning was never accepted (`public_ok`).
     NeedsPublicOk(String),
+    /// Nothing asked: « Partager » without a destination, and the one of
+    /// the profile (or the default one), shown by this name, is not
+    /// configured. The share settings are to be opened.
+    NeedsSetup(String),
 }
 
 /// Payload of [`SHARE_CHANGED`], and a line of the « Partages » panel.
@@ -210,15 +219,30 @@ pub struct ShareItem {
     /// When it is tried again, milliseconds since the Unix epoch.
     pub next_try_ms: Option<i64>,
     pub updated_ms: i64,
+    /// A Fireshare video asked public, which did not stay private (no
+    /// « restée privée » note). A screenshot is never made public.
+    pub public: bool,
+    /// Held by `after_game` while a game runs: its upload starts once the
+    /// game ends (an automatic share, ready to be sent, not being sent).
+    pub waits_for_game: bool,
 }
 
 impl ShareItem {
-    /// The share `share` of the media named `media_name`.
-    pub(crate) fn of(share: &Share, media_name: String) -> ShareItem {
+    /// The share `share` of the media `item`; `waits_for_game`: see
+    /// [`ShareQueue::item`].
+    pub(crate) fn of(share: &Share, item: &MediaItem, waits_for_game: bool) -> ShareItem {
+        let stayed_private = share
+            .note
+            .as_deref()
+            .is_some_and(|note| note.starts_with(STAYED_PRIVATE));
+        let public = share.destination == "fireshare"
+            && item.kind != MediaKind::Screenshot
+            && !stayed_private
+            && prefs_of(share).is_ok_and(|prefs| prefs.public);
         ShareItem {
             id: share.id,
             media_id: share.media_id,
-            media_name,
+            media_name: item.name.clone(),
             destination: share.destination.clone(),
             destination_label: destination_label(&share.destination),
             stage: share.stage,
@@ -229,6 +253,8 @@ impl ShareItem {
             attempts: share.attempts,
             next_try_ms: share.next_try_ms,
             updated_ms: share.updated_ms,
+            public,
+            waits_for_game,
         }
     }
 }
@@ -620,7 +646,6 @@ struct Sending {
     share_id: i64,
     cancel: Arc<AtomicBool>,
     manual: bool,
-    when: UploadWhen,
 }
 
 #[derive(Default)]
@@ -638,6 +663,10 @@ struct State {
     /// The copies in the queue of the exports, by share.
     copies: HashMap<i64, CopyJob>,
     sending: Option<Sending>,
+    /// A game ran when the engine was last read.
+    game: bool,
+    /// The shares last told as waiting for the game to end.
+    held: HashSet<i64>,
     scheduler: Option<JoinHandle<()>>,
     /// The last upload thread started.
     sender: Option<JoinHandle<()>>,
@@ -691,12 +720,14 @@ impl ShareQueue {
     /// one of the profile of its game, else the default one). `manual`:
     /// asked by hand (its copy passes before the automatic ones, its upload
     /// ignores the game). `as_is`: an export of the editor, sent as it is
-    /// when it fits.
+    /// when it fits. `public`: Fireshare, the video made public or not,
+    /// whatever its profile says (`None`: as its profile says).
     ///
     /// Already shared there: nothing is sent, the link (for Discord, the
     /// copy) is put on the clipboard again. By hand to a ShareX uploader
     /// whose public warning is not accepted: nothing is asked
-    /// (`NeedsPublicOk`). `Err`: a French message.
+    /// (`NeedsPublicOk`). Without a destination, to one that is not
+    /// configured: nothing is asked (`NeedsSetup`). `Err`: a French message.
     pub(crate) fn request(
         &self,
         env: &dyn ShareEnv,
@@ -704,6 +735,7 @@ impl ShareQueue {
         destination: Option<&str>,
         manual: bool,
         as_is: bool,
+        public: Option<bool>,
     ) -> Result<ShareRequest, String> {
         let app = env.app_state();
         let config = env.config()?;
@@ -711,18 +743,29 @@ impl ShareQueue {
             .with_library(|library| library.get(media_id))?
             .map_err(|e| request_error(&e))?;
         let (profile, exe) = profile_of(env, &config, &item);
+        // « Partager »: the destination of the profile, or the default one.
+        let chosen = destination.is_none();
         let destination = destination
             .map(str::to_owned)
             .or_else(|| profile.share_destination.clone())
             .unwrap_or_else(|| config.share.default_destination.clone());
         let kind = Destination::parse(&destination)
             .ok_or_else(|| format!("Destination de partage inconnue : {destination}"))?;
+        let setup = || ShareRequest::NeedsSetup(destination_label(&destination));
         match &kind {
             Destination::Fireshare => {
-                fireshare_access(env, &config).map_err(|failure| failure.title)?;
+                if let Err(failure) = fireshare_access(env, &config) {
+                    return if chosen {
+                        Ok(setup())
+                    } else {
+                        Err(failure.title)
+                    };
+                }
             }
             Destination::Sxcu(name) => {
-                load_uploader(env, name)?;
+                if let Err(message) = load_uploader(env, name) {
+                    return if chosen { Ok(setup()) } else { Err(message) };
+                }
                 // Its files are public: asked once, before the first share
                 // by hand (an automatic one needs it to be chosen already).
                 if manual && !config.share.public_ok.contains(name) {
@@ -733,7 +776,7 @@ impl ShareQueue {
         }
         let prefs = SharePrefs {
             destination: destination.clone(),
-            public: profile.fireshare_public,
+            public: public.unwrap_or(profile.fireshare_public),
             // An export of the editor keeps the sound its author chose.
             strip_voice: profile.share_strip_voice && !as_is,
             upload_when: profile.upload_when,
@@ -749,11 +792,7 @@ impl ShareQueue {
                 if kind != Destination::Discord {
                     self.settle_media(env, media_id, UploadStatus::Queued);
                 }
-                send(
-                    env.events(),
-                    SHARE_CHANGED,
-                    &ShareItem::of(&share, item.name),
-                );
+                send(env.events(), SHARE_CHANGED, &self.item(&share, &item));
                 self.wake();
                 Ok(ShareRequest::Queued(share.id))
             }
@@ -766,7 +805,8 @@ impl ShareQueue {
     }
 
     /// The share `existing` is done: its result goes to the clipboard
-    /// again. A Discord copy that is gone is made again.
+    /// again. A Discord copy that is gone, or over the limit of the
+    /// settings as they are now, is made again.
     fn again(
         &self,
         env: &dyn ShareEnv,
@@ -786,7 +826,7 @@ impl ShareQueue {
         let limit = discord_limit(&config.share);
         let fits = |path: &Path| std::fs::metadata(path).is_ok_and(|meta| meta.len() <= limit);
         let what = match &existing.copy_path {
-            Some(copy) if copy.is_file() => Some(ForDiscord::File(copy.clone())),
+            Some(copy) if copy.is_file() && fits(copy) => Some(ForDiscord::File(copy.clone())),
             Some(_) => None,
             // No copy was needed: the original itself.
             None if fits(&item.path) => Some(match item.kind {
@@ -815,11 +855,7 @@ impl ShareQueue {
         match reopened {
             Ok(share) if share.stage == ShareStage::Pending => {
                 self.remove_cache(id);
-                send(
-                    env.events(),
-                    SHARE_CHANGED,
-                    &ShareItem::of(&share, item.name.clone()),
-                );
+                send(env.events(), SHARE_CHANGED, &self.item(&share, item));
                 self.wake();
                 Ok(ShareRequest::Queued(id))
             }
@@ -849,10 +885,10 @@ impl ShareQueue {
             share.copy_path = None;
             library.update_share(&share)?;
             let share = library.share(share_id)?;
-            let name = library.get(share.media_id).map(|item| item.name)?;
-            Ok(Some((share, name)))
+            let item = library.get(share.media_id)?;
+            Ok(Some((share, item)))
         });
-        let (share, name) = match cancelled {
+        let (share, item) = match cancelled {
             Ok(Ok(Some(cancelled))) => cancelled,
             Ok(Ok(None)) | Ok(Err(LibraryError::NotFound(_))) | Err(_) => return,
             Ok(Err(e)) => {
@@ -883,7 +919,7 @@ impl ShareQueue {
         if share.destination != "discord" {
             self.settle_media(&*env, share.media_id, UploadStatus::None);
         }
-        send(env.events(), SHARE_CHANGED, &ShareItem::of(&share, name));
+        send(env.events(), SHARE_CHANGED, &self.item(&share, &item));
         self.wake();
     }
 
@@ -895,10 +931,10 @@ impl ShareQueue {
         let reopened = app.with_library(|library| -> Result<_, LibraryError> {
             let before = library.share(share_id)?.stage;
             let share = library.reopen_share(share_id)?;
-            let name = library.get(share.media_id).map(|item| item.name)?;
-            Ok((before, share, name))
+            let item = library.get(share.media_id)?;
+            Ok((before, share, item))
         })?;
-        let (before, share, name) = reopened.map_err(|e| match e {
+        let (before, share, item) = reopened.map_err(|e| match e {
             LibraryError::NotFound(_) => SHARE_GONE.to_owned(),
             other => request_error(&other),
         })?;
@@ -910,7 +946,7 @@ impl ShareQueue {
             if share.destination != "discord" {
                 self.settle_media(&*env, share.media_id, UploadStatus::Queued);
             }
-            send(env.events(), SHARE_CHANGED, &ShareItem::of(&share, name));
+            send(env.events(), SHARE_CHANGED, &self.item(&share, &item));
         }
         self.wake();
         Ok(())
@@ -988,6 +1024,19 @@ impl ShareQueue {
         lock(&self.state).env.clone()
     }
 
+    /// The share `share` of the media `item` as the windows see it: waiting
+    /// for the game to end ([`held_by_game`]) when a game ran at the last
+    /// look at the engine. Takes the state of the queue: never called with
+    /// the library held.
+    pub(crate) fn item(&self, share: &Share, item: &MediaItem) -> ShareItem {
+        let (game, sending) = {
+            let state = lock(&self.state);
+            let sending = state.sending.as_ref().map(|sending| sending.share_id);
+            (state.game, sending)
+        };
+        ShareItem::of(share, item, held_by_game(share, game, sending))
+    }
+
     /// Nothing is being prepared nor sent, and nothing waits to be looked
     /// at (copies may still be in the queue of the exports).
     #[cfg(test)]
@@ -1063,12 +1112,12 @@ impl ShareQueue {
                 change(&mut share);
                 library.update_share(&share)?;
                 let share = library.share(id)?;
-                let name = library.get(share.media_id).map(|item| item.name)?;
-                Ok(Some((share, name)))
+                let item = library.get(share.media_id)?;
+                Ok(Some((share, item)))
             });
         match written {
-            Ok(Ok(Some((share, name)))) => {
-                send(env.events(), SHARE_CHANGED, &ShareItem::of(&share, name));
+            Ok(Ok(Some((share, item)))) => {
+                send(env.events(), SHARE_CHANGED, &self.item(&share, &item));
                 Some(share)
             }
             Ok(Ok(None)) | Ok(Err(LibraryError::NotFound(_))) | Err(_) => None,
@@ -1240,18 +1289,24 @@ impl ShareQueue {
 
         // The folders of the shares that are gone or closed. A Discord
         // share that is done keeps its own: its picture may be on the
-        // clipboard.
+        // clipboard. A share that cannot be read now keeps it too: only a
+        // share known to be gone or closed loses its copy.
         let Ok(entries) = std::fs::read_dir(&self.cache) else {
             return;
         };
         for entry in entries.flatten() {
             let id = entry.file_name().to_string_lossy().parse::<i64>().ok();
-            let kept = id.is_some_and(|id| {
-                matches!(
-                    app.with_library(|library| library.share(id)),
-                    Ok(Ok(share)) if share.stage.is_open()
+            let kept = id.is_some_and(|id| match app.with_library(|library| library.share(id)) {
+                Ok(Ok(share)) => {
+                    share.stage.is_open()
                         || (share.stage == ShareStage::Done && share.destination == "discord")
-                )
+                }
+                Ok(Err(LibraryError::NotFound(_))) => false,
+                Ok(Err(e)) => {
+                    tracing::warn!("share {id} not read, its cache is kept: {e}");
+                    true
+                }
+                Err(_) => true,
             });
             if kept {
                 continue;
@@ -1308,17 +1363,36 @@ impl ShareQueue {
 
         // The share being sent was cancelled, or deleted with its media:
         // its upload (or the wait for its link) is cut, for the next one.
-        {
-            let state = lock(&self.state);
+        // The copy of one that is gone is taken out of the queue of the
+        // exports (or stopped), as a cancel does.
+        let orphans: Vec<JobId> = {
+            let mut state = lock(&self.state);
+            let is_open = |id: i64| open.iter().any(|share| share.id == id);
             if let Some(sending) = &state.sending
-                && !open.iter().any(|share| share.id == sending.share_id)
+                && !is_open(sending.share_id)
             {
                 sending.cancel.store(true, Ordering::SeqCst);
             }
+            let gone: Vec<i64> = state
+                .copies
+                .keys()
+                .copied()
+                .filter(|id| !is_open(*id))
+                .collect();
+            gone.iter()
+                .filter_map(|id| state.copies.remove(id))
+                .map(|copy| copy.job)
+                .collect()
+        };
+        // No lock held: the end of a copy that waits is told right here.
+        for job in orphans {
+            tracing::info!("the copy of a share that is gone is stopped");
+            app.exports.cancel_job(job);
         }
 
         let now = env.now_ms();
         let game = env.status().game.is_some();
+        lock(&self.state).game = game;
         let next = open
             .iter()
             .filter(|share| {
@@ -1329,10 +1403,28 @@ impl ShareQueue {
             })
             .filter(|share| due(share, now))
             // `after_game`: not started while a game runs.
-            .filter(|share| share.manual || !(game && upload_when(share) == UploadWhen::AfterGame))
+            .filter(|share| !held_by_game(share, game, None))
             .min_by_key(|share| (!share.manual, share.created_ms, share.id));
         if let Some(share) = next {
             self.start_upload(env, share);
+        }
+
+        // The shares that wait for the game to end, or no longer do: told.
+        let changed: Vec<i64> = {
+            let mut state = lock(&self.state);
+            let sending = state.sending.as_ref().map(|sending| sending.share_id);
+            let held: HashSet<i64> = open
+                .iter()
+                .filter(|share| held_by_game(share, game, sending))
+                .map(|share| share.id)
+                .collect();
+            let before = std::mem::replace(&mut state.held, held);
+            before.symmetric_difference(&state.held).copied().collect()
+        };
+        for id in changed {
+            if let Some((share, item)) = self.load(&**env, id) {
+                send(env.events(), SHARE_CHANGED, &self.item(&share, &item));
+            }
         }
 
         open.iter()
@@ -1354,7 +1446,6 @@ impl ShareQueue {
                 share_id: share.id,
                 cancel: Arc::clone(&cancel),
                 manual: share.manual,
-                when: upload_when(share),
             });
         }
         self.apply_throttle(&**env);
@@ -1372,24 +1463,37 @@ impl ShareQueue {
         }
     }
 
-    /// Sets the rate of the upload that runs: capped while a game runs for
-    /// an automatic share whose profile says `limited`, free otherwise.
+    /// Sets the rate of the upload that runs. An automatic share, while a
+    /// game runs, follows the profile of that game (not the one it froze):
+    /// capped for `limited`, and for `after_game` (an upload that runs is
+    /// not paused); free for `now`. A share asked by hand, or no game: free.
     /// Never paused: a server drops a request body that stays idle.
     fn apply_throttle(&self, env: &dyn ShareEnv) {
-        let game = env.status().game.is_some();
-        let mbps = env
-            .config()
+        let status = env.status();
+        let game = status.game.is_some();
+        let automatic = |state: &State| state.sending.as_ref().is_some_and(|s| !s.manual);
+        let config = env.config().ok();
+        let mbps = config
+            .as_ref()
             .map_or(ShareConfig::default().upload_limit_mbps, |config| {
                 config.share.upload_limit_mbps
             });
+        // The profiles are read only when they may cap something.
+        let capped = game && automatic(&lock(&self.state)) && {
+            let profiles = env.profiles();
+            let running = status
+                .game_exe
+                .as_deref()
+                .and_then(|exe| find_profile(&profiles, exe));
+            let default = config.map(|config| config.profile).unwrap_or_default();
+            let when = resolve(&default, running.map(|game| &game.overrides)).upload_when;
+            when != UploadWhen::Now
+        };
         // Under the lock: the rate set is the one of the upload that runs
         // now, never the one of the upload before it.
-        let state = lock(&self.state);
-        let limited = state
-            .sending
-            .as_ref()
-            .is_some_and(|sending| !sending.manual && sending.when == UploadWhen::Limited);
-        let rate = if limited && game {
+        let mut state = lock(&self.state);
+        state.game = game;
+        let rate = if capped && automatic(&state) {
             ((f64::from(mbps) * 1_000_000.0) as u64).max(1)
         } else {
             0
@@ -2271,6 +2375,19 @@ fn prefs_of(share: &Share) -> Result<SharePrefs, Failure> {
 /// What the upload of `share` does while a game runs.
 fn upload_when(share: &Share) -> UploadWhen {
     prefs_of(share).map_or(UploadWhen::default(), |prefs| prefs.upload_when)
+}
+
+/// Whether `share` waits for the game to end: an automatic share whose
+/// settings say `after_game`, ready to be sent (`uploading`, `linking`,
+/// `publishing`) but not being sent (`sending`), while a game runs (`game`).
+fn held_by_game(share: &Share, game: bool, sending: Option<i64>) -> bool {
+    game && !share.manual
+        && Some(share.id) != sending
+        && matches!(
+            share.stage,
+            ShareStage::Uploading | ShareStage::Linking | ShareStage::Publishing
+        )
+        && upload_when(share) == UploadWhen::AfterGame
 }
 
 fn audio_of(prefs: &SharePrefs) -> ShareAudio {

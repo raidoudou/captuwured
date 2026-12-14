@@ -51,7 +51,7 @@
 {#snippet line(share: ShareItem)}
   {@const status = shareStatus(share)}
   {@const item = media.get(share.media_id)}
-  {@const sending = share.stage === 'copying' || share.stage === 'uploading'}
+  {@const sending = (share.stage === 'copying' || share.stage === 'uploading') && !share.waits_for_game}
   <div class="it">
     <span class="mini">{#if item}<img src={thumbUrl(item)} alt="" loading="lazy" draggable="false" />{/if}</span>
     <div class="n" title={share.media_name}>{stem(share.media_name)}</div>

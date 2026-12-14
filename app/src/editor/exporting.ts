@@ -3,7 +3,7 @@
 // moves cuts to keyframes itself: the gap is read from the plan.
 
 import type { Codec, EditState, ExportEvent, ExportPlan, Preset, ShareItem, ShareStartResult } from '../lib/types'
-import { isOpen, shareStatus } from '../library/share'
+import { isOpen, setupNotice, shareStatus } from '../library/share'
 import { keptMs } from './edit'
 
 /// Below this, a gap is not worth saying (the plan rounds µs down to ms).
@@ -116,7 +116,7 @@ export function shareLine(share: ShareItem): ShareLine {
   if (isOpen(share.stage)) {
     const waiting = share.error !== null && share.next_try_ms !== null
     const status = shareStatus(share).text
-    const moving = !waiting && (share.stage === 'copying' || share.stage === 'uploading')
+    const moving = !waiting && !share.waits_for_game && (share.stage === 'copying' || share.stage === 'uploading')
     return {
       tone: null,
       text: `Partage vers ${label} : ${waiting ? status : status.charAt(0).toLowerCase() + status.slice(1)}`,
@@ -129,7 +129,7 @@ export function shareLine(share: ShareItem): ShareLine {
       share.destination === 'discord'
         ? 'Copie pour Discord prête à coller'
         : share.url
-          ? [`Lien copié : ${share.url}`, share.note].filter(Boolean).join(' · ')
+          ? [`Lien copié : ${share.url}`, share.public ? 'publique' : null, share.note].filter(Boolean).join(' · ')
           : `Partagé vers ${label}`
     return { tone: 'ok', text, progress: null, open: false }
   }
@@ -141,9 +141,11 @@ export function shareLine(share: ShareItem): ShareLine {
 }
 
 /// What « Partager » says when nothing was sent (`already_done`: the link,
-/// for Discord the copy, is on the clipboard again); `null` otherwise (the
-/// share is followed by its events, or the user declined).
+/// for Discord the copy, is on the clipboard again; `needs_setup`: the
+/// destination is to be configured, the share settings open); `null`
+/// otherwise (the share is followed by its events, or the user declined).
 export function shareAnswer(result: ShareStartResult | null): string | null {
+  if (result?.kind === 'needs_setup') return setupNotice(result.name)
   if (result?.kind !== 'already_done') return null
   return result.url ? `Lien copié : ${result.url}` : 'Copie remise dans le presse-papier'
 }

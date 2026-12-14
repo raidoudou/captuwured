@@ -552,8 +552,9 @@ const commands: Record<string, (args: Args) => unknown> = {
     emit('library-select', { id: item.id })
   },
   library_pending_select: () => null,
-  share_start: (args): ShareStartResult => startShare(mediaById(args.id), (args.destination as string | null) ?? null),
-  editor_share: (args): ShareStartResult => startShare(mediaById(args.copyId), null),
+  share_start: (args): ShareStartResult =>
+    startShare(mediaById(args.id), (args.destination as string | null) ?? null, (args.public as boolean | null) ?? null),
+  editor_share: (args): ShareStartResult => startShare(mediaById(args.copyId), null, null),
   share_cancel: (args) => {
     const share = shares.find((s) => s.id === args.shareId)
     if (!share || !OPEN_STAGES.includes(share.stage)) return
@@ -645,6 +646,8 @@ const commands: Record<string, (args: Args) => unknown> = {
       secrets: ['Authorization'],
       secrets_saved: [],
     }
+    // As the app: a host imported (again) is warned about again.
+    forgetPublicOk(name)
     shareSettings.uploaders = [...shareSettings.uploaders.filter((u) => u.name !== name), uploader].sort((a, b) =>
       a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
     )
@@ -655,6 +658,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     if (!shareSettings.uploaders.some((u) => u.name === name)) {
       throw `L'uploader n'a pas été retiré : ${name} n'est pas importé`
     }
+    forgetPublicOk(name)
     shareSettings.uploaders = shareSettings.uploaders.filter((u) => u.name !== name)
     for (const key of [...uploaderSecrets]) if (key.startsWith(`uploader/${name}/`)) uploaderSecrets.delete(key)
   },
@@ -665,12 +669,25 @@ const commands: Record<string, (args: Args) => unknown> = {
     }
     const share = shareConfig()
     if (share.public_ok.includes(name)) return
-    const public_ok = [...share.public_ok, name]
-    shareSettings.config = { ...share, public_ok }
-    if (!settings.config) return
-    settings = { ...settings, config: { ...settings.config, share: { ...settings.config.share, public_ok } } }
-    emit('config-changed', settings.config)
+    setPublicOk([...share.public_ok, name])
   },
+}
+
+/// Saves `[share] public_ok` as the app does (`config-changed`).
+function setPublicOk(public_ok: string[]): void {
+  shareSettings.config = { ...shareConfig(), public_ok }
+  if (!settings.config) return
+  settings = { ...settings, config: { ...settings.config, share: { ...settings.config.share, public_ok } } }
+  emit('config-changed', settings.config)
+}
+
+/// The « fichier public » warning of `name` forgotten (an uploader removed
+/// or imported again), the case of its name ignored; nothing to forget:
+/// nothing saved.
+function forgetPublicOk(name: string): void {
+  const same = (known: string) => known.toLowerCase() === name.toLowerCase()
+  const public_ok = shareConfig().public_ok
+  if (public_ok.some(same)) setPublicOk(public_ok.filter((known) => !same(known)))
 }
 
 /// `[share]` of the share fixture (a Fireshare set up) until the settings
@@ -708,9 +725,14 @@ function updateShare(share: ShareItem, change: Partial<ShareItem>): void {
   emit('share-changed', share)
 }
 
-function startShare(item: MediaItem, asked: string | null): ShareStartResult {
+function startShare(item: MediaItem, asked: string | null, publicVideo: boolean | null): ShareStartResult {
   const destination = asked ?? settings.config?.profile.share_destination ?? shareConfig().default_destination
   const label = destination === 'fireshare' ? 'Fireshare' : destination === 'discord' ? 'Discord' : destination.slice(5)
+  // As the app: « Partager » to a Fireshare not configured opens the settings.
+  const fireshareSet = Boolean(shareConfig().fireshare_url) && shareSettings.fireshare_token_set
+  if (asked === null && destination === 'fireshare' && !fireshareSet) {
+    return { kind: 'needs_setup', share_id: null, url: null, name: label }
+  }
   // As the app: a ShareX host asks its « fichier public » warning first.
   if (destination.startsWith('sxcu:') && !shareConfig().public_ok.includes(label)) {
     return { kind: 'needs_public_ok', share_id: null, url: null, name: label }
@@ -732,6 +754,11 @@ function startShare(item: MediaItem, asked: string | null): ShareStartResult {
     attempts: 0,
     next_try_ms: null,
     updated_ms: Date.now(),
+    public:
+      destination === 'fireshare' &&
+      item.kind === 'clip' &&
+      (publicVideo ?? settings.config?.profile.fireshare_public ?? false),
+    waits_for_game: false,
   }
   shares.push(share)
   runShare(share)

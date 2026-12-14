@@ -7,6 +7,7 @@ import {
   menuFor,
   mergeShare,
   requestShare,
+  setupNotice,
   shareShortcut,
   type ShareDeps,
   shareStatus,
@@ -42,6 +43,8 @@ function share(change: Partial<ShareItem> = {}): ShareItem {
     attempts: 0,
     next_try_ms: null,
     updated_ms: 1000,
+    public: false,
+    waits_for_game: false,
     ...change,
   }
 }
@@ -92,12 +95,13 @@ describe('the « Partager vers… » menu', () => {
     dest('sxcu:Zipline', 'Zipline'),
   ]
 
-  it('lists every configured destination, Discord as « Copier pour Discord »', () => {
-    expect(menuFor(all).map((e) => [e.id, e.label])).toEqual([
-      ['fireshare', 'Fireshare'],
-      ['discord', 'Copier pour Discord'],
-      ['sxcu:catbox.moe', 'catbox.moe'],
-      ['sxcu:Zipline', 'Zipline'],
+  it('lists every configured destination, Discord as « Copier pour Discord », Fireshare public or private', () => {
+    expect(menuFor(all).map((e) => [e.id, e.label, e.public])).toEqual([
+      ['fireshare', 'Fireshare · publique', true],
+      ['fireshare', 'Fireshare · privée', false],
+      ['discord', 'Copier pour Discord', null],
+      ['sxcu:catbox.moe', 'catbox.moe', null],
+      ['sxcu:Zipline', 'Zipline', null],
     ])
   })
 
@@ -108,14 +112,43 @@ describe('the « Partager vers… » menu', () => {
 
   it('checks the destinations already done', () => {
     const done = all.map((d) => ({ ...d, done: d.id === 'fireshare' || d.id === 'sxcu:Zipline' }))
-    expect(menuFor(done).map((e) => e.done)).toEqual([true, false, false, true])
+    expect(menuFor(done).map((e) => e.done)).toEqual([true, true, false, false, true])
   })
 
   it('says which is the default, and that the ShareX hosts are public', () => {
-    expect(menuFor(all, 'fireshare').map((e) => e.hint)).toEqual(['par défaut', null, 'public', 'public'])
-    expect(menuFor(all, 'sxcu:catbox.moe').map((e) => e.hint)).toEqual([null, null, 'par défaut', 'public'])
+    expect(menuFor(all, 'fireshare').map((e) => e.hint)).toEqual([null, 'par défaut', null, 'public', 'public'])
+    // The visibility of the default profile is the default one.
+    expect(menuFor(all, 'fireshare', true).map((e) => e.hint)).toEqual(['par défaut', null, null, 'public', 'public'])
+    expect(menuFor(all, 'sxcu:catbox.moe').map((e) => e.hint)).toEqual([null, null, null, 'par défaut', 'public'])
   })
+})
 
+describe('Fireshare visibility chosen when sharing', () => {
+  it('goes to the core with the share, and again after the public warning', async () => {
+    const asked: (boolean | null)[] = []
+    const deps: ShareDeps = {
+      start: async (_id, _destination, publicVideo) => {
+        asked.push(publicVideo)
+        return { kind: 'queued', share_id: 1, url: null, name: null }
+      },
+      acceptPublic: async () => {},
+      confirmPublic: async () => true,
+    }
+    await requestShare(4, 'fireshare', deps, true)
+    await requestShare(4, 'fireshare', deps, false)
+    // « Partager »: as the profile says.
+    await requestShare(4, null, deps)
+    expect(asked).toEqual([true, false, null])
+  })
+})
+
+describe('« Partager » to a destination not configured', () => {
+  it('names it and points at the share settings', () => {
+    expect(setupNotice('Fireshare')).toBe(
+      'Destination « Fireshare » non configurée : renseignez-la dans les réglages de partage',
+    )
+    expect(setupNotice(null)).toMatch(/^Destination de partage non configurée/)
+  })
 })
 
 describe('the default destination (a hint of the menu)', () => {
@@ -215,6 +248,11 @@ describe('the badge of a card', () => {
     })
   })
 
+  it('waiting for the game to end: « En attente », no progress', () => {
+    const held = [share({ stage: 'uploading', progress: 0, waits_for_game: true })]
+    expect(badgeFor(media('queued'), held)).toEqual({ tone: 'up', label: 'En attente', progress: null })
+  })
+
   it('a share just asked shows before the media is updated', () => {
     expect(badgeFor(media('none'), [share({ stage: 'pending' })])?.label).toBe('Envoi…')
     expect(badgeFor(media('done'), [share({ stage: 'uploading', progress: 0.1 })])?.tone).toBe('up')
@@ -252,6 +290,13 @@ describe('a line of the « Partages » panel', () => {
     expect(shareStatus(share({ stage: 'linking' }))).toEqual({ tone: null, text: 'Lien…' })
   })
 
+  it('waiting for the game to end: said, never « Envoi 0 % »', () => {
+    expect(shareStatus(share({ stage: 'uploading', waits_for_game: true }))).toEqual({
+      tone: null,
+      text: 'En attente de la fin de la partie',
+    })
+  })
+
   it('waiting for another try: why, when, and which try', () => {
     const at = new Date(2026, 11, 13, 21, 42).getTime()
     const line = shareStatus(share({ stage: 'uploading', error: 'Serveur injoignable', next_try_ms: at, attempts: 3 }))
@@ -269,6 +314,14 @@ describe('a line of the « Partages » panel', () => {
       text: `Partagé · la vidéo est restée privée (2FA) · ${hhmm(at)}`,
     })
     expect(shareStatus(share({ stage: 'done', destination: 'discord' }))).toEqual({ tone: 'ok', text: 'Prêt à coller' })
+  })
+
+  it('done public: said so', () => {
+    const at = new Date(2026, 11, 13, 21, 7).getTime()
+    expect(shareStatus(share({ stage: 'done', updated_ms: at, url: 'https://x', public: true }))).toEqual({
+      tone: 'ok',
+      text: `Partagé · publique · ${hhmm(at)}`,
+    })
   })
 
   it('failed with its reason; cancelled', () => {

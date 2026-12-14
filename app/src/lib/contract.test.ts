@@ -145,7 +145,11 @@ function expectShareItem(item: Loose<ShareItem>): void {
     attempts: true,
     next_try_ms: true,
     updated_ms: true,
+    public: true,
+    waits_for_game: true,
   })
+  expect(typeof item.public).toBe('boolean')
+  expect(typeof item.waits_for_game).toBe('boolean')
   expect(SHARE_STAGES).toContain(item.stage)
   expect(item.destination).toMatch(/^(fireshare|discord|sxcu:.+)$/)
   expect(item.progress).toBeGreaterThanOrEqual(0)
@@ -542,6 +546,13 @@ describe('outside Tauri, the fake backend answers', () => {
     await expect(api.shareRetry(-1)).rejects.toBe("Ce partage n'existe plus")
     expect((await api.editorShare(clip.id)).kind).toBe('queued')
     await expect(api.shareStart(-1)).rejects.toBe("Ce média n'est plus dans la bibliothèque")
+    // Fireshare, its visibility chosen when sharing.
+    const other = items.find((i) => i.kind === 'clip' && i.id !== clip.id && i.upload_status === 'none')!
+    const publicSeen: ShareItem[] = []
+    const unlistenPublic = await api.onShareChanged((item) => publicSeen.push(item))
+    expect((await api.shareStart(other.id, 'fireshare', true)).kind).toBe('queued')
+    unlistenPublic()
+    expect(publicSeen[0]).toMatchObject({ destination: 'fireshare', public: true, waits_for_game: false })
 
     const shared = items.find((i) => i.share_url !== null)!
     expect(await api.shareCopyLink(shared.id)).toBe(shared.share_url)
@@ -578,10 +589,12 @@ describe('outside Tauri, the fake backend answers', () => {
       name: 'Zipline',
     })
     await api.shareAcceptPublic('Zipline')
-    unlistenConfig()
     expect(configs[0].share.public_ok).toEqual(['catbox.moe', 'Zipline'])
     expect((await api.shareStart(clip.id, 'sxcu:Zipline')).kind).toBe('queued')
+    // Removed: its warning is forgotten (the others stay).
     await api.shareRemoveUploader('Zipline')
+    unlistenConfig()
+    expect(configs.at(-1)?.share.public_ok).toEqual(['catbox.moe'])
     expect((await api.shareSettings()).uploaders).toEqual([])
     await expect(api.shareRemoveUploader('Zipline')).rejects.toMatch("n'est pas importé")
   })

@@ -68,6 +68,7 @@
     menuFor,
     mergeShare,
     requestShare,
+    setupNotice,
     shareShortcut,
   } from './share'
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte'
@@ -451,21 +452,31 @@
     })
   }
 
-  /// « Partager » `id` to `destination` (`null`: that of its profile). The
-  /// core says when a ShareX host must be accepted first.
-  async function startShare(id: number, destination: string | null) {
+  /// « Partager » `id` to `destination` (`null`: that of its profile),
+  /// `publicVideo` for Fireshare (`null`: as its profile says). The core
+  /// says when a ShareX host must be accepted first, and when the
+  /// destination is to be configured (the share settings open).
+  async function startShare(id: number, destination: string | null, publicVideo: boolean | null = null) {
     shareInfo = null
     await attempt(async () => {
-      const result = await requestShare(id, destination, {
-        start: shareStart,
-        acceptPublic: shareAcceptPublic,
-        confirmPublic,
-      })
+      const result = await requestShare(
+        id,
+        destination,
+        {
+          start: shareStart,
+          acceptPublic: shareAcceptPublic,
+          confirmPublic,
+        },
+        publicVideo,
+      )
       if (result?.kind === 'already_done') {
         // Nothing sent again: the link (Discord: the copy) is on the clipboard.
         shareInfo = result.url ? `Lien copié : ${result.url}` : 'Copie remise dans le presse-papier'
       } else if (result?.kind === 'in_progress') {
         panelOpen = true
+      } else if (result?.kind === 'needs_setup') {
+        shareInfo = setupNotice(result.name)
+        await goToSettings()
       }
     })
   }
@@ -489,13 +500,13 @@
     try {
       const list = await shareDestinations(item.id)
       entry.submenu = [
-        ...menuFor(list, defaultDestination(config)).map(
+        ...menuFor(list, defaultDestination(config), config?.profile.fireshare_public ?? false).map(
           (d): MenuEntry => ({
             label: d.label,
             icon: destinationIcon(d.id),
             hint: d.hint ?? undefined,
             checked: d.done,
-            run: () => void startShare(item.id, d.id),
+            run: () => void startShare(item.id, d.id, d.public),
           }),
         ),
         null,

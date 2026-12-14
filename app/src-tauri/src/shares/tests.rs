@@ -439,7 +439,7 @@ impl TestEnv {
         let media = self.media(name);
         match self
             .queue()
-            .request(self, media.id, destination, manual, false)
+            .request(self, media.id, destination, manual, false, None)
         {
             Ok(ShareRequest::Queued(id)) => id,
             other => panic!("not queued: {other:?}"),
@@ -546,7 +546,7 @@ fn a_share_goes_through_every_stage_and_copies_the_link() {
     // While it runs: the same share.
     let again = app
         .queue()
-        .request(&**app, media.id, Some("fireshare"), true, false);
+        .request(&**app, media.id, Some("fireshare"), true, false, None);
     assert_eq!(again, Ok(ShareRequest::InProgress(id)));
 
     app.hold_copies.store(false, Ordering::SeqCst);
@@ -602,7 +602,7 @@ fn a_share_goes_through_every_stage_and_copies_the_link() {
     // What the windows are told.
     let last = app.events.payloads(SHARE_CHANGED).pop().unwrap();
     let item: ShareItem = serde_json::from_value(last).unwrap();
-    assert_eq!(item, ShareItem::of(&app.share(id), "a.mp4".into()));
+    assert_eq!(item, ShareItem::of(&app.share(id), &media, false));
     assert_eq!(item.destination_label, "Fireshare");
 }
 
@@ -715,7 +715,7 @@ fn discord_copy_is_indexed_put_on_the_clipboard_and_reused() {
     // Asked again: the same copy, not made again.
     let again = app
         .queue()
-        .request(&**app, media.id, Some("discord"), true, false);
+        .request(&**app, media.id, Some("discord"), true, false, None);
     assert_eq!(again, Ok(ShareRequest::AlreadyDone { url: None }));
     assert_eq!(app.clipboard().len(), 2);
     assert_eq!(app.clipboard()[1], Clip::Files(vec![copy.clone()]));
@@ -725,7 +725,7 @@ fn discord_copy_is_indexed_put_on_the_clipboard_and_reused() {
     std::fs::remove_file(&copy).unwrap();
     let again = app
         .queue()
-        .request(&**app, media.id, Some("discord"), true, false);
+        .request(&**app, media.id, Some("discord"), true, false, None);
     assert_eq!(again, Ok(ShareRequest::Queued(id)));
     wait_until("the second copy", || {
         app.share(id).stage == ShareStage::Done && copy.is_file()
@@ -775,7 +775,7 @@ fn discord_copy_is_indexed_put_on_the_clipboard_and_reused() {
     assert_eq!(app.clipboard().pop(), Some(Clip::Image(shot.path.clone())));
     let again = app
         .queue()
-        .request(&**app, shot.id, Some("discord"), true, false);
+        .request(&**app, shot.id, Some("discord"), true, false, None);
     assert_eq!(again, Ok(ShareRequest::AlreadyDone { url: None }));
     assert_eq!(app.clipboard().pop(), Some(Clip::Image(shot.path)));
 }
@@ -806,7 +806,9 @@ fn a_second_request_for_a_done_share_returns_the_link() {
     let url = wait_stage(&app, id, ShareStage::Done).url.unwrap();
     assert_eq!(app.clipboard(), [Clip::Text(url.clone())]);
 
-    let again = app.queue().request(&**app, media.id, None, true, false);
+    let again = app
+        .queue()
+        .request(&**app, media.id, None, true, false, None);
     assert_eq!(
         again,
         Ok(ShareRequest::AlreadyDone {
@@ -838,14 +840,14 @@ fn a_second_request_for_a_done_share_returns_the_link() {
     assert_eq!(app.count("sxcu catbox.moe a.mp4"), 1);
     assert_eq!(app.count("link"), 1, "an uploader gives its link at once");
     assert_eq!(
-        ShareItem::of(&done, String::new()).destination_label,
+        ShareItem::of(&done, &media, false).destination_label,
         "catbox.moe"
     );
 
     // Unknown media, unknown destination, uploader that does not exist.
     let request = |media_id, destination| {
         app.queue()
-            .request(&**app, media_id, Some(destination), true, false)
+            .request(&**app, media_id, Some(destination), true, false, None)
             .unwrap_err()
     };
     assert_eq!(request(9999, "fireshare"), MEDIA_GONE);
@@ -862,13 +864,32 @@ fn fireshare_must_be_configured() {
     let app = app();
     start(&app);
     let media = app.media("a.mp4");
+    let ask = |destination| {
+        app.queue()
+            .request(&**app, media.id, destination, true, false, None)
+    };
     lock(&app.secrets).remove(FIRESHARE_TOKEN);
-    let refused = app.queue().request(&**app, media.id, None, true, false);
-    assert_eq!(refused, Err(FIRESHARE_UNSET.into()));
+    // Asked there: refused with why.
+    assert_eq!(ask(Some("fireshare")), Err(FIRESHARE_UNSET.into()));
+    // « Partager », the default destination: its settings are to be opened.
+    assert_eq!(ask(None), Ok(ShareRequest::NeedsSetup("Fireshare".into())));
     lock(&app.secrets).insert(FIRESHARE_TOKEN.into(), TOKEN.into());
     lock(&app.config).share.fireshare_url = None;
-    let refused = app.queue().request(&**app, media.id, None, true, false);
-    assert_eq!(refused, Err(FIRESHARE_UNSET.into()));
+    assert_eq!(ask(Some("fireshare")), Err(FIRESHARE_UNSET.into()));
+    assert_eq!(ask(None), Ok(ShareRequest::NeedsSetup("Fireshare".into())));
+    // An uploader of the profile whose secret is missing: the same.
+    let uploaders = app.state.paths.dir.join("uploaders");
+    std::fs::create_dir_all(&uploaders).unwrap();
+    std::fs::write(
+        uploaders.join("zipline.sxcu"),
+        r#"{"Name":"zipline","RequestURL":"https://zip.example/api/upload",
+            "Headers":{"Authorization":"{secret:Authorization}"},
+            "Body":"MultipartFormData","FileFormName":"file","URL":"{json:files[0].url}"}"#,
+    )
+    .unwrap();
+    lock(&app.config).share.default_destination = "sxcu:zipline".into();
+    assert_eq!(ask(None), Ok(ShareRequest::NeedsSetup("zipline".into())));
+    assert!(ask(Some("sxcu:zipline")).is_err());
     // No share was recorded.
     assert!(app.events.payloads(SHARE_CHANGED).is_empty());
     // Discord needs nothing.
@@ -1391,6 +1412,204 @@ fn manual_shares_ignore_the_game() {
     );
 }
 
+/// The last `share-changed` of the share `id`.
+fn last_item(app: &TestEnv, id: i64) -> ShareItem {
+    let event = app
+        .events
+        .payloads(SHARE_CHANGED)
+        .into_iter()
+        .rev()
+        .find(|event| event["id"] == id)
+        .unwrap();
+    serde_json::from_value(event).unwrap()
+}
+
+/// A profile of the game `exe` (folder `name`) whose uploads do `when`.
+fn game_profile(exe: &str, name: &str, when: UploadWhen) -> GameProfile {
+    GameProfile {
+        exe: exe.into(),
+        name: Some(name.into()),
+        overrides: ProfileOverrides {
+            upload_when: Some(when),
+            ..ProfileOverrides::default()
+        },
+        file: PathBuf::new(),
+    }
+}
+
+#[test]
+fn an_after_game_upload_is_capped_when_the_next_game_starts() {
+    let app = app();
+    lock(&app.config).profile.upload_when = Some(UploadWhen::AfterGame);
+    start(&app);
+    app.set_game(Some(("Jeu", "jeu.exe")));
+    app.transport.hold.store(true, Ordering::SeqCst);
+    let id = app.ask("a.mp4", None, false);
+    // Ready, held: said so to the windows.
+    wait_stage(&app, id, ShareStage::Uploading);
+    wait_until("told as waiting", || last_item(&app, id).waits_for_game);
+    let listed = crate::commands::share::shares_list_impl(&app.state, 10).unwrap();
+    assert!(
+        listed
+            .iter()
+            .any(|item| item.id == id && item.waits_for_game)
+    );
+
+    // The game ends: sent, at full rate, no longer waiting.
+    app.set_game(None);
+    wait_until("the upload starts", || {
+        app.transport.sending.load(Ordering::SeqCst)
+    });
+    wait_until("told as sent", || !last_item(&app, id).waits_for_game);
+    let from = lock(&app.transport.rates).len();
+    wait_until("a rate is seen", || !rates(&app, from).is_empty());
+    assert_eq!(rates(&app, from), [0]);
+
+    // The next game starts while it runs: capped, not paused.
+    let from = lock(&app.transport.rates).len();
+    app.set_game(Some(("Jeu", "jeu.exe")));
+    wait_until("the cap", || rates(&app, from).last() == Some(&5_000_000));
+    assert!(!app.queue().throttle.paused());
+    // Being sent: not waiting.
+    assert!(!last_item(&app, id).waits_for_game);
+    app.transport.hold.store(false, Ordering::SeqCst);
+    wait_stage(&app, id, ShareStage::Done);
+}
+
+#[test]
+fn the_rate_follows_the_profile_of_the_game_that_runs() {
+    let app = app();
+    lock(&app.config).profile.upload_when = Some(UploadWhen::Now);
+    // Another game than the one of the clips (folder `Jeu`).
+    *lock(&app.profiles) = vec![game_profile("course.exe", "Course", UploadWhen::Limited)];
+    start(&app);
+    // Asked with no game: `now`, frozen.
+    app.transport.hold.store(true, Ordering::SeqCst);
+    let id = app.ask("a.mp4", None, false);
+    let prefs: SharePrefs = serde_json::from_str(&app.share(id).settings).unwrap();
+    assert_eq!(prefs.upload_when, UploadWhen::Now);
+    wait_until("the upload starts", || {
+        app.transport.sending.load(Ordering::SeqCst)
+    });
+    let from = lock(&app.transport.rates).len();
+    // A game whose profile says `limited`: capped.
+    app.set_game(Some(("Course", "course.exe")));
+    wait_until("the cap", || rates(&app, from).last() == Some(&5_000_000));
+    // A game without a profile: the default one says `now`, free.
+    app.set_game(Some(("Autre", "autre.exe")));
+    wait_until("the cap is lifted", || rates(&app, from).last() == Some(&0));
+    app.transport.hold.store(false, Ordering::SeqCst);
+    wait_stage(&app, id, ShareStage::Done);
+
+    // By hand, under the `limited` game: free.
+    app.set_game(Some(("Course", "course.exe")));
+    app.transport.hold.store(true, Ordering::SeqCst);
+    let from = lock(&app.transport.rates).len();
+    let id = app.ask("b.mp4", None, true);
+    wait_until("the upload starts", || {
+        app.transport.sending.load(Ordering::SeqCst)
+    });
+    app.queue().game_changed();
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(rates(&app, from), [0]);
+    app.transport.hold.store(false, Ordering::SeqCst);
+    wait_stage(&app, id, ShareStage::Done);
+}
+
+#[test]
+fn visibility_is_chosen_when_sharing() {
+    use crate::commands::share::share_start_impl;
+
+    let app = app();
+    start(&app);
+    let prefs = |id: i64| -> SharePrefs { serde_json::from_str(&app.share(id).settings).unwrap() };
+    let started = |name: &str, public| {
+        let media = app.media(name);
+        share_start_impl(&**app, media.id, Some("fireshare"), public)
+            .unwrap()
+            .share_id
+            .unwrap()
+    };
+    // The profile says private: public asked, public made.
+    let id = started("a.mp4", Some(true));
+    assert!(prefs(id).public);
+    wait_stage(&app, id, ShareStage::Done);
+    assert_eq!(app.stages(id).last().map(String::as_str), Some("done"));
+    assert!(app.stages(id).contains(&"publishing".to_owned()));
+    assert!(last_item(&app, id).public);
+
+    // The profile says public: private asked, left private.
+    lock(&app.config).profile.fireshare_public = Some(true);
+    let id = started("b.mp4", Some(false));
+    assert!(!prefs(id).public);
+    wait_stage(&app, id, ShareStage::Done);
+    assert!(!app.stages(id).contains(&"publishing".to_owned()));
+    assert!(!last_item(&app, id).public);
+
+    // Nothing asked: the profile.
+    *lock(&app.transport.public) = Some(PublicError::Mfa);
+    let id = started("c.mp4", None);
+    assert!(prefs(id).public);
+    wait_stage(&app, id, ShareStage::Done);
+    // It stayed private: not said public.
+    assert!(!last_item(&app, id).public);
+    assert_eq!(app.count("public"), 2);
+
+    // A screenshot is never made public.
+    let id = started("shot.png", Some(true));
+    wait_stage(&app, id, ShareStage::Done);
+    assert!(!last_item(&app, id).public);
+}
+
+#[test]
+fn a_discord_copy_over_the_limit_now_is_made_again() {
+    let app = app();
+    lock(&app.config).share.discord_limit_mib = 1;
+    start(&app);
+    let media = app.media("a.mp4");
+    let id = app.ask("a.mp4", Some("discord"), true);
+    let copy = wait_stage(&app, id, ShareStage::Done).copy_path.unwrap();
+    assert_eq!(app.copies.load(Ordering::SeqCst), 1);
+
+    // The copy kept is now over the limit (a limit lowered, a file
+    // changed): not reused, made again by the same share.
+    std::fs::write(&copy, vec![0u8; (MIB + 1) as usize]).unwrap();
+    let again = app
+        .queue()
+        .request(&**app, media.id, Some("discord"), true, false, None);
+    assert_eq!(again, Ok(ShareRequest::Queued(id)));
+    wait_until("the new copy", || {
+        app.share(id).stage == ShareStage::Done && app.copies.load(Ordering::SeqCst) == 2
+    });
+    let made = app.share(id).copy_path.unwrap();
+    assert!(std::fs::metadata(&made).unwrap().len() <= MIB);
+    assert_eq!(app.clipboard().pop(), Some(Clip::Files(vec![made])));
+}
+
+#[test]
+fn the_copy_of_a_share_that_is_gone_is_stopped() {
+    let app = app();
+    start(&app);
+    app.hold_copies.store(true, Ordering::SeqCst);
+    let id = app.ask("a.mp4", None, false);
+    wait_stage(&app, id, ShareStage::Copying);
+    wait_until("the copy starts", || app.copies.load(Ordering::SeqCst) == 1);
+    // Deleted with its media, behind the queue's back.
+    let media = app.media("a.mp4").id;
+    app.state
+        .with_library(|library| library.forget(&[media]))
+        .unwrap()
+        .unwrap();
+    app.queue().wake();
+    // Stopped though the copy is still held.
+    wait_until("the export stops", || !app.state.exports.busy());
+    assert!(app.hold_copies.load(Ordering::SeqCst));
+    wait_until("the cache is deleted", || !app.cache(id).exists());
+    assert!(lock(&app.queue().state).copies.is_empty());
+    assert_eq!(app.copies.load(Ordering::SeqCst), 1);
+    assert!(app.toasts().is_empty());
+}
+
 #[test]
 fn strip_voice_refusal_fails_with_the_message() {
     let app = app();
@@ -1452,14 +1671,17 @@ fn an_export_of_the_editor_is_sent_as_it_is() {
     lock(&app.config).share.discord_limit_mib = 1;
     start(&app);
     let media = app.media("mix.mp4");
-    let ask =
-        |destination| match app
-            .queue()
-            .request(&**app, media.id, Some(destination), true, true)
-        {
-            Ok(ShareRequest::Queued(id)) => id,
-            other => panic!("not queued: {other:?}"),
-        };
+    let ask = |destination| match app.queue().request(
+        &**app,
+        media.id,
+        Some(destination),
+        true,
+        true,
+        None,
+    ) {
+        Ok(ShareRequest::Queued(id)) => id,
+        other => panic!("not queued: {other:?}"),
+    };
     let id = ask("fireshare");
     let done = wait_stage(&app, id, ShareStage::Done);
     assert_eq!(app.stages(id), ["pending", "uploading", "linking", "done"]);
@@ -1483,7 +1705,7 @@ fn an_export_of_the_editor_is_sent_as_it_is() {
     let other = app.media("a.mp4");
     let queued = app
         .queue()
-        .request(&**app, other.id, Some("fireshare"), true, true);
+        .request(&**app, other.id, Some("fireshare"), true, true, None);
     let Ok(ShareRequest::Queued(id)) = queued else {
         panic!("{queued:?}");
     };
@@ -1699,7 +1921,10 @@ fn a_saved_media_is_shared_on_its_own_when_its_profile_asks() {
             .unwrap()
             .unwrap()
     };
-    let saved = |name: &str| crate::host::auto_share(&**app, &app.media(name));
+    let saved = |name: &str| {
+        let game_exe = app.status().game_exe;
+        crate::host::auto_share(&**app, &app.media(name), game_exe.as_deref());
+    };
 
     // The default profile asks for nothing.
     saved("a.mp4");
@@ -2047,23 +2272,29 @@ fn a_manual_share_to_a_public_host_asks_first() {
 
     // By hand, asked or from the profile, and from the editor: refused,
     // nothing recorded nor told.
-    refused(share_start_impl(&**app, media.id, Some("sxcu:catbox.moe")));
-    refused(share_start_impl(&**app, media.id, None));
+    refused(share_start_impl(
+        &**app,
+        media.id,
+        Some("sxcu:catbox.moe"),
+        None,
+    ));
+    refused(share_start_impl(&**app, media.id, None, None));
     refused(editor_share_impl(&**app, media.id));
     assert_eq!(
-        app.queue().request(&**app, media.id, None, true, false),
+        app.queue()
+            .request(&**app, media.id, None, true, false, None),
         Ok(ShareRequest::NeedsPublicOk("catbox.moe".into()))
     );
     assert!(shares().is_empty());
     assert!(app.events.payloads(SHARE_CHANGED).is_empty());
     assert_eq!(app.media("a.mp4").upload_status, UploadStatus::None);
     // Fireshare and Discord never ask.
-    let fireshare = share_start_impl(&**app, media.id, Some("fireshare")).unwrap();
+    let fireshare = share_start_impl(&**app, media.id, Some("fireshare"), None).unwrap();
     assert_eq!(fireshare.kind, StartKind::Queued);
 
     // Accepted: the share goes.
     lock(&app.config).share.public_ok.push("catbox.moe".into());
-    let started = share_start_impl(&**app, media.id, None).unwrap();
+    let started = share_start_impl(&**app, media.id, None, None).unwrap();
     assert_eq!(started.kind, StartKind::Queued);
     assert_eq!(
         app.share(started.share_id.unwrap()).destination,
@@ -2124,7 +2355,8 @@ fn the_share_item_and_its_names() {
             "id": id, "media_id": share.media_id, "media_name": "a.mp4",
             "destination": "sxcu:catbox.moe", "destination_label": "catbox.moe",
             "stage": "pending", "progress": 0.0, "error": null, "note": null, "url": null,
-            "attempts": 0, "next_try_ms": null, "updated_ms": share.updated_ms
+            "attempts": 0, "next_try_ms": null, "updated_ms": share.updated_ms,
+            "public": false, "waits_for_game": false
         })
     );
     // Before the start: recorded, nothing else; no way to cancel.

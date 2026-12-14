@@ -64,6 +64,10 @@ pub enum StartKind {
     /// uploader `name` is to be accepted first (`share_accept_public`),
     /// then the share asked again.
     NeedsPublicOk,
+    /// Nothing asked: « Partager » to the destination of the profile (or
+    /// the default one), `name`, which is not configured: the window opens
+    /// the share settings.
+    NeedsSetup,
 }
 
 /// Answer of `share_start` and `editor_share`.
@@ -74,7 +78,8 @@ pub struct ShareStartResult {
     pub share_id: Option<i64>,
     /// The link put on the clipboard again (`already_done`, not Discord).
     pub url: Option<String>,
-    /// The uploader whose warning is to be accepted (`needs_public_ok`).
+    /// The uploader whose warning is to be accepted (`needs_public_ok`), or
+    /// the destination to configure (`needs_setup`), as shown.
     pub name: Option<String>,
 }
 
@@ -101,6 +106,12 @@ impl From<ShareRequest> for ShareStartResult {
             },
             ShareRequest::NeedsPublicOk(name) => ShareStartResult {
                 kind: StartKind::NeedsPublicOk,
+                share_id: None,
+                url: None,
+                name: Some(name),
+            },
+            ShareRequest::NeedsSetup(name) => ShareStartResult {
+                kind: StartKind::NeedsSetup,
                 share_id: None,
                 url: None,
                 name: Some(name),
@@ -393,46 +404,53 @@ fn config_of(state: &AppState) -> Result<Config, String> {
 }
 
 /// « Partager » of the library: the media `id` to `destination` (`None`:
-/// that of its profile), by hand.
+/// that of its profile), by hand. `public`: Fireshare, the video made
+/// public or left private whatever its profile says (`None`: as it says).
 pub(crate) fn share_start_impl(
     env: &dyn ShareEnv,
     id: i64,
     destination: Option<&str>,
+    public: Option<bool>,
 ) -> Result<ShareStartResult, String> {
     env.app_state()
         .shares
-        .request(env, id, destination, true, false)
+        .request(env, id, destination, true, false, public)
         .map(ShareStartResult::from)
 }
 
 /// « Partager » of the editor: its export `copy_id`, as it is when it
-/// fits, to the destination of its profile.
+/// fits, to the destination of its profile, public or not as it says.
 pub(crate) fn editor_share_impl(
     env: &dyn ShareEnv,
     copy_id: i64,
 ) -> Result<ShareStartResult, String> {
     env.app_state()
         .shares
-        .request(env, copy_id, None, true, true)
+        .request(env, copy_id, None, true, true, None)
         .map(ShareStartResult::from)
 }
 
 /// The `limit` shares last changed, most recent first.
 pub(crate) fn shares_list_impl(state: &AppState, limit: u32) -> Result<Vec<ShareItem>, String> {
-    state
+    let found = state
         .with_library(|library| -> Result<_, LibraryError> {
-            let mut items = Vec::new();
+            let mut found = Vec::new();
             for share in library.recent_shares(limit.min(MAX_LIST))? {
                 match library.get(share.media_id) {
-                    Ok(media) => items.push(ShareItem::of(&share, media.name)),
+                    Ok(media) => found.push((share, media)),
                     // Deleted with its media meanwhile.
                     Err(LibraryError::NotFound(_)) => {}
                     Err(e) => return Err(e),
                 }
             }
-            Ok(items)
+            Ok(found)
         })?
-        .map_err(|e| titled(READ_FAILED, e))
+        .map_err(|e| titled(READ_FAILED, e))?;
+    // The library released: the queue says which wait for the game.
+    Ok(found
+        .iter()
+        .map(|(share, media)| state.shares.item(share, media))
+        .collect())
 }
 
 /// « Copier le lien »: the link of the media `id` (its last share done
@@ -628,10 +646,15 @@ pub(crate) fn share_test_fireshare_impl(
 /// Imports the ShareX uploader of the `.sxcu` file `path`: read (64 KiB
 /// at most, checked before it is read), its secrets saved in the
 /// Credential Manager, the file kept without them. An uploader imported
-/// under the same name is replaced. catbox.moe is built in: its name is
-/// refused.
+/// under the same name is replaced: its new secrets and its file are
+/// written first, then the old secret fields it no longer has are deleted;
+/// an import that fails leaves the old one as it was. The « fichier
+/// public » warning accepted for that name is forgotten
+/// ([`forget_public_ok`]): asked again before the next share by hand.
+/// catbox.moe is built in: its name is refused.
 pub(crate) fn share_import_sxcu_impl(
     state: &AppState,
+    events: &dyn Events,
     secrets: &dyn SecretStore,
     path: &Path,
 ) -> Result<UploaderView, String> {
@@ -646,28 +669,42 @@ pub(crate) fn share_import_sxcu_impl(
     check_uploader_name(&name).map_err(|e| titled(NOT_IMPORTED, e))?;
     let (public, values) = sxcu::split_secrets(&uploader);
     let file = uploader_file(state, &name);
-    // The uploader it replaces: its secrets go with it.
-    if let Some(old) = saved_uploader(state, &name) {
-        for field in secret_fields(&old) {
-            if let Err(e) = secrets.delete(&uploader_key(&name, &field)) {
-                tracing::warn!("old secret of {name} not deleted: {e}");
-            }
-        }
-    }
-    let mut saved = Vec::new();
+    let old_fields = saved_uploader(state, &name)
+        .map(|old| secret_fields(&old))
+        .unwrap_or_default();
+    forget_public_ok(state, events, &name).map_err(|e| titled(NOT_IMPORTED, e))?;
+
+    // The new secrets, each with the value it replaces: put back if the
+    // import does not go through.
+    let mut replaced: Vec<(String, Option<String>)> = Vec::new();
     for (field, value) in &values {
         let key = uploader_key(&name, field);
+        let before = secrets.get(&key);
         if let Err(e) = secrets.set(&key, value) {
-            forget(secrets, &saved);
+            put_back(secrets, &replaced);
             return Err(titled(NOT_IMPORTED, e));
         }
-        saved.push(key);
+        replaced.push((key, before));
     }
+    // Written beside it, then put in its place: the old file stays whole
+    // until the new one is.
+    let partial = file.with_extension("sxcu.part");
     let written = std::fs::create_dir_all(shares::uploaders_dir(&state.paths))
-        .and_then(|()| std::fs::write(&file, sxcu::to_sxcu(&public)));
+        .and_then(|()| std::fs::write(&partial, sxcu::to_sxcu(&public)))
+        .and_then(|()| std::fs::rename(&partial, &file));
     if let Err(e) = written {
-        forget(secrets, &saved);
+        let _ = std::fs::remove_file(&partial);
+        put_back(secrets, &replaced);
         return Err(titled(NOT_IMPORTED, e));
+    }
+    // The secrets of the old one that the new one has not.
+    for field in old_fields
+        .iter()
+        .filter(|field| !values.iter().any(|(new, _)| new == *field))
+    {
+        if let Err(e) = secrets.delete(&uploader_key(&name, field)) {
+            tracing::warn!("old secret of {name} not deleted: {e}");
+        }
     }
     tracing::info!("uploader {name} imported ({} secrets)", values.len());
     Ok(uploader_view(&name, &public, secrets))
@@ -702,18 +739,51 @@ pub(crate) fn share_preview_sxcu_impl(
     })
 }
 
-/// Deletes the secrets `keys` (an import that did not go through).
-fn forget(secrets: &dyn SecretStore, keys: &[String]) {
-    for key in keys {
-        if let Err(e) = secrets.delete(key) {
-            tracing::warn!("secret {key} not deleted: {e}");
+/// Puts back the secrets `replaced` (key, value before: `None`, there was
+/// none) of an import that did not go through. Logged by key only.
+fn put_back(secrets: &dyn SecretStore, replaced: &[(String, Option<String>)]) {
+    for (key, before) in replaced {
+        let restored = match before {
+            Some(value) => secrets.set(key, value),
+            None => secrets.delete(key),
+        };
+        if let Err(e) = restored {
+            tracing::warn!("secret {key} not put back: {e}");
         }
     }
 }
 
-/// Removes the uploader imported as `name`: its secrets, then its file.
+/// Forgets that the « fichier public » warning of the uploader `name` was
+/// accepted (`[share] public_ok`, the case of its name ignored, as Windows
+/// ignores it in its file name): an uploader removed or replaced is a new
+/// host, asked again. Written as [`share_accept_public_impl`] writes:
+/// under `saving`, never over a `config.toml` changed by hand
+/// (`CONFIG_STALE`), then `config-changed`. Nothing to forget: nothing
+/// written.
+fn forget_public_ok(state: &AppState, events: &dyn Events, name: &str) -> Result<(), String> {
+    let _saving = lock(&state.saving);
+    let mut config = config_of(state)?;
+    let accepted = |known: &String| known.eq_ignore_ascii_case(name);
+    if !config.share.public_ok.iter().any(accepted) {
+        return Ok(());
+    }
+    if load_config(&state.paths).ok().as_ref() != Some(&config) {
+        return Err(CONFIG_STALE.into());
+    }
+    config.share.public_ok.retain(|known| !accepted(known));
+    save_config(&state.paths, &config).map_err(|e| titled(NOT_SAVED, e))?;
+    *lock(&state.config) = Ok(config.clone());
+    send(events, CONFIG_CHANGED, &config);
+    tracing::info!("public warning of {name} forgotten");
+    Ok(())
+}
+
+/// Removes the uploader imported as `name`: the « fichier public »
+/// warning accepted for it ([`forget_public_ok`]), its secrets, then its
+/// file.
 pub(crate) fn share_remove_uploader_impl(
     state: &AppState,
+    events: &dyn Events,
     secrets: &dyn SecretStore,
     name: &str,
 ) -> Result<(), String> {
@@ -724,6 +794,7 @@ pub(crate) fn share_remove_uploader_impl(
     }
     let uploader = saved_uploader(state, name)
         .ok_or_else(|| format!("{NOT_REMOVED} : {name} n'est pas importé"))?;
+    forget_public_ok(state, events, name).map_err(|e| titled(NOT_REMOVED, e))?;
     for field in secret_fields(&uploader) {
         secrets
             .delete(&uploader_key(name, &field))
@@ -770,9 +841,10 @@ pub async fn share_start(
     app: AppHandle,
     id: i64,
     destination: Option<String>,
+    public: Option<bool>,
 ) -> Result<ShareStartResult, String> {
     blocking(app, move |app| {
-        share_start_impl(app, id, destination.as_deref())
+        share_start_impl(app, id, destination.as_deref(), public)
     })
     .await
 }
@@ -861,6 +933,7 @@ pub async fn share_import_sxcu(app: AppHandle, path: String) -> Result<UploaderV
     blocking(app, move |app| {
         share_import_sxcu_impl(
             &app.state::<AppState>(),
+            app,
             &CredentialManager,
             Path::new(&path),
         )
@@ -879,7 +952,7 @@ pub async fn share_preview_sxcu(app: AppHandle, path: String) -> Result<SxcuPrev
 #[tauri::command]
 pub async fn share_remove_uploader(app: AppHandle, name: String) -> Result<(), String> {
     blocking(app, move |app| {
-        share_remove_uploader_impl(&app.state::<AppState>(), &CredentialManager, &name)
+        share_remove_uploader_impl(&app.state::<AppState>(), app, &CredentialManager, &name)
     })
     .await
 }

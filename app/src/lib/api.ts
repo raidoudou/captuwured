@@ -242,10 +242,13 @@ export const libraryPendingSelect = () => call<number | null>('library_pending_s
 // Shares.
 
 /// « Partager »: the media `id` to `destination` (`null`: that of its
-/// profile), by hand. `already_done`: nothing sent, the link (Discord: the
-/// copy) is on the clipboard again. The rest comes as `onShareChanged`.
-export const shareStart = (id: number, destination: string | null = null) =>
-  call<ShareStartResult>('share_start', { id, destination })
+/// profile), by hand. `publicVideo`: Fireshare, made public or left private
+/// whatever the profile says (`null`: as it says). `already_done`: nothing
+/// sent, the link (Discord: the copy) is on the clipboard again;
+/// `needs_setup`: the destination is to be configured. The rest comes as
+/// `onShareChanged`.
+export const shareStart = (id: number, destination: string | null = null, publicVideo: boolean | null = null) =>
+  call<ShareStartResult>('share_start', { id, destination, public: publicVideo })
 /// « Partager » of the editor: its export `copyId` (`ExportEvent.copy_id`),
 /// as it is when it fits, to the destination of its profile.
 export const editorShare = (copyId: number) => call<ShareStartResult>('editor_share', { copyId })

@@ -30,11 +30,16 @@ const ZIPLINE: &str = r#"{
   "FileFormName": "file"
 }"#;
 
-/// The Credential Manager of the tests.
+/// The Credential Manager of the tests; writing the key in its second field
+/// fails.
 #[derive(Default)]
-struct FakeSecrets(Mutex<HashMap<String, String>>);
+struct FakeSecrets(Mutex<HashMap<String, String>>, Mutex<Option<String>>);
 
 impl FakeSecrets {
+    fn fail_on(&self, key: Option<&str>) {
+        *self.1.lock().unwrap() = key.map(str::to_owned);
+    }
+
     fn keys(&self) -> Vec<String> {
         let mut keys: Vec<String> = self.0.lock().unwrap().keys().cloned().collect();
         keys.sort();
@@ -52,6 +57,9 @@ impl SecretStore for FakeSecrets {
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        if self.1.lock().unwrap().as_deref() == Some(key) {
+            return Err(format!("{key} not written"));
+        }
         self.0.lock().unwrap().insert(key.into(), value.into());
         Ok(())
     }
@@ -116,7 +124,7 @@ fn file(temp: &Path, name: &str, text: &str) -> PathBuf {
 
 fn import_zipline(state: &AppState, secrets: &FakeSecrets, temp: &Path) -> UploaderView {
     let path = file(temp, "zipline.sxcu", ZIPLINE);
-    share_import_sxcu_impl(state, secrets, &path).unwrap()
+    share_import_sxcu_impl(state, &Recorder::default(), secrets, &path).unwrap()
 }
 
 fn assert_no_secret(text: &str) {
@@ -213,7 +221,7 @@ fn the_preview_is_what_the_import_stores_and_writes_nothing() {
     assert!(!shares::uploaders_dir(&state.paths).exists());
 
     // The import stores what the preview said.
-    let view = share_import_sxcu_impl(&state, &secrets, &path).unwrap();
+    let view = share_import_sxcu_impl(&state, &Recorder::default(), &secrets, &path).unwrap();
     assert_eq!(view.name, preview.name);
     assert_eq!(view.secrets, preview.secrets);
     assert!(view.url.starts_with(&preview.host));
@@ -313,14 +321,15 @@ fn a_big_sxcu_or_one_named_catbox_is_refused() {
 
     // Over 64 KiB: refused on its size, whatever it holds.
     let big = file(temp.path(), "big.sxcu", &" ".repeat(64 * 1024 + 1));
-    let error = share_import_sxcu_impl(&state, &secrets, &big).unwrap_err();
+    let error = share_import_sxcu_impl(&state, &Recorder::default(), &secrets, &big).unwrap_err();
     assert!(error.contains("trop gros"), "{error}");
 
     // catbox.moe is built in: an imported one would take its place.
     for name in ["catbox.moe", "Catbox.MOE"] {
         let text = ZIPLINE.replace("\"Zipline\"", &format!("\"{name}\""));
         let path = file(temp.path(), "catbox.sxcu", &text);
-        let error = share_import_sxcu_impl(&state, &secrets, &path).unwrap_err();
+        let error =
+            share_import_sxcu_impl(&state, &Recorder::default(), &secrets, &path).unwrap_err();
         assert!(error.contains("déjà fourni par l'application"), "{error}");
     }
     // A name that is not one of a destination.
@@ -329,17 +338,23 @@ fn a_big_sxcu_or_one_named_catbox_is_refused() {
         "dots.sxcu",
         &ZIPLINE.replace("\"Zipline\"", "\"a..b\""),
     );
-    let error = share_import_sxcu_impl(&state, &secrets, &path).unwrap_err();
+    let error = share_import_sxcu_impl(&state, &Recorder::default(), &secrets, &path).unwrap_err();
     assert!(error.contains("Nom d'uploader invalide"), "{error}");
 
     // Nothing was kept, and no error holds a secret.
     assert!(secrets.keys().is_empty());
     assert!(!shares::uploaders_dir(&state.paths).exists());
-    let missing =
-        share_import_sxcu_impl(&state, &secrets, &temp.path().join("none.sxcu")).unwrap_err();
+    let missing = share_import_sxcu_impl(
+        &state,
+        &Recorder::default(),
+        &secrets,
+        &temp.path().join("none.sxcu"),
+    )
+    .unwrap_err();
     assert!(missing.starts_with(NOT_IMPORTED), "{missing}");
     assert_eq!(
-        share_remove_uploader_impl(&state, &secrets, "catbox.moe").unwrap_err(),
+        share_remove_uploader_impl(&state, &Recorder::default(), &secrets, "catbox.moe")
+            .unwrap_err(),
         "L'uploader n'a pas été retiré : catbox.moe est fourni par l'application"
     );
 }
@@ -352,7 +367,7 @@ fn an_uploader_removed_takes_its_secrets_with_it() {
     secrets.set(FIRESHARE_TOKEN, TOKEN).unwrap();
     import_zipline(&state, &secrets, temp.path());
 
-    share_remove_uploader_impl(&state, &secrets, "Zipline").unwrap();
+    share_remove_uploader_impl(&state, &Recorder::default(), &secrets, "Zipline").unwrap();
     assert_eq!(secrets.keys(), [FIRESHARE_TOKEN]);
     assert!(!uploader_file(&state, "Zipline").exists());
     assert!(
@@ -361,10 +376,151 @@ fn an_uploader_removed_takes_its_secrets_with_it() {
             .uploaders
             .is_empty()
     );
-    let error = share_remove_uploader_impl(&state, &secrets, "Zipline").unwrap_err();
+    let error =
+        share_remove_uploader_impl(&state, &Recorder::default(), &secrets, "Zipline").unwrap_err();
     assert_eq!(
         error,
         "L'uploader n'a pas été retiré : Zipline n'est pas importé"
+    );
+}
+
+/// `name` is in `[share] public_ok`, as saved and as held.
+fn accepted(state: &AppState, name: &str) -> bool {
+    let saved = load_config(&state.paths).unwrap().share.public_ok;
+    let held = lock(&state.config)
+        .as_ref()
+        .unwrap()
+        .share
+        .public_ok
+        .clone();
+    assert_eq!(saved, held);
+    saved.iter().any(|known| known == name)
+}
+
+#[test]
+fn an_uploader_removed_forgets_its_public_warning() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    let events = Recorder::default();
+    import_zipline(&state, &secrets, temp.path());
+    share_accept_public_impl(&state, &events, "catbox.moe").unwrap();
+    share_accept_public_impl(&state, &events, "Zipline").unwrap();
+    assert!(accepted(&state, "Zipline"));
+
+    // `config.toml` changed by hand: nothing removed, nothing written.
+    let mut by_hand = load_config(&state.paths).unwrap();
+    by_hand.share.discord_limit_mib = 50;
+    save_config(&state.paths, &by_hand).unwrap();
+    let error = share_remove_uploader_impl(&state, &events, &secrets, "Zipline").unwrap_err();
+    assert!(error.ends_with(CONFIG_STALE), "{error}");
+    assert!(uploader_file(&state, "Zipline").is_file());
+    assert_eq!(secrets.keys().len(), 2);
+    *lock(&state.config) = Ok(load_config(&state.paths).unwrap());
+
+    let told = events.names().len();
+    share_remove_uploader_impl(&state, &events, &secrets, "Zipline").unwrap();
+    assert!(!accepted(&state, "Zipline"));
+    // The others stay accepted, and the windows are told.
+    assert!(accepted(&state, "catbox.moe"));
+    assert_eq!(events.names()[told..], [CONFIG_CHANGED]);
+    assert_eq!(
+        events.payloads(CONFIG_CHANGED).last().unwrap()["share"]["public_ok"],
+        serde_json::json!(["catbox.moe"])
+    );
+
+    // Imported again: the warning is asked again.
+    import_zipline(&state, &secrets, temp.path());
+    let list = share_destinations_impl(&state, &secrets, None).unwrap();
+    assert!(
+        list.iter()
+            .any(|d| d.id == "sxcu:Zipline" && d.needs_public_ok)
+    );
+}
+
+#[test]
+fn an_uploader_imported_again_forgets_its_public_warning() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    let events = Recorder::default();
+    import_zipline(&state, &secrets, temp.path());
+    share_accept_public_impl(&state, &events, "Zipline").unwrap();
+    assert!(accepted(&state, "Zipline"));
+
+    // Another host under the same name: a new warning.
+    let other = file(
+        temp.path(),
+        "other.sxcu",
+        &ZIPLINE.replace("zipline.example.com", "other.example.net"),
+    );
+    share_import_sxcu_impl(&state, &events, &secrets, &other).unwrap();
+    assert!(!accepted(&state, "Zipline"));
+    assert_eq!(
+        events.names().last().map(String::as_str),
+        Some(CONFIG_CHANGED)
+    );
+    // Nothing to forget: nothing written.
+    let told = events.names().len();
+    share_import_sxcu_impl(&state, &events, &secrets, &other).unwrap();
+    assert_eq!(events.names().len(), told);
+}
+
+#[test]
+fn an_import_that_fails_leaves_the_old_uploader_as_it_was() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    let events = Recorder::default();
+    import_zipline(&state, &secrets, temp.path());
+    let before = std::fs::read_to_string(uploader_file(&state, "Zipline")).unwrap();
+
+    // New values for both fields; the second cannot be written.
+    let new = file(
+        temp.path(),
+        "new.sxcu",
+        &ZIPLINE
+            .replace(HEADER_KEY, "zipline-NEW-key")
+            .replace("folder=clips", "folder=new"),
+    );
+    secrets.fail_on(Some("uploader/Zipline/apikey"));
+    let error = share_import_sxcu_impl(&state, &events, &secrets, &new).unwrap_err();
+    assert!(error.starts_with(NOT_IMPORTED), "{error}");
+    assert_no_secret(&error);
+    // The first one written is put back; the file is the old one.
+    assert_eq!(
+        secrets.value("uploader/Zipline/Authorization").as_deref(),
+        Some(HEADER_KEY)
+    );
+    assert_eq!(
+        secrets.value("uploader/Zipline/apikey").as_deref(),
+        Some(QUERY_KEY)
+    );
+    assert_eq!(
+        std::fs::read_to_string(uploader_file(&state, "Zipline")).unwrap(),
+        before
+    );
+    assert!(
+        !uploader_file(&state, "Zipline")
+            .with_extension("sxcu.part")
+            .exists()
+    );
+
+    // Through, without its query key: the new values, the old key gone.
+    secrets.fail_on(None);
+    let without_query = file(
+        temp.path(),
+        "noquery.sxcu",
+        &ZIPLINE
+            .replace(HEADER_KEY, "zipline-NEW-key")
+            .replace("apikey=q%2FSECRET%2Bkey&", ""),
+    );
+    let view = share_import_sxcu_impl(&state, &events, &secrets, &without_query).unwrap();
+    assert_eq!(view.secrets, ["Authorization"]);
+    assert_eq!(secrets.keys(), ["uploader/Zipline/Authorization"]);
+    assert_eq!(
+        secrets.value("uploader/Zipline/Authorization").as_deref(),
+        Some("zipline-NEW-key")
     );
 }
 
@@ -705,6 +861,12 @@ fn the_json_forms_of_the_share_commands() {
     assert_eq!(
         json(ShareStartResult::from(ShareRequest::InProgress(8)))["kind"],
         "in_progress"
+    );
+    assert_eq!(
+        json(ShareStartResult::from(ShareRequest::NeedsSetup(
+            "Fireshare".into()
+        ))),
+        serde_json::json!({"kind": "needs_setup", "share_id": null, "url": null, "name": "Fireshare"})
     );
     assert_eq!(
         json(FireshareTest {

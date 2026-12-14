@@ -40,32 +40,44 @@ export const defaultDestination = (config: Config | null): string | null =>
 /// What « Partager » needs: the core (`shareStart` or `editorShare`,
 /// `shareAcceptPublic`) and the « fichier public » dialog.
 export interface ShareDeps {
-  start: (id: number, destination: string | null) => Promise<ShareStartResult>
+  /// `publicVideo`: Fireshare, public or private whatever the profile says
+  /// (`null`: as it says).
+  start: (id: number, destination: string | null, publicVideo: boolean | null) => Promise<ShareStartResult>
   acceptPublic: (name: string) => Promise<void>
   /// The dialog « Ce fichier sera public sur <name> »: `true` to share.
   confirmPublic: (name: string) => Promise<boolean>
 }
 
-/// « Partager » `id` to `destination` (`null`: that of its profile). The
-/// core decides: when it refuses for a ShareX host whose warning is not
-/// accepted (`needs_public_ok`), the user is asked for that host; accepted,
-/// it is saved and the share asked again. `null`: the user declined.
+/// « Partager » `id` to `destination` (`null`: that of its profile),
+/// `publicVideo` for Fireshare (`null`: as its profile says). The core
+/// decides: when it refuses for a ShareX host whose warning is not accepted
+/// (`needs_public_ok`), the user is asked for that host; accepted, it is
+/// saved and the share asked again. `null`: the user declined.
 export async function requestShare(
   id: number,
   destination: string | null,
   deps: ShareDeps,
+  publicVideo: boolean | null = null,
 ): Promise<ShareStartResult | null> {
-  const first = await deps.start(id, destination)
+  const first = await deps.start(id, destination, publicVideo)
   if (first.kind !== 'needs_public_ok' || first.name === null) return first
   if (!(await deps.confirmPublic(first.name))) return null
   await deps.acceptPublic(first.name)
-  return deps.start(id, destination)
+  return deps.start(id, destination, publicVideo)
 }
+
+/// What the window says when « Partager » goes to a destination not
+/// configured (`needs_setup`): the share settings are opened.
+export const setupNotice = (name: string | null) =>
+  `${name ? `Destination « ${name} »` : 'Destination de partage'} non configurée : renseignez-la dans les réglages de partage`
 
 /// An entry of « Partager vers… ».
 export interface DestinationEntry {
   id: string
   label: string
+  /// Fireshare: the video made public (`true`) or left private (`false`);
+  /// `null`: another destination.
+  public: boolean | null
   /// Already shared there: checked.
   done: boolean
   /// On the right: `par défaut`, `public` (ShareX hosts) or nothing.
@@ -73,21 +85,42 @@ export interface DestinationEntry {
 }
 
 /// The entries of « Partager vers… »: the destinations configured, plus
-/// Discord and catbox.moe, which need nothing. `defaultId`: the default
-/// destination, said as such.
-export function menuFor(destinations: readonly ShareDestination[], defaultId: string | null = null): DestinationEntry[] {
+/// Discord and catbox.moe, which need nothing. Fireshare comes twice, its
+/// visibility chosen here: « Fireshare · publique » and « Fireshare ·
+/// privée ». `defaultId`: the default destination, said as such (for
+/// Fireshare, on the visibility of the default profile, `defaultPublic`).
+export function menuFor(
+  destinations: readonly ShareDestination[],
+  defaultId: string | null = null,
+  defaultPublic = false,
+): DestinationEntry[] {
   return destinations
     .filter((d) => d.configured || d.id === 'discord' || d.id === CATBOX)
-    .map((d) => ({
-      id: d.id,
-      label: d.id === 'discord' ? 'Copier pour Discord' : d.label,
-      done: d.done,
-      hint: d.id === defaultId ? 'par défaut' : d.id.startsWith('sxcu:') ? 'public' : null,
-    }))
+    .flatMap((d): DestinationEntry[] => {
+      if (d.id === 'fireshare') {
+        return [true, false].map((pub) => ({
+          id: d.id,
+          label: `${d.label} · ${pub ? 'publique' : 'privée'}`,
+          public: pub,
+          done: d.done,
+          hint: d.id === defaultId && pub === defaultPublic ? 'par défaut' : null,
+        }))
+      }
+      return [
+        {
+          id: d.id,
+          label: d.id === 'discord' ? 'Copier pour Discord' : d.label,
+          public: null,
+          done: d.done,
+          hint: d.id === defaultId ? 'par défaut' : d.id.startsWith('sxcu:') ? 'public' : null,
+        },
+      ]
+    })
 }
 
 /// The badge of a card: `up` (« Envoi… », with the progress of its upload
-/// when known), `ok` (« Partagé ») or `ko` (« Échec »).
+/// when known; « En attente » while it waits for the game to end), `ok`
+/// (« Partagé ») or `ko` (« Échec »).
 export interface Badge {
   tone: 'up' | 'ok' | 'ko'
   label: string
@@ -99,6 +132,7 @@ export interface Badge {
 /// first (it comes before the media is updated), else its `upload_status`.
 export function badgeFor(item: Pick<MediaItem, 'id' | 'upload_status'>, shares: readonly ShareItem[]): Badge | null {
   const open = shares.find((s) => s.media_id === item.id && isOpen(s.stage))
+  if (open?.waits_for_game) return { tone: 'up', label: 'En attente', progress: null }
   if (open || item.upload_status === 'queued' || item.upload_status === 'uploading') {
     return { tone: 'up', label: 'Envoi…', progress: open?.stage === 'uploading' ? open.progress : null }
   }
@@ -137,12 +171,15 @@ export function shareStatus(share: ShareItem): { tone: 'ok' | 'ko' | null; text:
         text: `${share.error} · nouvel essai à ${clock(share.next_try_ms)} (${share.attempts}/${SHARE_MAX_ATTEMPTS})`,
       }
     }
+    // Held by `after_game`: nothing is sent before the game ends.
+    if (share.waits_for_game) return { tone: null, text: 'En attente de la fin de la partie' }
     const percent = stage === 'copying' || stage === 'uploading' ? ` ${Math.round(share.progress * 100)} %` : ''
     return { tone: null, text: stageLabel(stage) + percent }
   }
   if (stage === 'done') {
     if (share.destination === 'discord') return { tone: 'ok', text: 'Prêt à coller' }
-    return { tone: 'ok', text: ['Partagé', share.note, clock(share.updated_ms)].filter(Boolean).join(' · ') }
+    const parts = ['Partagé', share.public ? 'publique' : null, share.note, clock(share.updated_ms)]
+    return { tone: 'ok', text: parts.filter(Boolean).join(' · ') }
   }
   if (stage === 'failed') return { tone: 'ko', text: share.error ? `Échec : ${share.error}` : 'Échec' }
   return { tone: null, text: stageLabel(stage) }

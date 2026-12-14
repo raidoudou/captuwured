@@ -200,6 +200,9 @@ fn share_done() -> ShareItem {
         attempts: 1,
         next_try_ms: None,
         updated_ms: 1_765_570_500_000,
+        // Asked public, it stayed private.
+        public: false,
+        waits_for_game: false,
     }
 }
 
@@ -220,6 +223,8 @@ fn share_uploading() -> ShareItem {
         attempts: 2,
         next_try_ms: Some(1_765_570_530_000),
         updated_ms: 1_765_570_502_000,
+        public: false,
+        waits_for_game: false,
     }
 }
 

@@ -498,23 +498,29 @@ export interface ShareItem {
   /// When it is tried again, ms since the Unix epoch.
   next_try_ms: number | null
   updated_ms: number
+  /// A Fireshare video asked public that did not stay private.
+  public: boolean
+  /// Held until the game ends (`after_game`): its upload has not started.
+  waits_for_game: boolean
 }
 
 /// `StartKind` of a `ShareStartResult`.
-export type ShareStartKind = 'queued' | 'already_done' | 'in_progress' | 'needs_public_ok'
+export type ShareStartKind = 'queued' | 'already_done' | 'in_progress' | 'needs_public_ok' | 'needs_setup'
 
 /// `ShareStartResult` of `share_start` and `editor_share`. `already_done`:
 /// nothing was sent, the link (Discord: the copy) is on the clipboard again.
 /// `needs_public_ok`: nothing asked, a ShareX host whose « fichier public »
 /// warning is to be accepted first (`shareAcceptPublic(name)`), then the
-/// share asked again.
+/// share asked again. `needs_setup`: nothing asked, « Partager » goes to a
+/// destination not configured (`name`): the share settings are opened.
 export interface ShareStartResult {
   kind: ShareStartKind
   /// The share queued or in progress; `null` when already done or refused.
   share_id: number | null
   /// The link copied again (`already_done`, not Discord).
   url: string | null
-  /// The uploader whose warning is to be accepted (`needs_public_ok`).
+  /// The uploader whose warning is to be accepted (`needs_public_ok`), or
+  /// the destination to configure (`needs_setup`).
   name: string | null
 }
 

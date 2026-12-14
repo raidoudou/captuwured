@@ -184,10 +184,16 @@ impl EventSink for AppSink {
                 {
                     tracing::warn!("{LIBRARY_CHANGED} not sent: {e}");
                 }
+                // The game that runs as the file is saved, not as the
+                // thread below starts: the profile is that of the game the
+                // file comes from.
+                let game_exe = state.host.status().game_exe;
                 // Off this thread: a share reads the settings (the `config`
                 // lock), the Credential Manager and an uploader's file.
                 let app = self.0.clone();
-                crate::spawn("clipper-app-auto-share", move || auto_share(&app, &item));
+                crate::spawn("clipper-app-auto-share", move || {
+                    auto_share(&app, &item, game_exe.as_deref());
+                });
             }
             // Not a media file of the library folder.
             Ok(Ok(None)) => {}
@@ -243,25 +249,25 @@ pub(crate) fn auto_destination(
 }
 
 /// Starts the automatic share of `item`, a clip or a screenshot just saved
-/// by the engine, if its profile asks for one ([`auto_destination`]). Media
-/// added by a rescan or an export never go on their own. A share that
-/// cannot be asked (Fireshare not configured…) is told in a toast.
-pub(crate) fn auto_share(env: &dyn ShareEnv, item: &MediaItem) {
+/// by the engine, if its profile asks for one ([`auto_destination`]): that
+/// of `game_exe`, the game that ran when the file was saved. Media added by
+/// a rescan or an export never go on their own. A share that cannot be
+/// asked (Fireshare not configured…) is told in a toast.
+pub(crate) fn auto_share(env: &dyn ShareEnv, item: &MediaItem, game_exe: Option<&str>) {
     let Ok(config) = env.config() else {
         return;
     };
     let queue = &env.app_state().shares;
-    let status = env.status();
     let Some(destination) = auto_destination(
         &config,
         &env.profiles(),
-        status.game_exe.as_deref(),
+        game_exe,
         item.kind,
         queue.images_refused(),
     ) else {
         return;
     };
-    match queue.request(env, item.id, Some(&destination), false, false) {
+    match queue.request(env, item.id, Some(&destination), false, false, None) {
         Ok(asked) => tracing::info!("automatic share of {}: {asked:?}", item.name),
         Err(message) => {
             tracing::warn!("automatic share of {} not asked: {message}", item.name);

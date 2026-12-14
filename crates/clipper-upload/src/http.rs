@@ -290,9 +290,10 @@ impl Http {
         })?;
 
         let mut response = self.agent.run(request).map_err(|e| {
-            let error = transport_error(&e, headers);
-            tracing::debug!(method, url = logged, %error, "request failed");
-            error
+            // Its kind only: neither the address nor the text of the error,
+            // which may echo a key of the query.
+            tracing::debug!(method, kind = error_kind(&e), "request failed");
+            transport_error(&e, headers)
         })?;
 
         let status = response.status().as_u16();
@@ -441,6 +442,21 @@ fn transport_error(error: &ureq::Error, headers: &[(String, String)]) -> UploadE
             transient("Serveur introuvable (nom inconnu ou pas de réseau)".to_owned())
         }
         _ => transient(format!("Serveur injoignable : {detail}")),
+    }
+}
+
+/// What kind of transport error `error` is, for the log: a fixed name,
+/// never its text (which may hold the address of the request).
+fn error_kind(error: &ureq::Error) -> &'static str {
+    use ureq::Error as E;
+    match error {
+        E::Http(_) | E::BadUri(_) | E::RequireHttpsOnly(_) | E::InvalidProxyUrl => "address",
+        E::Tls(_) | E::NativeTls(_) | E::Pem(_) | E::Der(_) | E::TlsRequired => "tls",
+        E::Timeout(_) => "timeout",
+        E::HostNotFound => "host not found",
+        E::ConnectionFailed => "connection failed",
+        E::Io(_) => "io",
+        _ => "other",
     }
 }
 

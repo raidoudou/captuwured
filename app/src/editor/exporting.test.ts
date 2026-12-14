@@ -198,6 +198,16 @@ describe('sharing the copy', () => {
     })
     expect(shareLine({ ...share, stage: 'failed', error: null }).text).toBe('Échec du partage vers Fireshare')
     expect(shareLine({ ...share, stage: 'cancelled' }).text).toBe('Partage vers Fireshare annulé')
+    // Held until the game ends: said, no bar.
+    expect(shareLine({ ...share, progress: 0, waits_for_game: true })).toEqual({
+      tone: null,
+      text: 'Partage vers Fireshare : en attente de la fin de la partie',
+      progress: null,
+      open: true,
+    })
+    expect(shareLine({ ...share, stage: 'done', url: 'https://f.example/w/1', public: true }).text).toBe(
+      'Lien copié : https://f.example/w/1 · publique',
+    )
   })
 
   it('says what an answer without a share did', () => {
@@ -212,6 +222,9 @@ describe('sharing the copy', () => {
     expect(shareAnswer(result({}))).toBe('Copie remise dans le presse-papier')
     expect(shareAnswer(result({ kind: 'queued', share_id: 3 }))).toBeNull()
     expect(shareAnswer(result({ kind: 'in_progress', share_id: 3 }))).toBeNull()
+    expect(shareAnswer(result({ kind: 'needs_setup', name: 'Fireshare' }))).toBe(
+      'Destination « Fireshare » non configurée : renseignez-la dans les réglages de partage',
+    )
     expect(shareAnswer(null)).toBeNull()
   })
 })
