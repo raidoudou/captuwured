@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>008 Coupe au cœur (Tuile)</title>
+<rect width="256" height="256" fill="#E8FBF6"/>
+<path fill="#0E3B43" d="M74 28H182A46 46 0 0 1 228 74V182A46 46 0 0 1 182 228H74A46 46 0 0 1 28 182V74A46 46 0 0 1 74 28Z"/><g transform="translate(128 128) scale(.62) translate(-128 -128)"><path fill="#7FD6C2" d="M224.07 172.8A106.0 106.0 0 1 1 224.07 83.2L205.94 91.65A86.0 86.0 0 1 0 205.94 164.35Z"/><g transform="translate(12 0)"><path fill="#00A37A" d="M229.37 97.01A106.0 106.0 0 0 1 229.37 158.99L210.24 153.14A86.0 86.0 0 0 0 210.24 102.86Z"/></g><path fill="#E8FBF6" d="M80 108H142L118.92 148H80A20 20 0 0 1 80 108Z"/><g transform="translate(6.4 -12.4)"><path fill="#00A37A" d="M153.2 108H176A20 20 0 0 1 176 148H130.12Z"/></g></g>
+</svg>

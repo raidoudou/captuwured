@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>15 Casque de raid</title>
+<rect width="256" height="256" fill="#EEF5FC"/>
+<path fill="#60CDFF" d="M128 22H128A14 14 0 0 1 142 36V68A14 14 0 0 1 128 82H128A14 14 0 0 1 114 68V36A14 14 0 0 1 128 22Z"/><path fill="#0B2545" fill-rule="evenodd" d="M48 196V122A80 80 0 0 1 208 122V196A14 14 0 0 1 194 210H156L142 186H114L100 210H62A14 14 0 0 1 48 196Z M76 116H180A12 12 0 0 1 180 140H140V174H116V140H76A12 12 0 0 1 76 116Z"/><path fill="#005FB8" d="M118 84a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z"/>
+</svg>

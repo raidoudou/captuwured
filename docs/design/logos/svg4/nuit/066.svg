@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>066 Le point s'échappe (Tuile)</title>
+<rect width="256" height="256" fill="#16181D"/>
+<path fill="#FFFFFF" d="M74 28H182A46 46 0 0 1 228 74V182A46 46 0 0 1 182 228H74A46 46 0 0 1 28 182V74A46 46 0 0 1 74 28Z"/><g transform="translate(128 128) scale(.62) translate(-128 -128)"><path fill="#16181D" fill-rule="evenodd" d="M59.1 84H160.9A23.1 23.1 0 0 1 184 107.1V200.9A23.1 23.1 0 0 1 160.9 224H59.1A23.1 23.1 0 0 1 36 200.9V107.1A23.1 23.1 0 0 1 59.1 84ZM66.04 98.98H153.96A13.167 13.167 0 0 1 167.13 112.15V177.51A13.167 13.167 0 0 1 153.96 190.68H66.04A13.167 13.167 0 0 1 52.87 177.51V112.15A13.167 13.167 0 0 1 66.04 98.98Z"/><g transform="rotate(-40 200 58)"><path stroke="#5B616D" fill="none" stroke-width="8.36" stroke-linecap="round" d="M146.54 42.38H169.64 M127.84 58H169.64 M146.54 73.62H169.64"/><path fill="#FF5A4E" d="M178 58a22 22 0 1 0 44 0a22 22 0 1 0 -44 0Z"/></g></g>
+</svg>

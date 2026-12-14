@@ -15,6 +15,7 @@
   import type { Snippet } from 'svelte'
 
   import Icon from './Icon.svelte'
+  import Logo from './Logo.svelte'
 
   // The frame of the library and settings windows (mockup B): a bar of
   // 48 px (logo, name, `top` in the middle), the navigation column, and
@@ -30,9 +31,7 @@
 
 <div class="frame">
   <header class="tb">
-    <svg class="logo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"
-      ><path d="M1.5 5V1.5H5M11 1.5h3.5V5M14.5 11v3.5H11M5 14.5H1.5V11" /><circle cx="8" cy="8" r="2.3" fill="currentColor" stroke="none" /></svg
-    >
+    <span class="logo"><Logo /></span>
     <span class="title">Raidtech Clipper</span>
     <div class="center">{@render top?.()}</div>
   </header>
@@ -68,7 +67,6 @@
     width: 16px;
     height: 16px;
     margin: 0 10px 0 16px;
-    color: var(--acc);
     grid-column: 1;
     grid-row: 1;
   }

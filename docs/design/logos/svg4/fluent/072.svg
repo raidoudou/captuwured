@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>072 Touche ronde filante (Tuile)</title>
+<rect width="256" height="256" fill="#EEF5FC"/>
+<path fill="#0B2545" d="M74 28H182A46 46 0 0 1 228 74V182A46 46 0 0 1 182 228H74A46 46 0 0 1 28 182V74A46 46 0 0 1 74 28Z"/><g transform="translate(128 128) scale(.62) translate(-128 -128)"><path fill="#EEF5FC" fill-rule="evenodd" d="M118 128a52 52 0 1 0 104 0a52 52 0 1 0 -104 0ZM134 120a36 36 0 1 0 72 0a36 36 0 1 0 -72 0Z"/><path fill="#005FB8" d="M152 120a18 18 0 1 0 36 0a18 18 0 1 0 -36 0Z"/><path stroke="#60CDFF" fill="none" stroke-width="14" stroke-linecap="round" d="M60 98H108 M28 128H108 M60 158H108"/></g>
+</svg>

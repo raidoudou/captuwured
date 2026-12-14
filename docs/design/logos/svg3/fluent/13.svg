@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>13 Croix directionnelle</title>
+<rect width="256" height="256" fill="#EEF5FC"/>
+<path fill="#0B2545" d="M50 96H206A14 14 0 0 1 220 110V146A14 14 0 0 1 206 160H50A14 14 0 0 1 36 146V110A14 14 0 0 1 50 96Z"/><path fill="#0B2545" d="M110 36H146A14 14 0 0 1 160 50V206A14 14 0 0 1 146 220H110A14 14 0 0 1 96 206V50A14 14 0 0 1 110 36Z"/><path fill="#60CDFF" d="M128 52L142 76L114 76Z"/><path fill="#60CDFF" d="M128 204L114 180L142 180Z"/><path fill="#60CDFF" d="M52 128L76 114L76 142Z"/><path fill="#005FB8" d="M206 128L180 113L180 143Z"/><path fill="#EEF5FC" d="M108 128a20 20 0 1 0 40 0a20 20 0 1 0 -40 0Z"/>
+</svg>

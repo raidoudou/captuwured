@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>01 Cassette</title>
+<rect width="256" height="256" fill="#FFFFFF"/>
+<path fill="#111111" d="M46 58H210A18 18 0 0 1 228 76V180A18 18 0 0 1 210 198H46A18 18 0 0 1 28 180V76A18 18 0 0 1 46 58Z"/><path fill="#FFFFFF" d="M60 78H196A12 12 0 0 1 208 90V134A12 12 0 0 1 196 146H60A12 12 0 0 1 48 134V90A12 12 0 0 1 60 78Z"/><path fill="#111111" d="M68 112a24 24 0 1 0 48 0a24 24 0 1 0 -48 0Z"/><path fill="#FFFFFF" d="M84 112a8 8 0 1 0 16 0a8 8 0 1 0 -16 0Z"/><path fill="#111111" d="M140 112a24 24 0 1 0 48 0a24 24 0 1 0 -48 0Z"/><path fill="#FFFFFF" d="M156 112a8 8 0 1 0 16 0a8 8 0 1 0 -16 0Z"/><path stroke="#111111" fill="none" stroke-width="4" d="M92 136H164"/><path fill="#111111" d="M84 170L172 170L184 198L72 198Z"/><path fill="#FFFFFF" d="M40 72a4 4 0 1 0 8 0a4 4 0 1 0 -8 0ZM208 72a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z"/>
+</svg>

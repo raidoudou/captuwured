@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>17 Chrono</title>
+<circle fill="none" stroke="#111111" stroke-width="22" cx="128" cy="140" r="80"/>
+<path fill="#111111" d="M110 22H146A4 4 0 0 1 150 26V40A4 4 0 0 1 146 44H110A4 4 0 0 1 106 40V26A4 4 0 0 1 110 22Z M120 44H136V56H120Z"/>
+<path class="a" fill="#111111" d="M128 140L128 84A56 56 0 0 1 176.5 112Z"/>
+</svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>16 Bannière</title>
+<rect width="256" height="256" fill="#16181D"/>
+<path stroke="#5B616D" fill="none" stroke-width="10" stroke-linecap="round" d="M64 40V226"/><path fill="#FFFFFF" fill-rule="evenodd" d="M64 44C112 26 160 60 208 44L182 96L208 148C160 164 112 130 64 148ZM108 73V119L147.84 96Z"/><path fill="#FF5A4E" d="M52 30a12 12 0 1 0 24 0a12 12 0 1 0 -24 0Z"/>
+</svg>

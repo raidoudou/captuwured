@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>03 Sablier</title>
+<path fill="#111111" d="M66 28H190A10 10 0 0 1 200 38V40A10 10 0 0 1 190 50H66A10 10 0 0 1 56 40V38A10 10 0 0 1 66 28Z M66 206H190A10 10 0 0 1 200 216V218A10 10 0 0 1 190 228H66A10 10 0 0 1 56 218V216A10 10 0 0 1 66 206Z"/>
+<path fill="none" stroke="#111111" stroke-width="14" stroke-linejoin="round" d="M80 66H176L128 120Z"/>
+<path class="a" fill="#111111" d="M128 136L184 192H72Z"/>
+</svg>

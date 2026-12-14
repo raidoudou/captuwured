@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>006 Clef (Tuile)</title>
+<rect width="256" height="256" fill="#16181D"/>
+<path fill="#FFFFFF" d="M74 28H182A46 46 0 0 1 228 74V182A46 46 0 0 1 182 228H74A46 46 0 0 1 28 182V74A46 46 0 0 1 74 28Z"/><g transform="translate(128 128) scale(.62) translate(-128 -128)"><path fill="#16181D" d="M132.38 148.52A60.0 60.0 0 1 1 132.38 107.48L113.59 114.32A40.0 40.0 0 1 0 113.59 141.68Z"/><path fill="#16181D" d="M124 116H196L182.15 140H124A12 12 0 0 1 124 116Z"/><g transform="translate(4 -8)"><path fill="#FF5A4E" d="M203 116H224A12 12 0 0 1 224 140H189.15Z"/></g><path fill="#5B616D" d="M62 128a14 14 0 1 0 28 0a14 14 0 1 0 -28 0Z"/></g>
+</svg>

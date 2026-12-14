@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>19 Hexagone éclair</title>
+<rect width="256" height="256" fill="#1A0E08"/>
+<path fill="#7A3A12" d="M128 128L128 28L214.6 78Z"/><path fill="#FF7A1A" d="M128 128L214.6 78L214.6 178Z"/><path fill="#7A3A12" d="M128 128L214.6 178L128 228Z"/><path fill="#FF7A1A" d="M128 128L128 228L41.4 178Z"/><path fill="#7A3A12" d="M128 128L41.4 178L41.4 78Z"/><path fill="#FF7A1A" d="M128 128L41.4 78L128 28Z"/><path stroke="#1A0E08" fill="none" stroke-width="4" stroke-linejoin="round" d="M128 128L128 28M128 128L214.6 78M128 128L214.6 178M128 128L128 228M128 128L41.4 178M128 128L41.4 78"/><path stroke="#1A0E08" fill="none" stroke-width="14" stroke-linejoin="round" d="M140 46L94 136H124L110 210L166 114H134L158 46Z"/><path fill="#FFD08A" d="M140 46L94 136H124L110 210L166 114H134L158 46Z"/>
+</svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>030 Comète annulaire (Tuile)</title>
+<rect width="256" height="256" fill="#16181D"/>
+<path fill="#FFFFFF" d="M74 28H182A46 46 0 0 1 228 74V182A46 46 0 0 1 182 228H74A46 46 0 0 1 28 182V74A46 46 0 0 1 74 28Z"/><g transform="translate(128 128) scale(.62) translate(-128 -128)"><g transform="translate(-4 0)"><path fill="#16181D" d="M208.85 148.66A44.0 44.0 0 1 1 208.85 107.34L194.72 114.85A28.0 28.0 0 1 0 194.72 141.15Z"/><g transform="translate(8 0)"><path fill="#FF5A4E" d="M211.59 113.65A44.0 44.0 0 0 1 211.59 142.35L196.47 137.13A28.0 28.0 0 0 0 196.47 118.87Z"/></g><path stroke="#5B616D" fill="none" stroke-width="14" stroke-linecap="round" d="M80 104H118 M42 128H118 M80 152H118"/></g></g>
+</svg>

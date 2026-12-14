@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>06 Coupe en biais</title>
+<g transform="translate(0 10)">
+<path fill="#111111" d="M64 96H172L135.05 160H64A32 32 0 0 1 64 96Z"/>
+<path class="a" fill="#111111" transform="translate(10 -20)" d="M190 96H192A32 32 0 0 1 192 160H153.05Z"/>
+</g>
+</svg>

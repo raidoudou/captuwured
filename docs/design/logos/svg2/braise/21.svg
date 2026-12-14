@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>21 Comète cadrée</title>
+<rect width="256" height="256" fill="#1A0E08"/>
+<path fill="#7A3A12" d="M40 40H96V64H64V96H40Z M216 40V96H192V64H160V40Z M216 216H160V192H192V160H216Z M40 216V160H64V192H96V216Z"/><path stroke="#FF7A1A" fill="none" stroke-width="12" stroke-linecap="round" d="M92 108H110 M72 128H110 M92 148H110"/><path fill="#FFD08A" d="M118 128a30 30 0 1 0 60 0a30 30 0 1 0 -60 0Z"/>
+</svg>

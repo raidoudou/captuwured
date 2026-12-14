@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>012 Écrou (Tuile)</title>
+<rect width="256" height="256" fill="#FFFFFF"/>
+<path fill="#111111" d="M74 28H182A46 46 0 0 1 228 74V182A46 46 0 0 1 182 228H74A46 46 0 0 1 28 182V74A46 46 0 0 1 74 28Z"/><g transform="translate(128 128) scale(.62) translate(-128 -128)"><path fill="#FFFFFF" d="M206.53 174.01A98.0 98.0 0 1 1 206.53 81.99L181.81 95.14A70.0 70.0 0 1 0 181.81 160.86Z"/><path fill="#9AA0A8" d="M98 128a22 22 0 1 0 44 0a22 22 0 1 0 -44 0Z"/><g transform="translate(10 0)"><path fill="#E5322D" d="M198 96L222 110L222 160L198 146Z"/></g></g>
+</svg>

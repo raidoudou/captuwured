@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>13 Touche en relief</title>
+<rect width="256" height="256" fill="#FFFFFF"/>
+<path fill="#9AA0A8" d="M70 56H186A30 30 0 0 1 216 86V186A30 30 0 0 1 186 216H70A30 30 0 0 1 40 186V86A30 30 0 0 1 70 56Z"/><path fill="#111111" d="M78 40H178A22 22 0 0 1 200 62V154A22 22 0 0 1 178 176H78A22 22 0 0 1 56 154V62A22 22 0 0 1 78 40Z"/><path fill="#E5322D" d="M98 106a30 30 0 1 0 60 0a30 30 0 1 0 -60 0Z"/><path fill="#FFFFFF" d="M110 96a7 7 0 1 0 14 0a7 7 0 1 0 -14 0Z"/>
+</svg>

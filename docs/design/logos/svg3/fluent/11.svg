@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>11 Sélection</title>
+<rect width="256" height="256" fill="#EEF5FC"/>
+<path stroke="#60CDFF" fill="none" stroke-width="7" stroke-dasharray="16 10" d="M50 66H206V190H50Z"/><path fill="#0B2545" d="M43 55H57A4 4 0 0 1 61 59V73A4 4 0 0 1 57 77H43A4 4 0 0 1 39 73V59A4 4 0 0 1 43 55Z"/><path fill="#0B2545" d="M199 55H213A4 4 0 0 1 217 59V73A4 4 0 0 1 213 77H199A4 4 0 0 1 195 73V59A4 4 0 0 1 199 55Z"/><path fill="#0B2545" d="M43 179H57A4 4 0 0 1 61 183V197A4 4 0 0 1 57 201H43A4 4 0 0 1 39 197V183A4 4 0 0 1 43 179Z"/><path fill="#0B2545" d="M110 128a18 18 0 1 0 36 0a18 18 0 1 0 -36 0Z"/><path stroke="#EEF5FC" fill="none" stroke-width="12" stroke-linejoin="round" d="M170 152V222L187 206L199 232L213 226L201 201H225Z"/><path fill="#005FB8" d="M170 152V222L187 206L199 232L213 226L201 201H225Z"/>
+</svg>

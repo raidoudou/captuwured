@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>093 Touche ronde complète (Seul)</title>
+<rect width="256" height="256" fill="#E8FBF6"/>
+<path fill="#0E3B43" fill-rule="evenodd" d="M28 128a100 100 0 1 0 200 0a100 100 0 1 0 -200 0ZM56 116a72 72 0 1 0 144 0a72 72 0 1 0 -144 0Z"/><path fill="#7FD6C2" d="M173.03 142A52.0 52.0 0 1 1 173.03 90L162.64 96A40.0 40.0 0 1 0 162.64 136Z"/><path fill="#0E3B43" d="M103 109H160L151.92 123H103A7 7 0 0 1 103 109Z"/><path fill="#00A37A" d="M171 100a13 13 0 1 0 26 0a13 13 0 1 0 -26 0Z"/>
+</svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>022 Touche ronde (Tuile)</title>
+<rect width="256" height="256" fill="#FFFFFF"/>
+<path fill="#111111" d="M74 28H182A46 46 0 0 1 228 74V182A46 46 0 0 1 182 228H74A46 46 0 0 1 28 182V74A46 46 0 0 1 74 28Z"/><g transform="translate(128 128) scale(.62) translate(-128 -128)"><path fill="#FFFFFF" fill-rule="evenodd" d="M28 128a100 100 0 1 0 200 0a100 100 0 1 0 -200 0ZM56 116a72 72 0 1 0 144 0a72 72 0 1 0 -144 0Z"/><path fill="#111111" d="M169.5 138.07A47.0 47.0 0 1 1 169.5 93.93L157.14 100.51A33.0 33.0 0 1 0 157.14 131.49Z"/><g transform="translate(8 0)"><path fill="#FFFFFF" d="M172.43 100.67A47.0 47.0 0 0 1 172.43 131.33L159.19 126.77A33.0 33.0 0 0 0 159.19 105.23Z"/></g></g>
+</svg>

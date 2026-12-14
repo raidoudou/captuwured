@@ -1,0 +1,11 @@
+{
+  "about": "Palettes de couleur de Raidtech Clipper, issues des planches de logos (docs/design/logos). Chacune a quatre rôles : ground (fond), main (ton principal), support (ton d'appui) et accent. Pensées pour servir aussi de base à des thèmes de l'app (voir app/src/lib/theme.css).",
+  "palettes": [
+    { "id": "rec",     "name": "Rec",     "scheme": "light", "ground": "#FFFFFF", "main": "#111111", "support": "#9AA0A8", "accent": "#E5322D" },
+    { "id": "nuit",    "name": "Nuit",    "scheme": "dark",  "ground": "#16181D", "main": "#FFFFFF", "support": "#5B616D", "accent": "#FF5A4E" },
+    { "id": "fluent",  "name": "Fluent",  "scheme": "light", "ground": "#EEF5FC", "main": "#0B2545", "support": "#60CDFF", "accent": "#005FB8" },
+    { "id": "braise",  "name": "Braise",  "scheme": "dark",  "ground": "#1A0E08", "main": "#FF7A1A", "support": "#7A3A12", "accent": "#FFD08A" },
+    { "id": "glacier", "name": "Glacier", "scheme": "light", "ground": "#E8FBF6", "main": "#0E3B43", "support": "#7FD6C2", "accent": "#00A37A" },
+    { "id": "mono",    "name": "Mono",    "scheme": "light", "ground": "#FFFFFF", "main": "#111111", "support": "#111111", "accent": "#111111" }
+  ]
+}

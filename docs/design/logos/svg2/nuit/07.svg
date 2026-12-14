@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>07 Pistes</title>
+<rect width="256" height="256" fill="#16181D"/>
+<path fill="#FFFFFF" d="M52 64H150L131.54 96H52A16 16 0 0 1 52 64Z"/><g transform="translate(8 -8)"><path fill="#FF5A4E" d="M162 64H204A16 16 0 0 1 204 96H143.54Z"/></g><path fill="#5B616D" d="M52 112H150L131.54 144H52A16 16 0 0 1 52 112Z"/><g transform="translate(8 -8)"><path fill="#FF5A4E" d="M162 112H204A16 16 0 0 1 204 144H143.54Z"/></g><path fill="#5B616D" d="M52 160H150L131.54 192H52A16 16 0 0 1 52 160Z"/><g transform="translate(8 -8)"><path fill="#FF5A4E" d="M162 160H204A16 16 0 0 1 204 192H143.54Z"/></g>
+</svg>

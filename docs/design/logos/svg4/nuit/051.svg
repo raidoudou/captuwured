@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>051 Barre en point (Seul)</title>
+<rect width="256" height="256" fill="#16181D"/>
+<path fill="#FFFFFF" d="M52 104H140L112.3 152H52A24 24 0 0 1 52 104Z"/><path fill="#FF5A4E" d="M162 108a30 30 0 1 0 60 0a30 30 0 1 0 -60 0Z"/><path stroke="#5B616D" fill="none" stroke-width="12" stroke-linecap="round" d="M80 168H140"/>
+</svg>

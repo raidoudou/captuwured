@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>13 Viseur rec</title>
+<path fill="#111111" d="M40 40H96V64H64V96H40Z M216 40V96H192V64H160V40Z M216 216H160V192H192V160H216Z M40 216V160H64V192H96V216Z"/>
+<circle class="a" fill="#111111" cx="128" cy="128" r="36"/>
+</svg>

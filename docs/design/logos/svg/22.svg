@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>22 Comète</title>
+<g transform="translate(10 0)">
+<g fill="none" stroke="#111111" stroke-width="16" stroke-linecap="round">
+<path d="M64 98H108 M28 128H108 M64 158H108"/>
+</g>
+<circle class="a" fill="#111111" cx="166" cy="128" r="42"/>
+</g>
+</svg>

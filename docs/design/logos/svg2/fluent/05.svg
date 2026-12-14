@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>05 Anneau écran</title>
+<rect width="256" height="256" fill="#EEF5FC"/>
+<g transform="translate(-9 0)"><path fill="#0B2545" d="M216.33 179A102 102 0 1 1 216.33 77L199.01 87A82 82 0 1 0 199.01 169Z"/><path fill="#60CDFF" d="M90 94H166A12 12 0 0 1 178 106V150A12 12 0 0 1 166 162H90A12 12 0 0 1 78 150V106A12 12 0 0 1 90 94Z"/><path fill="#EEF5FC" d="M114 110V146L145.18 128Z"/><g transform="translate(18 0)"><path fill="#005FB8" d="M222.57 89.79A102 102 0 0 1 222.57 166.21L204.03 158.72A82 82 0 0 0 204.03 97.28Z"/></g></g>
+</svg>

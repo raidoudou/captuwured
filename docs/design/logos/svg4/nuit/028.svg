@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>028 Orbite (Tuile)</title>
+<rect width="256" height="256" fill="#16181D"/>
+<path fill="#FFFFFF" d="M74 28H182A46 46 0 0 1 228 74V182A46 46 0 0 1 182 228H74A46 46 0 0 1 28 182V74A46 46 0 0 1 74 28Z"/><g transform="translate(128 128) scale(.62) translate(-128 -128)"><path fill="#5B616D" fill-rule="evenodd" d="M39 128a89.0 89.0 0 1 0 178 0a89.0 89.0 0 1 0 -178 0ZM49 128a79.0 79.0 0 1 0 158 0a79.0 79.0 0 1 0 -158 0Z"/><path fill="#16181D" d="M82 48.33A92 92 0 0 1 165.42 43.95L158.91 58.57A76 76 0 0 0 90 62.18Z"/><path fill="#16181D" d="M50.92 83.5A89 89 0 0 1 73.21 57.87L79.36 65.75A79 79 0 0 0 59.58 88.5Z"/><path fill="#16181D" d="M42.32 112.89A87 87 0 0 1 47.34 95.41L52.9 97.66A81 81 0 0 0 48.23 113.93Z"/><path fill="#FF5A4E" d="M165.4 68.6a22 22 0 1 0 44 0a22 22 0 1 0 -44 0Z"/><path fill="#16181D" d="M110 128a18 18 0 1 0 36 0a18 18 0 1 0 -36 0Z"/></g>
+</svg>

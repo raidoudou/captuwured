@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>21 Cube</title>
+<rect width="256" height="256" fill="#1A0E08"/>
+<path fill="#7A3A12" d="M128 32L211.14 80L128 128L44.86 80Z"/><path fill="#FF7A1A" d="M44.86 80L128 128L128 224L44.86 176Z"/><path fill="#FFD08A" d="M128 128L211.14 80L211.14 176L128 224Z"/><path stroke="#1A0E08" fill="none" stroke-width="4" stroke-linejoin="round" d="M44.86 80L128 128L211.14 80 M128 128L128 224"/><path fill="#1A0E08" d="M152.94 139.52L152.94 183.68L187.86 141.44Z"/>
+</svg>

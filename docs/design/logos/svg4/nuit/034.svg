@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>034 Traînées circulaires (Tuile)</title>
+<rect width="256" height="256" fill="#16181D"/>
+<path fill="#FFFFFF" d="M74 28H182A46 46 0 0 1 228 74V182A46 46 0 0 1 182 228H74A46 46 0 0 1 28 182V74A46 46 0 0 1 74 28Z"/><g transform="translate(128 128) scale(.62) translate(-128 -128)"><g transform="translate(128 128) scale(1.25) translate(-112 -84)"><path fill="#16181D" d="M49.22 114.11A80 80 0 0 1 165.56 57.36L158.99 69.73A66 66 0 0 0 63 116.54Z"/><path fill="#5B616D" d="M84.7 103A50 50 0 0 1 148.34 82.32L144.27 91.46A40 40 0 0 0 93.36 108Z"/><path fill="#5B616D" d="M49.86 62.44A102 102 0 0 1 169.49 34.82L166.23 42.13A94 94 0 0 0 55.99 67.58Z"/><path fill="#FF5A4E" d="M159.62 76.38a20 20 0 1 0 40 0a20 20 0 1 0 -40 0Z"/></g></g>
+</svg>

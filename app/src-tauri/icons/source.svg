@@ -1,10 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- Provisional icon: initials RC on the accent color. Replace this file with the final logo. -->
-  <rect x="32" y="32" width="960" height="960" rx="200" fill="#005FB8"/>
-  <g fill="none" stroke="#FFFFFF" stroke-width="88" stroke-linecap="round" stroke-linejoin="round">
-    <!-- R -->
-    <path d="M200 760 V264 H380 A124 124 0 0 1 380 512 H200 M370 512 L500 760"/>
-    <!-- C -->
-    <path d="M824 340 A190 248 0 1 0 824 684"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="1024" height="1024">
+<title>Raidtech Clipper</title>
+<rect width="256" height="256" rx="56" fill="#005FB8"/>
+<g transform="translate(128 128) scale(.7) translate(-128 -128)"><path fill="#FFFFFF" d="M78 213.67A92 92 0 0 1 170 54.33L153 83.77A58 58 0 0 0 95 184.23Z"/><g transform="translate(9 -16)"><path fill="#FFFFFF" d="M170 54.33A92 92 0 0 1 78 213.67L95 184.23A58 58 0 0 0 153 83.77Z"/></g></g>
 </svg>

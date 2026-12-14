@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>10 Pastille coupée</title>
+<rect width="256" height="256" fill="#FFFFFF"/>
+<path fill="#111111" d="M76 32H180A44 44 0 0 1 224 76V180A44 44 0 0 1 180 224H76A44 44 0 0 1 32 180V76A44 44 0 0 1 76 32Z"/><path fill="#FFFFFF" d="M80 106H146L120.61 150H80A22 22 0 0 1 80 106Z"/><g transform="translate(6 -12)"><path fill="#E5322D" d="M160 106H176A22 22 0 0 1 176 150H134.61Z"/></g>
+</svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>08 Tête de lecture</title>
+<rect width="256" height="256" fill="#FFFFFF"/>
+<path fill="#111111" d="M52 110H150L122.3 158H52A24 24 0 0 1 52 110Z"/><g transform="translate(6 -12)"><path fill="#9AA0A8" d="M166 110H204A24 24 0 0 1 204 158H138.3Z"/></g><path stroke="#E5322D" fill="none" stroke-width="8" stroke-linecap="round" d="M138 64V200"/><path fill="#E5322D" d="M124 44H152L138 68.25Z"/>
+</svg>

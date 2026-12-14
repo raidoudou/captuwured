@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>04 Pile de clips</title>
+<g fill="none" stroke="#111111" stroke-width="12" stroke-linecap="round">
+<path d="M46 164V74A18 18 0 0 1 64 56H184"/>
+<path d="M68 186V96A18 18 0 0 1 86 78H206"/>
+</g>
+<path class="a" fill="#111111" fill-rule="evenodd" d="M106 100H206A18 18 0 0 1 224 118V192A18 18 0 0 1 206 210H106A18 18 0 0 1 88 192V118A18 18 0 0 1 106 100Z M142 132V178L181.84 155Z"/>
+</svg>

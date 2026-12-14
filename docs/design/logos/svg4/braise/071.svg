@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>071 Touche ronde filante (Seul)</title>
+<rect width="256" height="256" fill="#1A0E08"/>
+<path fill="#FF7A1A" fill-rule="evenodd" d="M118 128a52 52 0 1 0 104 0a52 52 0 1 0 -104 0ZM134 120a36 36 0 1 0 72 0a36 36 0 1 0 -72 0Z"/><path fill="#FFD08A" d="M152 120a18 18 0 1 0 36 0a18 18 0 1 0 -36 0Z"/><path stroke="#7A3A12" fill="none" stroke-width="14" stroke-linecap="round" d="M60 98H108 M28 128H108 M60 158H108"/>
+</svg>

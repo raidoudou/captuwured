@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>23 Réticule</title>
+<g fill="none" stroke="#111111" stroke-width="20">
+<path d="M208 128A80 80 0 1 1 128 48"/>
+<path stroke-linecap="round" d="M128 30V66 M128 190V226 M30 128H66 M190 128H226"/>
+</g>
+<circle class="a" fill="#111111" cx="128" cy="128" r="16"/>
+</svg>

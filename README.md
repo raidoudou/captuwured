@@ -121,8 +121,11 @@ tierces, puis la commiter :
 .\scripts\third-party-licenses.ps1
 ```
 
-L'icône est provisoire : elle est générée depuis `app\src-tauri\icons\source.svg`. Pour la changer, remplacer ce
-fichier puis lancer, depuis `app\` : `npm run tauri icon src-tauri/icons/source.svg`.
+Le logo (« Anneau tranché ») vient de `docs\design\logo\` : `make.py` écrit ses fichiers et la source de l'icône,
+`app\src-tauri\icons\source.svg`. Pour régénérer les icônes : `python docs\design\logo\make.py` puis, depuis `app\` :
+`npm run tauri icon src-tauri/icons/source.svg` ; supprimer les dossiers `android\` et `ios\` qu'il crée et copier
+`src-tauri\icons\icon.ico` vers `public\favicon.ico`. Dans l'interface, le logo (`Logo.svelte`) prend la couleur
+d'accent du thème ; l'icône Windows reste fixe (bleu par défaut).
 
 ## FFmpeg épinglé
 

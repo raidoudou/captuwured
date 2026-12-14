@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>23 Origami</title>
+<rect width="256" height="256" fill="#1A0E08"/>
+<path fill="#FF7A1A" d="M56 44L56 212L100 118Z"/><path fill="#7A3A12" d="M56 44L201.5 128L100 118Z"/><path fill="#FFD08A" d="M56 212L201.5 128L100 118Z"/><path stroke="#1A0E08" fill="none" stroke-width="4" stroke-linejoin="round" d="M56 44L100 118L56 212 M100 118L201.5 128"/>
+</svg>

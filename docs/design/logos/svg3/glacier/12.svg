@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>12 Instantané</title>
+<rect width="256" height="256" fill="#E8FBF6"/>
+<g transform="translate(0 0)"><g transform="rotate(-6 128 128)"><path fill="#7FD6C2" d="M62 28H194A10 10 0 0 1 204 38V218A10 10 0 0 1 194 228H62A10 10 0 0 1 52 218V38A10 10 0 0 1 62 28Z"/><path fill="#0E3B43" d="M70 42H186A4 4 0 0 1 190 46V162A4 4 0 0 1 186 166H70A4 4 0 0 1 66 162V46A4 4 0 0 1 70 42Z"/><path fill="#00A37A" d="M146 78a14 14 0 1 0 28 0a14 14 0 1 0 -28 0Z"/><path fill="#7FD6C2" d="M66 166L106 108L130 140L150 118L190 166Z"/></g></g>
+</svg>

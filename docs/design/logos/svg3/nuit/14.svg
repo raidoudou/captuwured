@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>14 Butin</title>
+<rect width="256" height="256" fill="#16181D"/>
+<g transform="translate(0 -4)"><path fill="#5B616D" d="M48 96L88 56L108 96Z"/><path fill="#FF5A4E" d="M88 56L168 56L148 96L108 96Z"/><path fill="#5B616D" d="M168 56L208 96L148 96Z"/><path fill="#FFFFFF" d="M48 96L108 96L128 208Z"/><path fill="#5B616D" d="M108 96L148 96L128 208Z"/><path fill="#FFFFFF" d="M148 96L208 96L128 208Z"/><path stroke="#16181D" fill="none" stroke-width="4" stroke-linejoin="round" d="M48 96L208 96 M88 56L108 96L128 208L148 96L168 56"/></g><path fill="#FF5A4E" d="M206 28L211 43L226 48L211 53L206 68L201 53L186 48L201 43Z"/>
+</svg>

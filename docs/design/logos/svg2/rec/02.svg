@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>02 Double anneau</title>
+<rect width="256" height="256" fill="#FFFFFF"/>
+<g transform="translate(-9 0)"><path fill="#111111" d="M221.97 162.2A100 100 0 1 1 221.97 93.8L201.3 101.32A78 78 0 1 0 201.3 154.68Z"/><path fill="#9AA0A8" fill-rule="evenodd" d="M66 128a62 62 0 1 0 124 0a62 62 0 1 0 -124 0ZM78 128a50 50 0 1 0 100 0a50 50 0 1 0 -100 0Z"/><g transform="translate(18 0)"><path fill="#E5322D" d="M225.03 103.81A100 100 0 0 1 225.03 152.19L203.68 146.87A78 78 0 0 0 203.68 109.13Z"/></g><path fill="#E5322D" d="M104 128a24 24 0 1 0 48 0a24 24 0 1 0 -48 0Z"/></g>
+</svg>

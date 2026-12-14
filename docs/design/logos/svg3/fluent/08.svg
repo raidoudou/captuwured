@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>08 Élément Rc</title>
+<rect width="256" height="256" fill="#EEF5FC"/>
+<path fill="#0B2545" fill-rule="evenodd" d="M58 32H198A26 26 0 0 1 224 58V198A26 26 0 0 1 198 224H58A26 26 0 0 1 32 198V58A26 26 0 0 1 58 32ZM60 44H196A16 16 0 0 1 212 60V196A16 16 0 0 1 196 212H60A16 16 0 0 1 44 196V60A16 16 0 0 1 60 44Z"/><path fill="#60CDFF" d="M65 60H91A5 5 0 0 1 96 65V65A5 5 0 0 1 91 70H65A5 5 0 0 1 60 65V65A5 5 0 0 1 65 60Z"/><path stroke="#0B2545" fill="none" stroke-width="22" d="M76 190V96H108A23 23 0 0 1 108 142H76 M100 142L132 190"/><path stroke="#005FB8" fill="none" stroke-width="13" stroke-linecap="round" d="M184.86 152.68A20 20 0 1 0 184.86 183.32"/>
+</svg>

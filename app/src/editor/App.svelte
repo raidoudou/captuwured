@@ -27,6 +27,7 @@
   import ConfirmPublic from '../library/ConfirmPublic.svelte'
   import { requestShare } from '../library/share'
   import Icon from '../lib/Icon.svelte'
+  import Logo from '../lib/Logo.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import type {
     EditFormat,
@@ -648,9 +649,7 @@
 
 <div class="win">
   <header class="tb">
-    <svg class="logo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"
-      ><path d="M1.5 5V1.5H5M11 1.5h3.5V5M14.5 11v3.5H11M5 14.5H1.5V11" /><circle cx="8" cy="8" r="2.3" fill="currentColor" stroke="none" /></svg
-    >
+    <span class="logo"><Logo /></span>
     <span class="t">Éditeur —</span>
     <span class="file">{view?.item.name ?? ''}</span>
   </header>
@@ -842,7 +841,6 @@
     width: 16px;
     height: 16px;
     margin-right: 2px;
-    color: var(--acc);
     flex: none;
   }
 

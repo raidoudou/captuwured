@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>18 Onde</title>
+<g transform="translate(5 0)" fill="#111111"><rect x="28" y="100.0" width="16" height="56" rx="8"/><rect x="54" y="76.0" width="16" height="104" rx="8"/><rect x="80" y="92.0" width="16" height="72" rx="8"/><rect x="106" y="60.0" width="16" height="136" rx="8"/><rect class="a" x="156" y="52.0" width="16" height="152" rx="8"/><rect class="a" x="182" y="84.0" width="16" height="88" rx="8"/></g>
+<path transform="translate(5 0)" fill="none" stroke="#111111" stroke-width="12" d="M156 40H140V216H156 M198 40H214V216H198"/>
+</svg>

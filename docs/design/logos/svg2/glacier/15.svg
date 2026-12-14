@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>15 Appui</title>
+<rect width="256" height="256" fill="#E8FBF6"/>
+<path fill="#0E3B43" fill-rule="evenodd" d="M86 104H170A22 22 0 0 1 192 126V202A22 22 0 0 1 170 224H86A22 22 0 0 1 64 202V126A22 22 0 0 1 86 104ZM90 116H166A12 12 0 0 1 178 128V182A12 12 0 0 1 166 194H90A12 12 0 0 1 78 182V128A12 12 0 0 1 90 116Z"/><path fill="#00A37A" d="M108 155a20 20 0 1 0 40 0a20 20 0 1 0 -40 0Z"/><path stroke="#7FD6C2" fill="none" stroke-width="12" stroke-linecap="round" d="M78.97 113.86A64 64 0 0 1 177.03 113.86"/><path stroke="#00A37A" fill="none" stroke-width="12" stroke-linecap="round" d="M62.95 89.95A92 92 0 0 1 193.05 89.95"/>
+</svg>

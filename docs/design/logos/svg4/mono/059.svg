@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>059 Point tranché (Seul)</title>
+<rect width="256" height="256" fill="#FFFFFF"/>
+<path fill="#111111" d="M156 162.64A40 40 0 0 1 196 93.36Z"/><g transform="translate(6 -8)"><path fill="#111111" d="M196 93.36A40 40 0 0 1 156 162.64Z"/></g><path stroke="#111111" fill="none" stroke-width="15" stroke-linecap="round" d="M79 100H121 M45 128H121 M79 156H121"/>
+</svg>

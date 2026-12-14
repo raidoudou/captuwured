@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>04 Infini</title>
+<rect width="256" height="256" fill="#FFFFFF"/>
+<path stroke="#111111" fill="none" stroke-width="26" d="M128 128C96 80 40 80 40 128C40 176 96 176 128 128"/><path stroke="#111111" fill="none" stroke-width="26" d="M128 128C160 80 216 80 216 128C216 176 160 176 128 128"/><path fill="#111111" d="M60 128a12 12 0 1 0 24 0a12 12 0 1 0 -24 0Z"/>
+</svg>

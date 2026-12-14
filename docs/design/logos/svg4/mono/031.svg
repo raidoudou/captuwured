@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>031 Comète intérieure (Seul)</title>
+<rect width="256" height="256" fill="#FFFFFF"/>
+<path fill="#111111" d="M223.16 172.37A105.0 105.0 0 1 1 223.16 83.63L206.85 91.23A87.0 87.0 0 1 0 206.85 164.77Z"/><g transform="translate(10.8 0)"><path fill="#111111" d="M228.41 97.3A105.0 105.0 0 0 1 228.41 158.7L211.2 153.44A87.0 87.0 0 0 0 211.2 102.56Z"/></g><path stroke="#111111" fill="none" stroke-width="8.36" stroke-linecap="round" d="M96.54 112.38H119.64 M77.84 128H119.64 M96.54 143.62H119.64"/><path fill="#111111" d="M128 128a22 22 0 1 0 44 0a22 22 0 1 0 -44 0Z"/>
+</svg>

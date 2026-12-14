@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>09 Bloc tranché</title>
+<rect width="256" height="256" fill="#FFFFFF"/>
+<g transform="translate(-8 10)"><path fill="#111111" d="M40 120H150A0 0 0 0 1 150 120V168A0 0 0 0 1 150 168H40A0 0 0 0 1 40 168V120A0 0 0 0 1 40 120Z"/><path fill="#9AA0A8" d="M40 120L150 120L174 96L64 96Z"/><path fill="#E5322D" d="M150 120L174 96L174 144L150 168Z"/><g transform="translate(14 -30)"><path fill="#E5322D" d="M164 120H200A0 0 0 0 1 200 120V168A0 0 0 0 1 200 168H164A0 0 0 0 1 164 168V120A0 0 0 0 1 164 120Z"/><path fill="#9AA0A8" d="M164 120L200 120L224 96L188 96Z"/><path fill="#111111" d="M200 120L224 96L224 144L200 168Z"/></g></g>
+</svg>

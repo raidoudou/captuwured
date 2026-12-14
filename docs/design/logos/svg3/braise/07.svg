@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>07 R découpé</title>
+<rect width="256" height="256" fill="#1A0E08"/>
+<path fill="#7A3A12" d="M116 40H116A56 56 0 0 1 172 96V104A56 56 0 0 1 116 160H116A56 56 0 0 1 60 104V96A56 56 0 0 1 116 40Z"/><path fill="#1A0E08" d="M118 72H118A26 26 0 0 1 144 98V102A26 26 0 0 1 118 128H118A26 26 0 0 1 92 102V98A26 26 0 0 1 118 72Z"/><path fill="#FF7A1A" d="M58 36H90A6 6 0 0 1 96 42V214A6 6 0 0 1 90 220H58A6 6 0 0 1 52 214V42A6 6 0 0 1 58 36Z"/><path fill="#FFD08A" d="M104 140L150 140L212 220L166 220Z"/>
+</svg>

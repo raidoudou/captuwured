@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>001 Ligne traversante (Seul)</title>
+<rect width="256" height="256" fill="#EEF5FC"/>
+<path fill="#0B2545" d="M171.24 172.51A84.0 84.0 0 1 1 171.24 83.49L150.88 96.2A60.0 60.0 0 1 0 150.88 159.8Z"/><path fill="#60CDFF" d="M68 112H196L177.54 144H68A16 16 0 0 1 68 112Z"/><g transform="translate(5.12 -9.92)"><path fill="#005FB8" d="M204.96 112H216A16 16 0 0 1 216 144H186.5Z"/></g>
+</svg>

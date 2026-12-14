@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>056 Traînées en biais (Tuile)</title>
+<rect width="256" height="256" fill="#E8FBF6"/>
+<path fill="#0E3B43" d="M74 28H182A46 46 0 0 1 228 74V182A46 46 0 0 1 182 228H74A46 46 0 0 1 28 182V74A46 46 0 0 1 74 28Z"/><g transform="translate(128 128) scale(.62) translate(-128 -128)"><path fill="#7FD6C2" d="M105.23 88L141.23 88L132 104L96 104Z"/><path fill="#E8FBF6" d="M50.39 119L142.39 119L132 137L40 137Z"/><path fill="#7FD6C2" d="M105.23 152L141.23 152L132 168L96 168Z"/><path fill="#00A37A" d="M146 128a38 38 0 1 0 76 0a38 38 0 1 0 -76 0Z"/></g>
+</svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>049 Traînée coupée (Seul)</title>
+<rect width="256" height="256" fill="#1A0E08"/>
+<path fill="#FFD08A" d="M148 128a36 36 0 1 0 72 0a36 36 0 1 0 -72 0Z"/><path stroke="#7A3A12" fill="none" stroke-width="14" stroke-linecap="round" d="M84 102H134 M84 154H134"/><path fill="#FF7A1A" d="M35 121H100L91.92 135H35A7 7 0 0 1 35 121Z"/><g transform="translate(2 -4)"><path fill="#FFD08A" d="M104 121H133A7 7 0 0 1 133 135H95.92Z"/></g>
+</svg>
