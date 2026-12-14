@@ -7,6 +7,7 @@
   import {
     editorOpen,
     engineStatus,
+    libraryAssignGame,
     libraryDelete,
     libraryGames,
     libraryList,
@@ -76,6 +77,7 @@
   import Grid from './Grid.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import RenameDialog from './RenameDialog.svelte'
+  import AssignGameDialog from './AssignGameDialog.svelte'
   import { DEFAULT_VIEW, loadView, saveView, step, type View } from './view'
   import ViewMenu from './ViewMenu.svelte'
   import {
@@ -156,6 +158,11 @@
   let menu = $state<{ x: number; y: number; entries: MenuEntry[] } | null>(null)
   let renaming = $state<MediaItem | null>(null)
   let deleting = $state<number[] | null>(null)
+  /// The media « Attribuer à un jeu » acts on.
+  let assigning = $state<number[] | null>(null)
+  /// Title of the « kept » notice: what the last action left in place.
+  let keptTitle = $state("Certains fichiers n'ont pas été supprimés.")
+  let keptText = $state('Ils sont restés dans la bibliothèque.')
   let grid = $state<ReturnType<typeof Grid>>()
 
   // Loading.
@@ -366,7 +373,7 @@
     sel = { ids: new Set([id]), anchor: id }
     menu = null
     // A dialog open keeps the focus; it gives it to this card when it closes.
-    if (renaming || deleting) focused = id
+    if (renaming || deleting || assigning) focused = id
     else focusOn(id)
   }
 
@@ -441,6 +448,8 @@
       const next = nextAfterRemoval(shown, gone, focused)
       const lostFocus = focused !== null && gone.has(focused)
       absorb({ added: [], updated: [], removed: result.deleted, reset: false, root_missing: null })
+      keptTitle = "Certains fichiers n'ont pas été supprimés."
+      keptText = 'Ils sont restés dans la bibliothèque.'
       kept = result.kept.map((k) => ({ name: names.get(k.id) ?? `#${k.id}`, reason: k.reason }))
       if (lostFocus) {
         focused = next
@@ -448,6 +457,25 @@
       }
       void loadGames()
     })
+  }
+
+  /// « Attribuer à un jeu » : the media moved are shown in their game (its
+  /// group unfolded), the selection and the focus stay on them. Rejects with
+  /// the message of the core (the dialog shows it).
+  async function assign(ids: number[], game: string) {
+    const names = new Map(items.map((item) => [item.id, stem(item.name)]))
+    const result = await libraryAssignGame(ids, game)
+    absorb({ added: [], updated: result.moved, removed: [], reset: false, root_missing: null })
+    const target = result.moved[0]?.game
+    if (target && folded.has(target)) {
+      const next = new Set(folded)
+      next.delete(target)
+      folded = next
+    }
+    keptTitle = "Certains fichiers n'ont pas été déplacés."
+    keptText = 'Ils sont restés dans leur jeu.'
+    kept = result.kept.map((k) => ({ name: names.get(k.id) ?? `#${k.id}`, reason: k.reason }))
+    void loadGames()
   }
 
   // Sharing.
@@ -547,6 +575,7 @@
         null,
       ],
       rename: [{ label: 'Renommer', icon: 'rename', shortcut: 'F2', run: () => (renaming = item) }],
+      assign: [{ label: 'Attribuer à un jeu…', icon: 'game', run: () => (assigning = targets) }],
       reveal: [{ label: 'Ouvrir le dossier', icon: 'folder', run: () => reveal(item) }],
       delete: [
         null,
@@ -566,7 +595,7 @@
     await tick()
     // An entry that opens a dialog: the dialog takes the focus, then gives
     // it back to the card when it closes.
-    if (!renaming && !deleting && !confirming) await restoreFocus()
+    if (!renaming && !deleting && !confirming && !assigning) await restoreFocus()
   }
 
   function clearFilters() {
@@ -575,7 +604,7 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (menu || renaming || deleting || confirming) return
+    if (menu || renaming || deleting || confirming || assigning) return
     const target = event.target as HTMLElement
     // Ctrl + / Ctrl − / Ctrl 0: the size of the view, from anywhere. The 0
     // by its place (« à » on an AZERTY keyboard), + and − by their sign.
@@ -646,8 +675,8 @@
       list.push({
         key: 'kept',
         tone: 'danger',
-        title: "Certains fichiers n'ont pas été supprimés.",
-        text: 'Ils sont restés dans la bibliothèque.',
+        title: keptTitle,
+        text: keptText,
         lines: kept,
         dismiss: () => (kept = []),
       })
@@ -724,6 +753,15 @@
               focused = selection[0].id
               renaming = selection[0]
             }}><Icon name="rename" size={14} /></button
+          >
+          <button
+            class="btn icon"
+            title="Attribuer à un jeu"
+            aria-label="Attribuer à un jeu"
+            onclick={() => {
+              focused = selection[0].id
+              assigning = selection.map((item) => item.id)
+            }}><Icon name="game" size={14} /></button
           >
           <button class="btn icon" title="Ouvrir le dossier" aria-label="Ouvrir le dossier" onclick={() => reveal(selection[0])}
             ><Icon name="folder" size={14} /></button
@@ -825,6 +863,18 @@
     onrename={(name) => rename(item, name)}
     onclose={() => {
       renaming = null
+      void restoreFocus()
+    }}
+  />
+{/if}
+{#if assigning}
+  {@const ids = assigning}
+  <AssignGameDialog
+    count={ids.length}
+    {games}
+    onassign={(game) => assign(ids, game)}
+    onclose={() => {
+      assigning = null
       void restoreFocus()
     }}
   />

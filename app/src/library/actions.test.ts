@@ -7,16 +7,16 @@ const shot = (id: number) => ({ id, kind: 'screenshot' as const })
 
 describe('actions of the selection', () => {
   it('a clip alone can be opened, edited, shared, renamed, revealed and deleted', () => {
-    expect(actionsFor([clip(1)])).toEqual(['open', 'edit', 'share', 'rename', 'reveal', 'delete'])
+    expect(actionsFor([clip(1)])).toEqual(['open', 'edit', 'share', 'rename', 'assign', 'reveal', 'delete'])
   })
 
   it('a screenshot is never edited, but shared', () => {
-    expect(actionsFor([shot(2)])).toEqual(['open', 'share', 'rename', 'reveal', 'delete'])
+    expect(actionsFor([shot(2)])).toEqual(['open', 'share', 'rename', 'assign', 'reveal', 'delete'])
   })
 
-  it('two media, clips or not, are only revealed or deleted (shared one by one)', () => {
-    expect(actionsFor([clip(1), clip(3)])).toEqual(['reveal', 'delete'])
-    expect(actionsFor([clip(1), shot(2)])).toEqual(['reveal', 'delete'])
+  it('two media, clips or not, are only given to a game, revealed or deleted (shared one by one)', () => {
+    expect(actionsFor([clip(1), clip(3)])).toEqual(['assign', 'reveal', 'delete'])
+    expect(actionsFor([clip(1), shot(2)])).toEqual(['assign', 'reveal', 'delete'])
   })
 
   it('nothing selected: nothing to do', () => {
