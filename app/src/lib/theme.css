@@ -32,6 +32,8 @@
   --acc-bg: #E3ECF6;
   --scrim: rgba(0,0,0,.66);
   --on-scrim: #FFFFFF;
+  --close-bg: #C42B1C;
+  --on-close: #FFFFFF;
   --menu: #FCFCFC;
   --shadow-hover: 0 4px 12px rgba(0,0,0,.1);
   --shadow-menu: 0 8px 16px rgba(0,0,0,.14), 0 0 2px rgba(0,0,0,.1);
@@ -72,6 +74,8 @@
   --acc-bg: #2B3F4A;
   --scrim: rgba(0,0,0,.66);
   --on-scrim: #FFFFFF;
+  --close-bg: #C42B1C;
+  --on-close: #FFFFFF;
   --menu: #2C2C2C;
   --shadow-hover: 0 4px 12px rgba(0,0,0,.45);
   --shadow-menu: 0 8px 16px rgba(0,0,0,.4), 0 0 2px rgba(0,0,0,.4);

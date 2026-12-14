@@ -18,10 +18,12 @@
 
   import Icon from './Icon.svelte'
   import Logo from './Logo.svelte'
+  import WindowControls from './WindowControls.svelte'
 
-  // The frame of the window (mockup B): a bar of
-  // 48 px (logo, name, `top` in the middle), the navigation column, and
-  // the main area with its rounded corner.
+  // The frame of the window (mockup B): the title bar of 48 px, drawn by
+  // the page (logo and name, `top` in the middle, the buttons of the
+  // window; the rest drags the window, a double click maximizes it), the
+  // navigation column, and the main area with its rounded corner.
   let { nav, top, children }: { nav: NavEntry[]; top?: Snippet; children: Snippet } = $props()
 </script>
 
@@ -55,10 +57,13 @@
 {/snippet}
 
 <div class="frame">
-  <header class="tb">
-    <span class="logo"><Logo /></span>
-    <span class="title">Raidtech Clipper</span>
-    <div class="center">{@render top?.()}</div>
+  <header class="tb" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <Logo size={26} />
+      <span class="title">Raidtech Clipper</span>
+    </div>
+    <div class="center" data-tauri-drag-region>{@render top?.()}</div>
+    <div class="end" data-tauri-drag-region><WindowControls /></div>
   </header>
   <div class="body">
     <nav class="side">
@@ -88,23 +93,37 @@
     user-select: none;
   }
 
-  .logo {
-    width: 16px;
-    height: 16px;
-    margin: 0 10px 0 16px;
-    grid-column: 1;
-    grid-row: 1;
+  .tb > * {
+    height: 100%;
+  }
+
+  /* The brand drags the window: its logo and name are not targets. */
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-left: 18px;
+  }
+
+  .brand > * {
+    pointer-events: none;
   }
 
   .title {
-    grid-column: 1;
-    grid-row: 1;
-    margin-left: 42px;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+
+  .end {
+    display: flex;
+    justify-content: flex-end;
   }
 
   .center {
-    grid-column: 2;
     width: 420px;
+    display: flex;
+    align-items: center;
   }
 
   .body {

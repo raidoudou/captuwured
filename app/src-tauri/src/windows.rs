@@ -39,6 +39,9 @@ pub(crate) struct WindowSpec {
     pub title: &'static str,
     pub size: (f64, f64),
     pub min_size: (f64, f64),
+    /// The title bar of Windows; without it, the page draws its own (logo,
+    /// buttons, drag), and the window keeps its edges, shadow and snapping.
+    pub decorations: bool,
 }
 
 /// The window of the app (its minimum is the one the editor needs).
@@ -48,6 +51,7 @@ pub(crate) const MAIN: WindowSpec = WindowSpec {
     title: "Raidtech Clipper",
     size: (1280.0, 820.0),
     min_size: (960.0, 600.0),
+    decorations: false,
 };
 
 /// Name of the event that asks the window to show a page ([`Navigate`]).
@@ -153,6 +157,8 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
         .title(MAIN.title)
         .inner_size(MAIN.size.0, MAIN.size.1)
         .min_inner_size(MAIN.min_size.0, MAIN.min_size.1)
+        .decorations(MAIN.decorations)
+        .shadow(true)
         .build()?;
     Ok(())
 }
@@ -255,6 +261,7 @@ mod tests {
                 title: "Raidtech Clipper",
                 size: (1280.0, 820.0),
                 min_size: (960.0, 600.0),
+                decorations: false,
             }
         );
     }
@@ -373,17 +380,22 @@ mod tests {
         assert_eq!(capabilities["windows"], serde_json::json!([MAIN.label]));
     }
 
-    /// « Fermer » of the editor goes back to the library: the window never
-    /// closes itself.
+    /// The window draws its own title bar: its buttons and the drag of the
+    /// bar (a double click maximizes) need these.
     #[test]
-    fn the_window_may_not_close_itself() {
+    fn the_page_may_move_and_close_its_window() {
         let shared: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
-        assert!(
-            !shared["permissions"]
-                .as_array()
-                .unwrap()
-                .contains(&serde_json::json!("core:window:allow-close"))
-        );
+        let permissions = shared["permissions"].as_array().unwrap();
+        for permission in [
+            "core:window:allow-minimize",
+            "core:window:allow-toggle-maximize",
+            "core:window:allow-internal-toggle-maximize",
+            "core:window:allow-is-maximized",
+            "core:window:allow-start-dragging",
+            "core:window:allow-close",
+        ] {
+            assert!(permissions.contains(&serde_json::json!(permission)), "{permission}");
+        }
     }
 }

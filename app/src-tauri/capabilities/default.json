@@ -1,12 +1,18 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions of the window of the app: listening to the events of the core, the theme of the title bar, the file and folder pickers. The app's own commands need none.",
+  "description": "Permissions of the window of the app: listening to the events of the core, its own title bar (theme, buttons, drag), the file and folder pickers. The app's own commands need none.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-set-theme",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-start-dragging",
+    "core:window:allow-close",
     "dialog:allow-open"
   ]
 }
