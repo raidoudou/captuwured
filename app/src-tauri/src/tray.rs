@@ -1,6 +1,6 @@
 //! The notification-area icon: its tooltip tells the state of the engine,
 //! its menu opens the windows and asks the engine for a clip, a screenshot
-//! or the buffer. A left click opens the library.
+//! or the buffer. A left click shows the window as it was.
 
 use clipper_core::config::HotkeyConfig;
 use clipper_core::engine::EngineAction;
@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager};
 use crate::host::notify;
 use crate::state::AppState;
 use crate::status::{EngineStatus, Toast, tray_tooltip};
-use crate::windows::{self, WindowKind};
+use crate::windows::{self, Page};
 
 const TRAY_ID: &str = "main";
 
@@ -165,8 +165,8 @@ pub fn refresh(app: &AppHandle, status: &EngineStatus, hotkeys: &HotkeyConfig) {
 /// Runs on the UI thread: whatever waits goes to a thread.
 fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     let action = match event.id().as_ref() {
-        ID_LIBRARY => return windows::open_later(app, WindowKind::Library),
-        ID_SETTINGS => return windows::open_later(app, WindowKind::Settings),
+        ID_LIBRARY => return windows::open_later(app, Page::Library),
+        ID_SETTINGS => return windows::open_later(app, Page::Settings),
         ID_QUIT => return crate::quit(app),
         ID_RESTART => return crate::restart_engine(app),
         ID_CLIP => EngineAction::SaveClip,
@@ -191,7 +191,7 @@ fn on_tray_icon_event(tray: &TrayIcon, event: TrayIconEvent) {
         ..
     } = event
     {
-        windows::open_later(tray.app_handle(), WindowKind::Library);
+        windows::show_later(tray.app_handle());
     }
 }
 

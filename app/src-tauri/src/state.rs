@@ -82,6 +82,9 @@ pub struct AppState {
     /// for a window it had to create (its page takes it once mounted,
     /// `library_pending_select`); forgotten when the window closes.
     pub library_select: Mutex<Option<i64>>,
+    /// The page the window is to show, for a page not listening yet (see
+    /// [crate::windows::navigate]); forgotten when the window closes.
+    pub pending_page: Mutex<Option<crate::windows::Page>>,
 }
 
 /// Held while the library moves to another folder; dropped, the move is
@@ -251,6 +254,7 @@ impl AppState {
             exports: ExportJobs::default(),
             shares: ShareQueue::new(dir.join("shares")),
             library_select: Mutex::default(),
+            pending_page: Mutex::default(),
         }
     }
 }
@@ -275,6 +279,7 @@ mod tests {
             editor: Mutex::default(),
             exports: ExportJobs::default(),
             library_select: Mutex::default(),
+            pending_page: Mutex::default(),
         }
     }
 

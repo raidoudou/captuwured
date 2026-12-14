@@ -1,27 +1,35 @@
-//! The windows of the app, created on demand and destroyed when closed:
-//! WebView2 is released, the app then only lives in the notification area.
+//! The window of the app, `main`, created on demand and destroyed when
+//! closed: WebView2 is released, the app then only lives in the
+//! notification area. Its page shows one [`Page`] at a time (library,
+//! games, editor, settings); what used to open a window of its own shows
+//! `main` and sends it [`APP_NAVIGATE`].
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
 
+use crate::commands::{Events, send};
 use crate::host::notify;
 use crate::protocol::ThumbPool;
 use crate::state::{AppState, lock};
 use crate::status::Toast;
 
-/// A window of the app.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindowKind {
+/// A page of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Page {
     Library,
-    Settings,
-    /// One at most: « Éditer » on another clip shows it again
-    /// (`editor_open`).
+    /// The tiles of the games.
+    Games,
+    /// As it is (its clip kept), else empty; `editor_open` shows it on a
+    /// clip.
     Editor,
+    Settings,
 }
 
-/// What a window is created with.
+/// What the window is created with.
 #[derive(Debug, PartialEq)]
 pub(crate) struct WindowSpec {
     /// Tauri label, the one of `capabilities/default.json`.
@@ -33,35 +41,36 @@ pub(crate) struct WindowSpec {
     pub min_size: (f64, f64),
 }
 
-impl WindowKind {
-    pub(crate) fn spec(self) -> WindowSpec {
-        match self {
-            WindowKind::Library => WindowSpec {
-                label: "library",
-                page: "library.html",
-                title: "Raidtech Clipper — Bibliothèque",
-                size: (1280.0, 800.0),
-                min_size: (800.0, 500.0),
-            },
-            WindowKind::Settings => WindowSpec {
-                label: "settings",
-                page: "settings.html",
-                title: "Raidtech Clipper — Réglages",
-                size: (960.0, 720.0),
-                min_size: (720.0, 520.0),
-            },
-            WindowKind::Editor => WindowSpec {
-                label: "editor",
-                page: "editor.html",
-                title: "Raidtech Clipper — Éditeur",
-                size: (1280.0, 820.0),
-                min_size: (960.0, 600.0),
-            },
-        }
-    }
+/// The window of the app (its minimum is the one the editor needs).
+pub(crate) const MAIN: WindowSpec = WindowSpec {
+    label: "main",
+    page: "index.html",
+    title: "Raidtech Clipper",
+    size: (1280.0, 820.0),
+    min_size: (960.0, 600.0),
+};
+
+/// Name of the event that asks the window to show a page ([`Navigate`]).
+pub const APP_NAVIGATE: &str = "app-navigate";
+
+/// Payload of [`APP_NAVIGATE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Navigate {
+    pub page: Page,
 }
 
-/// The hotkeys the picker of the settings window suspends. A `true` from the
+/// `page` is the one to show: kept for a page that is not listening yet
+/// (a window just created takes it once, `app_pending_page`), and sent.
+pub(crate) fn navigate(state: &AppState, events: &dyn Events, page: Page) {
+    *lock(&state.pending_page) = Some(page);
+    send(events, APP_NAVIGATE, &Navigate { page });
+}
+
+/// For the page when it mounts: the page asked before it listened, once.
+pub(crate) fn app_pending_page_impl(state: &AppState) -> Option<Page> {
+    lock(&state.pending_page).take()
+}
+/// The hotkeys the picker of the settings page suspends. A `true` from the
 /// page may still be on its way when the window is destroyed: it must never
 /// land after the `false` of [`on_window_event`], or the hotkeys would stay
 /// suspended with no window. So the window is marked gone at once (on the
@@ -120,42 +129,57 @@ impl PickerSuspension {
 /// The one of the app.
 pub(crate) static PICKER: PickerSuspension = PickerSuspension::new();
 
-/// One window is created at a time: two clicks in a row find the window of
+/// One window is created at a time: two calls in a row find the window of
 /// the first one instead of failing on a label already taken.
 static OPENING: Mutex<()> = Mutex::new(());
 
-/// Shows the `kind` window: the existing one is shown, restored and
-/// focused; else it is created.
+/// Shows the window: the existing one is shown, restored and focused; else
+/// it is created (its page starts on the library, or on what `open` asked).
 ///
 /// Not from a callback of the UI thread (menu, tray icon, window event):
-/// creating a WebView2 window there deadlocks. Those use [`open_later`].
-pub fn open(app: &AppHandle, kind: WindowKind) -> tauri::Result<()> {
-    let spec = kind.spec();
+/// creating a WebView2 window there deadlocks. Those use [`show_later`] and
+/// [`open_later`].
+pub fn show(app: &AppHandle) -> tauri::Result<()> {
     let _opening = lock(&OPENING);
-    if let Some(window) = app.get_webview_window(spec.label) {
+    if let Some(window) = app.get_webview_window(MAIN.label) {
         window.show()?;
         window.unminimize()?;
         return window.set_focus();
     }
     // Before its page can ask anything.
-    if kind == WindowKind::Settings {
-        PICKER.window_opened();
-    }
+    PICKER.window_opened();
     // Closing it destroys it: the default of Tauri, nothing keeps it hidden.
-    WebviewWindowBuilder::new(app, spec.label, WebviewUrl::App(spec.page.into()))
-        .title(spec.title)
-        .inner_size(spec.size.0, spec.size.1)
-        .min_inner_size(spec.min_size.0, spec.min_size.1)
+    WebviewWindowBuilder::new(app, MAIN.label, WebviewUrl::App(MAIN.page.into()))
+        .title(MAIN.title)
+        .inner_size(MAIN.size.0, MAIN.size.1)
+        .min_inner_size(MAIN.min_size.0, MAIN.min_size.1)
         .build()?;
     Ok(())
 }
 
-/// [`open`], whose failure (WebView2 missing or broken…) is not the end of
-/// the app: it goes to the log and to a toast, the engine and the
-/// notification area go on.
-pub fn open_or_report(app: &AppHandle, kind: WindowKind) {
-    if let Err(e) = open(app, kind) {
-        tracing::error!("window {} not opened: {e}", kind.spec().label);
+/// Shows the window on `page`.
+pub fn open(app: &AppHandle, page: Page) -> tauri::Result<()> {
+    if let Some(state) = app.try_state::<AppState>() {
+        // Before the window exists: a page created now takes it.
+        *lock(&state.pending_page) = Some(page);
+    }
+    show(app)?;
+    if let Some(state) = app.try_state::<AppState>() {
+        navigate(&state, app, page);
+    }
+    Ok(())
+}
+
+/// [`open`] (or [`show`], `None`), whose failure (WebView2 missing or
+/// broken…) is not the end of the app: it goes to the log and to a toast,
+/// the engine and the notification area go on.
+pub fn open_or_report(app: &AppHandle, page: Option<Page>) {
+    let opened = match page {
+        Some(page) => open(app, page),
+        None => show(app),
+    };
+    if let Err(e) = opened {
+        tracing::error!("window not opened: {e}");
         notify(
             app,
             Toast::error(format!("La fenêtre n'a pas pu être ouverte : {e}")),
@@ -163,61 +187,54 @@ pub fn open_or_report(app: &AppHandle, kind: WindowKind) {
     }
 }
 
-/// [`open_or_report`] from a thread of its own, for the callbacks of the
-/// UI thread.
-pub fn open_later(app: &AppHandle, kind: WindowKind) {
+/// [`open_or_report`] on `page` from a thread of its own, for the callbacks
+/// of the UI thread.
+pub fn open_later(app: &AppHandle, page: Page) {
     let app = app.clone();
-    crate::spawn("clipper-app-window", move || open_or_report(&app, kind));
+    crate::spawn("clipper-app-window", move || {
+        open_or_report(&app, Some(page))
+    });
 }
 
-/// Window events of the app. The library window destroyed: its thumbnails
-/// still queued are not made. The settings window destroyed: the hotkeys
-/// its picker may have released are registered again (safety net, whatever
-/// the page did). The editor window destroyed: its session closes (its proxy
-/// being made stops, its temporary files are deleted); an export goes on.
+/// [`show`] from a thread of its own (left click on the tray icon, a second
+/// start of the app): the window as it is, on its page.
+pub fn show_later(app: &AppHandle) {
+    let app = app.clone();
+    crate::spawn("clipper-app-window", move || open_or_report(&app, None));
+}
+
+/// Window events of the app. The window destroyed: the thumbnails still
+/// queued are not made, what the library was to select is forgotten, the
+/// editing session closes (its proxy being made stops, its temporary files
+/// are deleted; an export goes on), and the hotkeys the picker of the
+/// settings may have released are registered again (safety net, whatever
+/// the page did).
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
-    if !matches!(event, WindowEvent::Destroyed) {
+    if !matches!(event, WindowEvent::Destroyed) || window.label() != MAIN.label {
         return;
     }
-    if window.label() == WindowKind::Library.spec().label {
-        if let Some(pool) = window.try_state::<ThumbPool>() {
-            pool.cancel_pending();
-        }
-        if let Some(state) = window.try_state::<AppState>() {
-            crate::commands::library::library_window_closed(&state);
-        }
-        return;
-    }
-    if window.label() == WindowKind::Editor.spec().label {
-        let app = window.app_handle().clone();
-        // Read now: an editor opened again before the thread runs keeps
-        // what it asked for.
-        let Some(generation) = app
-            .try_state::<AppState>()
-            .map(|state| crate::editor::generation(&state))
-        else {
-            return;
-        };
-        // It waits for the proxy to stop and deletes files: not on the UI
-        // thread.
-        crate::spawn("clipper-app-editor-close", move || {
-            if let Some(state) = app.try_state::<AppState>() {
-                crate::editor::window_closed_since(&state, generation);
-            }
-        });
-        return;
-    }
-    if window.label() != WindowKind::Settings.spec().label {
-        return;
+    if let Some(pool) = window.try_state::<ThumbPool>() {
+        pool.cancel_pending();
     }
     // At once: a `true` still on its way is dropped from now on.
     PICKER.window_destroyed();
     let app = window.app_handle().clone();
-    // It waits for the engine: not on the UI thread.
-    crate::spawn("clipper-app-hotkeys", move || {
-        if let Some(state) = app.try_state::<AppState>()
-            && let Err(e) = PICKER.lift(|suspended| state.host.suspend_hotkeys(suspended))
-        {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    crate::commands::library::library_window_closed(&state);
+    lock(&state.pending_page).take();
+    // Read now: an editor opened again before the thread runs keeps what it
+    // asked for.
+    let generation = crate::editor::generation(&state);
+    // It waits for the proxy and the engine, deletes files: not on the UI
+    // thread.
+    crate::spawn("clipper-app-window-closed", move || {
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        crate::editor::window_closed_since(&state, generation);
+        if let Err(e) = PICKER.lift(|suspended| state.host.suspend_hotkeys(suspended)) {
             // The engine also says so in an event: a toast.
             tracing::warn!("hotkeys not registered again: {e}");
         }
@@ -229,45 +246,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_library_window() {
+    fn the_main_window() {
         assert_eq!(
-            WindowKind::Library.spec(),
+            MAIN,
             WindowSpec {
-                label: "library",
-                page: "library.html",
-                title: "Raidtech Clipper — Bibliothèque",
-                size: (1280.0, 800.0),
-                min_size: (800.0, 500.0),
-            }
-        );
-    }
-
-    #[test]
-    fn the_settings_window() {
-        assert_eq!(
-            WindowKind::Settings.spec(),
-            WindowSpec {
-                label: "settings",
-                page: "settings.html",
-                title: "Raidtech Clipper — Réglages",
-                size: (960.0, 720.0),
-                min_size: (720.0, 520.0),
-            }
-        );
-    }
-
-    #[test]
-    fn the_editor_window() {
-        assert_eq!(
-            WindowKind::Editor.spec(),
-            WindowSpec {
-                label: "editor",
-                page: "editor.html",
-                title: "Raidtech Clipper — Éditeur",
+                label: "main",
+                page: "index.html",
+                title: "Raidtech Clipper",
                 size: (1280.0, 820.0),
                 min_size: (960.0, 600.0),
             }
         );
+    }
+
+    #[test]
+    fn the_front_names_the_pages_in_snake_case() {
+        let pages: Vec<Page> =
+            serde_json::from_str(r#"["library", "games", "editor", "settings"]"#).unwrap();
+        assert_eq!(
+            pages,
+            [Page::Library, Page::Games, Page::Editor, Page::Settings]
+        );
+        assert_eq!(
+            serde_json::to_value(Navigate { page: Page::Games }).unwrap(),
+            serde_json::json!({ "page": "games" })
+        );
+    }
+
+    #[test]
+    fn a_page_asked_is_sent_and_kept_once_for_a_page_not_listening_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::for_tests(dir.path(), Err("no library".into()));
+        let events = crate::commands::testing::Recorder::default();
+        navigate(&state, &events, Page::Settings);
+        assert_eq!(events.names(), [APP_NAVIGATE]);
+        assert_eq!(events.payloads(APP_NAVIGATE)[0]["page"], "settings");
+        assert_eq!(app_pending_page_impl(&state), Some(Page::Settings));
+        assert_eq!(app_pending_page_impl(&state), None);
     }
 
     #[test]
@@ -352,22 +367,16 @@ mod tests {
     }
 
     #[test]
-    fn the_windows_are_those_of_the_capabilities() {
+    fn the_window_is_the_one_of_the_capabilities() {
         let capabilities: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
-        assert_eq!(
-            capabilities["windows"],
-            serde_json::json!([
-                WindowKind::Library.spec().label,
-                WindowKind::Settings.spec().label,
-                WindowKind::Editor.spec().label
-            ])
-        );
+        assert_eq!(capabilities["windows"], serde_json::json!([MAIN.label]));
     }
 
-    /// The editor closes itself (« Fermer »); the other windows may not.
+    /// « Fermer » of the editor goes back to the library: the window never
+    /// closes itself.
     #[test]
-    fn only_the_editor_may_close_itself() {
+    fn the_window_may_not_close_itself() {
         let shared: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
         assert!(
@@ -375,16 +384,6 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .contains(&serde_json::json!("core:window:allow-close"))
-        );
-        let editor: serde_json::Value =
-            serde_json::from_str(include_str!("../capabilities/editor.json")).unwrap();
-        assert_eq!(
-            editor["windows"],
-            serde_json::json!([WindowKind::Editor.spec().label])
-        );
-        assert_eq!(
-            editor["permissions"],
-            serde_json::json!(["core:window:allow-close"])
         );
     }
 }

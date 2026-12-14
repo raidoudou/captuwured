@@ -356,7 +356,7 @@ pub(crate) fn library_pending_select_impl(state: &AppState) -> Option<i64> {
     lock(&state.library_select).take()
 }
 
-/// The library window is gone: what it was to select is forgotten (a
+/// The window is gone: what the library was to select is forgotten (a
 /// window opened later shows the library as it is).
 pub(crate) fn library_window_closed(state: &AppState) {
     lock(&state.library_select).take();
@@ -367,11 +367,11 @@ pub async fn library_pending_select(app: AppHandle) -> Result<Option<i64>, Strin
     Ok(library_pending_select_impl(&app.state::<AppState>()))
 }
 
-/// Opens (or shows) the library window and selects the media `id` in it.
+/// Shows the window on the library page and selects the media `id` in it.
 #[tauri::command]
 pub async fn library_show(app: AppHandle, id: i64) -> Result<(), String> {
     blocking(app, move |app| {
-        crate::windows::open(app, crate::windows::WindowKind::Library)
+        crate::windows::open(app, crate::windows::Page::Library)
             .map_err(|e| titled("La fenêtre n'a pas pu être ouverte", e))?;
         library_show_impl(&app.state::<AppState>(), app, id)
     })

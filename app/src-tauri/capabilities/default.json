@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions of the library, settings and editor windows: listening to the events of the core, the theme of the title bar, the file and folder pickers. The app's own commands need none.",
-  "windows": ["library", "settings", "editor"],
+  "description": "Permissions of the window of the app: listening to the events of the core, the theme of the title bar, the file and folder pickers. The app's own commands need none.",
+  "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",

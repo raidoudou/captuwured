@@ -1,4 +1,4 @@
-//! Commands of the editor window: open it on a clip, load the clip (its
+//! Commands of the editor page: open it on a clip, load the clip (its
 //! session: [`crate::editor`]), save or reset its edit settings, compute the
 //! plan of an export, make the preview proxy.
 
@@ -25,7 +25,7 @@ use crate::editor::{
 };
 use crate::exports::{self, BufferWatch, ExportEnv, ExportJob, Exporter, Priority};
 use crate::state::{AppState, lock};
-use crate::windows::{self as app_windows, WindowKind};
+use crate::windows::{self as app_windows, MAIN, Page};
 
 /// Slices of the waveform of a track.
 const WAVEFORM_BUCKETS: usize = 1000;
@@ -179,7 +179,7 @@ fn note_rejected_preset(path: &Path, why: &str) -> bool {
     first
 }
 
-/// « Éditer » on the media `id`: it becomes the clip the editor window is
+/// « Éditer » on the media `id`: it becomes the clip the editor page is
 /// to show. The caller then opens the window and tells it.
 pub(crate) fn editor_open_impl(state: &AppState, id: i64) -> Result<(), String> {
     clip(state, id)?;
@@ -189,9 +189,20 @@ pub(crate) fn editor_open_impl(state: &AppState, id: i64) -> Result<(), String> 
     Ok(())
 }
 
-/// The clip the editor window is to show: asked by its page when it loads.
+/// The clip the editor page is to show: asked by the page when it mounts.
 pub(crate) fn editor_pending_impl(state: &AppState) -> Option<i64> {
     lock(&state.editor).pending
+}
+
+/// The window leaves the editor page, which showed (or loaded) the clip
+/// `id`: as when its window closed, nothing is pending any more and its
+/// session closes; an export goes on. Unless « Éditer » asked for another
+/// clip meanwhile: that one stays, its load closes the old session. Blocks:
+/// not for the UI thread.
+pub(crate) fn editor_leave_impl(state: &AppState, id: Option<i64>) {
+    if lock(&state.editor).pending == id {
+        editor::window_closed(state);
+    }
 }
 
 /// Loads the clip `id` in the editor: the session of the clip shown before
@@ -240,7 +251,7 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
             // « Éditer » on another clip while this one loaded: the window
             // shows that one.
             Some(_) => Err((session, ANOTHER_CLIP)),
-            // The window is gone (closed while the clip loaded): nobody
+            // The page left, or the window is gone, while the clip loaded: nobody
             // would close this session.
             None => Err((session, EDITOR_CLOSED)),
         }
@@ -570,14 +581,14 @@ pub(crate) fn editor_proxy_impl(
     }
 }
 
-/// « Éditer » of the library: the editor window is opened (or shown again)
-/// on the clip `id`. A window already open is told with [`EDITOR_LOAD`]; a
-/// new one asks `editor_pending` when its page loads.
+/// « Éditer » of the library: the window shows the editor page on the clip
+/// `id`. A page already mounted is told with [`EDITOR_LOAD`]; one mounting
+/// asks `editor_pending`.
 #[tauri::command]
 pub async fn editor_open(app: AppHandle, id: i64) -> Result<(), String> {
     blocking(app, move |app| {
         editor_open_impl(&app.state::<AppState>(), id)?;
-        app_windows::open(app, WindowKind::Editor)
+        app_windows::open(app, Page::Editor)
             .map_err(|e| titled("La fenêtre n'a pas pu être ouverte", e))?;
         send(app, EDITOR_LOAD, &EditorLoad { id });
         Ok(())
@@ -590,20 +601,23 @@ pub async fn editor_pending(app: AppHandle) -> Result<Option<i64>, String> {
     Ok(editor_pending_impl(&app.state::<AppState>()))
 }
 
+/// The page leaves the editor (« Fermer », another page): see
+/// [`editor_leave_impl`].
+#[tauri::command]
+pub async fn editor_leave(app: AppHandle, id: Option<i64>) -> Result<(), String> {
+    blocking(app, move |app| {
+        editor_leave_impl(&app.state::<AppState>(), id);
+        Ok(())
+    })
+    .await
+}
+
+/// A page that left, or a window closed, while the clip loaded: the load
+/// finds nothing pending and is not installed ([`editor_load_impl`]).
 #[tauri::command]
 pub async fn editor_load(app: AppHandle, id: i64) -> Result<EditorView, String> {
     blocking(app, move |app| {
-        let state = app.state::<AppState>();
-        let view = editor_load_impl(&state, id)?;
-        // Closed while the clip loaded: nobody would close this session.
-        if app
-            .get_webview_window(WindowKind::Editor.spec().label)
-            .is_none()
-        {
-            editor::window_closed(&state);
-            return Err(EDITOR_CLOSED.into());
-        }
-        Ok(view)
+        editor_load_impl(&app.state::<AppState>(), id)
     })
     .await
 }
@@ -637,7 +651,7 @@ pub async fn editor_plan(
     .await
 }
 
-/// The file picker of Windows (`.toml`, over the editor window), then
+/// The file picker of Windows (`.toml`, over the window), then
 /// [`editor_import_preset_impl`]; cancelled: the presets as they are.
 #[tauri::command]
 pub async fn editor_import_preset(app: AppHandle) -> Result<Vec<Preset>, String> {
@@ -647,7 +661,7 @@ pub async fn editor_import_preset(app: AppHandle) -> Result<Vec<Preset>, String>
             .file()
             .set_title("Importer un préréglage d'export")
             .add_filter("Préréglages d'export", &["toml"]);
-        if let Some(window) = app.get_webview_window(WindowKind::Editor.spec().label) {
+        if let Some(window) = app.get_webview_window(MAIN.label) {
             dialog = dialog.set_parent(&window);
         }
         let picked = match dialog.blocking_pick_file() {
@@ -1484,6 +1498,36 @@ pub(crate) mod tests {
         assert_eq!(editor_pending_impl(&state), None);
         assert!(lock(&state.editor).session.is_none());
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn leaving_the_editor_closes_its_session_unless_another_clip_was_asked() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4", "b.mp4"]);
+        let (a, b) = (clips[0].id, clips[1].id);
+        editor_open_impl(&state, a).unwrap();
+        editor_load_impl(&state, a).unwrap();
+        let dir = session_dir(&state);
+
+        // « Éditer » on b reached the core before the page left a: b stays.
+        editor_open_impl(&state, b).unwrap();
+        editor_leave_impl(&state, Some(a));
+        assert_eq!(editor_pending_impl(&state), Some(b));
+        assert_eq!(session_dir(&state), dir, "left to the load of b");
+
+        // The page leaves b: the session closes, nothing is pending.
+        editor_leave_impl(&state, Some(b));
+        assert_eq!(editor_pending_impl(&state), None);
+        assert!(lock(&state.editor).session.is_none());
+        assert!(!dir.exists());
+
+        // A load ending once the page left is not installed.
+        editor_open_impl(&state, a).unwrap();
+        editor_leave_impl(&state, Some(a));
+        assert_eq!(editor_load_impl(&state, a).unwrap_err(), EDITOR_CLOSED);
+        // An empty editor left: nothing to do.
+        editor_leave_impl(&state, None);
+        assert_eq!(editor_pending_impl(&state), None);
     }
 
     #[test]

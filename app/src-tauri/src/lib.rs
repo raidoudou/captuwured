@@ -27,7 +27,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use host::{EngineHost, notify};
 use state::{AppState, LIBRARY_CHANGED, LibraryChange, library_root, library_unavailable};
 use status::Toast;
-use windows::WindowKind;
+use windows::Page;
 
 /// Argument of the launch at Windows startup: no window is opened.
 pub const AUTOSTART_ARG: &str = "--autostart";
@@ -145,6 +145,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         exports: Default::default(),
         shares: shares::ShareQueue::new(shares_dir),
         library_select: Default::default(),
+        pending_page: Default::default(),
     });
     app.manage(protocol::ThumbPool::default());
     app.manage(edit_protocol::EditPool::default());
@@ -159,10 +160,10 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     match config {
         Ok(config) => state.host.start(app, config, paths),
         Err(message) => {
-            // The app stays, the library works; the settings window tells
+            // The app stays, the library works; the settings page tells
             // what to fix.
             state.host.fail(app, message);
-            windows::open_or_report(app, WindowKind::Settings);
+            windows::open_or_report(app, Some(Page::Settings));
         }
     }
 
@@ -197,7 +198,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     state.shares.start(std::sync::Arc::new(app.clone()));
 
     if !autostart {
-        windows::open_or_report(app, WindowKind::Library);
+        windows::open_or_report(app, Some(Page::Library));
     }
     Ok(())
 }
@@ -229,7 +230,7 @@ pub fn run() {
         // First: a second instance ends here, before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !is_autostart(&args) {
-                windows::open_later(app, WindowKind::Library);
+                windows::show_later(app);
             }
         }))
         .plugin(tauri_plugin_notification::init())
@@ -266,8 +267,10 @@ pub fn run() {
             commands::engine::engine_request,
             commands::engine::engine_status,
             commands::engine::open_window,
+            commands::engine::app_pending_page,
             commands::editor::editor_open,
             commands::editor::editor_pending,
+            commands::editor::editor_leave,
             commands::editor::editor_load,
             commands::editor::editor_save,
             commands::editor::editor_reset,
