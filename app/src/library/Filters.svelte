@@ -32,6 +32,11 @@
     ['newest', 'Plus récents'],
     ['oldest', 'Plus anciens'],
     ['largest', 'Plus gros'],
+    ['smallest', 'Plus petits'],
+    ['longest', 'Plus longs'],
+    ['shortest', 'Plus courts'],
+    ['name', 'Nom (A → Z)'],
+    ['name-desc', 'Nom (Z → A)'],
   ]
 
   const labelOf = <T,>(list: [T, string][], value: T) => list.find(([v]) => v === value)?.[1] ?? ''

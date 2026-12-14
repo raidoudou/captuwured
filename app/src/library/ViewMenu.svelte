@@ -1,0 +1,202 @@
+<script lang="ts">
+  import { tick } from 'svelte'
+
+  import Icon, { type IconName } from '../lib/Icon.svelte'
+  import { PRESETS, SLIDER_MAX, fromSlider, step, toSlider, viewLabel, type View } from './view'
+
+  // « Affichage »: the button of the command bar names the view; its panel
+  // has the slider (top: the largest cards; bottom: the list, then the
+  // details) and, beside it, the named points of the scale.
+  let { view = $bindable() }: { view: View } = $props()
+
+  let open = $state(false)
+  let root: HTMLDivElement
+  let slider = $state<HTMLInputElement>()
+
+  const icon = (v: View): IconName => (v.mode === 'grid' ? 'tiles' : v.mode)
+
+  let stops = $derived([
+    ...PRESETS.map((p) => ({ label: p.label, to: { mode: 'grid', size: p.size } as View })),
+    { label: 'Liste', to: { mode: 'list', size: view.size } as View },
+    { label: 'Détails', to: { mode: 'details', size: view.size } as View },
+  ])
+  let current = $derived(viewLabel(view))
+
+  async function toggle() {
+    open = !open
+    if (open) {
+      await tick()
+      slider?.focus()
+    }
+  }
+
+  function close(focusButton = false) {
+    open = false
+    if (focusButton) root.querySelector<HTMLButtonElement>('.dd')?.focus()
+  }
+
+  function keydown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && open) {
+      // Only the panel closes: the page would also clear the selection.
+      event.preventDefault()
+      event.stopPropagation()
+      close(true)
+    }
+  }
+
+  /// The arrows of the slider go one step along the scale (as Ctrl +
+  /// wheel), with no dead zone around the list and the details. Up: larger.
+  function sliderKey(event: KeyboardEvent) {
+    const direction = { ArrowUp: 1, ArrowLeft: 1, ArrowDown: -1, ArrowRight: -1 }[event.key] as 1 | -1 | undefined
+    if (!direction) return
+    event.preventDefault()
+    view = step(view, direction)
+  }
+
+  function outside(event: PointerEvent) {
+    if (open && !root.contains(event.target as Node)) close()
+  }
+</script>
+
+<svelte:window onpointerdown={outside} onblur={() => close()} />
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="view" bind:this={root} onkeydown={keydown}>
+  <button class="dd" aria-expanded={open} aria-controls="view-panel" title="Affichage (Ctrl + molette)" onclick={toggle}>
+    <Icon name={icon(view)} size={14} />{current}<Icon name="chev" size={12} />
+  </button>
+  {#if open}
+    <!-- A panel anchored to its button, not modal: Escape and a click elsewhere close it. -->
+    <div class="panel" id="view-panel" role="group" aria-label="Affichage">
+      <div class="stops">
+        {#each stops as stop (stop.label)}
+          {@const at = toSlider(stop.to) / SLIDER_MAX}
+          <button
+            class="stop"
+            class:on={stop.label === current}
+            style:top="calc({at} * (100% - 24px))"
+            onclick={() => (view = stop.to)}
+          >
+            <Icon name={icon(stop.to)} size={14} />{stop.label}
+          </button>
+        {/each}
+      </div>
+      <input
+        bind:this={slider}
+        type="range"
+        min="0"
+        max={SLIDER_MAX}
+        step="1"
+        aria-label="Taille de l'affichage"
+        aria-valuetext={current}
+        value={toSlider(view)}
+        oninput={(e) => {
+          view = fromSlider(Number(e.currentTarget.value), view)
+          // A snap point (list, details) keeps the slider on it.
+          e.currentTarget.value = String(toSlider(view))
+        }}
+        onkeydown={sliderKey}
+      />
+    </div>
+  {/if}
+</div>
+
+<style>
+  .view {
+    position: relative;
+  }
+
+  .dd {
+    height: 32px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px 0 12px;
+    background: var(--card);
+    color: var(--tx);
+    border: 1px solid var(--line);
+    border-bottom-color: var(--line-strong);
+    border-radius: 5px;
+    font-size: 13.5px;
+    white-space: nowrap;
+  }
+
+  .dd:hover,
+  .dd:focus-visible,
+  .dd[aria-expanded='true'] {
+    background: var(--sub);
+  }
+
+  .dd:focus-visible,
+  .stop:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: 1px;
+  }
+
+  .dd :global(.ic) {
+    color: var(--mut);
+  }
+
+  .panel {
+    position: absolute;
+    z-index: 10;
+    top: calc(100% + 6px);
+    right: 0;
+    display: flex;
+    gap: 10px;
+    padding: 12px 10px 12px 6px;
+    background: var(--menu);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: var(--shadow-menu);
+  }
+
+  .stops {
+    position: relative;
+    width: 190px;
+    height: 240px;
+  }
+
+  .stop {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 8px;
+    border-radius: 4px;
+    color: var(--tx);
+    font-size: 13px;
+    white-space: nowrap;
+    text-align: left;
+  }
+
+  .stop :global(.ic) {
+    color: var(--mut);
+  }
+
+  .stop:hover,
+  .stop:focus-visible {
+    background: var(--hover);
+  }
+
+  .stop.on {
+    background: var(--acc);
+    color: var(--on-acc);
+  }
+
+  .stop.on :global(.ic) {
+    color: var(--on-acc);
+  }
+
+  input {
+    writing-mode: vertical-lr;
+    width: 20px;
+    height: 240px;
+    margin: 0;
+    accent-color: var(--acc);
+    cursor: pointer;
+  }
+</style>
