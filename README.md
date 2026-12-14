@@ -459,13 +459,16 @@ part est une copie, ou le fichier lu tel quel.
 ### Partager
 
 - Bibliothèque, menu d'une carte :
-  - « Partager » (touche `P` sur la sélection) : vers la destination par défaut du profil du jeu ;
-  - « Partager vers… » : Fireshare (si configuré), Copier pour Discord, catbox.moe et vos uploaders ;
+  - « Partager » (touche `P` sur la sélection) : vers la destination par défaut du profil du jeu. Si elle n'est pas
+    configurée, les Réglages s'ouvrent (rien n'est partagé) ;
+  - « Partager vers… » : Fireshare (si configuré) en « Fireshare · publique » ou « Fireshare · privée », Copier pour
+    Discord, catbox.moe et vos uploaders ;
   - « Copier le lien » quand le média est déjà partagé.
 - Éditeur : « Partager » dans le bandeau d'état une fois l'export fini. La copie exportée part telle que vous l'avez
   réglée, sans nouvelle copie si elle est déjà en H.264 avec une piste au plus et 1080 de haut au plus.
 - Panneau « Partages » de la bibliothèque : partages en cours et récents, avec progression, « Annuler », « Réessayer »
-  et « Copier le lien ».
+  et « Copier le lien ». Un envoi automatique retenu par « Après la partie » affiche « En attente de la fin de la
+  partie » ; une vidéo Fireshare rendue publique, « Partagé · publique ».
 - Réussi : le lien est copié dans le presse-papier, avec la notification `Lien copié : <url>`, et la carte affiche
   « Partagé ». Un média déjà partagé vers une destination n'est jamais renvoyé : le lien est recopié (pour Discord, la
   copie est remise dans le presse-papier). Un partage échoué ou annulé se relance.
@@ -493,9 +496,10 @@ et le compte, et dit si le serveur accepte les images.
   dans Windows.
 - Au-delà de 64 Mio, l'envoi se fait par morceaux de 8 Mio et reprend au dernier morceau reçu.
 - Le lien n'est copié qu'une fois que Fireshare a la vidéo (interrogé pendant 10 min au plus).
-- Visibilité : **privée** par défaut (la vidéo est cachée des listes, le lien marche quand même sans compte). En
-  « publique », l'app ouvre une session avec le compte et rend la vidéo publique. Avec la double authentification,
-  elle reste privée et la notification le dit.
+- Visibilité : **privée** par défaut (la vidéo est cachée des listes, le lien marche quand même sans compte), à
+  changer par profil (`fireshare_public`) ou au moment de partager (« Fireshare · publique » / « Fireshare · privée »
+  dans « Partager vers… »). En « publique », l'app ouvre une session avec le compte et rend la vidéo publique. Avec la
+  double authentification, elle reste privée et la notification le dit.
 - Un jeu inconnu de Fireshare est renvoyé sans le champ `game`. Un Fireshare trop ancien donne « Mettez Fireshare à
   jour ». Un serveur sans dossier d'images refuse les screenshots (une seule notification).
 
@@ -525,7 +529,8 @@ fichier : la coller avec `Ctrl+V` dans un salon ou un message privé. Rien n'est
   identifiant ou le nom `catbox.moe`.
 - **Fichier public** : avant le premier envoi vers un uploader, l'app prévient une fois que le fichier devient public
   chez un hébergeur tiers (accord gardé dans `share.public_ok`). Un profil ne peut choisir cet uploader pour l'envoi
-  automatique qu'une fois l'avertissement accepté.
+  automatique qu'une fois l'avertissement accepté. Retirer un uploader, ou en importer un sous le même nom, efface son
+  accord : l'avertissement revient. Un import qui échoue laisse l'ancien uploader et ses secrets intacts.
 
 ### Réglages de profil et envoi automatique
 
@@ -546,5 +551,7 @@ Clés de profil (fenêtre Réglages, profil du jeu, groupe « Partage ») :
 Le profil d'un média est celui du jeu en cours, sinon celui dont le nom correspond au dossier du média, sinon le
 profil par défaut. L'envoi automatique ne vaut que pour les clips et screenshots pris en jeu, jamais pour un rescan
 ou un export. `upload_when` ne s'applique qu'aux envois automatiques pendant qu'un jeu est détecté : hors jeu, et pour
-tout partage lancé à la main, l'envoi part à plein débit. « Retirer voix/micro » ne s'applique pas à un export de
-l'éditeur partagé depuis l'éditeur.
+tout partage lancé à la main, l'envoi part à plein débit. `after_game` est celui du partage, au moment de la demande :
+l'envoi ne démarre qu'une fois le jeu quitté. Le débit d'un envoi qui part suit le profil du **jeu en cours**, à
+chaque changement de jeu : plafonné pour `limited`, et pour `after_game` (un envoi lancé n'est jamais mis en pause),
+plein débit pour `now`. « Retirer voix/micro » ne s'applique pas à un export de l'éditeur partagé depuis l'éditeur.
