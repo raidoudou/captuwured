@@ -346,8 +346,14 @@ fn daemon(config_dir: &ConfigDirArg) -> Result<ExitCode, String> {
     println!("Game profiles: {}", paths.profiles_dir().display());
     println!("Library: {}", library.display());
     println!(
-        "Hotkeys: {} clip, {} screenshot, {} buffer on/off",
-        config.hotkeys.clip, config.hotkeys.screenshot, config.hotkeys.toggle_buffer
+        "Hotkeys: {} clip, {} screenshot, {} enlarged screenshot, {} buffer on/off",
+        config.hotkeys.clip,
+        config.hotkeys.screenshot,
+        match config.hotkeys.hotsample_screenshot.trim() {
+            "" => "no",
+            hotkey => hotkey,
+        },
+        config.hotkeys.toggle_buffer
     );
     let interrupted = ctrl_c_flag()?;
     let config_file = paths.config_file();

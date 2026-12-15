@@ -152,6 +152,31 @@ describe('BUILTIN', () => {
   })
 })
 
+describe('the hotsampling factor', () => {
+  it('is a line of its own, without the old switch', () => {
+    expect(FIELDS.map((f) => f.field)).not.toContain('hotsampling')
+    expect(BUILTIN).not.toHaveProperty('hotsampling')
+    const factor = FIELDS.find((f) => f.field === 'hotsampling_factor')
+    expect(factor).toEqual({
+      field: 'hotsampling_factor',
+      label: 'Facteur de la capture agrandie',
+      description: 'Utilisé par la touche de capture agrandie. ×3 et ×4 peuvent faire planter certains jeux.',
+    })
+    expect(effective('hotsampling_factor', defaults(), {})).toEqual({ value: 2, from: 'défaut' })
+  })
+
+  it('follows « Tout personnaliser » and « Tout rétablir »', () => {
+    const base = defaults()
+    const fields = [...FIELDS.map((f) => f.field), ...SHARE_FIELDS]
+    const every = customizeAll(base, {}, fields)
+    expect(every.hotsampling_factor).toBe(2)
+    expect(every).not.toHaveProperty('hotsampling')
+    const changed: ProfileOverrides = { ...every, hotsampling_factor: 4 }
+    const reset = fields.reduce((o, field) => setInherited(o, field), changed)
+    expect(reset).toEqual({})
+  })
+})
+
 describe('setInherited / setValue', () => {
   it('setInherited takes the key out', () => {
     const game: ProfileOverrides = { fps: 120, codec: 'h264' }

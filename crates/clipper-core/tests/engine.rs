@@ -19,6 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 const CLIP: &str = "Ctrl+Alt+Shift+F20";
 const SCREENSHOT: &str = "Ctrl+Alt+Shift+F21";
 const TOGGLE: &str = "Ctrl+Alt+Shift+F22";
+const HOTSAMPLE: &str = "Ctrl+Alt+Shift+F23";
 
 /// Settings in `temp` (silent, the test hotkeys), as read by `load_config`,
 /// with their paths and the library folder.
@@ -31,7 +32,7 @@ fn test_config(temp: &Path) -> (Config, ConfigPaths, PathBuf) {
     std::fs::write(
         paths.config_file(),
         format!(
-            "library_dir = '{}'\nfeedback_sound = false\n\n[hotkeys]\nclip = \"{CLIP}\"\nscreenshot = \"{SCREENSHOT}\"\ntoggle_buffer = \"{TOGGLE}\"\n",
+            "library_dir = '{}'\nfeedback_sound = false\n\n[hotkeys]\nclip = \"{CLIP}\"\nscreenshot = \"{SCREENSHOT}\"\ntoggle_buffer = \"{TOGGLE}\"\nhotsample_screenshot = \"{HOTSAMPLE}\"\n",
             library.display()
         ),
     )
@@ -231,7 +232,7 @@ fn suspended_hotkeys_are_released() {
     let temp = tempfile::tempdir().unwrap();
     let (config, paths, _library) = test_config(temp.path());
     let (mut engine, _events) = Engine::start(config.clone(), paths).unwrap();
-    for held in [CLIP, SCREENSHOT, TOGGLE] {
+    for held in [CLIP, SCREENSHOT, TOGGLE, HOTSAMPLE] {
         assert!(!is_free(held), "{held} should be held by the engine");
     }
 
@@ -240,24 +241,24 @@ fn suspended_hotkeys_are_released() {
     // What the hotkey picker of the settings window does.
     assert!(hold(1, CLIP), "{CLIP} should be free while suspended");
     release(1);
-    for freed in [SCREENSHOT, TOGGLE] {
+    for freed in [SCREENSHOT, TOGGLE, HOTSAMPLE] {
         assert!(is_free(freed), "{freed} should be free while suspended");
     }
 
     engine.suspend_hotkeys(false).unwrap();
     engine.suspend_hotkeys(false).unwrap();
-    for held in [CLIP, SCREENSHOT, TOGGLE] {
+    for held in [CLIP, SCREENSHOT, TOGGLE, HOTSAMPLE] {
         assert!(!is_free(held), "{held} should be held again");
     }
 
     // New settings end a suspension; ending it again changes nothing.
     engine.suspend_hotkeys(true).unwrap();
     engine.apply_config(config).unwrap();
-    for held in [CLIP, SCREENSHOT, TOGGLE] {
+    for held in [CLIP, SCREENSHOT, TOGGLE, HOTSAMPLE] {
         assert!(!is_free(held), "{held} should be held after apply_config");
     }
     engine.suspend_hotkeys(false).unwrap();
-    for held in [CLIP, SCREENSHOT, TOGGLE] {
+    for held in [CLIP, SCREENSHOT, TOGGLE, HOTSAMPLE] {
         assert!(!is_free(held), "{held} should still be held");
     }
 
@@ -271,7 +272,7 @@ fn suspended_hotkeys_are_released() {
     engine.suspend_hotkeys(false).unwrap();
     assert!(!is_free(CLIP));
     engine.stop();
-    for freed in [CLIP, SCREENSHOT, TOGGLE] {
+    for freed in [CLIP, SCREENSHOT, TOGGLE, HOTSAMPLE] {
         assert!(is_free(freed), "{freed} should be free after stop");
     }
 }
@@ -290,7 +291,7 @@ fn a_hotkey_swap_is_applied() {
     swapped.hotkeys.clip = SCREENSHOT.into();
     swapped.hotkeys.screenshot = CLIP.into();
     engine.apply_config(swapped.clone()).unwrap();
-    for held in [CLIP, SCREENSHOT, TOGGLE] {
+    for held in [CLIP, SCREENSHOT, TOGGLE, HOTSAMPLE] {
         assert!(!is_free(held), "{held} should be held after the swap");
     }
 
@@ -301,7 +302,7 @@ fn a_hotkey_swap_is_applied() {
     taken.hotkeys.toggle_buffer = OTHER.into();
     let error = engine.apply_config(taken).unwrap_err().to_string();
     assert!(error.contains(OTHER), "{error}");
-    for held in [CLIP, SCREENSHOT, TOGGLE] {
+    for held in [CLIP, SCREENSHOT, TOGGLE, HOTSAMPLE] {
         assert!(!is_free(held), "{held} should still be held");
     }
     engine.apply_config(swapped.clone()).unwrap();
@@ -311,7 +312,7 @@ fn a_hotkey_swap_is_applied() {
     let mut invalid = swapped.clone();
     invalid.hotkeys.clip = "Alt+".into();
     assert!(engine.apply_config(invalid).is_err());
-    for held in [CLIP, SCREENSHOT, TOGGLE] {
+    for held in [CLIP, SCREENSHOT, TOGGLE, HOTSAMPLE] {
         assert!(!is_free(held), "{held} should still be held");
     }
 
@@ -450,7 +451,7 @@ fn lost_hotkeys_are_reported_once_and_registered_again() {
     wait_for(&events, Duration::from_secs(7), "the hotkeys back", |e| {
         *e == EngineEvent::Warning(HOTKEYS_BACK.into())
     });
-    for held in [CLIP, SCREENSHOT, TOGGLE] {
+    for held in [CLIP, SCREENSHOT, TOGGLE, HOTSAMPLE] {
         assert!(!is_free(held), "{held} should be held again");
     }
 
@@ -466,7 +467,7 @@ fn lost_hotkeys_are_reported_once_and_registered_again() {
     taken.hotkeys.clip = "Ctrl+Alt+Shift+F19".into();
     assert!(engine.apply_config(taken).is_err());
     release(1);
-    for held in [CLIP, SCREENSHOT, TOGGLE] {
+    for held in [CLIP, SCREENSHOT, TOGGLE, HOTSAMPLE] {
         assert!(
             !is_free(held),
             "{held} should be held after a refused apply_config"

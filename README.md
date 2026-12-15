@@ -339,8 +339,10 @@ pas un jeu, candidat), l'utilisation 3D, la décision et le jeu courant.
   fenêtre ; puis le buffer démarre avec le profil du jeu (`auto_buffer = true`). Jeu quitté : le buffer s'arrête, mais
   reste sauvegardable 60 s (`Alt+F10`).
 - `Alt+F9` démarre ou arrête le buffer ; sans jeu, il enregistre l'écran sous la souris dans le dossier `Bureau`.
-- `Alt+F1` : en jeu, screenshot de la fenêtre du jeu (agrandi si le profil a `hotsampling = true`) ; hors jeu, de
-  l'écran sous la souris. PNG sans perte, curseur jamais dessiné.
+- `Alt+F1` : en jeu, screenshot de la fenêtre du jeu, à la taille de l'écran ; hors jeu, de l'écran sous la souris.
+  PNG sans perte, curseur jamais dessiné.
+- `Alt+F2` : en jeu, capture agrandie (hotsampling) au facteur du profil (`hotsampling_factor`, 2 à 4) ; jeu en
+  fenêtre ou sans bordure seulement, sinon capture normale. Hors jeu, capture normale de l'écran sous la souris.
 
 Fichiers : `%USERPROFILE%\Videos\Raidtech Clipper\<Jeu>\<Jeu> AAAA-MM-JJ HH-MM-SS.mp4|png` (` (2)`… si le nom est
 pris), `<Jeu>` = `Bureau` hors jeu. La racine se change avec `library_dir` dans `config.toml`.
@@ -356,11 +358,16 @@ la notification « Copie exportée : <nom> » propose « Ouvrir le dossier ».
 |---|---|---|
 | Enregistrer un clip | `Alt+F10` | `clip` |
 | Screenshot | `Alt+F1` | `screenshot` |
+| Capture agrandie (hotsampling) | `Alt+F2` | `hotsample_screenshot` |
 | Démarrer / arrêter le buffer | `Alt+F9` | `toggle_buffer` |
 
 Si une combinaison est déjà prise par un autre programme, le daemon refuse de démarrer et le dit : en choisir une autre
 dans `config.toml`, par exemple `screenshot = "Ctrl+Alt+F1"` (modificateurs `Ctrl`, `Alt`, `Shift`, `Win`, touches
 `F1` à `F24`, lettres, chiffres).
+
+`hotsample_screenshot = ""` : pas de touche de capture agrandie (cette clé seulement peut rester vide). Un `config.toml`
+d'avant cette touche qui utilise déjà `Alt+F2` pour une autre action se lit sans erreur : la capture agrandie reste
+alors sans touche (avertissement dans le journal), à choisir dans Réglages › Raccourcis.
 
 ### Réglages et profils
 
@@ -378,14 +385,15 @@ name = "Star Citizen"
 fps = 120
 codec = "av1"
 resolution = "1440p"     # native, 720p, 900p, 1080p, 1440p, 2160p (jamais d'agrandissement)
-hotsampling = true       # screenshots agrandis (jeu fenêtré ou sans bordure)
-hotsampling_factor = 2   # 2 à 4
+hotsampling_factor = 3   # 2 à 4, pour la touche de capture agrandie (Alt+F2)
 ```
 
 Clés d'un profil : `auto_buffer`, `buffer_seconds`, `resolution`, `fps`, `bitrate_mbps` (`"auto"` ou un nombre),
-`codec`, `tracks`, `mic`, `voice`, `hotsampling`, `hotsampling_factor` (voir les commentaires de `config.toml`), et
-celles du partage (voir « Partage »). `resolution = "900p"` se place entre 720p et 1080p : l'image est réduite à 900
-pixels de haut, format d'image gardé, et jamais agrandie (une source plus petite reste telle quelle).
+`codec`, `tracks`, `mic`, `voice`, `hotsampling_factor` (voir les commentaires de `config.toml`), et celles du partage
+(voir « Partage »). L'ancien interrupteur `hotsampling = true|false` est encore lu sans erreur, mais ignoré (la touche
+`Alt+F2` le remplace) et retiré à la prochaine sauvegarde du profil. `resolution = "900p"` se place entre 720p et
+1080p : l'image est réduite à 900 pixels de haut, format d'image gardé, et jamais agrandie (une source plus petite reste
+telle quelle).
 
 ## Éditeur
 

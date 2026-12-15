@@ -26,8 +26,10 @@
       ? [
           { label: 'Clip', keys: hotkeyKeys(hotkeys.clip) },
           { label: 'Screenshot', keys: hotkeyKeys(hotkeys.screenshot) },
+          { label: 'Agrandie', keys: hotkeyKeys(hotkeys.hotsample_screenshot) },
           { label: 'Buffer', keys: hotkeyKeys(hotkeys.toggle_buffer) },
-        ]
+          // A hotkey left empty (the enlarged screenshot) is not shown.
+        ].filter((hotkey) => hotkey.keys.length > 0)
       : [],
   )
 </script>

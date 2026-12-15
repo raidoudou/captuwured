@@ -8,6 +8,7 @@ import {
   addExclusion,
   estimateWarning,
   fromForm,
+  hotkeyText,
   isDirty,
   rebase,
   toForm,
@@ -85,6 +86,45 @@ describe('toForm / fromForm', () => {
     expect(fromForm(back, config).profile.bitrate_mbps).toBe('auto')
   })
 
+  it('carry the four hotkeys, the enlarged screenshot on Alt+F2 by default', () => {
+    const config = defaults()
+    const form = toForm(config)
+    expect(form.hotkeys).toEqual({
+      clip: 'Alt+F10',
+      screenshot: 'Alt+F1',
+      hotsample_screenshot: 'Alt+F2',
+      toggle_buffer: 'Alt+F9',
+    })
+    form.hotkeys.hotsample_screenshot = 'Ctrl+F2'
+    expect(fromForm(form, config).hotkeys.hotsample_screenshot).toBe('Ctrl+F2')
+    expect(isDirty(form, toForm(config))).toBe(true)
+  })
+
+  it('keep an enlarged screenshot without hotkey (empty)', () => {
+    const config = defaults()
+    config.hotkeys.hotsample_screenshot = ''
+    const form = toForm(config)
+    expect(form.hotkeys.hotsample_screenshot).toBe('')
+    expect(fromForm(form, config)).toEqual(config)
+    expect(isDirty(form, toForm(config))).toBe(false)
+    form.hotkeys.hotsample_screenshot = 'Ctrl+F2'
+    expect(isDirty(form, toForm(config))).toBe(true)
+    expect(hotkeyText(form.hotkeys, 'hotsample_screenshot')).toBe('Ctrl+F2')
+    expect(hotkeyText(config.hotkeys, 'hotsample_screenshot')).toBe('Aucun')
+  })
+
+  it('no longer carry a hotsampling switch, only its factor', () => {
+    const config = defaults()
+    const form = toForm(config)
+    expect(form).not.toHaveProperty('hotsampling')
+    expect(form.hotsampling_factor).toBe(2)
+    form.hotsampling_factor = 3
+    const written = fromForm(form, config)
+    expect(written.profile.hotsampling_factor).toBe(3)
+    expect(written.profile).not.toHaveProperty('hotsampling')
+    expect(DEFAULT_PROFILE).not.toHaveProperty('hotsampling')
+  })
+
   it('carry the settings out of `Config` aside', () => {
     const form = toForm(defaults(), true)
     expect(form.autostart).toBe(true)
@@ -125,14 +165,20 @@ describe('rebase', () => {
     form.exclude.push('obs64.exe')
     const changed = defaults()
     changed.feedback_sound = false
-    changed.hotkeys.screenshot = 'Alt+F2'
+    changed.hotkeys.screenshot = 'Alt+F3'
+    changed.hotkeys.hotsample_screenshot = 'Alt+F4'
     changed.profile.buffer_seconds = 300
     changed.ui.theme = 'dark'
     const after = toForm(changed)
 
     const next = rebase(form, before, after)
     expect(next.fps).toBe(30)
-    expect(next.hotkeys).toEqual({ clip: 'Ctrl+K', screenshot: 'Alt+F2', toggle_buffer: 'Alt+F9' })
+    expect(next.hotkeys).toEqual({
+      clip: 'Ctrl+K',
+      screenshot: 'Alt+F3',
+      hotsample_screenshot: 'Alt+F4',
+      toggle_buffer: 'Alt+F9',
+    })
     expect(next.tracks.map((t) => t.on)).toEqual([true, false, true, true, true])
     expect(next.exclude).toEqual(['obs64.exe'])
     expect(next.feedback_sound).toBe(false)

@@ -23,13 +23,18 @@ export const DEFAULT_PROFILE = {
   buffer_seconds: 120,
   codec: 'hevc',
   fps: 60,
-  hotsampling: false,
   hotsampling_factor: 2,
   mic: true,
   resolution: 'native',
   tracks: TRACKS.map((t) => t.track),
   voice: true,
 } as const satisfies ProfileOverrides
+
+/// A hotkey as the settings show it: its combination, or « Aucun » for the
+/// enlarged screenshot left without one (empty; the others always have one).
+export function hotkeyText(hotkeys: HotkeyConfig, which: keyof HotkeyConfig): string {
+  return hotkeys[which].trim() || 'Aucun'
+}
 
 /// The bitrate shown when « Auto » is turned off and none was set.
 export const DEFAULT_MBPS = 50
@@ -80,7 +85,7 @@ export interface SettingsForm {
   tracks: { track: Track; title: string; on: boolean }[]
   mic: boolean
   voice: boolean
-  hotsampling: boolean
+  /// For the enlarged screenshot hotkey.
   hotsampling_factor: number
   /// Executables never taken for a game.
   exclude: string[]
@@ -108,7 +113,6 @@ export function toForm(config: Config, autostart = false): SettingsForm {
     tracks: TRACKS.map((t) => ({ ...t, on: p.tracks.includes(t.track) })),
     mic: p.mic,
     voice: p.voice,
-    hotsampling: p.hotsampling,
     hotsampling_factor: p.hotsampling_factor,
     exclude: [...config.detection.exclude],
     share: toShareForm(config),
@@ -133,7 +137,6 @@ export function fromForm(form: SettingsForm, base: Config): Config {
     'codec',
     'mic',
     'voice',
-    'hotsampling',
     'hotsampling_factor',
   ] as const
   for (const key of keys) {

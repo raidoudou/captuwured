@@ -46,6 +46,7 @@ import type {
   ExeIcon,
   ExportPlan,
   FormatKind,
+  HotkeyConfig,
   GameCount,
   GameTile,
   LibraryChange,
@@ -285,6 +286,16 @@ describe('fixtures of the core', () => {
     })
     expect(THEMES).toContain(fixtures.config.ui.theme)
     expect(fixtures.config.hotkeys.clip).toBe('Ctrl+Shift+F10')
+    expectKeys<HotkeyConfig>(fixtures.config.hotkeys, {
+      clip: true,
+      screenshot: true,
+      hotsample_screenshot: true,
+      toggle_buffer: true,
+    })
+    expect(fixtures.config.hotkeys.hotsample_screenshot).toBe('Alt+F2')
+    // The enlarged screenshots have their own hotkey: a factor, no switch.
+    expect(fixtures.config.profile).not.toHaveProperty('hotsampling')
+    expect(fixtures.config.profile.hotsampling_factor).toBe(2)
     for (const track of fixtures.config.profile.tracks) expect(TRACKS).toContain(track)
   })
 
@@ -294,7 +305,7 @@ describe('fixtures of the core', () => {
       bitrate_mbps: 80,
       codec: 'h264',
       fps: 120,
-      hotsampling: true,
+      hotsampling_factor: 3,
       resolution: '1440p',
     })
     expect(CODECS).toContain(profile.overrides.codec)
@@ -657,8 +668,29 @@ describe('outside Tauri, the fake backend answers', () => {
 
   it('with the errors of the core', async () => {
     await expect(
-      api.hotkeysCheck({ clip: 'Alt+F10', screenshot: 'Alt+F10', toggle_buffer: 'Alt+F9' }),
+      api.hotkeysCheck({
+        clip: 'Alt+F10',
+        screenshot: 'Alt+F10',
+        hotsample_screenshot: 'Alt+F2',
+        toggle_buffer: 'Alt+F9',
+      }),
     ).rejects.toMatch('screenshot')
+    await expect(
+      api.hotkeysCheck({
+        clip: 'Alt+F10',
+        screenshot: 'Alt+F1',
+        hotsample_screenshot: 'Alt+F1',
+        toggle_buffer: 'Alt+F9',
+      }),
+    ).rejects.toMatch('hotsample_screenshot')
+    // Empty: no enlarged screenshot hotkey, never a duplicate. The others
+    // need a combination.
+    await expect(
+      api.hotkeysCheck({ clip: 'Alt+F10', screenshot: 'Alt+F2', hotsample_screenshot: '', toggle_buffer: 'Alt+F9' }),
+    ).resolves.toBeUndefined()
+    await expect(
+      api.hotkeysCheck({ clip: '', screenshot: 'Alt+F1', hotsample_screenshot: '', toggle_buffer: 'Alt+F9' }),
+    ).rejects.toMatch('clip')
     await expect(api.profileSave({ exe: 'None.exe', name: null, overrides: {}, file: '' })).rejects.toBe(
       'Aucun profil pour None.exe',
     )

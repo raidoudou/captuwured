@@ -7,6 +7,7 @@
     "feedback_sound": true,
     "hotkeys": {
       "clip": "Alt+F10",
+      "hotsample_screenshot": "Alt+F2",
       "screenshot": "Alt+F1",
       "toggle_buffer": "Alt+F9"
     },
@@ -17,7 +18,6 @@
       "buffer_seconds": 120,
       "codec": "hevc",
       "fps": 60,
-      "hotsampling": false,
       "hotsampling_factor": 2,
       "mic": true,
       "resolution": "native",

@@ -5,6 +5,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::config::profile::Profile;
 use crate::game::{DetectedGame, GameEvent};
 use crate::recorder::TARGET_CLOSED;
 
@@ -136,6 +137,29 @@ pub(crate) fn screenshot_subject(
     match (game, foreground_pid) {
         (Some(game), Some(pid)) if game.pid == pid => ShotSubject::Game,
         _ => ShotSubject::Desktop,
+    }
+}
+
+/// Which screenshot hotkey asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShotKind {
+    /// At the size of the screen, whatever the profile.
+    Normal,
+    /// Larger than the screen (hotsampling), at the factor of the profile.
+    Enlarged,
+}
+
+/// The hotsampling factor of a screenshot of `kind` showing `subject`, with
+/// the game's resolved `profile`: only an enlarged one, of the game.
+/// `None`: a normal screenshot (of the desktop, an enlarged one is that).
+pub(crate) fn hotsample_factor(
+    kind: ShotKind,
+    subject: ShotSubject,
+    profile: &Profile,
+) -> Option<u32> {
+    match (kind, subject) {
+        (ShotKind::Enlarged, ShotSubject::Game) => Some(profile.hotsampling_factor),
+        _ => None,
     }
 }
 
@@ -1222,6 +1246,38 @@ mod tests {
             ShotSubject::Desktop
         );
         assert_eq!(screenshot_subject(Some(&game), None), ShotSubject::Desktop);
+    }
+
+    #[test]
+    fn only_the_enlarged_screenshot_hotkey_hotsamples_and_only_the_game() {
+        use crate::config::profile::{ProfileOverrides, resolve};
+        // A profile of before the dedicated hotkey, which switched it on.
+        let old: ProfileOverrides =
+            toml::from_str("hotsampling = true\nhotsampling_factor = 3\n").unwrap();
+        let profile = resolve(&ProfileOverrides::default(), Some(&old));
+        assert_eq!(
+            hotsample_factor(ShotKind::Normal, ShotSubject::Game, &profile),
+            None
+        );
+        assert_eq!(
+            hotsample_factor(ShotKind::Enlarged, ShotSubject::Game, &profile),
+            Some(3)
+        );
+        // The desktop: a normal screenshot of the monitor.
+        assert_eq!(
+            hotsample_factor(ShotKind::Enlarged, ShotSubject::Desktop, &profile),
+            None
+        );
+        assert_eq!(
+            hotsample_factor(ShotKind::Normal, ShotSubject::Desktop, &profile),
+            None
+        );
+        // The default factor without one of its own.
+        let default = resolve(&ProfileOverrides::default(), None);
+        assert_eq!(
+            hotsample_factor(ShotKind::Enlarged, ShotSubject::Game, &default),
+            Some(2)
+        );
     }
 
     #[test]
