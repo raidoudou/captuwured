@@ -38,7 +38,7 @@
     aria-current={item.active && !inChild ? 'page' : undefined}
     onclick={item.onclick}
   >
-    <Icon name={item.icon} />{item.label}
+    <Icon name={item.icon} color />{item.label}
   </button>
   {#if item.children?.length}
     <div class="children" role="group" aria-label={item.label}>
@@ -49,7 +49,7 @@
           aria-current={child.active ? 'page' : undefined}
           onclick={child.onclick}
         >
-          <Icon name={child.icon} size={14} />{child.label}
+          <Icon name={child.icon} color />{child.label}
         </button>
       {/each}
     </div>
@@ -126,18 +126,22 @@
     align-items: center;
   }
 
+  /* The column of the Windows 11 Settings: entries of 36 px with the
+     corner of 4 px, the selected one on a light fill with its pill of
+     accent, 3 × 16 px; the page sits on the mica, as there. */
   .body {
     flex: 1;
     display: grid;
-    grid-template-columns: 248px 1fr;
+    grid-template-columns: 288px 1fr;
     min-height: 0;
   }
 
   .side {
-    padding: 4px 6px 8px;
+    padding: 4px 8px 12px 12px;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
+    overflow-y: auto;
   }
 
   .grow {
@@ -146,14 +150,16 @@
 
   .nav {
     position: relative;
+    flex: none;
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 16px;
     height: 36px;
-    padding: 0 14px;
-    border-radius: 5px;
+    padding: 0 12px;
+    border-radius: 4px;
     text-align: left;
     color: var(--tx);
+    transition: background-color 0.083s linear;
   }
 
   .nav:hover,
@@ -161,23 +167,24 @@
     background: var(--hover);
   }
 
+  .nav:active {
+    color: var(--mut);
+  }
+
   .nav.on {
-    background: var(--hover);
+    background: var(--selected);
   }
 
   .nav.on::before {
     content: '';
     position: absolute;
     left: 0;
-    top: 10px;
-    bottom: 10px;
+    top: 50%;
+    height: 16px;
+    margin-top: -8px;
     width: 3px;
     border-radius: 2px;
     background: var(--acc);
-  }
-
-  .nav :global(.ic) {
-    color: var(--mut);
   }
 
   .nav.parent {
@@ -187,26 +194,25 @@
   .children {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 4px;
     margin-bottom: 4px;
   }
 
   .nav.child {
-    height: 32px;
-    padding-left: 32px;
-    gap: 12px;
-    font-size: 13px;
+    padding-left: 44px;
   }
 
   .main {
     background: var(--main);
-    border-top-left-radius: 8px;
-    border: 1px solid var(--line);
-    border-right: 0;
-    border-bottom: 0;
     display: flex;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .nav {
+      transition: none;
+    }
   }
 </style>

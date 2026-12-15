@@ -3,8 +3,8 @@
   import { pickFolder } from '../lib/api'
   import { withLibraryDir, type SettingsForm } from '../lib/settingsForm'
   import type { Theme } from '../lib/types'
+  import Select from '../lib/Select.svelte'
   import Row from './Row.svelte'
-  import Segmented from './Segmented.svelte'
   import Toggle from './Toggle.svelte'
 
   // Général: theme, library folder (and whether its files follow), start
@@ -49,12 +49,13 @@
   }
 </script>
 
-<Row id="theme" title="Thème" description="Système suit le mode clair ou sombre des applications Windows.">
-  <Segmented id="theme" bind:value={form.theme} options={THEMES} />
+<Row id="theme" icon="palette" title="Thème" description="Système suit le mode clair ou sombre des applications Windows.">
+  <Select id="theme" class="theme" bind:value={form.theme} options={THEMES} describedby="theme-d theme-e" />
 </Row>
 
 <Row
   id="library-dir"
+  icon="folder"
   title="Dossier de la bibliothèque"
   description="Un sous-dossier par jeu y est créé."
   error={pickError}
@@ -83,19 +84,23 @@
   {/snippet}
 </Row>
 
-<Row id="autostart" title="Démarrer avec Windows" description="Raidtech Clipper démarre réduit dans la zone de notification.">
+<Row id="autostart" icon="power" title="Démarrer avec Windows" description="Raidtech Clipper démarre réduit dans la zone de notification.">
   <Toggle id="autostart" bind:checked={form.autostart} />
 </Row>
 
-<Row id="sound" title="Son à chaque sauvegarde" description="Un son court quand un clip ou un screenshot est enregistré, ou échoue.">
+<Row id="sound" icon="speaker" title="Son à chaque sauvegarde" description="Un son court quand un clip ou un screenshot est enregistré, ou échoue.">
   <Toggle id="sound" bind:checked={form.feedback_sound} />
 </Row>
 
-<Row id="clipboard" title="Copier les screenshots dans le presse-papier" description="Prêts à coller dans Discord.">
+<Row id="clipboard" icon="clipboard" title="Copier les screenshots dans le presse-papier" description="Prêts à coller dans Discord.">
   <Toggle id="clipboard" bind:checked={form.clipboard} />
 </Row>
 
 <style>
+  :global(.sel.theme) {
+    min-width: 160px;
+  }
+
   .path {
     width: 340px;
     text-overflow: ellipsis;

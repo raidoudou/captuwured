@@ -1,42 +1,51 @@
-/* The tokens of the front: the only file with colors. Direction B
-   « Fluent » (docs/design/2026-12-plan-4-maquettes.html, tab B), light and
-   dark; only the tokens change between the two. Both blocks define the
-   same set of tokens (checked by theme.test.ts).
+/* The tokens of the front: the only file with colors. Style « Windows 11 »:
+   the values of the Windows 11 design (WinUI 3 theme resources, as the
+   Settings app shows them), light and dark; only the tokens change between
+   the two. Both blocks define the same set of tokens (checked by
+   theme.test.ts).
 
-   The first block is the table of the plan, as is. The second one is
-   derived from the mockup, for what the table does not name: fields, the
-   strong bottom line of the controls, hover, the pill on thumbnails, menus,
-   the backdrop of the dialogs. */
+   As in the Settings app, the pages sit on the mica itself (`--main` is
+   the mica); the cards are the layer above it, the dialogs the one above. */
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --mica: #EEF0F3;
-  --main: #F9FAFB;
-  --card: #FFFFFF;
-  --sub: #F7F8FA;
+  --mica: #F3F3F3;
+  --main: #F3F3F3;
+  --card: #FBFBFB;
+  --sub: #F6F6F6;
+  --dialog: #FFFFFF;
   --tx: #1B1B1B;
-  --mut: #5C5F66;
-  --dim: #8A8D93;
+  --mut: #606060;
+  --dim: #878787;
   --acc: #005FB8;
   --on-acc: #FFFFFF;
   /* The logo: one colour, the ink of the theme (the icons of Windows use
      the same pair, docs/design/logo/make.py). */
   --logo: #1B1B1B;
-  /* The second colour of the icons (Icon.svelte): the accent. Off at rest
-     (the icons are one colour), at 35 % in a selected control (duotone). */
-  --tint: var(--acc);
-  --tint-o: 0;
-  --tint-o-on: .35;
-  --line: rgba(0,0,0,.08);
+  --line: rgba(0,0,0,.0578);
+  /* The outline of a card: in light the line, in dark darker than the
+     mica (Windows draws its cards so). */
+  --card-line: rgba(0,0,0,.0578);
   --ok: #0F7B0F;
   --ok-bg: #DFF6DD;
   --danger: #C42B1C;
   --danger-bg: #FDF3F2;
   --shadow: 0 1px 2px rgba(0,0,0,.05);
 
-  --field: #FBFBFC;
-  --line-strong: rgba(0,0,0,.18);
-  --hover: rgba(0,0,0,.055);
+  --field: #FBFBFB;
+  --line-strong: rgba(0,0,0,.1622);
+  --hover: rgba(0,0,0,.0373);
+  /* The selected entry of the column, and a control pressed. */
+  --selected: rgba(0,0,0,.0578);
+  /* The buttons and drop-downs of Windows 11: their fill (see-through, so
+     they stand out on a card as on the mica), and an outline
+     barely there (in light the bottom edge darker, in dark the top one
+     lighter). */
+  --ctl: rgba(255,255,255,.7);
+  --ctl-hover: rgba(249,249,249,.5);
+  --ctl-line: rgba(0,0,0,.0578);
+  --ctl-top: rgba(0,0,0,.0578);
+  --ctl-bottom: rgba(0,0,0,.1622);
   --acc-bg: #E3ECF6;
   --scrim: rgba(0,0,0,.66);
   --on-scrim: #FFFFFF;
@@ -56,24 +65,58 @@
   --trk-game: #A8692C;
   --trk-voice: #3F67A8;
   --trk-mic: #1F8A63;
+
+  /* The hues of the colour icons (Icon.svelte, form "c"), as the icons of
+     the Windows 11 Settings: a gradient from a (top left) to b, c the deep
+     details, --ic-light the light ones. The same in both themes. */
+  --ic-blue-a: #0FAFFF;
+  --ic-blue-b: #0067BF;
+  --ic-blue-c: #003580;
+  --ic-sky-a: #6CE0FF;
+  --ic-sky-b: #29A7E0;
+  --ic-sky-c: #0B6A9E;
+  --ic-teal-a: #43E5CA;
+  --ic-teal-b: #0F9E95;
+  --ic-teal-c: #0B6A64;
+  --ic-green-a: #9DEB6B;
+  --ic-green-b: #2E9E3B;
+  --ic-green-c: #125F2A;
+  --ic-yellow-a: #FFD94A;
+  --ic-yellow-b: #F2A100;
+  --ic-yellow-c: #A35A00;
+  --ic-orange-a: #FFA44A;
+  --ic-orange-b: #E8590C;
+  --ic-orange-c: #9C3200;
+  --ic-red-a: #FF8A80;
+  --ic-red-b: #D9262C;
+  --ic-red-c: #8F0F17;
+  --ic-pink-a: #F98ECF;
+  --ic-pink-b: #D13A96;
+  --ic-pink-c: #8A1A60;
+  --ic-purple-a: #C9A2FF;
+  --ic-purple-b: #7B3FE4;
+  --ic-purple-c: #4A1A9E;
+  --ic-grey-a: #C6CED8;
+  --ic-grey-b: #7A8594;
+  --ic-grey-c: #3E4752;
+  --ic-light: #FFFFFF;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
   --mica: #202020;
-  --main: #272727;
-  --card: #2D2D2D;
+  --main: #202020;
+  --card: #2B2B2B;
   --sub: #323232;
+  --dialog: #2B2B2B;
   --tx: #FFFFFF;
   --mut: #C5C5C5;
   --dim: #9D9D9D;
   --acc: #60CDFF;
   --on-acc: #000000;
   --logo: #FFFFFF;
-  --tint: var(--acc);
-  --tint-o: 0;
-  --tint-o-on: .35;
-  --line: rgba(255,255,255,.08);
+  --line: rgba(255,255,255,.0698);
+  --card-line: rgba(0,0,0,.2);
   --ok: #6CCB5F;
   --ok-bg: #393D1B;
   --danger: #FF99A4;
@@ -82,7 +125,13 @@
 
   --field: #1F1F1F;
   --line-strong: rgba(255,255,255,.14);
-  --hover: rgba(255,255,255,.06);
+  --hover: rgba(255,255,255,.0605);
+  --selected: rgba(255,255,255,.0837);
+  --ctl: rgba(255,255,255,.0605);
+  --ctl-hover: rgba(255,255,255,.0837);
+  --ctl-line: rgba(255,255,255,.03);
+  --ctl-top: rgba(255,255,255,.07);
+  --ctl-bottom: rgba(255,255,255,.02);
   --acc-bg: #2B3F4A;
   --scrim: rgba(0,0,0,.66);
   --on-scrim: #FFFFFF;
@@ -99,6 +148,41 @@
   --trk-game: #D09A5C;
   --trk-voice: #7C9CD0;
   --trk-mic: #4FB892;
+
+  /* The hues of the colour icons (Icon.svelte, form "c"), as the icons of
+     the Windows 11 Settings: a gradient from a (top left) to b, c the deep
+     details, --ic-light the light ones. The same in both themes. */
+  --ic-blue-a: #0FAFFF;
+  --ic-blue-b: #0067BF;
+  --ic-blue-c: #003580;
+  --ic-sky-a: #6CE0FF;
+  --ic-sky-b: #29A7E0;
+  --ic-sky-c: #0B6A9E;
+  --ic-teal-a: #43E5CA;
+  --ic-teal-b: #0F9E95;
+  --ic-teal-c: #0B6A64;
+  --ic-green-a: #9DEB6B;
+  --ic-green-b: #2E9E3B;
+  --ic-green-c: #125F2A;
+  --ic-yellow-a: #FFD94A;
+  --ic-yellow-b: #F2A100;
+  --ic-yellow-c: #A35A00;
+  --ic-orange-a: #FFA44A;
+  --ic-orange-b: #E8590C;
+  --ic-orange-c: #9C3200;
+  --ic-red-a: #FF8A80;
+  --ic-red-b: #D9262C;
+  --ic-red-c: #8F0F17;
+  --ic-pink-a: #F98ECF;
+  --ic-pink-b: #D13A96;
+  --ic-pink-c: #8A1A60;
+  --ic-purple-a: #C9A2FF;
+  --ic-purple-b: #7B3FE4;
+  --ic-purple-c: #4A1A9E;
+  --ic-grey-a: #C6CED8;
+  --ic-grey-b: #7A8594;
+  --ic-grey-c: #3E4752;
+  --ic-light: #FFFFFF;
 }
 
 /* Base of both pages. */
@@ -118,7 +202,7 @@ body {
 body {
   background: var(--mica);
   color: var(--tx);
-  font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font: 14px/20px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
@@ -142,44 +226,57 @@ button {
   cursor: pointer;
 }
 
+/* The focus of Windows 11: a 2 px line of the text colour, set apart. */
 :focus-visible {
-  outline: 2px solid var(--acc);
+  outline: 2px solid var(--tx);
   outline-offset: 1px;
 }
 
+/* The thin scroll bar of Windows 11: a 3 px line, 6 px under the pointer. */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 12px;
+  height: 12px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border-radius: 4px;
+  background: var(--dim);
+  background-clip: padding-box;
+  border: 4.5px solid transparent;
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  border-width: 3px;
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
-/* Shared controls (mockup B): buttons of 32 px, keycaps. */
+/* Shared controls, as Windows 11 draws them: buttons of 32 px with the
+   corner of 4 px of the controls, keycaps. */
 
 .btn {
   height: 32px;
-  padding: 0 13px;
+  padding: 0 12px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13.5px;
+  font-size: 14px;
   white-space: nowrap;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-bottom-color: var(--line-strong);
-  border-radius: 5px;
+  background: var(--ctl);
+  border: 1px solid var(--ctl-line);
+  border-top-color: var(--ctl-top);
+  border-bottom-color: var(--ctl-bottom);
+  border-radius: 4px;
 }
 
-.btn:hover,
-.btn:focus-visible {
-  background: var(--sub);
+.btn:hover:not(:disabled) {
+  background: var(--ctl-hover);
+}
+
+.btn:active:not(:disabled) {
+  color: var(--mut);
 }
 
 .btn:disabled {
@@ -189,18 +286,27 @@ button {
 
 .btn.pri {
   background: var(--acc);
-  border-color: var(--acc);
+  border-color: transparent;
   color: var(--on-acc);
 }
 
 .btn.pri:hover {
-  filter: brightness(1.08);
+  background: color-mix(in srgb, var(--acc) 90%, var(--mica));
+}
+
+.btn.pri:active:not(:disabled) {
+  background: color-mix(in srgb, var(--acc) 80%, var(--mica));
+  color: var(--on-acc);
 }
 
 .btn.danger {
   background: var(--danger);
-  border-color: var(--danger);
+  border-color: transparent;
   color: var(--on-acc);
+}
+
+.btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 90%, var(--mica));
 }
 
 .btn.ghost {
@@ -258,8 +364,24 @@ button {
 }
 
 .tg:checked::after {
-  transform: translateX(18px);
+  transform: translateX(20px);
   background: var(--on-acc);
+}
+
+/* Under the pointer the knob grows, as in Windows 11. */
+.tg:hover:not(:disabled)::after {
+  top: 2px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+}
+
+.tg:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.tg:checked:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--acc) 90%, var(--mica));
 }
 
 .tg:disabled {
@@ -270,11 +392,20 @@ button {
 .fld {
   height: 32px;
   padding: 0 11px;
-  background: var(--field);
+  background: var(--card);
   border: 1px solid var(--line);
   border-bottom-color: var(--line-strong);
-  border-radius: 5px;
-  font-size: 13.5px;
+  border-radius: 4px;
+  font-size: 14px;
+}
+
+.fld:hover:not(:disabled, [readonly]) {
+  background-color: var(--sub);
+}
+
+.fld:focus,
+.fld:focus-visible {
+  background-color: var(--field);
 }
 
 .fld:focus-visible {

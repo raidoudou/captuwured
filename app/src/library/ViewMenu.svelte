@@ -112,24 +112,24 @@
     align-items: center;
     gap: 8px;
     padding: 0 10px 0 12px;
-    background: var(--card);
+    background: var(--ctl);
     color: var(--tx);
-    border: 1px solid var(--line);
-    border-bottom-color: var(--line-strong);
-    border-radius: 5px;
-    font-size: 13.5px;
+    border: 1px solid var(--ctl-line);
+    border-top-color: var(--ctl-top);
+    border-bottom-color: var(--ctl-bottom);
+    border-radius: 4px;
+    font-size: 14px;
     white-space: nowrap;
   }
 
   .dd:hover,
-  .dd:focus-visible,
   .dd[aria-expanded='true'] {
-    background: var(--sub);
+    background: var(--ctl-hover);
   }
 
   .dd:focus-visible,
   .stop:focus-visible {
-    outline: 2px solid var(--acc);
+    outline: 2px solid var(--tx);
     outline-offset: 1px;
   }
 
@@ -182,13 +182,21 @@
     background: var(--hover);
   }
 
+  /* The current view: as the chosen entry of a Windows 11 list. */
   .stop.on {
-    background: var(--acc);
-    color: var(--on-acc);
+    background: var(--selected);
   }
 
-  .stop.on :global(.ic) {
-    color: var(--on-acc);
+  .stop.on::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    height: 14px;
+    margin-top: -7px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--acc);
   }
 
   input {

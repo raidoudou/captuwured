@@ -8,6 +8,7 @@
 
   import ConfirmPublic from '../library/ConfirmPublic.svelte'
   import Icon from '../lib/Icon.svelte'
+  import Select from '../lib/Select.svelte'
   import { shareAcceptPublic } from '../lib/api'
   import { stem } from '../lib/format'
   import {
@@ -267,14 +268,13 @@
             />
             <span class="unit">s</span>
           {:else if field === 'resolution'}
-            <select
+            <Select
               id={id(field)}
-              class="fld"
-              bind:value={() => draft.overrides.resolution, (v) => v && set('resolution', v)}
-              aria-describedby="{id(field)}-d"
-            >
-              {#each RESOLUTIONS as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
-            </select>
+              value={draft.overrides.resolution}
+              options={RESOLUTIONS}
+              onchange={(v) => v && set('resolution', v)}
+              describedby="{id(field)}-d"
+            />
           {:else if field === 'fps'}
             <Segmented
               id={id(field)}
@@ -346,21 +346,14 @@
             />
           {:else if field === 'share_destination'}
             {@const current = draft.overrides.share_destination ?? ''}
-            <select
+            <Select
               id={id(field)}
-              class="fld dest"
+              class="dest"
               value={current}
-              onchange={(e) => {
-                const next = e.currentTarget.value
-                e.currentTarget.value = current
-                void change('share_destination', next)
-              }}
-              aria-describedby={described}
-            >
-              {#each destinationOptions(uploaders, current) as option (option.value)}
-                <option value={option.value}>{option.label}</option>
-              {/each}
-            </select>
+              options={destinationOptions(uploaders, current)}
+              onchange={(next) => void change('share_destination', next)}
+              describedby={described}
+            />
           {:else if field === 'upload_when'}
             <Segmented
               id={id(field)}
@@ -527,7 +520,7 @@
     width: 240px;
   }
 
-  .dest {
+  :global(.sel.dest) {
     width: 220px;
   }
 
@@ -603,7 +596,7 @@
   .note {
     color: var(--mut);
     background: var(--card);
-    border: 1px solid var(--line);
+    border: 1px solid var(--card-line);
   }
 
   .note :global(.ic),

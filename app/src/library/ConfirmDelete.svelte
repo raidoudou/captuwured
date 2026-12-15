@@ -37,7 +37,7 @@
     padding: 22px 24px 20px;
     border: 1px solid var(--line);
     border-radius: 8px;
-    background: var(--main);
+    background: var(--dialog);
     color: var(--tx);
     box-shadow: var(--shadow-menu);
   }

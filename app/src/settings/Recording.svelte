@@ -3,6 +3,7 @@
   import { formatBufferLength, formatBytes } from '../lib/format'
   import { FPS_CHOICES, RESOLUTIONS, estimateWarning, type SettingsForm } from '../lib/settingsForm'
   import type { Codec } from '../lib/types'
+  import Select from '../lib/Select.svelte'
   import Row from './Row.svelte'
   import Segmented from './Segmented.svelte'
   import Toggle from './Toggle.svelte'
@@ -39,11 +40,11 @@
   let factors = [2, 3, 4].map((f) => ({ value: f, label: `×${f}` }))
 </script>
 
-<Row id="auto-buffer" title="Démarrer le buffer automatiquement" description="Le buffer démarre dès qu'un jeu est détecté.">
+<Row id="auto-buffer" icon="play" title="Démarrer le buffer automatiquement" description="Le buffer démarre dès qu'un jeu est détecté.">
   <Toggle id="auto-buffer" bind:checked={form.auto_buffer} />
 </Row>
 
-<Row id="buffer-seconds" title="Durée du buffer" description={estimateText} error={errors.buffer_seconds}>
+<Row id="buffer-seconds" icon="timer" title="Durée du buffer" description={estimateText} error={errors.buffer_seconds}>
   {#if !errors.buffer_seconds && Number.isInteger(form.buffer_seconds)}
     <span class="note">{formatBufferLength(form.buffer_seconds)}</span>
   {/if}
@@ -66,18 +67,16 @@
   {/snippet}
 </Row>
 
-<Row id="resolution" title="Résolution" description="La vidéo n'est jamais agrandie au-delà de l'écran.">
-  <select id="resolution" class="fld" bind:value={form.resolution} aria-describedby="resolution-d">
-    {#each RESOLUTIONS as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
-  </select>
+<Row id="resolution" icon="monitor" title="Résolution" description="La vidéo n'est jamais agrandie au-delà de l'écran.">
+  <Select id="resolution" bind:value={form.resolution} options={RESOLUTIONS} describedby="resolution-d" />
 </Row>
 
-<Row id="fps" title="Images par seconde" error={errors.fps}>
+<Row id="fps" icon="film" title="Images par seconde" error={errors.fps}>
   <Segmented id="fps" bind:value={form.fps} options={fpsOptions} />
 </Row>
 
 <Row
-  id="bitrate"
+  id="bitrate" icon="gauge"
   title="Débit"
   description={form.bitrateAuto ? "S'adapte à la résolution et aux images par seconde." : 'Débit fixe en Mbit/s.'}
   error={errors.bitrate_mbps}
@@ -102,7 +101,7 @@
   </label>
 </Row>
 
-<Row id="codec" title="Codec" description="HEVC donne des fichiers plus légers ; H.264 se lit partout.">
+<Row id="codec" icon="chip" title="Codec" description="HEVC donne des fichiers plus légers ; H.264 se lit partout.">
   <Segmented id="codec" bind:value={form.codec} options={codecs} />
 </Row>
 
@@ -120,16 +119,16 @@
   {/each}
 </div>
 
-<Row id="mic" title="Micro" description="Le micro par défaut de Windows.">
+<Row id="mic" icon="mic" title="Micro" description="Le micro par défaut de Windows.">
   <Toggle id="mic" bind:checked={form.mic} />
 </Row>
 
-<Row id="voice" title="Voix" description="Le son des logiciels de discussion (Discord…).">
+<Row id="voice" icon="headset" title="Voix" description="Le son des logiciels de discussion (Discord…).">
   <Toggle id="voice" bind:checked={form.voice} />
 </Row>
 
 <Row
-  id="hotsampling"
+  id="hotsampling" icon="cam"
   title="Screenshots agrandis (hotsampling)"
   description="Jeux en fenêtre ou sans bordure seulement : la fenêtre est agrandie le temps du screenshot."
 >
@@ -183,7 +182,7 @@
   .tracks {
     padding: 12px 18px 6px;
     background: var(--card);
-    border: 1px solid var(--line);
+    border: 1px solid var(--card-line);
     border-radius: 6px;
     margin-bottom: 3px;
   }

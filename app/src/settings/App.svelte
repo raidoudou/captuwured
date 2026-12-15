@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from 'svelte'
 
   import type { NavEntry } from '../lib/AppFrame.svelte'
-  import type { IconName } from '../lib/Icon.svelte'
+  import Icon, { type IconName } from '../lib/Icon.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import StatusBanner from '../lib/StatusBanner.svelte'
   import {
@@ -271,27 +271,27 @@
     }
   }
 
-  // Sections: one page that scrolls; the navigation goes to a section and
-  // follows the scrolling.
+  // Sections: as in the Settings of Windows 11, one section at a time, its
+  // name after « Réglages » in the title (a breadcrumb). The form is one:
+  // what is edited in a section stays while another is shown.
+
+  /// The fields of Partage; every other field checked is in Enregistrement.
+  const SHARE_FIELDS = ['fireshare_url', 'discord_limit_mib', 'upload_limit_mbps']
+
+  /// The section that holds the first field in error.
+  let errorSection = $derived.by(() => {
+    const keys = Object.keys(errors)
+    if (!keys.length) return null
+    return keys.every((key) => SHARE_FIELDS.includes(key)) ? 'sharing' : 'recording'
+  })
+
+  let current = $derived(SECTIONS.find((s) => s.id === active) ?? SECTIONS[0])
 
   async function goTo(id: string) {
     active = id
-    const heading = document.getElementById(`section-${id}`)
-    if (!heading) return
-    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches
-    heading.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
-    heading.focus({ preventScroll: true })
-  }
-
-  function scrolled() {
-    if (!scroller) return
-    const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4
-    let current = SECTIONS[0].id
-    for (const section of SECTIONS) {
-      const heading = document.getElementById(`section-${section.id}`)
-      if (heading && heading.offsetTop - scroller.scrollTop <= 80) current = section.id
-    }
-    active = atEnd ? SECTIONS[SECTIONS.length - 1].id : current
+    await tick()
+    scroller?.scrollTo({ top: 0 })
+    title?.focus({ preventScroll: true })
   }
 
   function keydown(event: KeyboardEvent) {
@@ -339,10 +339,23 @@
 
 <div class="page">
   <div class="ph">
-    <h1 class="display" tabindex="-1" bind:this={title}>Réglages</h1>
+    <h1 class="display" tabindex="-1" bind:this={title}>
+      {#if form && saved && view && !view.error}
+        <span class="crumb">Réglages</span><span class="sep" aria-hidden="true"><Icon name="chevr" size={16} /></span
+        ><span>{current.label}</span>
+      {:else}
+        Réglages
+      {/if}
+    </h1>
     {#if form}
-      {#if Object.keys(errors).length}
-        <span class="state danger">Corrigez les champs en rouge</span>
+      {#if errorSection}
+        {#if errorSection !== active}
+          <button class="state danger link" onclick={() => void goTo(errorSection!)}>
+            Corrigez les champs en rouge ({SECTIONS.find((s) => s.id === errorSection)?.label})
+          </button>
+        {:else}
+          <span class="state danger">Corrigez les champs en rouge</span>
+        {/if}
       {:else if changed}
         <span class="state">Modifications non enregistrées</span>
       {/if}
@@ -369,14 +382,12 @@
       onreset={() => recover(settingsReset)}
     />
   {:else if form && saved && view}
-    <div class="scroll" bind:this={scroller} onscroll={scrolled}>
+    <div class="scroll" bind:this={scroller}>
       <fieldset disabled={saving} aria-busy={saving}>
         <legend class="visually-hidden">Réglages</legend>
-        {#each SECTIONS as section (section.id)}
-          <section aria-labelledby="section-{section.id}">
-            <h2 class="display" id="section-{section.id}" tabindex="-1">
-              {section.label}{#if section.note}<small>{section.note}</small>{/if}
-            </h2>
+        {#each [current] as section (section.id)}
+          <section aria-label={section.label}>
+            {#if section.note}<p class="lead">{section.note}</p>{/if}
             {#if section.id === 'general'}
               <General bind:form savedDir={saved.library_dir} currentDir={view.library_dir} />
             {:else if section.id === 'hotkeys'}
@@ -426,15 +437,29 @@
     padding: 22px 32px 0;
   }
 
+  /* The breadcrumb of Windows 11: the parent in the secondary colour, a
+     chevron, the section. */
   h1 {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     margin: 0;
     font-size: 28px;
     line-height: 36px;
     flex: 1;
+    min-width: 0;
   }
 
-  h1:focus,
-  h2:focus {
+  .crumb {
+    color: var(--mut);
+  }
+
+  .sep {
+    display: flex;
+    color: var(--mut);
+  }
+
+  h1:focus {
     outline: 0;
   }
 
@@ -445,6 +470,10 @@
 
   .state.danger {
     color: var(--danger);
+  }
+
+  .state.link {
+    text-decoration: underline;
   }
 
   .scroll {
@@ -462,22 +491,12 @@
   }
 
   section {
-    max-width: 920px;
+    max-width: 1000px;
     padding-top: 20px;
   }
 
-  h2 {
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
-    margin: 0 0 10px;
-    font-size: 20px;
-    line-height: 28px;
-    scroll-margin-top: 12px;
-  }
-
-  h2 small {
-    font: 400 13px "Segoe UI Variable Text", "Segoe UI", sans-serif;
-    color: var(--mut);
+  .lead {
+    margin: 0 0 12px;
+    color: var(--tx);
   }
 </style>

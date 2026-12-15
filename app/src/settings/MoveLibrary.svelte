@@ -107,7 +107,7 @@
     margin: 8px 32px 0;
     padding: 12px 16px;
     background: var(--card);
-    border: 1px solid var(--line);
+    border: 1px solid var(--card-line);
     border-radius: 6px;
     box-shadow: var(--shadow);
     font-size: 13.5px;

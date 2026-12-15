@@ -104,8 +104,6 @@
     display: grid;
     place-items: center;
     flex: none;
-    /* The dot is already coloured: its icon is ink only, no tint. */
-    --tint-o: 0;
   }
 
   .ok .dot {

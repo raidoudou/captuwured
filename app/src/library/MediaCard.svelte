@@ -95,7 +95,7 @@
       tabindex="-1"
       aria-label={selected ? 'Retirer de la sélection' : 'Ajouter à la sélection'}
       onclick={ontoggle}
-      ondblclick={(e) => e.stopPropagation()}>{#if selected}<Icon name="check" size={14} weight={2} />{/if}</button
+      ondblclick={(e) => e.stopPropagation()}>{#if selected}<Icon name="check" size={14} weight={2.4} exact />{/if}</button
     >
     <button class="more" tabindex="-1" aria-label="Actions" onclick={more} ondblclick={(e) => e.stopPropagation()}><Icon name="more" /></button>
   </div>
@@ -109,7 +109,7 @@
   .card {
     position: relative;
     background: var(--card);
-    border: 1px solid var(--line);
+    border: 1px solid var(--card-line);
     border-radius: 8px;
     box-shadow: var(--shadow);
     cursor: default;

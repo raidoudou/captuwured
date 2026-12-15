@@ -71,7 +71,7 @@
   .card {
     padding: 12px 18px 14px;
     background: var(--card);
-    border: 1px solid var(--line);
+    border: 1px solid var(--card-line);
     border-radius: 6px;
   }
 

@@ -120,21 +120,21 @@ describe('theme.css', () => {
     expect(dark).toEqual(light)
   })
 
-  it('has the tokens of the chosen direction, with its values', () => {
+  it('has the tokens of the Windows 11 style, with its values', () => {
     const light = blocks.get('light')!
     const dark = blocks.get('dark')!
     const expected: [string, string, string][] = [
-      ['--mica', '#EEF0F3', '#202020'],
-      ['--main', '#F9FAFB', '#272727'],
-      ['--card', '#FFFFFF', '#2D2D2D'],
-      ['--sub', '#F7F8FA', '#323232'],
+      ['--mica', '#F3F3F3', '#202020'],
+      ['--main', '#F3F3F3', '#202020'],
+      ['--card', '#FBFBFB', '#2B2B2B'],
+      ['--sub', '#F6F6F6', '#323232'],
       ['--tx', '#1B1B1B', '#FFFFFF'],
-      ['--mut', '#5C5F66', '#C5C5C5'],
-      ['--dim', '#8A8D93', '#9D9D9D'],
+      ['--mut', '#606060', '#C5C5C5'],
+      ['--dim', '#878787', '#9D9D9D'],
       ['--acc', '#005FB8', '#60CDFF'],
       ['--on-acc', '#FFFFFF', '#000000'],
       ['--logo', '#1B1B1B', '#FFFFFF'],
-      ['--line', 'rgba(0,0,0,.08)', 'rgba(255,255,255,.08)'],
+      ['--line', 'rgba(0,0,0,.0578)', 'rgba(255,255,255,.0698)'],
       ['--ok', '#0F7B0F', '#6CCB5F'],
       ['--ok-bg', '#DFF6DD', '#393D1B'],
       ['--danger', '#C42B1C', '#FF99A4'],

@@ -83,7 +83,7 @@
       tabindex="-1"
       aria-label={selected ? 'Retirer de la sélection' : 'Ajouter à la sélection'}
       onclick={ontoggle}
-      ondblclick={(e) => e.stopPropagation()}>{#if selected}<Icon name="check" size={12} weight={2} />{/if}</button
+      ondblclick={(e) => e.stopPropagation()}>{#if selected}<Icon name="check" size={12} weight={2.4} exact />{/if}</button
     >
   </span>
   <span class="th"><Thumb {item} {near} icon={details ? 14 : 18} /></span>

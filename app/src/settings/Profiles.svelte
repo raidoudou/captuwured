@@ -379,7 +379,7 @@
     min-height: 62px;
     padding: 8px 18px;
     background: var(--card);
-    border: 1px solid var(--line);
+    border: 1px solid var(--card-line);
     border-radius: 6px;
     margin-bottom: 3px;
     text-align: left;
@@ -493,7 +493,7 @@
     margin-top: 12px;
     padding: 12px 18px 10px;
     background: var(--card);
-    border: 1px solid var(--line);
+    border: 1px solid var(--card-line);
     border-radius: 6px;
   }
 
@@ -603,7 +603,7 @@
     padding: 22px 24px 20px;
     border: 1px solid var(--line);
     border-radius: 8px;
-    background: var(--main);
+    background: var(--dialog);
     color: var(--tx);
     box-shadow: var(--shadow-menu);
   }

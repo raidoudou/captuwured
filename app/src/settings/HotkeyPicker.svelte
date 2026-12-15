@@ -219,6 +219,7 @@
   </div>
 {:else}
   <div class="row">
+    <span class="lead"><Icon name={which === 'clip' ? 'clip' : which === 'screenshot' ? 'cam' : 'vid'} /></span>
     <span class="title">{title}</span>
     <span class="current">{@render keys(hotkeys[which])}</span>
     <button class="btn ghost" bind:this={edit} aria-label="Modifier : {title}" onclick={start}>Modifier</button>
@@ -231,12 +232,21 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    min-height: 66px;
-    padding: 12px 18px;
+    min-height: 68px;
+    padding: 12px 16px;
     background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    margin-bottom: 3px;
+    border: 1px solid var(--card-line);
+    border-radius: 4px;
+    margin-bottom: 4px;
+  }
+
+  .row {
+    gap: 16px;
+  }
+
+  .lead {
+    display: flex;
+    padding-right: 4px;
   }
 
   .row .title {

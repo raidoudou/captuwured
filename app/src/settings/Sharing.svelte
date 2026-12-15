@@ -24,6 +24,7 @@
     type ShareForm,
   } from '../lib/shareForm'
   import type { FireshareTest, SecretKey, ShareSettingsView, SxcuPreview, UploaderView } from '../lib/types'
+  import Select from '../lib/Select.svelte'
   import Row from './Row.svelte'
   import SecretField from './SecretField.svelte'
   import Segmented from './Segmented.svelte'
@@ -124,11 +125,8 @@
 
   /// A ShareX host picked as default: its warning first (it takes the
   /// automatic uploads of every game without a destination of its own).
-  async function pickDestination(event: Event & { currentTarget: HTMLSelectElement }) {
-    const select = event.currentTarget
-    const next = select.value
-    // The field shows the destination of the form until it is accepted.
-    select.value = form.default_destination
+  /// The field shows the destination of the form until it is accepted.
+  async function pickDestination(next: string) {
     destinationError = null
     const name = publicWarning(next, true, publicOk)
     if (name) {
@@ -216,18 +214,23 @@
 {/if}
 
 <Row
-  id="share-dest"
+  id="share-dest" icon="share"
   title="Destination par défaut"
   description="Utilisée par « Partager » et l'envoi automatique ; chaque jeu peut la changer."
   error={destinationError}
 >
-  <select id="share-dest" class="fld dest" value={form.default_destination} onchange={pickDestination} aria-describedby="share-dest-d share-dest-e">
-    {#each destinations as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
-  </select>
+  <Select
+    id="share-dest"
+    class="dest"
+    value={form.default_destination}
+    options={destinations}
+    onchange={pickDestination}
+    describedby="share-dest-d share-dest-e"
+  />
 </Row>
 
 <h3 class="grp">Fireshare</h3>
-<Row id="share-url" title="Adresse du serveur" description="Exemple : https://clips.exemple.fr" error={errors.fireshare_url}>
+<Row id="share-url" icon="globe" title="Adresse du serveur" description="Exemple : https://clips.exemple.fr" error={errors.fireshare_url}>
   <input
     id="share-url"
     class="fld url"
@@ -251,7 +254,7 @@
 </Row>
 
 <Row
-  id="share-token"
+  id="share-token" icon="key"
   title="Jeton d'envoi"
   description="Dans Fireshare : Settings › Security › Upload Tokens."
   error={secretErrors.token}
@@ -267,7 +270,7 @@
 </Row>
 
 <Row
-  id="share-user"
+  id="share-user" icon="person"
   title="Compte (pour rendre les vidéos publiques)"
   description="Facultatif. Sans compte, les vidéos restent privées : le lien marche quand même."
   error={secretErrors.password}
@@ -294,7 +297,7 @@
 </Row>
 
 <Row
-  id="share-public"
+  id="share-public" icon="eye"
   title="Visibilité par défaut"
   description="Privée : absente de la page d'accueil de votre Fireshare, visible avec le lien."
 >
@@ -306,7 +309,7 @@
 </Row>
 
 <Row
-  id="share-test"
+  id="share-test" icon="plug"
   title="Tester la connexion"
   description={untested
     ? "Enregistrez d'abord l'adresse et le compte : le test utilise les réglages enregistrés."
@@ -349,19 +352,24 @@
 
 <h3 class="grp">Copier pour Discord</h3>
 <Row
-  id="share-discord"
+  id="share-discord" icon="file"
   title="Taille maximale d'un fichier"
   description="Suivant votre compte Discord ou le boost du serveur."
   error={errors.discord_limit_mib}
 >
-  <select id="share-discord" class="fld limit" bind:value={form.discord_limit_mib} aria-describedby="share-discord-d share-discord-e">
-    {#each limits as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
-  </select>
+  <Select
+    id="share-discord"
+    class="limit"
+    bind:value={form.discord_limit_mib}
+    options={limits}
+    invalid={!!errors.discord_limit_mib}
+    describedby="share-discord-d share-discord-e"
+  />
 </Row>
 
 <h3 class="grp">Pendant que vous jouez</h3>
 <Row
-  id="share-cap"
+  id="share-cap" icon="gauge"
   title="Débit maximal des envois"
   description="Pour les jeux réglés sur « Débit limité ». Hors jeu, l'envoi va à pleine vitesse."
   error={errors.upload_limit_mbps}
@@ -422,7 +430,7 @@
     {/if}
   </div>
 {/each}
-<Row id="share-import" title="Importer un uploader" description="Importer un fichier .sxcu exporté de ShareX ou fourni par l'hébergeur." error={importError ?? removeError}>
+<Row id="share-import" icon="import" title="Importer un uploader" description="Importer un fichier .sxcu exporté de ShareX ou fourni par l'hébergeur." error={importError ?? removeError}>
   <button id="share-import" class="btn" bind:this={importButton} disabled={importing} aria-busy={importing} onclick={browse}>
     {importing ? 'Import…' : 'Importer un .sxcu…'}
   </button>
@@ -525,7 +533,7 @@
     font-weight: 600;
   }
 
-  .dest {
+  :global(.sel.dest) {
     width: 220px;
   }
 
@@ -537,7 +545,7 @@
     width: 150px;
   }
 
-  .limit {
+  :global(.sel.limit) {
     width: 260px;
   }
 
@@ -615,7 +623,7 @@
     min-height: 58px;
     padding: 10px 18px;
     background: var(--card);
-    border: 1px solid var(--line);
+    border: 1px solid var(--card-line);
     border-radius: 6px;
     margin-bottom: 3px;
   }
@@ -741,7 +749,7 @@
     padding: 22px 24px 20px;
     border: 1px solid var(--line);
     border-radius: 8px;
-    background: var(--main);
+    background: var(--dialog);
     color: var(--tx);
     box-shadow: var(--shadow-menu);
   }

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
 
   import Icon from '../lib/Icon.svelte'
+  import Select from '../lib/Select.svelte'
   import type { EditorView, EditState, ExportPlan, Preset, Quality } from '../lib/types'
   import { formatTag } from './edit'
   import { codecName, describeTracks, fastGap, fastRefusal, refusal } from './exporting'
@@ -126,9 +127,12 @@
     <dd>
       <div class="preset">
         {#if presets.length > 1}
-          <select id="export-preset" class="fld" value={preset?.name} onchange={(e) => onpreset(e.currentTarget.value)}>
-            {#each presets as p (p.name)}<option value={p.name}>{p.name}</option>{/each}
-          </select>
+          <Select
+            id="export-preset"
+            value={preset?.name}
+            options={presets.map((p) => ({ value: p.name as string | undefined, label: p.name }))}
+            onchange={(name) => name && onpreset(name)}
+          />
         {:else}
           <span id="export-preset" class="one">{preset?.name ?? '—'}</span>
         {/if}
@@ -345,7 +349,7 @@
     gap: 6px;
   }
 
-  .preset .fld,
+  .preset :global(.sel),
   .preset .one {
     flex: 1;
     min-width: 0;
