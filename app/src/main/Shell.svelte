@@ -7,7 +7,7 @@
   import SettingsPage from '../settings/App.svelte'
   import AppFrame, { type NavEntry } from '../lib/AppFrame.svelte'
   import Icon from '../lib/Icon.svelte'
-  import { appPendingPage, onAppNavigate, openPage, settingsGet, type Unlisten } from '../lib/api'
+  import { appPendingPage, editorOpen, onAppNavigate, openPage, settingsGet, type Unlisten } from '../lib/api'
   import type { MediaKind, Page, Theme } from '../lib/types'
   import LeaveSettings from './LeaveSettings.svelte'
   import { navEntries, type Route } from './nav'
@@ -31,6 +31,9 @@
   /// enregistrer ? » decides.
   let leaving = $state<Route | null>(null)
   let navError = $state<string | null>(null)
+  /// The clip selected alone in the library (« Éditer » would open it).
+  let editable = $state<number | null>(null)
+  let library = $state<ReturnType<typeof LibraryPage>>()
 
   /// Shows `next` (the settings with changes ask first).
   function show(next: Route) {
@@ -40,6 +43,7 @@
     }
     route = next
     if (next.page === 'library') kind = next.kind
+    if (next.page === 'library' && next.reset) library?.resetFilters()
     if (next.page !== 'settings') settingsSections = null
   }
 
@@ -48,13 +52,22 @@
   function go(next: Route) {
     navError = null
     if (next.page === 'library' && route.page === 'library') return show(next)
+    // Éditeur, from the library with one clip selected alone: that clip,
+    // as « Éditer » does.
+    if (next.page === 'editor' && route.page === 'library' && editable !== null) {
+      editorOpen(editable).catch((e) => (navError = String(e)))
+      return
+    }
     pendingKind = next.page === 'library' ? next.kind : undefined
+    pendingReset = next.page === 'library' && !!next.reset
     openPage(next.page).catch((e) => (navError = String(e)))
   }
 
   /// The view of the library asked with the page, until it shows
   /// (`undefined`: none asked, the library keeps its own).
   let pendingKind: MediaKind | null | undefined = undefined
+  /// The library asked by « Bibliothèque », its filters to clear.
+  let pendingReset = false
 
   onMount(() => {
     let stop: Unlisten | null = null
@@ -74,8 +87,13 @@
   })
 
   function arrive(page: Page) {
-    const next: Route = { page, kind: page === 'library' ? (pendingKind === undefined ? kind : pendingKind) : null }
+    const next: Route = {
+      page,
+      kind: page === 'library' ? (pendingKind === undefined ? kind : pendingKind) : null,
+      reset: page === 'library' && pendingReset,
+    }
     pendingKind = undefined
+    pendingReset = false
     // Already there: the library keeps its view.
     if (page === route.page && page !== 'library') return
     show(page === 'library' && route.page === 'library' ? { page, kind } : next)
@@ -101,7 +119,7 @@
   {/snippet}
 
   {#if navError}<p class="nav-error" role="alert">{navError}</p>{/if}
-  <LibraryPage active={route.page === 'library'} bind:kind bind:game bind:search />
+  <LibraryPage bind:this={library} active={route.page === 'library'} bind:kind bind:game bind:search bind:editable />
   {#if route.page === 'games'}
     <GamesPage
       onopen={(name) => {

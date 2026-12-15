@@ -47,6 +47,17 @@ describe('the navigation column', () => {
     expect(active(nav[0].children)).toEqual([])
   })
 
+  it('Bibliothèque asks for the whole library, filters cleared; « Tout » keeps them', () => {
+    const asked: Route[] = []
+    const nav = navEntries({ page: 'library', kind: 'clip' }, null, (route) => asked.push(route))
+    nav[0].onclick?.()
+    nav[0].children?.[0].onclick?.()
+    expect(asked).toEqual([
+      { page: 'library', kind: null, reset: true },
+      { page: 'library', kind: null },
+    ])
+  })
+
   it('each entry goes to its route', () => {
     const asked: Route[] = []
     const nav = navEntries({ page: 'editor', kind: null }, null, (route) => asked.push(route))
@@ -55,7 +66,7 @@ describe('the navigation column', () => {
     nav[1].onclick?.()
     nav[2].onclick?.()
     expect(asked).toEqual([
-      { page: 'library', kind: null },
+      { page: 'library', kind: null, reset: true },
       { page: 'library', kind: null },
       { page: 'library', kind: 'clip' },
       { page: 'library', kind: 'screenshot' },

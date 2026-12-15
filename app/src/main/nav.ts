@@ -4,8 +4,9 @@ import type { NavEntry } from '../lib/AppFrame.svelte'
 import type { MediaKind, Page } from '../lib/types'
 
 /// Where the window is: its page and, for the library, the kind of media
-/// it lists (`null`: all).
-export type Route = { page: Page; kind: MediaKind | null }
+/// it lists (`null`: all). `reset`: asked by « Bibliothèque », whose
+/// library comes back without its filters Jeu, Type and Date.
+export type Route = { page: Page; kind: MediaKind | null; reset?: boolean }
 
 /// Bibliothèque (children: Tout, Clips, Screenshots, Jeux), Éditeur, then
 /// Réglages at the foot, whose children are the sections of the settings
@@ -28,7 +29,7 @@ export function navEntries(
       label: 'Bibliothèque',
       icon: 'lib',
       active: library || route.page === 'games',
-      onclick: () => go({ page: 'library', kind: null }),
+      onclick: () => go({ page: 'library', kind: null, reset: true }),
       children: [
         view('Tout', null),
         view('Clips', 'clip'),

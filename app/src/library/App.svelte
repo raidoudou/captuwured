@@ -106,13 +106,31 @@
   // shown: its list, selection and scroll stay). `kind`: the Type filter,
   // which the entries « Clips » and « Screenshots » of the column set;
   // `game`: the Jeu filter, which a tile of the page Jeux sets; `search`:
-  // the field of the bar of the window.
+  // the field of the bar of the window. `editable`: the clip selected
+  // alone (the one « Éditer » would open), for the entry Éditeur.
   let {
     active,
     kind = $bindable(null),
     game = $bindable(null),
     search: searchText = $bindable(''),
-  }: { active: boolean; kind?: MediaKind | null; game?: string | null; search?: string } = $props()
+    editable = $bindable(null),
+  }: {
+    active: boolean
+    kind?: MediaKind | null
+    game?: string | null
+    search?: string
+    editable?: number | null
+  } = $props()
+
+  /// « Bibliothèque » in the column: the whole library again, without the
+  /// filters Jeu, Type and Date (the search and the sort stay).
+  export function resetFilters() {
+    filters.game = null
+    filters.kind = null
+    filters.date = 'all'
+    filters.from = undefined
+    filters.to = undefined
+  }
 
   // The list, as `library_list` answers it (most recent first), and how it
   // is shown.
@@ -310,6 +328,10 @@
       deleting = null
       confirming?.answer(false)
     })
+  })
+
+  $effect(() => {
+    editable = editTarget(selection)
   })
 
   // The Jeu filter and the page Jeux, both ways.
