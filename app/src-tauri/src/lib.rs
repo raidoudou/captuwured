@@ -7,6 +7,7 @@ pub mod commands;
 pub mod covers;
 pub mod edit_protocol;
 pub mod editor;
+pub mod exe_icons;
 pub mod exports;
 pub mod host;
 pub mod icons;

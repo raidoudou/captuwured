@@ -118,6 +118,9 @@ pub(crate) trait EventSink: Clone + Send + 'static {
     /// A game started or stopped: the shares follow
     /// ([`crate::shares::ShareQueue::game_changed`]).
     fn game_changed(&self);
+    /// The game `exe`, process `pid`, started: the icon of its .exe is
+    /// kept for the pages ([`crate::exe_icons`]).
+    fn game_started(&self, _exe: &str, _pid: u32) {}
 }
 
 /// What to do with an engine whose thread died.
@@ -204,6 +207,23 @@ impl EventSink for AppSink {
         let app = self.0.clone();
         crate::spawn("clipper-app-game-change", move || {
             app.state::<AppState>().shares.game_changed();
+        });
+    }
+
+    fn game_started(&self, exe: &str, pid: u32) {
+        // Off this thread: the extraction reads the .exe. The pages read
+        // the tiles again once an icon is new.
+        let (app, exe) = (self.0.clone(), exe.to_owned());
+        crate::spawn("clipper-app-exe-icon", move || {
+            let dir = crate::exe_icons::icons_dir(&app.state::<AppState>());
+            if crate::exe_icons::icon_of(&dir, &exe).is_some() {
+                return;
+            }
+            if crate::exe_icons::cache_icon_of_pid(&dir, &exe, pid).is_some()
+                && let Err(e) = app.emit(LIBRARY_CHANGED, LibraryChange::reset(None))
+            {
+                tracing::warn!("{LIBRARY_CHANGED} not sent: {e}");
+            }
         });
     }
 }
@@ -380,6 +400,9 @@ impl EngineHost {
             EngineEvent::GameStarted { .. } | EngineEvent::GameStopped { .. }
         ) {
             sink.game_changed();
+        }
+        if let EngineEvent::GameStarted { exe, pid, .. } = event {
+            sink.game_started(exe, *pid);
         }
         if let Some(path) = media_path(event) {
             sink.media(path);

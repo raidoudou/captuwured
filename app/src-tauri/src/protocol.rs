@@ -111,9 +111,40 @@ pub(crate) fn cover_response(state: &AppState, key: &str, mtime_ms: i64) -> Resp
     response
 }
 
+/// `(key, mtime_ms)` of the path `/exe-icon/<key>-<mtime_ms>` (a key is
+/// hexadecimal, [`crate::exe_icons::icon_key`]).
+pub(crate) fn parse_exe_icon_path(path: &str) -> Option<(&str, i64)> {
+    let (key, mtime_ms) = path.strip_prefix("/exe-icon/")?.rsplit_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_hexdigit()) || !digits(mtime_ms) {
+        return None;
+    }
+    Some((key, mtime_ms.parse().ok()?))
+}
+
+/// The answer to `/exe-icon/<key>-<mtime_ms>`: the PNG, cached for good;
+/// `404` when absent or replaced since.
+pub(crate) fn exe_icon_response(
+    state: &AppState,
+    key: &str,
+    mtime_ms: i64,
+) -> Response<Vec<u8>> {
+    let dir = crate::exe_icons::icons_dir(state);
+    let Some(bytes) = crate::exe_icons::icon_file(&dir, key, mtime_ms)
+        .and_then(|file| std::fs::read(file).ok())
+    else {
+        return empty(StatusCode::NOT_FOUND);
+    };
+    let mut response = Response::new(bytes);
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, "image/png".parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, CACHE_FOREVER.parse().unwrap());
+    response
+}
+
 /// The handler of the protocol: the request is queued for the pool, never
-/// served on the thread that received it. A cover is a file read: served
-/// on a thread of its own.
+/// served on the thread that received it. A cover or an exe icon is a file
+/// read: served on a thread of its own.
 pub fn handle(
     ctx: UriSchemeContext<'_, tauri::Wry>,
     request: Request<Vec<u8>>,
@@ -124,6 +155,13 @@ pub fn handle(
         let (app, key) = (app.clone(), key.to_owned());
         crate::spawn("clipper-app-cover", move || {
             responder.respond(cover_response(&app.state::<AppState>(), &key, mtime_ms));
+        });
+        return;
+    }
+    if let Some((key, mtime_ms)) = parse_exe_icon_path(request.uri().path()) {
+        let (app, key) = (app.clone(), key.to_owned());
+        crate::spawn("clipper-app-exe-icon", move || {
+            responder.respond(exe_icon_response(&app.state::<AppState>(), &key, mtime_ms));
         });
         return;
     }
@@ -289,6 +327,56 @@ mod tests {
         not_found(cover_response(&state, "616263", cover.mtime_ms));
         crate::covers::clear_cover(&covers_dir(&state), "Elden Ring").unwrap();
         not_found(cover_response(&state, &cover.key, cover.mtime_ms));
+    }
+
+    #[test]
+    fn the_path_of_an_exe_icon() {
+        assert_eq!(
+            parse_exe_icon_path("/exe-icon/61626c-1765540800123"),
+            Some(("61626c", 1765540800123))
+        );
+        for bad in [
+            "/exe-icon/",
+            "/exe-icon/61-",
+            "/exe-icon/-1",
+            "/exe-icons/61-1",
+            "/cover/61-1",
+            "/exe-icon/6 1-1",
+            "/exe-icon/zz-1",
+            "/exe-icon/61-1x",
+        ] {
+            assert_eq!(parse_exe_icon_path(bad), None, "{bad}");
+        }
+    }
+
+    /// The icon of notepad, kept for `state`.
+    fn notepad_icon(state: &AppState) -> crate::exe_icons::ExeIcon {
+        let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+        let notepad = std::path::PathBuf::from(windir).join(r"System32\notepad.exe");
+        crate::exe_icons::cache_icon(&crate::exe_icons::icons_dir(state), &notepad).unwrap()
+    }
+
+    #[test]
+    fn serves_an_exe_icon() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_library(temp.path(), &temp.path().join("lib"));
+        let icon = notepad_icon(&state);
+        let response = exe_icon_response(&state, &icon.key, icon.mtime_ms);
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], CACHE_FOREVER);
+        assert_eq!(&response.body()[..4], b"\x89PNG");
+    }
+
+    #[test]
+    fn a_stale_exe_icon_is_404() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_library(temp.path(), &temp.path().join("lib"));
+        let icon = notepad_icon(&state);
+        let not_found =
+            |response: Response<Vec<u8>>| assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        not_found(exe_icon_response(&state, &icon.key, icon.mtime_ms - 1));
+        not_found(exe_icon_response(&state, "616263", icon.mtime_ms));
     }
 
     #[test]
