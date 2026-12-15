@@ -126,14 +126,20 @@ fn audio_stream(
     Ok((time_base, parameters))
 }
 
-/// Reads the next packet of the stream `index`; `None` at the end of the
-/// file.
+/// Reads the next packet of the stream `index` into `packet`, in place of
+/// the one it held; `None` at the end of the file.
 pub(crate) fn next_packet(
     input: &mut Input,
     index: usize,
     packet: &mut Packet,
 ) -> Result<Option<()>, EditError> {
+    use ffmpeg_next::packet::Mut as _;
     loop {
+        // `av_read_frame` writes over the packet without freeing what it
+        // holds: read into the same packet again and again, every packet of
+        // the clip would stay in memory.
+        // SAFETY: `packet` is a valid packet; unreferenced, it is blank.
+        unsafe { ffi::av_packet_unref(packet.as_mut_ptr()) };
         match packet.read(input) {
             Ok(()) if packet.stream() == index => return Ok(Some(())),
             Ok(()) => {}
