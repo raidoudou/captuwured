@@ -8,7 +8,7 @@
         "bitrate_mbps": 80,
         "codec": "h264",
         "fps": 120,
-        "hotsampling": true,
+        "hotsampling_factor": 3,
         "resolution": "1440p"
       }
     }

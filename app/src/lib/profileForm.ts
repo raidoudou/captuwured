@@ -43,7 +43,7 @@ export const BUILTIN: Required<Omit<ProfileOverrides, 'share_destination'>> &
 }
 
 /// The keys the editor shows, in its order.
-export const FIELDS: readonly { field: Exclude<Field, ShareField>; label: string }[] = [
+export const FIELDS: readonly { field: Exclude<Field, ShareField>; label: string; description?: string }[] = [
   { field: 'auto_buffer', label: 'Buffer automatique' },
   { field: 'buffer_seconds', label: 'Durée du buffer' },
   { field: 'resolution', label: 'Résolution' },
@@ -53,8 +53,11 @@ export const FIELDS: readonly { field: Exclude<Field, ShareField>; label: string
   { field: 'tracks', label: 'Pistes audio' },
   { field: 'mic', label: 'Micro' },
   { field: 'voice', label: 'Voix' },
-  { field: 'hotsampling', label: 'Screenshots agrandis (hotsampling)' },
-  { field: 'hotsampling_factor', label: 'Facteur du hotsampling' },
+  {
+    field: 'hotsampling_factor',
+    label: 'Facteur de la capture agrandie',
+    description: 'Utilisé par la touche de capture agrandie. ×3 et ×4 peuvent faire planter certains jeux.',
+  },
 ]
 
 /// The « Partage » group of the editor, in its order (mockup, section 3).

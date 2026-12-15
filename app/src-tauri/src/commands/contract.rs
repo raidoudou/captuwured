@@ -90,7 +90,7 @@ fn game_profile() -> GameProfile {
             resolution: Some(Resolution::Height(1440)),
             bitrate_mbps: Some(Bitrate::Mbps(80)),
             codec: Some(Codec::H264),
-            hotsampling: Some(true),
+            hotsampling_factor: Some(3),
             ..ProfileOverrides::default()
         },
         file: Path::new(SETTINGS).join(r"profiles\StarCitizen.toml"),
@@ -518,6 +518,19 @@ fn the_values_the_front_relies_on() {
     assert_eq!(
         profile["tracks"],
         serde_json::json!(["mix", "game", "voice", "mic", "gvm"])
+    );
+    // The enlarged screenshots have a hotkey of their own, the profiles a
+    // factor only.
+    assert!(profile.get("hotsampling").is_none(), "{profile}");
+    assert_eq!(profile["hotsampling_factor"], 2);
+    assert_eq!(
+        all["settings_view"]["config"]["hotkeys"],
+        serde_json::json!({
+            "clip": "Alt+F10",
+            "screenshot": "Alt+F1",
+            "hotsample_screenshot": "Alt+F2",
+            "toggle_buffer": "Alt+F9"
+        })
     );
     assert_eq!(all["settings_view"]["config"]["ui"]["theme"], "system");
     assert_eq!(all["media_item"]["kind"], "clip");

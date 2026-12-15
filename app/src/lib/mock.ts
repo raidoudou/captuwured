@@ -126,6 +126,7 @@ function checkHotkeys(hotkeys: HotkeyConfig): void {
     ['clip', hotkeys.clip],
     ['screenshot', hotkeys.screenshot],
     ['toggle_buffer', hotkeys.toggle_buffer],
+    ['hotsample_screenshot', hotkeys.hotsample_screenshot],
   ]
   named.forEach(([key, text], i) => {
     if (!text.trim()) throw `config.toml: [hotkeys] ${key}: empty hotkey`

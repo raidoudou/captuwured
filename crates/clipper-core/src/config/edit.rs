@@ -30,6 +30,8 @@ const PROFILE_KEYS: &[&str] = &[
     "tracks",
     "mic",
     "voice",
+    // No longer a setting (the enlarged screenshot has its own hotkey):
+    // never in what is written, so an old file loses it at its next save.
     "hotsampling",
     "hotsampling_factor",
     "upload_auto",
@@ -44,7 +46,15 @@ const PROFILE_KEYS: &[&str] = &[
 /// one entry per table.
 const CONFIG_KEYS: &[(Option<&str>, &[&str])] = &[
     (None, &["library_dir", "feedback_sound"]),
-    (Some("hotkeys"), &["clip", "screenshot", "toggle_buffer"]),
+    (
+        Some("hotkeys"),
+        &[
+            "clip",
+            "screenshot",
+            "hotsample_screenshot",
+            "toggle_buffer",
+        ],
+    ),
     (Some("screenshots"), &["clipboard"]),
     (Some("detection"), &["exclude"]),
     (Some("profile"), PROFILE_KEYS),
@@ -442,11 +452,12 @@ mod tests {
         assert_eq!(
             text,
             "# mes réglages\nfeedback_sound = false\n\n[hotkeys]\nclip = \"Alt+F10\"\n\
-             screenshot = \"Alt+F1\"\ntoggle_buffer = \"Alt+F9\"\n\n[screenshots]\n\
+             screenshot = \"Alt+F1\"\nhotsample_screenshot = \"Alt+F2\"\n\
+             toggle_buffer = \"Alt+F9\"\n\n[screenshots]\n\
              clipboard = false\n\n[detection]\nexclude = []\n\n[profile]\nauto_buffer = true\n\
              buffer_seconds = 120\nresolution = \"native\"\nfps = 60\nbitrate_mbps = \"auto\"\n\
              codec = \"hevc\"\ntracks = [\"mix\", \"game\", \"voice\", \"mic\", \"gvm\"]\n\
-             mic = true\nvoice = true\nhotsampling = false\nhotsampling_factor = 2\n\n\
+             mic = true\nvoice = true\nhotsampling_factor = 2\n\n\
              [share]\ndefault_destination = \"fireshare\"\ndiscord_limit_mib = 20\n\
              upload_limit_mbps = 5.0\npublic_ok = []\n\n\
              [ui]\ntheme = \"dark\"\n"
@@ -651,6 +662,7 @@ mod tests {
         };
         config.feedback_sound = false;
         config.hotkeys.toggle_buffer = "Ctrl+Shift+F9".into();
+        config.hotkeys.hotsample_screenshot = "Ctrl+Shift+F2".into();
         config.screenshots.clipboard = true;
         config.detection.exclude = vec!["obs64.exe".into(), "Discord.exe".into()];
         config.profile.upload_auto = Some(true);
@@ -736,7 +748,7 @@ mod tests {
         let mut profile = find_profile(&profiles, "StarCitizen.exe").unwrap().clone();
         profile.overrides.codec = Some(Codec::H264);
         profile.overrides.fps = None;
-        profile.overrides.hotsampling = Some(true);
+        profile.overrides.hotsampling_factor = Some(3);
         save_game_profile(&profile).unwrap();
 
         let text = fs::read_to_string(&file).unwrap();
@@ -761,7 +773,7 @@ mod tests {
         let file = paths.profiles_dir().join("Game.toml");
         fs::create_dir_all(paths.profiles_dir()).unwrap();
         let original = "# Mon jeu\nexe = \"Game.exe\"\n\n# trop lourd en 4K\nfps = 30\n\
-                        codec = \"h264\" # AMF plante en HEVC\n\n# essai du 12/12\nhotsampling = true\n";
+                        codec = \"h264\" # AMF plante en HEVC\n\n# essai du 12/12\nmic = false\n";
         fs::write(&file, original).unwrap();
         let (profiles, warnings) = load_game_profiles(&paths);
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -774,15 +786,52 @@ mod tests {
             original.replace("fps = 30\n", "")
         );
         // The last key: its comment stays at the end of the file.
-        profile.overrides.hotsampling = None;
+        profile.overrides.mic = None;
         save_game_profile(&profile).unwrap();
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
             original
                 .replace("fps = 30\n", "")
-                .replace("hotsampling = true\n", "")
+                .replace("mic = false\n", "")
         );
         assert_eq!(load_game_profiles(&paths).0, [profile]);
+    }
+
+    #[test]
+    fn the_old_hotsampling_switch_goes_at_the_next_save() {
+        // A game file of before the enlarged screenshot hotkey.
+        let (_temp, paths) = temp_paths();
+        let file = paths.profiles_dir().join("Game.toml");
+        fs::create_dir_all(paths.profiles_dir()).unwrap();
+        let original = "exe = \"Game.exe\"\nhotsampling = true\nhotsampling_factor = 3\nfps = 30\n";
+        fs::write(&file, original).unwrap();
+        let (profiles, warnings) = load_game_profiles(&paths);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut profile = profiles[0].clone();
+        assert_eq!(profile.overrides.hotsampling_factor, Some(3));
+        profile.overrides.fps = Some(60);
+        save_game_profile(&profile).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "exe = \"Game.exe\"\nhotsampling_factor = 3\nfps = 60\n"
+        );
+        assert_eq!(load_game_profiles(&paths).0, [profile]);
+
+        // And in config.toml.
+        let model = DEFAULT_CONFIG.replace("\r\n", "\n");
+        let old = model.replace(
+            "hotsampling_factor = 2",
+            "hotsampling = true\nhotsampling_factor = 2",
+        );
+        assert_ne!(old, model);
+        write_config(&paths, &old);
+        let config = load_config(&paths).unwrap();
+        assert_eq!(config, Config::default());
+        save_config(&paths, &config).unwrap();
+        let text = read_config(&paths);
+        assert!(!text.contains("hotsampling ="), "{text}");
+        assert!(text.contains("hotsampling_factor = 2"), "{text}");
+        assert_eq!(load_config(&paths).unwrap(), config);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 # qui ne contient que ce qui change par rapport à [profile]. Exemple :
 #   exe = "StarCitizen.exe"
 #   name = "Star Citizen"
-#   hotsampling = true
+#   hotsampling_factor = 3
 
 # Dossier des clips et screenshots (défaut : %USERPROFILE%\Videos\Raidtech Clipper).
 # library_dir = 'D:\Clips'
@@ -14,6 +14,7 @@ feedback_sound = true
 [hotkeys]
 clip = "Alt+F10"
 screenshot = "Alt+F1"
+hotsample_screenshot = "Alt+F2" # capture agrandie (hotsampling), fenêtré ou sans bordure seulement
 toggle_buffer = "Alt+F9"
 
 [screenshots]
@@ -35,8 +36,7 @@ codec = "hevc"           # hevc, h264, av1
 tracks = ["mix", "game", "voice", "mic", "gvm"]
 mic = true
 voice = true
-hotsampling = false      # screenshots agrandis, fenêtré ou sans bordure seulement
-hotsampling_factor = 2   # 2 à 4
+hotsampling_factor = 2   # 2 à 4, pour la touche de capture agrandie (hotsample_screenshot)
 # Partage (destination, réglages : section [share] plus bas) :
 # upload_auto = false           # partager chaque clip sauvegardé
 # upload_screenshots = false    # partager aussi chaque screenshot

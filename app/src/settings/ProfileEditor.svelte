@@ -251,7 +251,7 @@
       </div>
       <div class="control">
         {#if mine}
-          {#if field === 'auto_buffer' || field === 'mic' || field === 'voice' || field === 'hotsampling'}
+          {#if field === 'auto_buffer' || field === 'mic' || field === 'voice'}
             <span class="state" aria-hidden="true">{draft.overrides[field] ? 'Activé' : 'Désactivé'}</span>
             <input
               type="checkbox"
@@ -334,6 +334,7 @@
               id={id(field)}
               bind:value={() => draft.overrides.hotsampling_factor ?? 2, (v) => set('hotsampling_factor', v)}
               options={factors}
+              describedby="{described} {id(field)}-e"
             />
           {:else if field === 'upload_auto' || field === 'upload_screenshots' || field === 'share_strip_voice'}
             <span class="state" aria-hidden="true">{draft.overrides[field] ? 'Activé' : 'Désactivé'}</span>
@@ -394,7 +395,7 @@
   {#if current}
     <p class="note" id="{uid}-note">
       <Icon name="info" size={14} />
-      Ce jeu est en cours : le hotsampling change dès le prochain screenshot, la vidéo et l'audio au prochain démarrage
+      Ce jeu est en cours : le facteur change dès la prochaine capture agrandie, la vidéo et l'audio au prochain démarrage
       du buffer, le buffer automatique au prochain lancement du jeu.
     </p>
   {/if}

@@ -213,7 +213,8 @@ export interface ProfileOverrides {
   tracks?: Track[]
   mic?: boolean
   voice?: boolean
-  hotsampling?: boolean
+  /// How much larger than the screen the enlarged screenshot hotkey takes
+  /// the game (2 to 4).
   hotsampling_factor?: number
   /// Share every saved clip automatically.
   upload_auto?: boolean
@@ -251,6 +252,9 @@ export interface ShareConfig {
 export interface HotkeyConfig {
   clip: string
   screenshot: string
+  /// A screenshot larger than the screen (hotsampling), at the factor of the
+  /// game's profile.
+  hotsample_screenshot: string
   toggle_buffer: string
 }
 

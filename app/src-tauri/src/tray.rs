@@ -204,6 +204,7 @@ mod tests {
         let hotkeys = HotkeyConfig {
             clip: "Ctrl+Shift+C".into(),
             screenshot: "Alt+F1".into(),
+            hotsample_screenshot: "Alt+F2".into(),
             toggle_buffer: "Alt+F9".into(),
         };
         assert_eq!(

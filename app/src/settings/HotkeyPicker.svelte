@@ -34,7 +34,7 @@
     hotkeys: HotkeyConfig
     which: Which
     title: string
-    /// The titles of the three hotkeys.
+    /// The titles of the four hotkeys.
     names: Record<Which, string>
   } = $props()
 
@@ -219,7 +219,7 @@
   </div>
 {:else}
   <div class="row">
-    <span class="lead"><Icon name={which === 'clip' ? 'clip' : which === 'screenshot' ? 'cam' : 'vid'} /></span>
+    <span class="lead"><Icon name={which === 'clip' ? 'clip' : which === 'toggle_buffer' ? 'vid' : 'cam'} /></span>
     <span class="title">{title}</span>
     <span class="current">{@render keys(hotkeys[which])}</span>
     <button class="btn ghost" bind:this={edit} aria-label="Modifier : {title}" onclick={start}>Modifier</button>

@@ -59,8 +59,8 @@ use crate::screenshot::ScreenshotInfo;
 use crate::settings::{AudioSettings, Codec, Track};
 use crate::shot::{HotsampleRequest, ShotRequest, ShotSource, take_screenshot};
 use state::{
-    Action, ClipSource, Input, RecordTarget, SessionState, ShotSubject, keeps_older_buffer,
-    pick_clip_source, screenshot_subject,
+    Action, ClipSource, Input, RecordTarget, SessionState, ShotKind, ShotSubject, hotsample_factor,
+    keeps_older_buffer, pick_clip_source, screenshot_subject,
 };
 
 /// How many [`EngineEvent`]s wait for the reader at most. One that finds
@@ -88,8 +88,13 @@ pub enum EngineAction {
     /// Save the replay buffer as a clip.
     SaveClip,
     /// Take a screenshot: of the game when its window is in the
-    /// foreground, else of the monitor under the cursor.
+    /// foreground, else of the monitor under the cursor. Never enlarged.
     Screenshot,
+    /// Take an enlarged screenshot of the game in the foreground
+    /// (hotsampling, at the factor of its profile; windowed or borderless
+    /// only, a normal one otherwise), else a normal one of the monitor
+    /// under the cursor.
+    HotsampleScreenshot,
     /// Start or stop the buffer (of the game, or of the desktop).
     ToggleBuffer,
 }
@@ -152,10 +157,11 @@ pub enum EngineEvent {
     Error(String),
 }
 
-/// Ids of the three hotkeys, in [`Config::hotkeys`] order.
+/// Ids of the four hotkeys, in [`Config::hotkeys`] order.
 const HOTKEY_CLIP: u32 = 1;
 const HOTKEY_SCREENSHOT: u32 = 2;
 const HOTKEY_TOGGLE: u32 = 3;
+const HOTKEY_HOTSAMPLE: u32 = 4;
 
 /// Detection poll, profile and recorder checks.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -227,14 +233,16 @@ struct HotkeyRelay {
 }
 
 impl HotkeyRelay {
-    /// Registers `hotkeys` (clip, screenshot, buffer toggle). Fails, with
-    /// nothing left registered, if one of them is taken.
-    fn spawn(hotkeys: [Hotkey; 3], requests: Sender<Request>) -> Result<Self, CoreError> {
-        let [clip, screenshot, toggle] = hotkeys;
+    /// Registers `hotkeys` (clip, screenshot, buffer toggle, enlarged
+    /// screenshot). Fails, with nothing left registered, if one of them is
+    /// taken.
+    fn spawn(hotkeys: [Hotkey; 4], requests: Sender<Request>) -> Result<Self, CoreError> {
+        let [clip, screenshot, toggle, hotsample] = hotkeys;
         let (listener, presses) = HotkeyListener::spawn(vec![
             (HOTKEY_CLIP, clip),
             (HOTKEY_SCREENSHOT, screenshot),
             (HOTKEY_TOGGLE, toggle),
+            (HOTKEY_HOTSAMPLE, hotsample),
         ])?;
         // Hotkeys and requests reach the engine through one channel. If the
         // thread cannot be spawned, `listener` is dropped: nothing stays
@@ -247,6 +255,7 @@ impl HotkeyRelay {
                         HOTKEY_CLIP => EngineAction::SaveClip,
                         HOTKEY_SCREENSHOT => EngineAction::Screenshot,
                         HOTKEY_TOGGLE => EngineAction::ToggleBuffer,
+                        HOTKEY_HOTSAMPLE => EngineAction::HotsampleScreenshot,
                         _ => continue,
                     };
                     if requests.send(Request::Action(action)).is_err() {
@@ -276,7 +285,7 @@ impl Drop for HotkeyRelay {
 /// tries again when they were lost.
 struct Hotkeys {
     /// The combinations of the settings in use.
-    set: [Hotkey; 3],
+    set: [Hotkey; 4],
     /// `None` while they are not registered: suspended, or lost.
     relay: Option<HotkeyRelay>,
     /// Released on purpose ([`Engine::suspend_hotkeys`]): not wanted.
@@ -288,7 +297,7 @@ struct Hotkeys {
 
 impl Hotkeys {
     /// `relay` holds `set`: they are in use. Says so if they were lost.
-    fn registered(&mut self, set: [Hotkey; 3], relay: HotkeyRelay, requests: &Sender<Request>) {
+    fn registered(&mut self, set: [Hotkey; 4], relay: HotkeyRelay, requests: &Sender<Request>) {
         self.set = set;
         self.relay = Some(relay);
         self.suspended = false;
@@ -420,8 +429,8 @@ impl Engine {
     /// [`HOTKEYS_BACK`] warning.
     ///
     /// Then the rest, on the engine thread: the library folder, the sound,
-    /// the clipboard and the exclusions at once, the hotsampling of the
-    /// current game at its next screenshot, `auto_buffer` at the next game
+    /// the clipboard and the exclusions at once, the hotsampling factor of
+    /// the current game at its next enlarged screenshot, `auto_buffer` at the next game
     /// start. The recording settings wait for the next start of the buffer:
     /// if it runs and they changed, a [`SETTINGS_PENDING`] warning says so.
     /// Returns once the engine thread has taken them: what is asked after
@@ -690,7 +699,8 @@ impl Core {
         match action {
             EngineAction::ToggleBuffer => self.feed(Input::Toggle, Instant::now()),
             EngineAction::SaveClip => self.save_clip(),
-            EngineAction::Screenshot => self.screenshot(),
+            EngineAction::Screenshot => self.screenshot(ShotKind::Normal),
+            EngineAction::HotsampleScreenshot => self.screenshot(ShotKind::Enlarged),
         }
     }
 
@@ -1117,13 +1127,13 @@ impl Core {
         }
     }
 
-    fn screenshot(&mut self) {
+    fn screenshot(&mut self, kind: ShotKind) {
         if self.shot_busy.swap(true, Ordering::SeqCst) {
             self.refuse(SHOT_BUSY);
             return;
         }
         let busy = BusyFlag(Arc::clone(&self.shot_busy));
-        let shot = self.plan_screenshot();
+        let shot = self.plan_screenshot(kind);
         let spawned = self.spawn_worker("clipper-shot", move || {
             let _busy = busy;
             shot.take();
@@ -1134,8 +1144,8 @@ impl Core {
         }
     }
 
-    /// How to take a screenshot now.
-    fn plan_screenshot(&self) -> Screenshot {
+    /// How to take a screenshot of `kind` now.
+    fn plan_screenshot(&self, kind: ShotKind) -> Screenshot {
         let common = |name: String, source, hotsample, monitor| Screenshot {
             request: ShotRequest {
                 dir: media_dir(&self.library, &name),
@@ -1175,13 +1185,19 @@ impl Core {
             }
             _ => ShotSource::Once(CaptureTarget::Window(game.hwnd)),
         };
-        let hotsample = self
-            .game_profile
-            .as_ref()
-            .filter(|profile| profile.hotsampling)
-            .map(|profile| HotsampleRequest {
+        // The game's profile; the default one should it have none yet.
+        let default_profile;
+        let profile = match &self.game_profile {
+            Some(profile) => profile,
+            None => {
+                default_profile = resolve(&self.config.profile, None);
+                &default_profile
+            }
+        };
+        let hotsample =
+            hotsample_factor(kind, ShotSubject::Game, profile).map(|factor| HotsampleRequest {
                 hwnd: game.hwnd,
-                factor: profile.hotsampling_factor,
+                factor,
                 recorder: game_recorder.map(|running| Arc::clone(&running.recorder)),
             });
         common(

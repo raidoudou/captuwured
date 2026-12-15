@@ -1888,6 +1888,7 @@ mod tests {
         let hotkeys = HotkeyConfig {
             clip: "Alt+F10".into(),
             screenshot: "Alt+F10".into(),
+            hotsample_screenshot: "Alt+F2".into(),
             toggle_buffer: "Alt+F9".into(),
         };
         let error = hotkeys_check_impl(&hotkeys).unwrap_err();
@@ -1896,6 +1897,16 @@ mod tests {
             "{error}"
         );
         assert_eq!(hotkeys_check_impl(&HotkeyConfig::default()), Ok(()));
+        // The enlarged screenshot hotkey is checked with the others.
+        let hotkeys = HotkeyConfig {
+            hotsample_screenshot: "Alt+F9".into(),
+            ..HotkeyConfig::default()
+        };
+        let error = hotkeys_check_impl(&hotkeys).unwrap_err();
+        assert!(
+            error.contains("hotsample_screenshot") && error.contains("toggle_buffer"),
+            "{error}"
+        );
     }
 
     #[test]

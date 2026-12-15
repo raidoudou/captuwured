@@ -128,20 +128,12 @@
 </Row>
 
 <Row
-  id="hotsampling" icon="cam"
-  title="Screenshots agrandis (hotsampling)"
-  description="Jeux en fenêtre ou sans bordure seulement : la fenêtre est agrandie le temps du screenshot."
+  id="hotsampling-factor" icon="cam"
+  title="Facteur de la capture agrandie"
+  description="Utilisé par la touche de capture agrandie. ×3 et ×4 peuvent faire planter certains jeux."
+  error={errors.hotsampling_factor}
 >
-  <Toggle id="hotsampling" bind:checked={form.hotsampling} />
-  {#snippet below()}
-    {#if form.hotsampling}
-      <div class="factor">
-        <span id="factor-t">Facteur</span>
-        <Segmented id="factor" bind:value={form.hotsampling_factor} options={factors} />
-        {#if errors.hotsampling_factor}<span class="err" id="factor-e">{errors.hotsampling_factor}</span>{/if}
-      </div>
-    {/if}
-  {/snippet}
+  <Segmented id="hotsampling-factor" bind:value={form.hotsampling_factor} options={factors} />
 </Row>
 
 <style>
@@ -213,20 +205,6 @@
 
   .no {
     color: var(--mut);
-    font-size: 12.5px;
-  }
-
-  .factor {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 12px;
-    margin-top: 6px;
-    font-size: 13.5px;
-  }
-
-  .err {
-    color: var(--danger);
     font-size: 12.5px;
   }
 </style>

@@ -26,6 +26,7 @@
       ? [
           { label: 'Clip', keys: hotkeyKeys(hotkeys.clip) },
           { label: 'Screenshot', keys: hotkeyKeys(hotkeys.screenshot) },
+          { label: 'Agrandie', keys: hotkeyKeys(hotkeys.hotsample_screenshot) },
           { label: 'Buffer', keys: hotkeyKeys(hotkeys.toggle_buffer) },
         ]
       : [],

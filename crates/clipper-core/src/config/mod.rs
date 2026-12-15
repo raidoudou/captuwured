@@ -212,12 +212,16 @@ pub enum Theme {
     Dark,
 }
 
-/// `[hotkeys]`: the three combinations, in the form [`Hotkey::parse`] reads.
+/// `[hotkeys]`: the four combinations, in the form [`Hotkey::parse`] reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HotkeyConfig {
     pub clip: String,
+    /// A screenshot at the size of the screen.
     pub screenshot: String,
+    /// A screenshot larger than the screen (hotsampling), at the factor of
+    /// the game's profile; a normal one of the desktop.
+    pub hotsample_screenshot: String,
     pub toggle_buffer: String,
 }
 
@@ -242,6 +246,7 @@ impl Default for HotkeyConfig {
         HotkeyConfig {
             clip: "Alt+F10".into(),
             screenshot: "Alt+F1".into(),
+            hotsample_screenshot: "Alt+F2".into(),
             toggle_buffer: "Alt+F9".into(),
         }
     }
@@ -266,7 +271,6 @@ impl Default for Config {
                 tracks: Some(Track::ALL.to_vec()),
                 mic: Some(true),
                 voice: Some(true),
-                hotsampling: Some(false),
                 hotsampling_factor: Some(2),
                 upload_auto: None,
                 upload_screenshots: None,
@@ -282,14 +286,15 @@ impl Default for Config {
 }
 
 impl Config {
-    /// The clip, screenshot and buffer toggle hotkeys, in that order. An
-    /// invalid combination, or one used twice, is a [`CoreError::Config`]
-    /// that names its key.
-    pub fn hotkeys(&self) -> Result<[Hotkey; 3], CoreError> {
+    /// The clip, screenshot, buffer toggle and enlarged screenshot hotkeys,
+    /// in that order. An invalid combination, or one used twice, is a
+    /// [`CoreError::Config`] that names its key.
+    pub fn hotkeys(&self) -> Result<[Hotkey; 4], CoreError> {
         let named = [
             ("clip", &self.hotkeys.clip),
             ("screenshot", &self.hotkeys.screenshot),
             ("toggle_buffer", &self.hotkeys.toggle_buffer),
+            ("hotsample_screenshot", &self.hotkeys.hotsample_screenshot),
         ];
         let mut parsed: Vec<(&str, Hotkey)> = Vec::with_capacity(named.len());
         for (key, text) in named {
@@ -307,7 +312,7 @@ impl Config {
             }
             parsed.push((key, hotkey));
         }
-        Ok([parsed[0].1, parsed[1].1, parsed[2].1])
+        Ok([parsed[0].1, parsed[1].1, parsed[2].1, parsed[3].1])
     }
 
     /// The hotkeys that are read but lack Ctrl, Alt or Win
@@ -320,6 +325,7 @@ impl Config {
             &self.hotkeys.clip,
             &self.hotkeys.screenshot,
             &self.hotkeys.toggle_buffer,
+            &self.hotkeys.hotsample_screenshot,
         ]
         .into_iter()
         .filter(|text| Hotkey::parse(text).is_ok_and(|hotkey| hotkey.needs_modifier()))
@@ -481,6 +487,10 @@ mod tests {
         assert_eq!(json["share"]["upload_limit_mbps"], 5.0);
         // Unset profile keys are left out, not null.
         assert!(json["profile"].get("upload_auto").is_none(), "{json}");
+        // The enlarged screenshots have their own hotkey: no profile switch.
+        assert!(json["profile"].get("hotsampling").is_none(), "{json}");
+        assert_eq!(json["profile"]["hotsampling_factor"], 2);
+        assert_eq!(json["hotkeys"]["hotsample_screenshot"], "Alt+F2");
         let mut config = Config::default();
         config.profile.resolution = Some(Resolution::Height(720));
         config.profile.bitrate_mbps = Some(Bitrate::Mbps(40));
@@ -647,7 +657,8 @@ mod tests {
 
     #[test]
     fn default_hotkeys() {
-        let [clip, screenshot, toggle] = Config::default().hotkeys().unwrap();
+        let [clip, screenshot, toggle, hotsample] = Config::default().hotkeys().unwrap();
+        assert_eq!(hotsample, Hotkey::parse("Alt+F2").unwrap());
         assert_eq!(
             clip,
             Hotkey {
@@ -691,6 +702,29 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+        // The enlarged screenshot hotkey too, against any of the others.
+        let mut config = Config::default();
+        config.hotkeys.hotsample_screenshot = "Alt+F1".into();
+        match config.hotkeys() {
+            Err(CoreError::Config(message)) => {
+                assert!(message.contains("hotsample_screenshot"), "{message}");
+                assert!(message.contains("screenshot hotkey"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn hotkeys_without_the_enlarged_screenshot_get_alt_f2() {
+        let (_temp, paths) = temp_paths();
+        write_config(
+            &paths,
+            "[hotkeys]\nclip = \"Ctrl+F10\"\nscreenshot = \"Alt+F1\"\ntoggle_buffer = \"Alt+F9\"\n",
+        );
+        let config = load_config(&paths).unwrap();
+        assert_eq!(config.hotkeys.hotsample_screenshot, "Alt+F2");
+        assert_eq!(config.hotkeys().unwrap().len(), 4);
+        assert_eq!(HotkeyConfig::default().hotsample_screenshot, "Alt+F2");
     }
 
     #[test]
@@ -698,11 +732,12 @@ mod tests {
         let (_temp, paths) = temp_paths();
         write_config(
             &paths,
-            "[hotkeys]\nclip = \"S\"\nscreenshot = \"Shift+S\"\ntoggle_buffer = \"F8\"\n",
+            "[hotkeys]\nclip = \"S\"\nscreenshot = \"Shift+S\"\ntoggle_buffer = \"F8\"\n\
+             hotsample_screenshot = \"Shift+H\"\n",
         );
         let config = load_config(&paths).unwrap();
         assert!(config.hotkeys().is_ok());
-        assert_eq!(config.hotkeys_alone(), ["S", "Shift+S"]);
+        assert_eq!(config.hotkeys_alone(), ["S", "Shift+S", "Shift+H"]);
         assert!(Config::default().hotkeys_alone().is_empty());
         // Tab and Escape stay refused.
         write_config(&paths, "[hotkeys]\nclip = \"Ctrl+VK0x09\"\n");
