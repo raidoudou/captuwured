@@ -730,18 +730,22 @@ pub fn add_game_profile(
 }
 
 /// Gives a detected game its profile: creates `profiles\<exe>.toml` holding
-/// only `exe` when `profiles` has none for it, so the game follows the
-/// default profile until the user changes something. `Ok(true)`: the file
+/// only `exe` and the `name()` found for it, if any, when `profiles` has
+/// none for it, so the game follows the default profile until the user
+/// changes something. `Ok(true)`: the file
 /// was created; `Ok(false)`: the game already had a profile.
 pub fn ensure_game_profile(
     paths: &ConfigPaths,
     profiles: &[GameProfile],
     exe: &str,
+    name: impl FnOnce() -> Option<String>,
 ) -> Result<bool, CoreError> {
     if find_profile(profiles, exe_file_name(exe)).is_some() {
         return Ok(false);
     }
-    match add_game_profile(paths, exe, None) {
+    // Asked only now: it may read the executable's file.
+    let name = name();
+    match add_game_profile(paths, exe, name.as_deref()) {
         Ok(_) => Ok(true),
         Err(CoreError::Config(message)) => Err(CoreError::Config(message)),
         Err(e) => Err(CoreError::Config(format!(
@@ -1370,7 +1374,7 @@ mod tests {
     fn ensure_creates_an_empty_profile() {
         let (_temp, paths) = temp_paths();
         assert!(matches!(
-            ensure_game_profile(&paths, &[], "Risk of Rain 2.exe"),
+            ensure_game_profile(&paths, &[], "Risk of Rain 2.exe", || None),
             Ok(true)
         ));
         let (profiles, warnings) = load_game_profiles(&paths);
@@ -1389,7 +1393,7 @@ mod tests {
         let before = fs::read(&file).unwrap();
         let (profiles, _) = load_game_profiles(&paths);
         assert!(matches!(
-            ensure_game_profile(&paths, &profiles, "GAME.EXE"),
+            ensure_game_profile(&paths, &profiles, "GAME.EXE", || panic!("name asked")),
             Ok(false)
         ));
         assert_eq!(fs::read(&file).unwrap(), before);
@@ -1397,12 +1401,28 @@ mod tests {
     }
 
     #[test]
+    fn ensure_writes_the_name_found() {
+        let (_temp, paths) = temp_paths();
+        assert!(matches!(
+            ensure_game_profile(&paths, &[], "starwarsbattlefront.exe", || Some(
+                "STAR WARS Battlefront".into()
+            )),
+            Ok(true)
+        ));
+        let (profiles, _) = load_game_profiles(&paths);
+        assert_eq!(profiles[0].name.as_deref(), Some("STAR WARS Battlefront"));
+        assert_eq!(
+            profiles[0].file.file_name().unwrap(),
+            "starwarsbattlefront.toml"
+        );
+    }
+    #[test]
     fn ensure_reports_a_folder_it_cannot_write() {
         let (_temp, paths) = temp_paths();
         // `profiles` is a file: no folder can be made there.
         fs::write(paths.profiles_dir(), "not a folder").unwrap();
         assert!(matches!(
-            ensure_game_profile(&paths, &[], "Game.exe"),
+            ensure_game_profile(&paths, &[], "Game.exe", || None),
             Err(CoreError::Config(_))
         ));
     }

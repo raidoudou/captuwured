@@ -130,6 +130,55 @@ impl GameLists {
     }
 }
 
+/// The name to give the profile created for `exe` when it is detected: the
+/// product name of its executable (`product`), else the title of its
+/// window, cleaned ([`clean_game_name`]). `None` for a built-in game (its
+/// name is known) or when neither says more than an engine's name: the
+/// game is then named after its file.
+pub fn detected_name(exe: &str, product: Option<&str>, title: &str) -> Option<String> {
+    if builtin_name(&key(exe)).is_some() {
+        return None;
+    }
+    product
+        .and_then(clean_game_name)
+        .or_else(|| clean_game_name(title))
+}
+
+/// `raw` without the ™, ® and © marks and their spaces doubled, trimmed;
+/// `None` when nothing is left, when it is too long for a name, or when it
+/// is the name of an engine or of Windows, not of a game.
+pub fn clean_game_name(raw: &str) -> Option<String> {
+    const GENERIC: [&str; 6] = [
+        "unrealengine",
+        "unity",
+        "unityplayer",
+        "bootstrappackagedgame",
+        "microsoftwindowsoperatingsystem",
+        "game",
+    ];
+    let marks: String = raw
+        .chars()
+        .map(|c| {
+            if matches!(c, '™' | '®' | '©') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let name = marks.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = name.trim_matches(|c: char| c == '-' || c == ':' || c.is_whitespace());
+    let squashed: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    if squashed.is_empty() || name.chars().count() > 80 || GENERIC.contains(&squashed.as_str()) {
+        return None;
+    }
+    Some(name.to_string())
+}
+
 /// The form executables are compared in.
 fn key(exe: &str) -> String {
     exe.trim().to_lowercase()
@@ -229,6 +278,56 @@ mod tests {
         let lists = GameLists::new(&[profile("ShareX.exe", None)], &["sharex.exe".into()]);
         assert!(!lists.is_known("ShareX.exe"));
         assert!(lists.is_excluded("ShareX.exe"));
+    }
+
+    #[test]
+    fn a_game_name_is_cleaned() {
+        assert_eq!(
+            clean_game_name("STAR WARS™ Battlefront™").as_deref(),
+            Some("STAR WARS Battlefront")
+        );
+        assert_eq!(
+            clean_game_name("  Risk  of Rain 2 ®  - ").as_deref(),
+            Some("Risk of Rain 2")
+        );
+        for generic in [
+            "Unreal Engine",
+            "UnityPlayer",
+            "BootstrapPackagedGame",
+            "",
+            " ™ ",
+            "---",
+        ] {
+            assert_eq!(clean_game_name(generic), None, "{generic}");
+        }
+        assert_eq!(
+            clean_game_name("Microsoft® Windows® Operating System"),
+            None
+        );
+        assert_eq!(clean_game_name(&"x".repeat(81)), None);
+    }
+
+    #[test]
+    fn a_detected_game_takes_its_product_then_its_title() {
+        assert_eq!(
+            detected_name(
+                "starwarsbattlefront.exe",
+                Some("STAR WARS™ Battlefront™"),
+                "SWBF"
+            )
+            .as_deref(),
+            Some("STAR WARS Battlefront")
+        );
+        assert_eq!(
+            detected_name("game.exe", Some("Unreal Engine"), "Deep Rock Galactic").as_deref(),
+            Some("Deep Rock Galactic")
+        );
+        assert_eq!(detected_name("game.exe", None, "").as_deref(), None);
+        // A built-in game keeps its known name.
+        assert_eq!(
+            detected_name("PioneerGame.exe", Some("PioneerGame"), "ARC"),
+            None
+        );
     }
 
     #[test]

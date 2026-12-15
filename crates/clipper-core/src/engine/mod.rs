@@ -47,7 +47,10 @@ use crate::display::{
     monitor_under_cursor,
 };
 use crate::game::probe::client_rect_on_screen;
-use crate::game::{Detector, GameEvent, GameLists};
+use crate::game::{
+    DetectedGame, Detector, GameEvent, GameLists, detected_name, process_path, product_name,
+    window_title,
+};
 use crate::hotkey::{Hotkey, HotkeyListener};
 use crate::library::{DESKTOP_NAME, default_library_dir, media_dir};
 use crate::mux::ClipInfo;
@@ -737,7 +740,7 @@ impl Core {
         for event in self.detector.poll(now) {
             match event {
                 GameEvent::Started(mut game) => {
-                    self.ensure_profile(&game.exe);
+                    self.ensure_profile(&game);
                     // A profile changed since the last start applies now.
                     self.reload_profiles();
                     game.name = GameLists::new(&self.profiles, &self.config.detection.exclude)
@@ -772,11 +775,16 @@ impl Core {
         }
     }
 
-    /// Gives the game `exe` its profile file if it has none. A failure is
-    /// logged once per game and per run of the app; the game starts all the
-    /// same.
-    fn ensure_profile(&mut self, exe: &str) {
-        match ensure_game_profile(&self.paths, &self.profiles, exe) {
+    /// Gives `game` its profile file if it has none, named after the product
+    /// name of its executable, else its window's title. A failure is logged
+    /// once per game and per run of the app; the game starts all the same.
+    fn ensure_profile(&mut self, game: &DetectedGame) {
+        let exe = game.exe.as_str();
+        let name = || {
+            let product = process_path(game.pid).and_then(|path| product_name(&path));
+            detected_name(exe, product.as_deref(), &window_title(game.hwnd))
+        };
+        match ensure_game_profile(&self.paths, &self.profiles, exe, name) {
             Ok(true) => tracing::info!("created the profile of {exe}"),
             Ok(false) => {}
             Err(e) => {

@@ -332,8 +332,9 @@ pas un jeu, candidat), l'utilisation 3D, la décision et le jeu courant.
 - La détection n'ouvre aucun handle sur le processus du jeu, rien n'y est injecté. Une fois le jeu détecté, l'app lit
   seulement le chemin de son .exe (droit de requête limité) pour en extraire l'icône ; si Windows le refuse, pas
   d'icône.
-- Jeu détecté : un profil vide (`profiles\<exe>.toml`, qui hérite de tout) est créé s'il n'en a pas, puis le buffer
-  démarre avec le profil du jeu (`auto_buffer = true`). Jeu quitté : le buffer s'arrête, mais
+- Jeu détecté : un profil (`profiles\<exe>.toml`, qui hérite de tout) est créé s'il n'en a pas, nommé d'après le nom
+  de produit de son .exe (« STAR WARS Battlefront » plutôt que « starwarsbattlefront »), sinon d'après le titre de sa
+  fenêtre ; puis le buffer démarre avec le profil du jeu (`auto_buffer = true`). Jeu quitté : le buffer s'arrête, mais
   reste sauvegardable 60 s (`Alt+F10`).
 - `Alt+F9` démarre ou arrête le buffer ; sans jeu, il enregistre l'écran sous la souris dans le dossier `Bureau`.
 - `Alt+F1` : en jeu, screenshot de la fenêtre du jeu (agrandi si le profil a `hotsampling = true`) ; hors jeu, de

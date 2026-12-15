@@ -6,12 +6,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
 use windows::Win32::System::Performance::{
     PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE,
@@ -19,12 +23,11 @@ use windows::Win32::System::Performance::{
     PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW,
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible, WS_EX_TOOLWINDOW,
+    EnumWindows, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowTextW, IsIconic, IsWindow, IsWindowVisible, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
@@ -213,6 +216,73 @@ pub fn process_path(pid: u32) -> Option<PathBuf> {
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
+/// Title of window `hwnd`, trimmed; empty when it has none or is gone.
+/// Never waits on the window's thread (a hung game does not block it).
+pub fn window_title(hwnd: isize) -> String {
+    let mut title = [0u16; 512];
+    // SAFETY: any handle is accepted; `title` is a valid buffer of its length.
+    let len = unsafe { GetWindowTextW(HWND(hwnd as *mut c_void), &mut title) };
+    let len = usize::try_from(len).unwrap_or(0).min(title.len());
+    String::from_utf16_lossy(&title[..len]).trim().to_string()
+}
+
+/// The product name written in the version resource of the executable at
+/// `path` (« STAR WARS™ Battlefront™ »), else its file description; `None`
+/// when it has no version resource or neither. Reads the file only.
+pub fn product_name(path: &Path) -> Option<String> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let file = PCWSTR(wide.as_ptr());
+    // SAFETY: `file` is a null-terminated path.
+    let size = unsafe { GetFileVersionInfoSizeW(file, None) };
+    if size == 0 {
+        return None;
+    }
+    let mut data = vec![0u8; size as usize];
+    // SAFETY: `data` holds `size` bytes.
+    unsafe { GetFileVersionInfoW(file, None, size, data.as_mut_ptr().cast()) }.ok()?;
+    let query = |sub: &str| -> Option<(*const c_void, u32)> {
+        let sub: Vec<u16> = sub.encode_utf16().chain([0]).collect();
+        let mut value: *mut c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        // SAFETY: `data` is the block read above, alive for the call; the
+        // pointer given back points into it.
+        let found = unsafe {
+            VerQueryValueW(
+                data.as_ptr().cast(),
+                PCWSTR(sub.as_ptr()),
+                &mut value,
+                &mut len,
+            )
+        };
+        (found.as_bool() && !value.is_null() && len > 0).then_some((value.cast_const(), len))
+    };
+    // The languages of the strings: pairs (language, code page).
+    let mut tables = Vec::new();
+    if let Some((value, len)) = query("\\VarFileInfo\\Translation") {
+        // SAFETY: `len` bytes of u16 pairs, inside `data`.
+        let pairs = unsafe { std::slice::from_raw_parts(value.cast::<u16>(), len as usize / 2) };
+        tables.extend(
+            pairs
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|[language, code_page]| format!("{language:04x}{code_page:04x}")),
+        );
+    }
+    // English (US), Unicode and the old code page: when no table is listed.
+    tables.extend(["040904b0".to_string(), "040904e4".to_string()]);
+    ["ProductName", "FileDescription"].iter().find_map(|key| {
+        tables.iter().find_map(|table| {
+            let (value, len) = query(&format!("\\StringFileInfo\\{table}\\{key}"))?;
+            // SAFETY: `len` u16 (terminator included), inside `data`.
+            let text = unsafe { std::slice::from_raw_parts(value.cast::<u16>(), len as usize) };
+            let text = String::from_utf16_lossy(text);
+            let text = text.trim_end_matches('\0').trim();
+            (!text.is_empty()).then(|| text.to_string())
+        })
+    })
+}
+
 /// A program with a window on the desktop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProgramWindow {
@@ -241,11 +311,7 @@ pub fn visible_programs() -> Vec<ProgramWindow> {
         if !visible || is_cloaked(window) || ex_style & WS_EX_TOOLWINDOW.0 != 0 {
             return true.into();
         }
-        let mut title = [0u16; 512];
-        // SAFETY: `title` is a valid buffer of its length.
-        let len = unsafe { GetWindowTextW(hwnd, &mut title) };
-        let len = usize::try_from(len).unwrap_or(0).min(title.len());
-        let title = String::from_utf16_lossy(&title[..len]).trim().to_string();
+        let title = window_title(window);
         if !title.is_empty() {
             windows.push((window, title));
         }
@@ -441,6 +507,18 @@ mod tests {
         assert_eq!(path, std::env::current_exe().unwrap());
         assert_eq!(process_path(0), None);
         assert_eq!(process_path(u32::MAX), None);
+    }
+
+    #[test]
+    fn the_product_name_of_an_executable() {
+        let windir = std::env::var_os("WINDIR").unwrap();
+        let notepad = Path::new(&windir).join("System32").join("notepad.exe");
+        let name = product_name(&notepad).unwrap();
+        assert!(name.contains("Windows"), "{name}");
+        assert_eq!(product_name(Path::new("C:\\nope\\missing.exe")), None);
+        // The test binary has no version resource.
+        assert_eq!(product_name(&std::env::current_exe().unwrap()), None);
+        assert_eq!(window_title(0), "");
     }
 
     #[test]

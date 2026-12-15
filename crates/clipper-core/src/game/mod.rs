@@ -10,9 +10,10 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub use classify::{Verdict, WindowFacts, classify, covers};
-pub use lists::{GameLists, builtin_exclusions, builtin_games};
+pub use lists::{GameLists, builtin_exclusions, builtin_games, clean_game_name, detected_name};
 pub use probe::{
-    GpuUsage, ProgramWindow, foreground_facts, main_window_of, process_path, visible_programs,
+    GpuUsage, ProgramWindow, foreground_facts, main_window_of, process_path, product_name,
+    visible_programs, window_title,
 };
 
 use crate::audio::process::snapshot;
