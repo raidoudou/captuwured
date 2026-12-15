@@ -6,7 +6,10 @@
 //! While the mouse is held by a game (cursor hidden, or kept inside a part
 //! of the screen), the window lets every click through: a card is seen,
 //! never hit by mistake. In a menu of the game or on the desktop, its
-//! buttons work.
+//! buttons work. The click-through is set on the window's styles directly
+//! ([`click_through_style`]), never through Tauri: the window is shown by
+//! the core with Win32 calls, which Tauri does not know of, and a change of
+//! its flags would hide it again.
 //!
 //! The window (`toast-<n>`) is created at the first toast and hidden when
 //! the last card goes. While a game runs it is kept, hidden: a clip every
@@ -20,8 +23,13 @@
 //!   (its last height), the page corrects the height next;
 //! - every card has an expiry of its own ([`lifetime`] plus
 //!   [`EXPIRY_MARGIN`]): a page that stopped never leaves a card up;
-//! - a new window whose page has not laid its cards out within
-//!   [`WATCHDOG`] is given up: its cards go to Windows notifications.
+//! - a page must lay its cards out (`toast_layout`) in time: within
+//!   [`WATCHDOG_NEW`] of its window being built, within [`WATCHDOG_ALIVE`]
+//!   of a card told to it afterwards. Late, its cards go to Windows
+//!   notifications ([`after_watchdog`]): a new page that is only slow is
+//!   kept and taken on when it answers at last; a page that answered before,
+//!   or was already late once, is destroyed, and the next card creates a
+//!   window again.
 //!
 //! A window that cannot be created hands its toasts to Windows
 //! notifications too.
@@ -73,8 +81,12 @@ pub(crate) const LIFETIME_ERROR: Duration = Duration::from_millis(10_000);
 /// Beyond its lifetime, how long the core lets the page keep a card (held
 /// under the mouse, going out) before removing it itself.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
-/// How long the page of a new window has to lay its first cards out.
-const WATCHDOG: Duration = Duration::from_secs(8);
+/// How long the page of a new window has to lay its first cards out, from
+/// the moment the window is built (WebView2 may start slowly on a machine
+/// busy with a game).
+const WATCHDOG_NEW: Duration = Duration::from_secs(20);
+/// How long a page that answered before has to lay out a card told to it.
+const WATCHDOG_ALIVE: Duration = Duration::from_secs(5);
 
 /// How long a card of this kind stays on screen.
 pub(crate) fn lifetime(error: bool, media: bool) -> Duration {
@@ -179,10 +191,66 @@ impl ToastList {
     }
 }
 
-/// Whether the page of a new window, created at `created` (`None`: not a
-/// new one), is given up at `now`: it has not laid its cards out in time.
-pub(crate) fn watchdog_fires(created: Option<Instant>, laid_out: bool, now: Instant) -> bool {
-    !laid_out && created.is_some_and(|at| now.saturating_duration_since(at) >= WATCHDOG)
+/// Whether the page has missed its `deadline` (`None`: nothing awaited) at
+/// `now`.
+pub(crate) fn watchdog_fires(deadline: Option<Instant>, now: Instant) -> bool {
+    deadline.is_some_and(|at| now >= at)
+}
+
+/// What becomes of a window whose page missed its deadline; its cards go
+/// to Windows notifications either way.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Late {
+    /// A new page, only slow (WebView2 starting on a busy machine): kept,
+    /// and taken on when it lays its cards out at last.
+    Keep,
+    /// A page that answered before and stopped, or late a second time:
+    /// destroyed; the next card creates a new window.
+    Recreate,
+}
+
+/// See [`Late`]. `laid_out`: the page answered before; `stalled`: it was
+/// already late once.
+pub(crate) fn after_watchdog(laid_out: bool, stalled: bool) -> Late {
+    if laid_out || stalled {
+        Late::Recreate
+    } else {
+        Late::Keep
+    }
+}
+
+/// The deadline of the page once a card is told to its window at `now`.
+/// Not before the window is built (its creation arms it); never later than
+/// one already running, or a page that never answers would be waited for
+/// as long as cards keep coming.
+pub(crate) fn deadline_on_tell(
+    deadline: Option<Instant>,
+    built: bool,
+    laid_out: bool,
+    stalled: bool,
+    now: Instant,
+) -> Option<Instant> {
+    if !built || deadline.is_some() {
+        return deadline;
+    }
+    let budget = if laid_out || stalled {
+        WATCHDOG_ALIVE
+    } else {
+        WATCHDOG_NEW
+    };
+    Some(now + budget)
+}
+
+/// The extended style of the window with the clicks let through (`on`) or
+/// not: `WS_EX_TRANSPARENT | WS_EX_LAYERED`, as Tauri (tao) sets them for
+/// `set_ignore_cursor_events`, every other bit kept.
+pub(crate) fn click_through_style(ex_style: isize, on: bool) -> isize {
+    let bits = (cursor::WS_EX_TRANSPARENT | cursor::WS_EX_LAYERED) as isize;
+    if on {
+        ex_style | bits
+    } else {
+        ex_style & !bits
+    }
 }
 
 /// Whether a window without a card since `idle_since` (`None`: it has
@@ -211,18 +279,37 @@ struct Inner {
     /// Label of the window, from the moment its creation is decided.
     window: Option<String>,
     windows_made: u64,
-    /// When the window was decided, until its page lays its cards out.
-    created: Option<Instant>,
+    /// Its `build()` returned.
+    built: bool,
     /// Its page laid its cards out at least once.
     laid_out: bool,
+    /// Its page, new, missed its first deadline: kept, but not twice.
+    stalled: bool,
+    /// When its page must have laid the cards out (`None`: nothing
+    /// awaited).
+    deadline: Option<Instant>,
     /// The last height (logical pixels) the page gave, other than 0.
     last_height: f64,
     /// Since when the window has no card (`None`: it has some).
     idle_since: Option<Instant>,
     /// The worker runs (while there are cards).
     worker: bool,
-    /// What the page was last told of the mouse (`None`: to tell again).
+    /// What the window was last set to for the mouse (`None`: to set
+    /// again).
     passive: Option<bool>,
+}
+
+impl Inner {
+    /// The window is no longer this one's: the next card creates another.
+    fn forget_window(&mut self) -> Option<String> {
+        self.built = false;
+        self.laid_out = false;
+        self.stalled = false;
+        self.deadline = None;
+        self.last_height = 0.0;
+        self.passive = None;
+        self.window.take()
+    }
 }
 
 /// The notifications of the app (managed state).
@@ -262,17 +349,22 @@ pub fn notify(app: &AppHandle, toast: Toast) {
         inner.idle_since = None;
         let then = match inner.window.clone() {
             None => {
+                inner.forget_window();
                 inner.windows_made += 1;
                 let label = format!("{LABEL_PREFIX}{}", inner.windows_made);
                 inner.window = Some(label.clone());
-                inner.created = Some(now);
-                inner.laid_out = false;
-                inner.last_height = 0.0;
-                inner.passive = None;
                 Then::Create(label)
             }
-            // Hidden but alive: shown at once, at its last height.
+            // Alive: shown at once, at its last height, and its page must
+            // answer.
             Some(_) => {
+                inner.deadline = deadline_on_tell(
+                    inner.deadline,
+                    inner.built,
+                    inner.laid_out,
+                    inner.stalled,
+                    now,
+                );
                 Then::Tell((inner.laid_out && inner.last_height > 0.0).then_some(inner.last_height))
             }
         };
@@ -360,7 +452,9 @@ fn system_notify(app: &AppHandle, title: &str, body: &str) {
 }
 
 /// Creates the window `label`, hidden until its page lays its cards out
-/// (`toast_layout`). On failure the cards go to Windows notifications.
+/// (`toast_layout`). Built, its page has [`WATCHDOG_NEW`] to do so. On
+/// failure the cards go to Windows notifications. A window no longer
+/// wanted once built (another took its place meanwhile) is destroyed.
 fn create(app: &AppHandle, label: &str) {
     let built = WebviewWindowBuilder::new(app, label, WebviewUrl::App("toast.html".into()))
         .title("Raidtech Clipper : notifications")
@@ -375,32 +469,42 @@ fn create(app: &AppHandle, label: &str) {
         .focusable(false)
         .visible(false)
         .build();
-    if let Err(e) = built {
-        tracing::error!("toast window not created: {e}");
-        give_up(app, label);
-    }
-}
-
-/// The window `label` cannot show its cards: they go to Windows
-/// notifications, and the window, if any, is destroyed.
-fn give_up(app: &AppHandle, label: &str) {
     let Some(toasts) = app.try_state::<Toasts>() else {
         return;
     };
-    let cards = {
-        let mut inner = lock(&toasts.inner);
-        if inner.window.as_deref() != Some(label) {
-            return;
+    match built {
+        Ok(window) => {
+            let wanted = {
+                let mut inner = lock(&toasts.inner);
+                let wanted = inner.window.as_deref() == Some(label);
+                if wanted {
+                    inner.built = true;
+                    if !inner.laid_out && !inner.list.is_empty() && inner.deadline.is_none() {
+                        inner.deadline = Some(Instant::now() + WATCHDOG_NEW);
+                    }
+                }
+                wanted
+            };
+            if !wanted && let Err(e) = window.destroy() {
+                tracing::warn!("toast window not destroyed: {e}");
+            }
         }
-        inner.window = None;
-        inner.created = None;
-        inner.idle_since = None;
-        inner.list.take_all()
-    };
-    for card in cards {
-        system_notify(app, &card.title, &card.body);
+        Err(e) => {
+            tracing::error!("toast window not created: {e}");
+            let cards = {
+                let mut inner = lock(&toasts.inner);
+                if inner.window.as_deref() != Some(label) {
+                    return;
+                }
+                inner.forget_window();
+                inner.idle_since = None;
+                inner.list.take_all()
+            };
+            for card in cards {
+                system_notify(app, &card.title, &card.body);
+            }
+        }
     }
-    destroy(app, label);
 }
 
 fn destroy(app: &AppHandle, label: &str) {
@@ -413,8 +517,9 @@ fn destroy(app: &AppHandle, label: &str) {
 
 /// While the toast window has cards: lets the clicks through whenever the
 /// mouse is held by a game (and tells the page), removes the cards past
-/// their expiry, and gives up a page that never laid its cards out. Follows
-/// the window of the moment (a new one may replace one given up).
+/// their expiry, and falls back on Windows notifications when the page is
+/// late ([`after_watchdog`]). Follows the window of the moment (a new one
+/// may replace one given up).
 fn worker(app: &AppHandle) {
     let Some(toasts) = app.try_state::<Toasts>() else {
         return;
@@ -433,13 +538,36 @@ fn worker(app: &AppHandle) {
                 return;
             };
             label = current;
-            if watchdog_fires(inner.created, inner.laid_out, now) {
+            if watchdog_fires(inner.deadline, now) {
+                let late = after_watchdog(inner.laid_out, inner.stalled);
+                let cards = inner.list.take_all();
                 inner.worker = false;
+                inner.idle_since = Some(now);
+                inner.deadline = None;
+                let gone = match late {
+                    Late::Keep => {
+                        inner.stalled = true;
+                        None
+                    }
+                    Late::Recreate => inner.forget_window(),
+                };
                 drop(inner);
                 tracing::warn!(
-                    "toast window {label}: its page did not answer, Windows notifications instead"
+                    "toast window {label}: its page did not answer ({late:?}), Windows \
+                     notifications instead"
                 );
-                give_up(app, &label);
+                for card in cards {
+                    system_notify(app, &card.title, &card.body);
+                }
+                match gone {
+                    Some(gone) => destroy(app, &gone),
+                    None => {
+                        // Should it answer later: nothing left to show.
+                        emit_cards(app, &label, &[]);
+                        hide(app, &label);
+                        schedule_close(app, IDLE_CLOSE);
+                    }
+                }
                 return;
             }
             if inner.list.expire(now) {
@@ -448,6 +576,7 @@ fn worker(app: &AppHandle) {
             if inner.list.is_empty() {
                 inner.worker = false;
                 inner.idle_since = Some(now);
+                inner.deadline = None;
                 drop(inner);
                 // Gone by expiry: the page did not dismiss them.
                 if let Some(cards) = expired {
@@ -457,7 +586,7 @@ fn worker(app: &AppHandle) {
                 schedule_close(app, IDLE_CLOSE);
                 return;
             }
-            tell_passive = (inner.passive != Some(captured)).then(|| {
+            tell_passive = (inner.built && inner.passive != Some(captured)).then(|| {
                 inner.passive = Some(captured);
                 captured
             });
@@ -466,15 +595,13 @@ fn worker(app: &AppHandle) {
             emit_cards(app, &label, &cards);
         }
         if let Some(passive) = tell_passive {
-            match app.get_webview_window(&label) {
-                Some(window) => {
-                    if let Err(e) = window.set_ignore_cursor_events(passive) {
-                        tracing::warn!("toast window: clicks not set: {e}");
-                    }
-                    let _ = app.emit_to(label.as_str(), TOAST_PASSIVE, passive);
-                }
-                // Not built yet: told once it is.
-                None => lock(&toasts.inner).passive = None,
+            if on_window(app, &label, move |hwnd| {
+                cursor::set_click_through(hwnd, passive)
+            }) {
+                let _ = app.emit_to(label.as_str(), TOAST_PASSIVE, passive);
+            } else {
+                // Not there (yet): set again at the next look.
+                lock(&toasts.inner).passive = None;
             }
         }
         std::thread::sleep(CURSOR_POLL);
@@ -503,8 +630,7 @@ fn close_if_idle(app: &AppHandle) {
             return;
         }
         inner.idle_since = None;
-        inner.created = None;
-        inner.window.take()
+        inner.forget_window()
     };
     if let Some(label) = label {
         destroy(app, &label);
@@ -544,8 +670,10 @@ pub(crate) fn toast_dismiss_impl(app: &AppHandle, id: u64) {
 }
 
 /// `toast_layout`: the cards of the page take `height` logical pixels (0:
-/// none). The window takes that height at the bottom right of the work
-/// area of the screen in front, and is shown without taking the focus.
+/// none). The page answered: nothing is awaited of it any more (a late new
+/// page is taken on here). The window takes that height at the bottom right
+/// of the work area of the screen in front, and is shown without taking
+/// the focus.
 pub(crate) fn toast_layout_impl(app: &AppHandle, window: &WebviewWindow, height: f64) {
     if !own_window(app, window) {
         return;
@@ -558,10 +686,11 @@ pub(crate) fn toast_layout_impl(app: &AppHandle, window: &WebviewWindow, height:
         let mut inner = lock(&toasts.inner);
         if !inner.laid_out {
             inner.laid_out = true;
-            inner.created = None;
             // Its page listens now: the mouse is told again.
             inner.passive = None;
         }
+        inner.stalled = false;
+        inner.deadline = None;
         if shown {
             inner.last_height = height;
         }
@@ -601,18 +730,21 @@ fn hide(app: &AppHandle, label: &str) {
 }
 
 /// Runs `work` on the window `label` (its handle), on the UI thread that
-/// owns it: never waits there for a window of another thread.
-fn on_window(app: &AppHandle, label: &str, work: impl FnOnce(isize) + Send + 'static) {
+/// owns it: never waits there for a window of another thread. `false` if
+/// the window is not there (not built yet, or gone).
+fn on_window(app: &AppHandle, label: &str, work: impl FnOnce(isize) + Send + 'static) -> bool {
     let Some(window) = app.get_webview_window(label) else {
-        return;
+        return false;
     };
     let Ok(hwnd) = window.hwnd() else {
-        return;
+        return false;
     };
     let hwnd = hwnd.0 as isize;
     if let Err(e) = app.run_on_main_thread(move || work(hwnd)) {
-        tracing::warn!("toast window not shown or hidden: {e}");
+        tracing::warn!("toast window not changed: {e}");
+        return false;
     }
+    true
 }
 
 /// What is read of Windows: the mouse, the screen in front, and the window
@@ -625,10 +757,40 @@ mod cursor {
     };
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CURSOR_SHOWING, CURSORINFO, GetClipCursor, GetCursorInfo, GetForegroundWindow,
-        HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SetWindowPos, ShowWindow,
+        CURSOR_SHOWING, CURSORINFO, GWL_EXSTYLE, GetClipCursor, GetCursorInfo, GetForegroundWindow,
+        GetWindowLongPtrW, HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+        ShowWindow,
     };
+
+    /// The extended styles of a window that lets the clicks through.
+    pub(super) const WS_EX_TRANSPARENT: u32 =
+        windows::Win32::UI::WindowsAndMessaging::WS_EX_TRANSPARENT.0;
+    pub(super) const WS_EX_LAYERED: u32 = windows::Win32::UI::WindowsAndMessaging::WS_EX_LAYERED.0;
+
+    /// Lets the clicks through the window (on) or not, on its extended
+    /// style ([super::click_through_style]). On the thread of the window.
+    pub(super) fn set_click_through(hwnd: isize, on: bool) {
+        let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+        // SAFETY: hwnd is a window of this process (a destroyed one only
+        // makes the calls fail).
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let wanted = super::click_through_style(style, on);
+            if wanted != style {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, wanted);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
+    }
 
     /// Whether the mouse is held by a program (a game in play): the cursor
     /// is hidden, or kept inside a part of its screen.
@@ -834,19 +996,58 @@ mod tests {
     }
 
     #[test]
-    fn the_watchdog_gives_up_only_a_new_page_that_never_laid_out() {
+    fn the_watchdog_fires_only_past_its_deadline() {
         let t0 = Instant::now();
-        let late = t0 + WATCHDOG;
-        assert!(!watchdog_fires(
-            Some(t0),
-            false,
-            t0 + WATCHDOG - Duration::from_millis(1)
-        ));
-        assert!(watchdog_fires(Some(t0), false, late));
-        assert!(!watchdog_fires(Some(t0), true, late), "laid out");
-        assert!(!watchdog_fires(None, false, late), "not a new window");
-        // A clock read before the creation never fires.
-        assert!(!watchdog_fires(Some(late), false, t0));
+        assert!(!watchdog_fires(None, t0 + WATCHDOG_NEW), "nothing awaited");
+        assert!(!watchdog_fires(Some(t0), t0 - Duration::from_millis(1)));
+        assert!(watchdog_fires(Some(t0), t0));
+        assert!(watchdog_fires(Some(t0), t0 + WATCHDOG_ALIVE));
+    }
+
+    #[test]
+    fn the_deadline_starts_once_built_and_is_never_pushed_back() {
+        let t0 = Instant::now();
+        let later = t0 + Duration::from_secs(3);
+        // Not built: the creation arms it.
+        assert_eq!(deadline_on_tell(None, false, false, false, t0), None);
+        // A new page, built: the long budget; one that answered or was
+        // late once: the short one.
+        assert_eq!(
+            deadline_on_tell(None, true, false, false, t0),
+            Some(t0 + WATCHDOG_NEW)
+        );
+        assert_eq!(
+            deadline_on_tell(None, true, true, false, t0),
+            Some(t0 + WATCHDOG_ALIVE)
+        );
+        assert_eq!(
+            deadline_on_tell(None, true, false, true, t0),
+            Some(t0 + WATCHDOG_ALIVE)
+        );
+        // Cards keep coming: the deadline running stays.
+        let running = Some(t0 + WATCHDOG_ALIVE);
+        assert_eq!(deadline_on_tell(running, true, true, false, later), running);
+    }
+
+    #[test]
+    fn a_slow_new_page_is_kept_once_a_stopped_one_recreated() {
+        assert_eq!(after_watchdog(false, false), Late::Keep);
+        assert_eq!(after_watchdog(false, true), Late::Recreate, "late twice");
+        assert_eq!(after_watchdog(true, false), Late::Recreate, "stopped");
+    }
+
+    #[test]
+    fn click_through_sets_and_clears_only_its_two_bits() {
+        let bits = (cursor::WS_EX_TRANSPARENT | cursor::WS_EX_LAYERED) as isize;
+        // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP |
+        // WS_EX_TOPMOST: those of the toast window, kept.
+        let others: isize = 0x0800_0000 | 0x0000_0080 | 0x0020_0000 | 0x0000_0008;
+        assert_eq!(cursor::WS_EX_TRANSPARENT, 0x20);
+        assert_eq!(cursor::WS_EX_LAYERED, 0x8_0000);
+        assert_eq!(click_through_style(others, true), others | bits);
+        assert_eq!(click_through_style(others | bits, false), others);
+        assert_eq!(click_through_style(others | bits, true), others | bits);
+        assert_eq!(click_through_style(others, false), others);
     }
 
     #[test]
