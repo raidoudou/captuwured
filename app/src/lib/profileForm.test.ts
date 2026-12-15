@@ -8,12 +8,10 @@ import {
   SHARE_FIELDS,
   SHARE_ROWS,
   autoPublicWarning,
-  chips,
   displayName,
   effective,
   findProfile,
   formatValue,
-  initials,
   sameOverrides,
   setInherited,
   setValue,
@@ -210,40 +208,6 @@ describe('formatValue', () => {
   })
 })
 
-describe('chips', () => {
-  it('sum up what the game changes, in the order of the editor', () => {
-    expect(chips({ hotsampling: true, fps: 120, buffer_seconds: 180, bitrate_mbps: 70, mic: false })).toEqual([
-      'Durée 3 min',
-      '120 i/s',
-      'Débit 70 Mbit/s',
-      'Sans micro',
-      'Hotsampling',
-    ])
-  })
-
-  it('say nothing for an empty profile', () => {
-    expect(chips({})).toEqual([])
-  })
-
-  it('name the automatic upload and its destination, after the recording', () => {
-    expect(chips({ upload_auto: true, fps: 30, share_destination: 'sxcu:catbox.moe', upload_screenshots: true })).toEqual([
-      '30 i/s',
-      'Envoi auto',
-      'Captures envoyées',
-      'Vers catbox.moe',
-    ])
-    expect(chips({ upload_auto: false, upload_when: 'now', share_strip_voice: true, fireshare_public: true })).toEqual([])
-  })
-
-  it('name the buffer turned off and the codec', () => {
-    expect(chips({ auto_buffer: false, codec: 'h264', resolution: '1440p' })).toEqual([
-      'Buffer manuel',
-      '1440p',
-      'H.264',
-    ])
-  })
-})
-
 describe('splitWarning', () => {
   it('finds the file and the reason of a profile ignored', () => {
     const [warning] = (profilesViewFixture as ProfilesView).warnings
@@ -266,12 +230,6 @@ describe('names', () => {
   it('show the name, else the executable without `.exe`', () => {
     expect(displayName(profile('StarCitizen.exe', 'Star Citizen'))).toBe('Star Citizen')
     expect(displayName(profile('helldivers2.exe', null))).toBe('helldivers2')
-  })
-
-  it('have initials of one or two letters', () => {
-    expect(initials(profile('StarCitizen.exe', 'Star Citizen'))).toBe('SC')
-    expect(initials(profile('helldivers2.exe', null))).toBe('HE')
-    expect(initials(profile('x.exe', 'Elden Ring Nightreign'))).toBe('ER')
   })
 
   it('find a profile whatever the case of its executable', () => {

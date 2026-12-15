@@ -176,48 +176,6 @@ export function formatValue<F extends Field>(field: F, value: Required<ProfileOv
   }
 }
 
-/// One chip of the list of profiles: what the game changes, in short.
-function chip(field: Field, value: Required<ProfileOverrides>[Field]): string | null {
-  switch (field) {
-    case 'auto_buffer':
-      return value ? 'Buffer auto' : 'Buffer manuel'
-    case 'buffer_seconds':
-      return `Durée ${formatValue(field, value as number)}`
-    case 'bitrate_mbps':
-      return value === 'auto' ? 'Débit auto' : `Débit ${formatValue(field, value as number)}`
-    case 'mic':
-      return value ? 'Avec micro' : 'Sans micro'
-    case 'voice':
-      return value ? 'Avec voix' : 'Sans voix'
-    case 'hotsampling':
-      return value ? 'Hotsampling' : 'Sans hotsampling'
-    case 'hotsampling_factor':
-      return `Hotsampling ${formatValue(field, value as number)}`
-    case 'upload_auto':
-      return value ? 'Envoi auto' : null
-    case 'upload_screenshots':
-      return value ? 'Captures envoyées' : null
-    case 'share_destination':
-      return `Vers ${destinationLabel(String(value))}`
-    case 'upload_when':
-    case 'fireshare_public':
-    case 'share_strip_voice':
-      return null
-    default:
-      // `field` and `value` go together (a key and its value).
-      return formatValue(field, value as never)
-  }
-}
-
-/// What `game` changes from the default, in the order of the editor.
-export function chips(game: ProfileOverrides): string[] {
-  return [...FIELDS, ...SHARE_ROWS].flatMap(({ field }) => {
-    const value = game[field]
-    const text = value === undefined ? null : chip(field, value)
-    return text ? [text] : []
-  })
-}
-
 /// A warning of `profiles_list`: the profile file it names and the reason
 /// (English detail); `file` is `null` when it names no `.toml`.
 export function splitWarning(warning: string): { file: string | null; name: string | null; reason: string } {
@@ -229,15 +187,6 @@ export function splitWarning(warning: string): { file: string | null; name: stri
 /// The name of the game: the one of the profile, else the executable.
 export function displayName(profile: GameProfile): string {
   return profile.name?.trim() || stem(profile.exe)
-}
-
-/// One or two letters for the badge of the game.
-export function initials(profile: GameProfile): string {
-  const words = displayName(profile)
-    .split(/[\s_\-.]+/)
-    .filter(Boolean)
-  const letters = words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? '?').slice(0, 2)
-  return letters.toUpperCase()
 }
 
 /// The profile of `exe` (case ignored, as the engine matches executables).

@@ -24,9 +24,14 @@ est libéré), l'app continue dans la zone de notification.
 Les clips et screenshots sont rangés par jeu (un dossier par jeu). « Attribuer à un jeu… » (menu d'un média, barre de
 sélection) déplace les médias choisis dans le dossier d'un autre jeu, existant ou nouveau : les noms par défaut
 (« Bureau 2026-12-14 10-00-00 ») prennent le nom du jeu, un nom changé par l'utilisateur est gardé ; un fichier ouvert
-ailleurs reste où il est et est signalé. La page **Jeux** montre une tuile par jeu : l'image choisie par l'utilisateur
-(« Changer l'image… », PNG, JPEG ou WebP de 10 Mo au plus), sinon la miniature du dernier clip ; un clic ouvre la
-bibliothèque sur ce jeu.
+ailleurs reste où il est et est signalé. La page **Jeux** montre une tuile par jeu, y compris
+les jeux qui n'ont qu'un profil : l'image choisie par l'utilisateur (« Changer l'image… », PNG, JPEG ou WebP de 10 Mo au
+plus), sinon la miniature du dernier clip, avec l'icône du .exe du jeu. « Ajouter un jeu… » crée le profil d'un .exe
+choisi. Un clic sur une tuile ouvre la **page du jeu** : son icône (ou ses initiales quand Windows refuse de la donner,
+jeu protégé par un anti-triche par exemple), son nom, ses chiffres, et deux onglets, **Médias** (ses clips et
+screenshots, avec les filtres de la bibliothèque) et **Profil** (ses réglages, enregistrés dans son fichier de profil).
+Quitter l'onglet Profil avec des modifications non enregistrées demande confirmation. « Afficher dans la bibliothèque »
+(menu d'une tuile) ouvre la bibliothèque filtrée sur le jeu.
 
 Désinstaller : Paramètres Windows → Applications → Raidtech Clipper. Les réglages, les profils et l'index de la
 bibliothèque restent, sauf si la case de suppression des données est cochée : seuls les fichiers de l'app sont alors
@@ -43,6 +48,7 @@ la bibliothèque un dossier situé dans `%APPDATA%\Raidtech Clipper` ou `%LOCALA
 | Index de la bibliothèque (SQLite), réglages de l'éditeur par clip | `%APPDATA%\Raidtech Clipper\library.db` |
 | Préréglages d'export de l'utilisateur | `%APPDATA%\Raidtech Clipper\presets\*.toml` |
 | Images des jeux (page Jeux) | `%APPDATA%\Raidtech Clipper\covers\` |
+| Icônes des .exe des jeux (cache, reconstructible) | `%LOCALAPPDATA%\Raidtech Clipper\exe-icons\` |
 | Miniatures (cache, reconstructible) | `%LOCALAPPDATA%\Raidtech Clipper\thumbs\` |
 | Fichiers temporaires de l'éditeur | `%LOCALAPPDATA%\Raidtech Clipper\editor\` (vidés quand on quitte l'éditeur) |
 | Uploaders ShareX importés (sans leurs secrets) | `%APPDATA%\Raidtech Clipper\uploaders\<nom>.sxcu` |
@@ -320,9 +326,14 @@ pas un jeu, candidat), l'utilisation 3D, la décision et le jeu courant.
 - Un exécutable connu (jeu intégré, voir `games list`, ou jeu avec un profil) est un jeu, même fenêtré.
 - Une autre fenêtre est un jeu si elle couvre tout son écran (plein écran ou sans bordure) et utilise le moteur 3D du
   GPU. Navigateurs, Discord, lecteurs vidéo, explorateur… ne le sont jamais (liste intégrée, plus
-  `[detection] exclude` de `config.toml`).
-- Aucun handle n'est ouvert sur le processus du jeu, rien n'y est injecté.
-- Jeu détecté : le buffer démarre avec le profil du jeu (`auto_buffer = true`). Jeu quitté : le buffer s'arrête, mais
+  `[detection] exclude` de `config.toml`). Un exécutable exclu n'est jamais un jeu, même s'il a un profil. Réglages,
+  Détection : « Jeux en cours… » liste les programmes qui ont une fenêtre ouverte (le jeu détecté en tête), un clic
+  exclut le sien ; « Choisir un .exe… » exclut un fichier choisi.
+- La détection n'ouvre aucun handle sur le processus du jeu, rien n'y est injecté. Une fois le jeu détecté, l'app lit
+  seulement le chemin de son .exe (droit de requête limité) pour en extraire l'icône ; si Windows le refuse, pas
+  d'icône.
+- Jeu détecté : un profil vide (`profiles\<exe>.toml`, qui hérite de tout) est créé s'il n'en a pas, puis le buffer
+  démarre avec le profil du jeu (`auto_buffer = true`). Jeu quitté : le buffer s'arrête, mais
   reste sauvegardable 60 s (`Alt+F10`).
 - `Alt+F9` démarre ou arrête le buffer ; sans jeu, il enregistre l'écran sous la souris dans le dossier `Bureau`.
 - `Alt+F1` : en jeu, screenshot de la fenêtre du jeu (agrandi si le profil a `hotsampling = true`) ; hors jeu, de
