@@ -441,8 +441,10 @@
     const id = view.item.id
     const mark = exportEvents.mark()
     // The name the copy is to have, not the one typed: cleaned, and
-    // ` (2)`… when taken.
-    exportName = `${await editorExport(id, edit, presetOf(edit), name)}.${extension(edit.container)}`
+    // ` (2)`… when taken. The extension is read before the await: the edit
+    // may change while the export is asked.
+    const ext = extension(edit.container)
+    exportName = `${await editorExport(id, edit, presetOf(edit), name)}.${ext}`
     exportOpen = false
     // Shown at once, until the first event of the app; never over an event
     // that came before the answer (a quick `done` or `failed`).

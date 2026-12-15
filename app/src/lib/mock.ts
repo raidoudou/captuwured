@@ -1023,13 +1023,15 @@ function runShare(share: ShareItem): void {
 /// The fake export that runs, if any.
 let exporting: { cancelled: boolean } | null = null
 
-/// An export of `item` as `<name>.mp4` in 2 s, told as the app tells it;
-/// the copy joins the library at the end. `?export=wait`: a precise export
-/// waits for the buffer (as when two AMF sessions cannot run together)
-/// until « Mettre le buffer en pause »; `?export=fail`: it fails half-way.
-/// The copies written that the library does not index (`ext` not `mp4`).
+/// The copies written that the library does not index (`ext` not `mp4`),
+/// so that a name stays taken (` (2)`…) once written.
 const unindexed: string[] = []
 
+/// An export of `item` as `<name>.<ext>` in 2 s, told as the app tells it;
+/// an `mp4` copy joins the library at the end, another container is only
+/// written (`unindexed`). `?export=wait`: a precise export waits for the
+/// buffer (as when two AMF sessions cannot run together) until « Mettre le
+/// buffer en pause »; `?export=fail`: it fails half-way.
 function fakeExport(item: MediaItem, name: string, ext: Container, precise: boolean): void {
   const job = { cancelled: false }
   exporting = job
