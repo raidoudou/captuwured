@@ -901,7 +901,21 @@ pub async fn profile_add(
 #[tauri::command]
 pub async fn profile_save(app: AppHandle, profile: GameProfile) -> Result<GameProfile, String> {
     blocking(app, move |app| {
-        profile_save_impl(&app.state::<AppState>().paths, profile)
+        let state = app.state::<AppState>();
+        let saved = profile_save_impl(&state.paths, profile)?;
+        // A new name: the game's media go to the folder of that name. The
+        // profile is saved whatever happens to them.
+        match crate::commands::library::rename_game_media_impl(&state, app, &saved.exe) {
+            Ok(Some(result)) if !result.kept.is_empty() => tracing::warn!(
+                "{} media of {} kept in place on rename: {:?}",
+                result.kept.len(),
+                saved.exe,
+                result.kept
+            ),
+            Ok(_) => {}
+            Err(e) => tracing::warn!("media of {} not moved on rename: {e}", saved.exe),
+        }
+        Ok(saved)
     })
     .await
 }

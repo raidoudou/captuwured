@@ -196,6 +196,13 @@ impl SessionState {
         self.game.as_ref()
     }
 
+    /// The game running takes the name `name` (its profile was renamed).
+    pub(crate) fn rename_game(&mut self, name: String) {
+        if let Some(game) = &mut self.game {
+            game.name = name;
+        }
+    }
+
     /// Where a clip asked at `now` is saved from.
     pub(crate) fn clip_source(&self, now: Instant) -> ClipSource {
         let active = matches!(self.recording, Recording::Running(_));

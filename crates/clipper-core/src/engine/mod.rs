@@ -703,6 +703,7 @@ impl Core {
         if profiles_stamp(&self.paths.profiles_dir()) != self.profiles_stamp {
             let before = self.recording_profile();
             self.reload_profiles();
+            self.follow_game_name();
             self.settings_changed(before);
         }
         // The detector first: a game that ended is a normal exit, not a
@@ -854,6 +855,32 @@ impl Core {
     }
 
     /// Reads the game profiles again and gives the detector its new lists.
+    /// The game running takes the name its profile now gives it: its next
+    /// clips and screenshots go to the folder of that name (the app moves
+    /// those already taken).
+    fn follow_game_name(&mut self) {
+        let Some(game) = self.session.game() else {
+            return;
+        };
+        let name =
+            GameLists::new(&self.profiles, &self.config.detection.exclude).display_name(&game.exe);
+        if name == game.name {
+            return;
+        }
+        let old = game.name.clone();
+        tracing::info!("the game {old} is now named {name}");
+        if let Some(running) = &mut self.current
+            && matches!(
+                running.captured,
+                Captured::GameWindow(_) | Captured::GameMonitor(_)
+            )
+            && running.name == old
+        {
+            running.name = name.clone();
+        }
+        self.session.rename_game(name);
+    }
+
     fn reload_profiles(&mut self) {
         self.profiles_stamp = profiles_stamp(&self.paths.profiles_dir());
         let (profiles, warnings) = load_game_profiles(&self.paths);

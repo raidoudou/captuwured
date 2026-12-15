@@ -307,6 +307,36 @@ pub(crate) fn library_assign_game_impl(
     })
 }
 
+/// The media of the game `exe` follow the name of its profile: those the
+/// profile claims ([`find_profile_by_game`]: its folder, or the one it had
+/// before it was named) but that are not in the folder of its name go
+/// there, as « Attribuer à un jeu » moves them (a default file name takes
+/// the new name, one the user changed is kept). `None` when there is none.
+pub(crate) fn rename_game_media_impl(
+    state: &AppState,
+    events: &dyn Events,
+    exe: &str,
+) -> Result<Option<AssignResult>, String> {
+    let (profiles, _) = load_game_profiles(&state.paths);
+    let folder = sanitize_name(&GameLists::new(&profiles, &[]).display_name(exe));
+    let items = state
+        .with_library(|library| library.list(&LibraryQuery::default()))?
+        .map_err(read_failed)?;
+    let ids: Vec<i64> = items
+        .iter()
+        .filter(|item| !sanitize_name(&item.game).eq_ignore_ascii_case(&folder))
+        .filter(|item| {
+            find_profile_by_game(&profiles, &item.game)
+                .is_some_and(|profile| profile.exe.eq_ignore_ascii_case(exe))
+        })
+        .map(|item| item.id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    library_assign_game_impl(state, events, &ids, &folder).map(Some)
+}
+
 #[tauri::command]
 pub async fn library_assign_game(
     app: AppHandle,
@@ -751,6 +781,61 @@ mod tests {
         let change = &events.payloads(LIBRARY_CHANGED)[0];
         assert_eq!(change["updated"][0]["game"], "ARC Raiders");
         assert_eq!(change["reset"], false);
+    }
+
+    #[test]
+    fn the_media_of_a_renamed_game_follow_its_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        let old = root.join("starwarsbattlefront");
+        write_png(&old.join("starwarsbattlefront 2026-12-15 16-44-24.png"));
+        write_png(&old.join("my best shot.png"));
+        write_png(&root.join("Bureau").join("Bureau 2026-12-15 10-00-00.png"));
+        let state = state_with_library(temp.path(), &root);
+        indexed(&state);
+        let path = clipper_core::config::profile::add_game_profile(
+            &state.paths,
+            "starwarsbattlefront.exe",
+            None,
+        )
+        .unwrap();
+        let events = Recorder::default();
+        // Not renamed yet: the media are where they belong.
+        assert_eq!(
+            rename_game_media_impl(&state, &events, "starwarsbattlefront.exe").unwrap(),
+            None
+        );
+
+        fs::write(
+            &path,
+            "exe = \"starwarsbattlefront.exe\"\nname = \"STAR WARS Battlefront\"\n",
+        )
+        .unwrap();
+        let result = rename_game_media_impl(&state, &events, "starwarsbattlefront.exe")
+            .unwrap()
+            .unwrap();
+        let mut names: Vec<_> = result
+            .moved
+            .iter()
+            .map(|m| (m.game.as_str(), m.name.as_str()))
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                (
+                    "STAR WARS Battlefront",
+                    "STAR WARS Battlefront 2026-12-15 16-44-24.png"
+                ),
+                ("STAR WARS Battlefront", "my best shot.png"),
+            ]
+        );
+        assert!(result.kept.is_empty());
+        // Bureau is not touched; done once.
+        assert_eq!(
+            rename_game_media_impl(&state, &events, "starwarsbattlefront.exe").unwrap(),
+            None
+        );
     }
 
     #[test]
