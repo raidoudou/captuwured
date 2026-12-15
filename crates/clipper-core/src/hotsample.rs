@@ -17,7 +17,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::CoreError;
 use crate::capture::CaptureTarget;
 use crate::display;
-use crate::readback::StagedFrame;
 use crate::recorder::{CaptureSize, FreezeGuard, Recorder};
 use crate::screenshot::{BgraImage, FrameGrabber};
 
@@ -209,38 +208,65 @@ pub fn hotsample_screenshot(
         recorder,
         _freeze: freeze,
     };
-    let staged = enlarged_frame(&grabber, window, target_client, target_frame)?;
-    // The GPU copy is queued: the window need not stay large while the
-    // pixels come back.
+    // Where the game draws only once it renders at the new size: past what
+    // it filled before, inside the new client area.
+    let beyond = (
+        frame,
+        (
+            target_frame.0 - frame_extra.0,
+            target_frame.1 - frame_extra.1,
+        ),
+    );
+    let image = enlarged_frame(
+        &grabber,
+        window,
+        client,
+        target_client,
+        target_frame,
+        beyond,
+    );
     drop(restore);
-    staged.read()
+    image
 }
 
 /// Waits for the window to have a client area of `target_client` and for
-/// its [`ENLARGED_FRAMES`]th whole frame of `target_frame`, and queues a
-/// copy of that one.
+/// its [`ENLARGED_FRAMES`]th whole frame of `target_frame`, in which the
+/// game drew past its former size (`beyond`, see [`drawn_in`]), and reads
+/// it. A frame of the new size left black there is the game still
+/// rendering at `client`, the window's size before: some games keep the
+/// resolution of their settings whatever the size of their window.
 fn enlarged_frame(
     grabber: &FrameGrabber,
     window: HWND,
+    client: (u32, u32),
     target_client: (u32, u32),
     target_frame: (u32, u32),
-) -> Result<StagedFrame, CoreError> {
+    beyond: ((u32, u32), (u32, u32)),
+) -> Result<BgraImage, CoreError> {
     let start = Instant::now();
     let mut frames = 0;
     let mut last_frame = None;
+    // The last frame read and found not drawn at the new size.
+    let mut undrawn = None;
     loop {
+        let mut staged_at = None;
         let staged = grabber.stage(FRAME_WAIT_SLICE, |f| {
-            if (f.width, f.height) != target_frame {
+            if (f.width, f.height) != target_frame || undrawn == Some(f.qpc_us) {
                 return false;
             }
             if last_frame != Some(f.qpc_us) {
                 last_frame = Some(f.qpc_us);
                 frames += 1;
             }
+            staged_at = Some(f.qpc_us);
             frames >= ENLARGED_FRAMES
         })?;
         if let Some(staged) = staged {
-            return Ok(staged);
+            let image = staged.read()?;
+            if drawn_in(&image, beyond.0, beyond.1) {
+                return Ok(image);
+            }
+            undrawn = staged_at;
         }
         let waited = start.elapsed();
         let got = client_size(window)?;
@@ -251,14 +277,39 @@ fn enlarged_frame(
             )));
         }
         if waited >= ENLARGED_TIMEOUT {
-            return Err(hotsample_err(format!(
-                "no frame at {}x{} within {} s",
-                target_client.0,
-                target_client.1,
-                ENLARGED_TIMEOUT.as_secs()
-            )));
+            return Err(hotsample_err(match undrawn {
+                Some(_) => format!(
+                    "the game kept rendering at {}x{} in its {}x{} window: it does not support hotsampling",
+                    client.0, client.1, target_client.0, target_client.1
+                ),
+                None => format!(
+                    "no frame at {}x{} within {} s",
+                    target_client.0,
+                    target_client.1,
+                    ENLARGED_TIMEOUT.as_secs()
+                ),
+            }));
         }
     }
+}
+
+/// Whether `image` has a pixel other than pure black in the rectangle from
+/// `from` (included) to `to` (excluded). A window enlarged around a game
+/// that did not follow is black there, to the last pixel.
+fn drawn_in(image: &BgraImage, from: (u32, u32), to: (u32, u32)) -> bool {
+    let to = (to.0.min(image.width), to.1.min(image.height));
+    if from.0 >= to.0 || from.1 >= to.1 {
+        return true;
+    }
+    let stride = image.width as usize * 4;
+    (from.1..to.1).any(|y| {
+        let row = y as usize * stride;
+        image.data[row + from.0 as usize * 4..row + to.0 as usize * 4]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[..3] != [0, 0, 0])
+    })
 }
 
 /// Gives an enlarged window its rectangle back when dropped, then lets the
@@ -467,6 +518,40 @@ mod tests {
             message(target_client_size((0, 1440), 2)),
             "the window has no client area (0x1440)"
         );
+    }
+
+    /// A `width × height` black image, with the pixels `lit` grey.
+    fn image(width: u32, height: u32, lit: &[(u32, u32)]) -> BgraImage {
+        let mut data = vec![0; (width * height * 4) as usize];
+        for chunk in data.as_chunks_mut::<4>().0 {
+            chunk[3] = 255;
+        }
+        for &(x, y) in lit {
+            let at = ((y * width + x) * 4) as usize;
+            data[at..at + 3].copy_from_slice(&[40, 40, 40]);
+        }
+        BgraImage {
+            width,
+            height,
+            data,
+        }
+    }
+
+    #[test]
+    fn a_game_that_did_not_follow_leaves_black_past_its_size() {
+        // A 4×2 game in a window enlarged to 8×4: it drew its corner only.
+        let corner: Vec<_> = (0..4).flat_map(|x| (0..2).map(move |y| (x, y))).collect();
+        assert!(!drawn_in(&image(8, 4, &corner), (4, 2), (8, 4)));
+        // One pixel past its former size is enough.
+        let mut followed = corner.clone();
+        followed.push((7, 3));
+        assert!(drawn_in(&image(8, 4, &followed), (4, 2), (8, 4)));
+        followed.pop();
+        followed.push((4, 2));
+        assert!(drawn_in(&image(8, 4, &followed), (4, 2), (8, 4)));
+        // A rectangle past the image is cut to it, an empty one says yes.
+        assert!(!drawn_in(&image(8, 4, &corner), (4, 2), (20, 20)));
+        assert!(drawn_in(&image(8, 4, &[]), (8, 2), (8, 4)));
     }
 
     #[test]
