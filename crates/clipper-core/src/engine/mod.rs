@@ -224,6 +224,21 @@ impl Events {
     }
 }
 
+/// The ids and combinations to register for `hotkeys` ([`Config::hotkeys`]
+/// order): one left empty (`None`) is not registered.
+fn registrations(hotkeys: [Option<Hotkey>; 4]) -> Vec<(u32, Hotkey)> {
+    [
+        HOTKEY_CLIP,
+        HOTKEY_SCREENSHOT,
+        HOTKEY_TOGGLE,
+        HOTKEY_HOTSAMPLE,
+    ]
+    .into_iter()
+    .zip(hotkeys)
+    .filter_map(|(id, hotkey)| hotkey.map(|hotkey| (id, hotkey)))
+    .collect()
+}
+
 /// The registered hotkeys and the thread (`clipper-hotkeys-fwd`) that
 /// turns their presses into requests. Dropping it releases the
 /// combinations, keyboard hook included, and ends the thread.
@@ -236,14 +251,8 @@ impl HotkeyRelay {
     /// Registers `hotkeys` (clip, screenshot, buffer toggle, enlarged
     /// screenshot). Fails, with nothing left registered, if one of them is
     /// taken.
-    fn spawn(hotkeys: [Hotkey; 4], requests: Sender<Request>) -> Result<Self, CoreError> {
-        let [clip, screenshot, toggle, hotsample] = hotkeys;
-        let (listener, presses) = HotkeyListener::spawn(vec![
-            (HOTKEY_CLIP, clip),
-            (HOTKEY_SCREENSHOT, screenshot),
-            (HOTKEY_TOGGLE, toggle),
-            (HOTKEY_HOTSAMPLE, hotsample),
-        ])?;
+    fn spawn(hotkeys: [Option<Hotkey>; 4], requests: Sender<Request>) -> Result<Self, CoreError> {
+        let (listener, presses) = HotkeyListener::spawn(registrations(hotkeys))?;
         // Hotkeys and requests reach the engine through one channel. If the
         // thread cannot be spawned, `listener` is dropped: nothing stays
         // registered.
@@ -285,7 +294,7 @@ impl Drop for HotkeyRelay {
 /// tries again when they were lost.
 struct Hotkeys {
     /// The combinations of the settings in use.
-    set: [Hotkey; 4],
+    set: [Option<Hotkey>; 4],
     /// `None` while they are not registered: suspended, or lost.
     relay: Option<HotkeyRelay>,
     /// Released on purpose ([`Engine::suspend_hotkeys`]): not wanted.
@@ -297,7 +306,12 @@ struct Hotkeys {
 
 impl Hotkeys {
     /// `relay` holds `set`: they are in use. Says so if they were lost.
-    fn registered(&mut self, set: [Hotkey; 4], relay: HotkeyRelay, requests: &Sender<Request>) {
+    fn registered(
+        &mut self,
+        set: [Option<Hotkey>; 4],
+        relay: HotkeyRelay,
+        requests: &Sender<Request>,
+    ) {
         self.set = set;
         self.relay = Some(relay);
         self.suspended = false;
@@ -1343,6 +1357,28 @@ fn try_lock<T>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hotkey_left_empty_is_not_registered() {
+        let key = |text: &str| Hotkey::parse(text).unwrap();
+        let all = Config::default().hotkeys().unwrap();
+        assert_eq!(
+            registrations(all),
+            [
+                (HOTKEY_CLIP, key("Alt+F10")),
+                (HOTKEY_SCREENSHOT, key("Alt+F1")),
+                (HOTKEY_TOGGLE, key("Alt+F9")),
+                (HOTKEY_HOTSAMPLE, key("Alt+F2")),
+            ]
+        );
+        let mut config = Config::default();
+        config.hotkeys.hotsample_screenshot = String::new();
+        let ids: Vec<u32> = registrations(config.hotkeys().unwrap())
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(ids, [HOTKEY_CLIP, HOTKEY_SCREENSHOT, HOTKEY_TOGGLE]);
+    }
 
     #[test]
     fn a_poisoned_lock_is_still_taken_and_a_held_one_is_not_waited_for() {

@@ -683,6 +683,14 @@ describe('outside Tauri, the fake backend answers', () => {
         toggle_buffer: 'Alt+F9',
       }),
     ).rejects.toMatch('hotsample_screenshot')
+    // Empty: no enlarged screenshot hotkey, never a duplicate. The others
+    // need a combination.
+    await expect(
+      api.hotkeysCheck({ clip: 'Alt+F10', screenshot: 'Alt+F2', hotsample_screenshot: '', toggle_buffer: 'Alt+F9' }),
+    ).resolves.toBeUndefined()
+    await expect(
+      api.hotkeysCheck({ clip: '', screenshot: 'Alt+F1', hotsample_screenshot: '', toggle_buffer: 'Alt+F9' }),
+    ).rejects.toMatch('clip')
     await expect(api.profileSave({ exe: 'None.exe', name: null, overrides: {}, file: '' })).rejects.toBe(
       'Aucun profil pour None.exe',
     )

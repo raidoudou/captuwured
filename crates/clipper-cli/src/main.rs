@@ -349,7 +349,10 @@ fn daemon(config_dir: &ConfigDirArg) -> Result<ExitCode, String> {
         "Hotkeys: {} clip, {} screenshot, {} enlarged screenshot, {} buffer on/off",
         config.hotkeys.clip,
         config.hotkeys.screenshot,
-        config.hotkeys.hotsample_screenshot,
+        match config.hotkeys.hotsample_screenshot.trim() {
+            "" => "no",
+            hotkey => hotkey,
+        },
         config.hotkeys.toggle_buffer
     );
     let interrupted = ctrl_c_flag()?;

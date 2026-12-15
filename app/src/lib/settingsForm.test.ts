@@ -8,6 +8,7 @@ import {
   addExclusion,
   estimateWarning,
   fromForm,
+  hotkeyText,
   isDirty,
   rebase,
   toForm,
@@ -97,6 +98,19 @@ describe('toForm / fromForm', () => {
     form.hotkeys.hotsample_screenshot = 'Ctrl+F2'
     expect(fromForm(form, config).hotkeys.hotsample_screenshot).toBe('Ctrl+F2')
     expect(isDirty(form, toForm(config))).toBe(true)
+  })
+
+  it('keep an enlarged screenshot without hotkey (empty)', () => {
+    const config = defaults()
+    config.hotkeys.hotsample_screenshot = ''
+    const form = toForm(config)
+    expect(form.hotkeys.hotsample_screenshot).toBe('')
+    expect(fromForm(form, config)).toEqual(config)
+    expect(isDirty(form, toForm(config))).toBe(false)
+    form.hotkeys.hotsample_screenshot = 'Ctrl+F2'
+    expect(isDirty(form, toForm(config))).toBe(true)
+    expect(hotkeyText(form.hotkeys, 'hotsample_screenshot')).toBe('Ctrl+F2')
+    expect(hotkeyText(config.hotkeys, 'hotsample_screenshot')).toBe('Aucun')
   })
 
   it('no longer carry a hotsampling switch, only its factor', () => {

@@ -30,6 +30,12 @@ export const DEFAULT_PROFILE = {
   voice: true,
 } as const satisfies ProfileOverrides
 
+/// A hotkey as the settings show it: its combination, or « Aucun » for the
+/// enlarged screenshot left without one (empty; the others always have one).
+export function hotkeyText(hotkeys: HotkeyConfig, which: keyof HotkeyConfig): string {
+  return hotkeys[which].trim() || 'Aucun'
+}
+
 /// The bitrate shown when « Auto » is turned off and none was set.
 export const DEFAULT_MBPS = 50
 

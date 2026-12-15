@@ -1907,6 +1907,17 @@ mod tests {
             error.contains("hotsample_screenshot") && error.contains("toggle_buffer"),
             "{error}"
         );
+        // Left empty: no hotkey, which only this one may be.
+        let none = HotkeyConfig {
+            hotsample_screenshot: String::new(),
+            ..HotkeyConfig::default()
+        };
+        assert_eq!(hotkeys_check_impl(&none), Ok(()));
+        let no_clip = HotkeyConfig {
+            clip: String::new(),
+            ..none
+        };
+        assert!(hotkeys_check_impl(&no_clip).unwrap_err().contains("clip"));
     }
 
     #[test]

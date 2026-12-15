@@ -365,6 +365,10 @@ Si une combinaison est déjà prise par un autre programme, le daemon refuse de 
 dans `config.toml`, par exemple `screenshot = "Ctrl+Alt+F1"` (modificateurs `Ctrl`, `Alt`, `Shift`, `Win`, touches
 `F1` à `F24`, lettres, chiffres).
 
+`hotsample_screenshot = ""` : pas de touche de capture agrandie (cette clé seulement peut rester vide). Un `config.toml`
+d'avant cette touche qui utilise déjà `Alt+F2` pour une autre action se lit sans erreur : la capture agrandie reste
+alors sans touche (avertissement dans le journal), à choisir dans Réglages › Raccourcis.
+
 ### Réglages et profils
 
 - `%APPDATA%\Raidtech Clipper\config.toml` : réglages généraux et profil par défaut `[profile]`. Écrit avec ses
@@ -385,10 +389,11 @@ hotsampling_factor = 3   # 2 à 4, pour la touche de capture agrandie (Alt+F2)
 ```
 
 Clés d'un profil : `auto_buffer`, `buffer_seconds`, `resolution`, `fps`, `bitrate_mbps` (`"auto"` ou un nombre),
-`codec`, `tracks`, `mic`, `voice`, `hotsampling_factor` (voir les commentaires de `config.toml`), et
-celles du partage (voir « Partage »). L'ancien interrupteur `hotsampling = true|false` est encore lu sans erreur, mais
-ignoré (la touche `Alt+F2` le remplace) et retiré à la prochaine sauvegarde du profil. `resolution = "900p"` se place entre 720p et 1080p : l'image est réduite à 900
-pixels de haut, format d'image gardé, et jamais agrandie (une source plus petite reste telle quelle).
+`codec`, `tracks`, `mic`, `voice`, `hotsampling_factor` (voir les commentaires de `config.toml`), et celles du partage
+(voir « Partage »). L'ancien interrupteur `hotsampling = true|false` est encore lu sans erreur, mais ignoré (la touche
+`Alt+F2` le remplace) et retiré à la prochaine sauvegarde du profil. `resolution = "900p"` se place entre 720p et
+1080p : l'image est réduite à 900 pixels de haut, format d'image gardé, et jamais agrandie (une source plus petite reste
+telle quelle).
 
 ## Éditeur
 

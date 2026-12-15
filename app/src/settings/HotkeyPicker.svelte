@@ -17,6 +17,7 @@
   import { hotkeysCheck } from '../lib/api'
   import { hotkeyKeys } from '../lib/format'
   import { pickerKey, sameCombo } from '../lib/hotkey'
+  import { hotkeyText } from '../lib/settingsForm'
   import type { HotkeyConfig } from '../lib/types'
 
   type Which = keyof HotkeyConfig
@@ -177,7 +178,7 @@
   <div class="picker" class:invalid={!!error || !!conflict} bind:this={box} onfocusout={focusout}>
     <div>
       <label class="title" for={id}>{title}</label>
-      <div class="desc">Actuel : {hotkeys[which]}</div>
+      <div class="desc">Actuel : {hotkeyText(hotkeys, which)}</div>
       <div class="desc">
         Pavé numérique : Verr. Num doit être activé ; Alt + chiffres du pavé peut se heurter aux codes Alt de
         Windows.
@@ -211,9 +212,15 @@
     </div>
     {#if conflict}
       <div class="actions">
-        <button class="btn pri" onclick={swap}>Échanger</button>
-        <button class="btn" onclick={() => stop(true)}>Annuler</button>
-        <span class="note">{names[conflict.other]} prendra {hotkeys[which]}.</span>
+        {#if hotkeys[which].trim()}
+          <button class="btn pri" onclick={swap}>Échanger</button>
+          <button class="btn" onclick={() => stop(true)}>Annuler</button>
+          <span class="note">{names[conflict.other]} prendra {hotkeys[which]}.</span>
+        {:else}
+          <!-- No combination to give the other hotkey in exchange. -->
+          <button class="btn" onclick={() => stop(true)}>Annuler</button>
+          <span class="note">Choisissez une autre combinaison.</span>
+        {/if}
       </div>
     {/if}
   </div>
@@ -221,7 +228,7 @@
   <div class="row">
     <span class="lead"><Icon name={which === 'clip' ? 'clip' : which === 'toggle_buffer' ? 'vid' : 'cam'} /></span>
     <span class="title">{title}</span>
-    <span class="current">{@render keys(hotkeys[which])}</span>
+    <span class="current">{#if hotkeys[which].trim()}{@render keys(hotkeys[which])}{:else}<span class="none">Aucun</span>{/if}</span>
     <button class="btn ghost" bind:this={edit} aria-label="Modifier : {title}" onclick={start}>Modifier</button>
   </div>
 {/if}
@@ -358,6 +365,11 @@
 
   .current {
     white-space: nowrap;
+  }
+
+  .none {
+    color: var(--mut);
+    font-size: 13px;
   }
 
   .current .kc {

@@ -213,16 +213,100 @@ pub enum Theme {
 }
 
 /// `[hotkeys]`: the four combinations, in the form [`Hotkey::parse`] reads.
+/// Read through [`HotkeyFile`]: settings written before the enlarged
+/// screenshot hotkey existed get its default only when it is free.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "HotkeyFile")]
 pub struct HotkeyConfig {
     pub clip: String,
     /// A screenshot at the size of the screen.
     pub screenshot: String,
     /// A screenshot larger than the screen (hotsampling), at the factor of
-    /// the game's profile; a normal one of the desktop.
+    /// the game's profile; a normal one of the desktop. Empty: no hotkey
+    /// (this one only may be left empty).
     pub hotsample_screenshot: String,
     pub toggle_buffer: String,
+}
+
+/// The default enlarged screenshot hotkey.
+const DEFAULT_HOTSAMPLE_HOTKEY: &str = "Alt+F2";
+
+/// [`HotkeyConfig`] as written: `hotsample_screenshot` may be missing.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct HotkeyFile {
+    clip: String,
+    screenshot: String,
+    hotsample_screenshot: Option<String>,
+    toggle_buffer: String,
+}
+
+impl Default for HotkeyFile {
+    fn default() -> Self {
+        let HotkeyConfig {
+            clip,
+            screenshot,
+            hotsample_screenshot: _,
+            toggle_buffer,
+        } = HotkeyConfig::default();
+        HotkeyFile {
+            clip,
+            screenshot,
+            hotsample_screenshot: None,
+            toggle_buffer,
+        }
+    }
+}
+
+impl From<HotkeyFile> for HotkeyConfig {
+    fn from(file: HotkeyFile) -> Self {
+        let hotsample_screenshot = match file.hotsample_screenshot {
+            Some(text) => text,
+            None => {
+                let (text, warning) =
+                    default_hotsample_hotkey(&file.clip, &file.screenshot, &file.toggle_buffer);
+                if let Some(warning) = warning {
+                    tracing::warn!("{warning}");
+                }
+                text
+            }
+        };
+        HotkeyConfig {
+            clip: file.clip,
+            screenshot: file.screenshot,
+            hotsample_screenshot,
+            toggle_buffer: file.toggle_buffer,
+        }
+    }
+}
+
+/// The enlarged screenshot hotkey of settings that do not have one yet:
+/// [`DEFAULT_HOTSAMPLE_HOTKEY`], or none (empty) when one of the other
+/// hotkeys already uses it, with the warning that says so. A new key never
+/// makes older settings unreadable.
+pub(crate) fn default_hotsample_hotkey(
+    clip: &str,
+    screenshot: &str,
+    toggle_buffer: &str,
+) -> (String, Option<String>) {
+    let default = Hotkey::parse(DEFAULT_HOTSAMPLE_HOTKEY).ok();
+    let taken = [
+        ("clip", clip),
+        ("screenshot", screenshot),
+        ("toggle_buffer", toggle_buffer),
+    ]
+    .into_iter()
+    .find(|(_, text)| Hotkey::parse(text).ok() == default);
+    match taken {
+        Some((key, _)) => (
+            String::new(),
+            Some(format!(
+                "config.toml: [hotkeys] {key} already uses {DEFAULT_HOTSAMPLE_HOTKEY}: \
+                 the enlarged screenshot has no hotkey (set hotsample_screenshot to give it one)"
+            )),
+        ),
+        None => (DEFAULT_HOTSAMPLE_HOTKEY.to_string(), None),
+    }
 }
 
 /// `[screenshots]`.
@@ -246,7 +330,7 @@ impl Default for HotkeyConfig {
         HotkeyConfig {
             clip: "Alt+F10".into(),
             screenshot: "Alt+F1".into(),
-            hotsample_screenshot: "Alt+F2".into(),
+            hotsample_screenshot: DEFAULT_HOTSAMPLE_HOTKEY.into(),
             toggle_buffer: "Alt+F9".into(),
         }
     }
@@ -287,9 +371,11 @@ impl Default for Config {
 
 impl Config {
     /// The clip, screenshot, buffer toggle and enlarged screenshot hotkeys,
-    /// in that order. An invalid combination, or one used twice, is a
-    /// [`CoreError::Config`] that names its key.
-    pub fn hotkeys(&self) -> Result<[Hotkey; 4], CoreError> {
+    /// in that order. The first three are always `Some`; the enlarged
+    /// screenshot one is `None` when left empty (no hotkey). An invalid
+    /// combination, or one used twice, is a [`CoreError::Config`] that names
+    /// its key.
+    pub fn hotkeys(&self) -> Result<[Option<Hotkey>; 4], CoreError> {
         let named = [
             ("clip", &self.hotkeys.clip),
             ("screenshot", &self.hotkeys.screenshot),
@@ -297,7 +383,11 @@ impl Config {
             ("hotsample_screenshot", &self.hotkeys.hotsample_screenshot),
         ];
         let mut parsed: Vec<(&str, Hotkey)> = Vec::with_capacity(named.len());
-        for (key, text) in named {
+        let mut set = [None; 4];
+        for (i, (key, text)) in named.into_iter().enumerate() {
+            if key == "hotsample_screenshot" && text.trim().is_empty() {
+                continue;
+            }
             let hotkey = Hotkey::parse(text).map_err(|e| {
                 let message = match e {
                     CoreError::Hotkey(message) => message,
@@ -311,8 +401,9 @@ impl Config {
                 )));
             }
             parsed.push((key, hotkey));
+            set[i] = Some(hotkey);
         }
-        Ok([parsed[0].1, parsed[1].1, parsed[2].1, parsed[3].1])
+        Ok(set)
     }
 
     /// The hotkeys that are read but lack Ctrl, Alt or Win
@@ -658,22 +749,72 @@ mod tests {
     #[test]
     fn default_hotkeys() {
         let [clip, screenshot, toggle, hotsample] = Config::default().hotkeys().unwrap();
-        assert_eq!(hotsample, Hotkey::parse("Alt+F2").unwrap());
+        assert_eq!(hotsample, Some(Hotkey::parse("Alt+F2").unwrap()));
         assert_eq!(
             clip,
-            Hotkey {
+            Some(Hotkey {
                 modifiers: MOD_ALT,
                 vk: VK_F10
-            }
+            })
         );
         assert_eq!(
             screenshot,
-            Hotkey {
+            Some(Hotkey {
                 modifiers: MOD_ALT,
                 vk: VK_F1
-            }
+            })
         );
-        assert_eq!(toggle, Hotkey::parse("Alt+F9").unwrap());
+        assert_eq!(toggle, Some(Hotkey::parse("Alt+F9").unwrap()));
+    }
+
+    #[test]
+    fn a_default_alt_f2_taken_by_another_hotkey_is_left_out() {
+        // Settings of before the enlarged screenshot: Alt+F2 already used.
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[hotkeys]\nscreenshot = \"alt+f2\"\n");
+        let config = load_config(&paths).unwrap();
+        assert_eq!(config.hotkeys.hotsample_screenshot, "");
+        let [_, screenshot, _, hotsample] = config.hotkeys().unwrap();
+        assert_eq!(screenshot, Some(Hotkey::parse("Alt+F2").unwrap()));
+        assert_eq!(hotsample, None);
+        // And it says so.
+        let (text, warning) = default_hotsample_hotkey("Alt+F10", "alt+f2", "Alt+F9");
+        assert_eq!(text, "");
+        let warning = warning.unwrap();
+        assert!(
+            warning.contains("Alt+F2") && warning.contains("screenshot"),
+            "{warning}"
+        );
+        assert_eq!(
+            default_hotsample_hotkey("Alt+F10", "Alt+F1", "Alt+F9"),
+            ("Alt+F2".to_string(), None)
+        );
+    }
+
+    #[test]
+    fn an_explicit_alt_f2_used_twice_is_still_an_error() {
+        let message =
+            config_error("[hotkeys]\nscreenshot = \"Alt+F2\"\nhotsample_screenshot = \"Alt+F2\"\n");
+        assert!(message.contains("hotsample_screenshot"), "{message}");
+    }
+
+    #[test]
+    fn an_empty_enlarged_screenshot_hotkey_is_no_hotkey() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[hotkeys]\nhotsample_screenshot = \"\"\n");
+        let config = load_config(&paths).unwrap();
+        assert_eq!(config.hotkeys.hotsample_screenshot, "");
+        let set = config.hotkeys().unwrap();
+        assert_eq!(set.iter().flatten().count(), 3);
+        assert_eq!(set[3], None);
+        assert!(config.hotkeys_alone().is_empty());
+        // The other three still need a combination.
+        let message = config_error("[hotkeys]\nclip = \"\"\n");
+        assert!(message.contains("[hotkeys] clip"), "{message}");
+        // An empty one never collides with another.
+        let mut config = Config::default();
+        config.hotkeys.hotsample_screenshot = " ".into();
+        assert_eq!(config.hotkeys().unwrap()[3], None);
     }
 
     #[test]
@@ -723,7 +864,7 @@ mod tests {
         );
         let config = load_config(&paths).unwrap();
         assert_eq!(config.hotkeys.hotsample_screenshot, "Alt+F2");
-        assert_eq!(config.hotkeys().unwrap().len(), 4);
+        assert_eq!(config.hotkeys().unwrap().iter().flatten().count(), 4);
         assert_eq!(HotkeyConfig::default().hotsample_screenshot, "Alt+F2");
     }
 
