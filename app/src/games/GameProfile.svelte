@@ -108,13 +108,15 @@
     saved = false
     error = null
     deleteError = null
+    // Read before `profiles` changes: `profile` is derived from it.
+    const before = profile.name ?? ''
     try {
       const next = await profileSave({ ...profile, name: draft.name.trim() || null, overrides: $state.snapshot(draft.overrides) })
       profiles = (profiles ?? []).map((p) => (p.exe.toLowerCase() === next.exe.toLowerCase() ? next : p))
       draft = fresh(next)
       saved = true
-      // A new name moves the game to another folder name: the tile follows.
-      if ((next.name ?? '') !== (profile.name ?? '')) onchanged()
+      // A new name renames the tile of a game with no media: it follows.
+      if ((next.name ?? '') !== before) onchanged()
     } catch (e) {
       error = String(e)
     } finally {

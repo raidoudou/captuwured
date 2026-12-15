@@ -79,15 +79,29 @@ pub(crate) fn thumb_response(state: &AppState, id: i64, mtime_ms: i64) -> Respon
     response
 }
 
-/// `(key, mtime_ms)` of the path `/cover/<key>-<mtime_ms>` (a key is
-/// hexadecimal, [`crate::covers::cover_key`]).
-pub(crate) fn parse_cover_path(path: &str) -> Option<(&str, i64)> {
-    let (key, mtime_ms) = path.strip_prefix("/cover/")?.rsplit_once('-')?;
+/// `(key, mtime_ms)` of the path `/<route>/<key>-<mtime_ms>`, a key being
+/// hexadecimal. The page builds its URLs with `convertFileSrc`, which runs
+/// `encodeURIComponent` on the whole path and nothing decodes it: the
+/// slash after the route arrives as `%2F` (`/cover%2F<key>-<mtime_ms>`).
+/// Both spellings are taken.
+fn parse_keyed_path<'a>(path: &'a str, route: &str) -> Option<(&'a str, i64)> {
+    let rest = path.strip_prefix('/')?.strip_prefix(route)?;
+    let rest = rest
+        .strip_prefix('/')
+        .or_else(|| rest.strip_prefix("%2F"))
+        .or_else(|| rest.strip_prefix("%2f"))?;
+    let (key, mtime_ms) = rest.rsplit_once('-')?;
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     if key.is_empty() || !key.bytes().all(|b| b.is_ascii_hexdigit()) || !digits(mtime_ms) {
         return None;
     }
     Some((key, mtime_ms.parse().ok()?))
+}
+
+/// `(key, mtime_ms)` of the path `/cover/<key>-<mtime_ms>` (a key is
+/// hexadecimal, [`crate::covers::cover_key`]).
+pub(crate) fn parse_cover_path(path: &str) -> Option<(&str, i64)> {
+    parse_keyed_path(path, "cover")
 }
 
 /// Where the covers of the games are kept.
@@ -114,24 +128,15 @@ pub(crate) fn cover_response(state: &AppState, key: &str, mtime_ms: i64) -> Resp
 /// `(key, mtime_ms)` of the path `/exe-icon/<key>-<mtime_ms>` (a key is
 /// hexadecimal, [`crate::exe_icons::icon_key`]).
 pub(crate) fn parse_exe_icon_path(path: &str) -> Option<(&str, i64)> {
-    let (key, mtime_ms) = path.strip_prefix("/exe-icon/")?.rsplit_once('-')?;
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_hexdigit()) || !digits(mtime_ms) {
-        return None;
-    }
-    Some((key, mtime_ms.parse().ok()?))
+    parse_keyed_path(path, "exe-icon")
 }
 
 /// The answer to `/exe-icon/<key>-<mtime_ms>`: the PNG, cached for good;
 /// `404` when absent or replaced since.
-pub(crate) fn exe_icon_response(
-    state: &AppState,
-    key: &str,
-    mtime_ms: i64,
-) -> Response<Vec<u8>> {
+pub(crate) fn exe_icon_response(state: &AppState, key: &str, mtime_ms: i64) -> Response<Vec<u8>> {
     let dir = crate::exe_icons::icons_dir(state);
-    let Some(bytes) = crate::exe_icons::icon_file(&dir, key, mtime_ms)
-        .and_then(|file| std::fs::read(file).ok())
+    let Some(bytes) =
+        crate::exe_icons::icon_file(&dir, key, mtime_ms).and_then(|file| std::fs::read(file).ok())
     else {
         return empty(StatusCode::NOT_FOUND);
     };
@@ -282,6 +287,30 @@ mod tests {
     }
 
     #[test]
+    fn the_paths_as_convert_file_src_sends_them() {
+        // `convertFileSrc('cover/61626c-1', 'thumb')` is
+        // `http://thumb.localhost/cover%2F61626c-1`: nothing decodes it.
+        let path = |url: &str| url.parse::<tauri::http::Uri>().unwrap().path().to_owned();
+        assert_eq!(
+            parse_cover_path(&path("http://thumb.localhost/cover%2F61626c-1765540800123")),
+            Some(("61626c", 1765540800123))
+        );
+        assert_eq!(
+            parse_exe_icon_path(&path("http://thumb.localhost/exe-icon%2F61626c-17")),
+            Some(("61626c", 17))
+        );
+        assert_eq!(
+            parse_exe_icon_path(&path("http://thumb.localhost/exe-icon%2f61626c-17")),
+            Some(("61626c", 17))
+        );
+        // A thumbnail has no slash: unchanged.
+        assert_eq!(
+            parse_path(&path("http://thumb.localhost/42-17")),
+            Some((42, 17))
+        );
+    }
+
+    #[test]
     fn the_path_of_a_cover() {
         assert_eq!(
             parse_cover_path("/cover/61626c-1765540800123"),
@@ -335,6 +364,14 @@ mod tests {
             parse_exe_icon_path("/exe-icon/61626c-1765540800123"),
             Some(("61626c", 1765540800123))
         );
+        for bad in [
+            "/exe-icon%2E61-1",
+            "/exe-icon%2F",
+            "/exe-icon61-1",
+            "exe-icon/61-1",
+        ] {
+            assert_eq!(parse_exe_icon_path(bad), None, "{bad}");
+        }
         for bad in [
             "/exe-icon/",
             "/exe-icon/61-",

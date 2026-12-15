@@ -149,25 +149,28 @@ pub(crate) fn library_game_tiles_impl(state: &AppState) -> Result<Vec<GameTile>,
     let items = state
         .with_library(|library| library.list(&LibraryQuery::default()))?
         .map_err(read_failed)?;
-    // An excluded executable is no game: its profile alone makes no tile.
     let excluded: Vec<String> = match &*lock(&state.config) {
         Ok(config) => config.detection.exclude.clone(),
         Err(_) => Vec::new(),
     };
-    let (mut profiles, _) = load_game_profiles(&state.paths);
-    profiles.retain(|profile| {
-        !excluded
+    let is_excluded = |exe: &str| {
+        excluded
             .iter()
-            .any(|exe| exe.trim().eq_ignore_ascii_case(profile.exe.trim()))
-    });
+            .any(|x| x.trim().eq_ignore_ascii_case(exe.trim()))
+    };
+    let (profiles, _) = load_game_profiles(&state.paths);
     let covers_dir = crate::protocol::covers_dir(state);
     let icons_dir = crate::exe_icons::icons_dir(state);
-    Ok(game_tiles(
+    let mut tiles = game_tiles(
         items,
         &profiles,
         |game| covers::cover_of(&covers_dir, game),
         |exe| crate::exe_icons::icon_of(&icons_dir, exe),
-    ))
+    );
+    // An excluded executable is no game: its profile alone makes no tile.
+    // A game excluded that has media keeps its tile, and its profile.
+    tiles.retain(|tile| tile.count > 0 || !tile.exe.as_deref().is_some_and(is_excluded));
+    Ok(tiles)
 }
 
 /// The image `path` becomes the cover of `game` (a copy).
@@ -689,6 +692,22 @@ mod tests {
             .map(|tile| tile.game)
             .collect();
         assert_eq!(games, ["Bureau", "Hades"]);
+    }
+
+    #[test]
+    fn an_excluded_game_with_media_keeps_its_profile() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("ShareX").join("shot.png"));
+        let state = state_with_library(temp.path(), &root);
+        clipper_core::config::profile::add_game_profile(&state.paths, "ShareX.exe", None).unwrap();
+        if let Ok(config) = &mut *lock(&state.config) {
+            config.detection.exclude = vec!["sharex.exe".into()];
+        }
+        let tiles = library_game_tiles_impl(&state).unwrap();
+        assert_eq!(tiles.len(), 1, "{tiles:?}");
+        assert_eq!(tiles[0].game, "ShareX");
+        assert_eq!(tiles[0].exe.as_deref(), Some("ShareX.exe"));
     }
 
     #[test]

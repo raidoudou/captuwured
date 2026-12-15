@@ -80,6 +80,13 @@ pub fn cache_icon(dir: &Path, exe_path: &Path) -> Result<ExeIcon, String> {
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| format!("{}: no file name", exe_path.display()))?;
+    // The detection, « Jeux en cours » and « Ajouter un jeu » may ask for
+    // the same icon at once: one at a time, the next finds it written
+    // (never two writers on the same `.part`).
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _writing = WRITING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(icon) = icon_of(dir, exe) {
         return Ok(icon);
     }
@@ -278,7 +285,11 @@ mod tests {
         assert_eq!(icon_key("C:\\Games\\Foo.EXE"), icon_key("foo.exe"));
         assert_eq!(icon_key("D:/x/Foo.exe"), icon_key("FOO.exe"));
         assert_ne!(icon_key("foo.exe"), icon_key("bar.exe"));
-        assert!(icon_key("Étoile 2.exe").bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(
+            icon_key("Étoile 2.exe")
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit())
+        );
     }
 
     #[test]

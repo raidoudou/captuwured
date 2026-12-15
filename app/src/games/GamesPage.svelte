@@ -7,6 +7,7 @@
     libraryClearCover,
     libraryGameTiles,
     librarySetCover,
+    onEngineStatus,
     onLibraryChanged,
     pickExe,
     pickImage,
@@ -67,14 +68,23 @@
 
   onMount(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const changed: Promise<Unlisten> = onLibraryChanged(() => {
+    const later = () => {
       clearTimeout(timer)
       timer = setTimeout(() => void load(), RELOAD_DELAY_MS)
+    }
+    const changed: Promise<Unlisten> = onLibraryChanged(later)
+    // A game detected gets its profile (and so its tile) before any media:
+    // the tiles are read again when the game changes.
+    let gameExe: string | null | undefined
+    const status: Promise<Unlisten> = onEngineStatus((next) => {
+      if (gameExe !== undefined && next.game_exe && next.game_exe !== gameExe) later()
+      gameExe = next.game_exe ?? null
     })
     void load()
     return () => {
       clearTimeout(timer)
       void changed.then((unlisten) => unlisten())
+      void status.then((unlisten) => unlisten())
     }
   })
 

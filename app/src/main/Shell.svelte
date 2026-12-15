@@ -93,17 +93,23 @@
     show({ page: 'game', kind: null, game: tile.game, tab })
   }
 
-  /// The tile of the game shown, read again; none: back to Jeux.
+  /// The tile of the game shown, read again: by its name, else by its
+  /// executable (a game with no media is named after its profile, which
+  /// the tab Profil may have just renamed); none: back to Jeux.
   let tileReading = 0
   async function readGameTile() {
     const name = route.page === 'game' ? route.game : undefined
     if (!name) return
+    const exe = gameTile?.exe?.toLowerCase() ?? null
     const call = ++tileReading
     try {
-      const tile = tileOf(await libraryGameTiles(), name)
+      const tiles = await libraryGameTiles()
       if (call !== tileReading || route.page !== 'game' || route.game !== name) return
-      if (tile) gameTile = tile
-      else {
+      const tile = tileOf(tiles, name) ?? (exe ? tiles.find((t) => t.exe?.toLowerCase() === exe) : undefined)
+      if (tile) {
+        gameTile = tile
+        if (tile.game !== name) route = { ...route, game: tile.game }
+      } else {
         profileDirty = false
         go({ page: 'games', kind: null })
       }
@@ -124,15 +130,16 @@
       editorOpen(editable).catch((e) => (navError = String(e)))
       return
     }
-    pendingKind = next.page === 'library' ? next.kind : undefined
-    pendingReset = next.page === 'library' && !!next.reset
     // The page of a game is the window's own: its edits are asked about
-    // before the core is (« Quitter » asks it then).
+    // before the core is (« Quitter » asks it then). Nothing is kept for
+    // the page asked until then: « Annuler » leaves no view waiting.
     if (route.page === 'game' && losesEdits(next)) {
       leaving = next
       leavingVia = 'go'
       return
     }
+    pendingKind = next.page === 'library' ? next.kind : undefined
+    pendingReset = next.page === 'library' && !!next.reset
     openPage(next.page).catch((e) => (navError = String(e)))
   }
 
@@ -240,7 +247,8 @@
   {:else if route.page === 'game' && route.tab === 'profile' && gameTile}
     <div class="game-page">
       {@render gameHead(gameTile, 'profile')}
-      {#key gameTile.game}
+      <!-- By its profile, not its name: a rename keeps the editor. -->
+      {#key gameTile.exe?.toLowerCase() ?? gameTile.game}
         <GameProfile tile={gameTile} bind:dirty={profileDirty} onchanged={() => void readGameTile()} />
       {/key}
     </div>
