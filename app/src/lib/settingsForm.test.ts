@@ -4,6 +4,8 @@ import configFixture from './fixtures/config.json'
 import settingsViewFixture from './fixtures/settings_view.json'
 import {
   DEFAULT_PROFILE,
+  FPS_CHOICES,
+  addExclusion,
   estimateWarning,
   fromForm,
   isDirty,
@@ -277,5 +279,27 @@ describe('the share settings in the form', () => {
     expect(next.share.fireshare_url).toBe('https://clips.example.com')
     // The warnings accepted meanwhile stay: they are not in the form.
     expect(fromForm(next, changed).share.public_ok).toEqual(['catbox.moe'])
+  })
+})
+
+describe('addExclusion', () => {
+  it('keeps the file name of a path', () => {
+    expect(addExclusion([], 'C:\\Games\\Launcher\\EpicGamesLauncher.exe')).toEqual({ list: ['EpicGamesLauncher.exe'] })
+    expect(addExclusion(['a.exe'], '  obs64.exe ')).toEqual({ list: ['a.exe', 'obs64.exe'] })
+  })
+
+  it('refuses a duplicate whatever the case', () => {
+    expect(addExclusion(['OBS64.exe'], 'D:/obs/obs64.EXE')).toEqual({ error: 'obs64.EXE est déjà dans la liste.' })
+  })
+
+  it('refuses an empty name', () => {
+    expect(addExclusion([], '  ')).toHaveProperty('error')
+    expect(addExclusion([], 'C:\\Games\\')).toHaveProperty('error')
+  })
+})
+
+describe('FPS_CHOICES', () => {
+  it('offers 90 between 60 and 120', () => {
+    expect(FPS_CHOICES).toEqual([30, 60, 90, 120, 144, 180])
   })
 })

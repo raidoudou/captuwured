@@ -36,7 +36,16 @@ export const DEFAULT_MBPS = 50
 
 /// The choices of « Images par seconde » (the value of the file is added
 /// when it is another one).
-export const FPS_CHOICES = [30, 60, 120, 144, 180]
+export const FPS_CHOICES = [30, 60, 90, 120, 144, 180]
+
+/// `exclude` with the executable of `path` (its file name: a path or a
+/// name alone), or why not: empty, or already there whatever the case.
+export function addExclusion(exclude: readonly string[], path: string): { list: string[] } | { error: string } {
+  const exe = path.trim().split(/[\\/]/).pop()!.trim()
+  if (!exe) return { error: "Aucun nom d'exécutable." }
+  if (exclude.some((x) => x.toLowerCase() === exe.toLowerCase())) return { error: `${exe} est déjà dans la liste.` }
+  return { list: [...exclude, exe] }
+}
 
 export const RESOLUTIONS: readonly { value: Resolution; label: string }[] = [
   { value: 'native', label: "Native (celle de l'écran)" },

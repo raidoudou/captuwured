@@ -395,13 +395,7 @@
             {:else if section.id === 'recording'}
               <Recording bind:form {saved} {errors} {estimate} />
             {:else if section.id === 'games'}
-              <Profiles
-                base={view.config?.profile ?? {}}
-                share={view.config?.share ?? null}
-                uploaders={share?.uploaders.map((u) => u.name) ?? []}
-                {status}
-                ondefault={() => void goTo('recording')}
-              />
+              <Profiles base={view.config?.profile ?? {}} ondefault={() => void goTo('recording')} />
             {:else if section.id === 'detection'}
               <Detection bind:exclude={form.exclude} />
             {:else}

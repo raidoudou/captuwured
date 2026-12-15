@@ -1,27 +1,47 @@
 <script lang="ts">
   import { tick } from 'svelte'
 
+  import { pickExe } from '../lib/api'
   import Icon from '../lib/Icon.svelte'
+  import { addExclusion } from '../lib/settingsForm'
+  import RunningPrograms from './RunningPrograms.svelte'
 
   // Détection: executables never taken for a game (on top of the built-in
-  // list of the engine).
+  // list of the engine): typed, picked among the programs open, or chosen
+  // on the disk.
   let { exclude = $bindable() }: { exclude: string[] } = $props()
 
   let typed = $state('')
   let error = $state<string | null>(null)
   let input = $state<HTMLInputElement>()
+  let running = $state(false)
+  let runningButton = $state<HTMLButtonElement>()
+
+  /// Adds `path` (a name or a path); true when it was.
+  function include(path: string): boolean {
+    const added = addExclusion(exclude, path)
+    if ('error' in added) {
+      error = added.error
+      return false
+    }
+    exclude = added.list
+    error = null
+    return true
+  }
 
   function add(e: SubmitEvent) {
     e.preventDefault()
-    const exe = typed.trim().split(/[\\/]/).pop()!.trim()
-    if (!exe) return
-    if (exclude.some((x) => x.toLowerCase() === exe.toLowerCase())) {
-      error = `${exe} est déjà dans la liste.`
-      return
+    if (!typed.trim()) return
+    if (include(typed)) typed = ''
+  }
+
+  async function choose() {
+    try {
+      const exe = await pickExe('Exécutable à exclure')
+      if (exe !== null) include(exe)
+    } catch (e) {
+      error = `L'exécutable n'a pas pu être choisi : ${String(e)}`
     }
-    exclude = [...exclude, exe]
-    typed = ''
-    error = null
   }
 
   async function remove(i: number) {
@@ -63,9 +83,26 @@
       oninput={() => (error = null)}
     />
     <button class="btn" type="submit" disabled={!typed.trim()}><Icon name="plus" size={14} />Ajouter</button>
-    <span class="err" id="exclude-e" aria-live="polite">{error ?? ''}</span>
   </form>
+  <div class="more">
+    <button class="btn" bind:this={runningButton} aria-haspopup="dialog" onclick={() => (running = true)}
+      ><Icon name="game" size={14} />Jeux en cours…</button
+    >
+    <button class="btn" onclick={choose}><Icon name="folder" size={14} />Choisir un .exe…</button>
+  </div>
+  <span class="err" id="exclude-e" aria-live="polite">{error ?? ''}</span>
 </div>
+
+{#if running}
+  <RunningPrograms
+    {exclude}
+    onpick={(exe) => include(exe)}
+    onclose={() => {
+      running = false
+      runningButton?.focus()
+    }}
+  />
+{/if}
 
 <style>
   .card {
@@ -123,7 +160,16 @@
     width: 240px;
   }
 
+  .more {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+  }
+
   .err {
+    display: block;
+    min-height: 18px;
+    margin-top: 4px;
     color: var(--danger);
     font-size: 12.5px;
   }
