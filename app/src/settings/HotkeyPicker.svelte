@@ -178,6 +178,10 @@
     <div>
       <label class="title" for={id}>{title}</label>
       <div class="desc">Actuel : {hotkeys[which]}</div>
+      <div class="desc">
+        Pavé numérique : Verr. Num doit être activé ; Alt + chiffres du pavé peut se heurter aux codes Alt de
+        Windows.
+      </div>
     </div>
     <div class="capture-wrap">
       <input

@@ -40,6 +40,8 @@ pub const MOD_SHIFT: u32 = kbd::MOD_SHIFT.0;
 pub const MOD_WIN: u32 = kbd::MOD_WIN.0;
 pub const VK_F1: u32 = kbd::VK_F1.0 as u32;
 pub const VK_F10: u32 = kbd::VK_F10.0 as u32;
+const VK_TAB: u32 = kbd::VK_TAB.0 as u32;
+const VK_ESCAPE: u32 = kbd::VK_ESCAPE.0 as u32;
 
 /// A key combination, as given to `RegisterHotKey`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,8 +53,9 @@ pub struct Hotkey {
 }
 
 impl Hotkey {
-    /// Parses `"Alt+F10"`, `"ctrl+shift+s"`…: modifiers `alt`, `ctrl` (or
-    /// `control`), `shift`, `win`, then one key among F1–F24, A–Z and 0–9.
+    /// Parses `"Alt+F10"`, `"ctrl+shift+s"`, `"Alt+Num."`…: modifiers `alt`,
+    /// `ctrl` (or `control`), `shift`, `win`, then one key: F1–F24, A–Z,
+    /// 0–9, a name of [`KEY_NAMES`], or any virtual-key code as `VK0x6E`.
     /// Case-insensitive.
     pub fn parse(s: &str) -> Result<Hotkey, CoreError> {
         let invalid = |why: &str| CoreError::Hotkey(format!("invalid hotkey \"{s}\": {why}"));
@@ -83,11 +86,84 @@ impl Hotkey {
             }
         }
         let vk = vk.ok_or_else(|| invalid("no key (only modifiers)"))?;
+        if !is_function_key(vk) && modifiers & (MOD_CONTROL | MOD_ALT | MOD_WIN) == 0 {
+            // Typed anywhere, it would trigger the hotkey and never reach
+            // the window (Shift alone still types).
+            return Err(invalid(
+                "needs Ctrl, Alt or Win: only F1–F24 may be used alone (Shift is not enough)",
+            ));
+        }
         Ok(Hotkey { modifiers, vk })
     }
 }
 
-/// F1–F24, A–Z, 0–9 → virtual-key code.
+/// F1–F24: the only keys a hotkey may use without Ctrl, Alt or Win.
+fn is_function_key(vk: u32) -> bool {
+    (VK_F1..VK_F1 + 24).contains(&vk)
+}
+
+/// The keys other than letters, digits and F1–F24, by virtual-key code, with
+/// the name [`Hotkey::parse`] reads and [`Hotkey`] writes. The `Oem…` keys
+/// are the punctuation keys, whose code depends on the keyboard layout.
+/// Kept in step with `app/src/lib/hotkey.ts`.
+pub const KEY_NAMES: &[(u32, &str)] = &[
+    (0x08, "Backspace"),
+    (0x0D, "Enter"),
+    (0x13, "Pause"),
+    (0x14, "CapsLock"),
+    (0x20, "Space"),
+    (0x21, "PageUp"),
+    (0x22, "PageDown"),
+    (0x23, "End"),
+    (0x24, "Home"),
+    (0x25, "Left"),
+    (0x26, "Up"),
+    (0x27, "Right"),
+    (0x28, "Down"),
+    (0x2C, "PrintScreen"),
+    (0x2D, "Insert"),
+    (0x2E, "Delete"),
+    (0x5D, "Menu"),
+    (0x60, "Num0"),
+    (0x61, "Num1"),
+    (0x62, "Num2"),
+    (0x63, "Num3"),
+    (0x64, "Num4"),
+    (0x65, "Num5"),
+    (0x66, "Num6"),
+    (0x67, "Num7"),
+    (0x68, "Num8"),
+    (0x69, "Num9"),
+    (0x6A, "Num*"),
+    (0x6B, "NumPlus"),
+    (0x6D, "Num-"),
+    (0x6E, "Num."),
+    (0x6F, "Num/"),
+    (0x90, "NumLock"),
+    (0x91, "ScrollLock"),
+    (0xAD, "VolumeMute"),
+    (0xAE, "VolumeDown"),
+    (0xAF, "VolumeUp"),
+    (0xB0, "MediaNext"),
+    (0xB1, "MediaPrevious"),
+    (0xB2, "MediaStop"),
+    (0xB3, "MediaPlayPause"),
+    (0xBA, "Oem1"),
+    (0xBB, "OemPlus"),
+    (0xBC, "OemComma"),
+    (0xBD, "OemMinus"),
+    (0xBE, "OemPeriod"),
+    (0xBF, "Oem2"),
+    (0xC0, "Oem3"),
+    (0xDB, "Oem4"),
+    (0xDC, "Oem5"),
+    (0xDD, "Oem6"),
+    (0xDE, "Oem7"),
+    (0xDF, "Oem8"),
+    (0xE2, "Oem102"),
+];
+
+/// Key name → virtual-key code (see [`Hotkey::parse`]).
 fn parse_key(key: &str) -> Option<u32> {
     let upper = key.to_ascii_uppercase();
     if let [c] = upper.as_bytes()
@@ -95,6 +171,19 @@ fn parse_key(key: &str) -> Option<u32> {
     {
         // The virtual-key codes of letters and digits are their ASCII codes.
         return Some(u32::from(*c));
+    }
+    if let Some(&(vk, _)) = KEY_NAMES.iter().find(|(_, n)| n.eq_ignore_ascii_case(key)) {
+        return Some(vk);
+    }
+    if let Some(hex) = upper.strip_prefix("VK0X") {
+        let vk = u32::from_str_radix(hex, 16).ok()?;
+        // Not a mouse button, a modifier, Tab or Escape (they leave and
+        // cancel the picker), or out of range.
+        return ((0x08..=0xFE).contains(&vk)
+            && modifier_of(vk) == 0
+            && vk != VK_TAB
+            && vk != VK_ESCAPE)
+            .then_some(vk);
     }
     let n: u32 = upper.strip_prefix('F')?.parse().ok()?;
     (1..=24).contains(&n).then(|| VK_F1 + n - 1)
@@ -114,10 +203,13 @@ impl fmt::Display for Hotkey {
             }
         }
         match self.vk {
-            vk if (VK_F1..VK_F1 + 24).contains(&vk) => write!(f, "F{}", vk - VK_F1 + 1),
+            vk if is_function_key(vk) => write!(f, "F{}", vk - VK_F1 + 1),
             vk => match char::from_u32(vk) {
-                Some(c) if c.is_ascii_alphanumeric() => write!(f, "{c}"),
-                _ => write!(f, "VK 0x{vk:02X}"),
+                Some(c) if c.is_ascii_uppercase() || c.is_ascii_digit() => write!(f, "{c}"),
+                _ => match KEY_NAMES.iter().find(|(v, _)| *v == vk) {
+                    Some((_, name)) => f.write_str(name),
+                    None => write!(f, "VK0x{vk:02X}"),
+                },
             },
         }
     }
@@ -418,8 +510,119 @@ mod tests {
         assert_eq!(Hotkey::parse("win+f24").unwrap().vk, VK_F1 + 23);
         assert_eq!(Hotkey::parse("Control+Z").unwrap().vk, u32::from(b'Z'));
         assert_eq!(Hotkey::parse("Alt+7").unwrap().vk, u32::from(b'7'));
-        for bad in ["F0", "F25", "Alt", "Alt+Alt+F1", "F1+Alt", "Alt+Space", ""] {
+        for bad in [
+            "F0",
+            "F25",
+            "Alt",
+            "Alt+Alt+F1",
+            "F1+Alt",
+            "Alt+Spacebar",
+            "",
+            "VK0x01",
+            "VK0xA4",
+            "VK0x1FF",
+            "Alt+Tab",
+        ] {
             assert!(Hotkey::parse(bad).is_err(), "{bad:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn parses_any_key() {
+        let alt_decimal = Hotkey::parse("Alt+Num.").unwrap();
+        assert_eq!(
+            alt_decimal,
+            Hotkey {
+                modifiers: MOD_ALT,
+                vk: 0x6E
+            }
+        );
+        assert_eq!(Hotkey::parse("alt+num.").unwrap(), alt_decimal);
+        assert_eq!(Hotkey::parse("Ctrl+Num0").unwrap().vk, 0x60);
+        assert_eq!(Hotkey::parse("Ctrl+Space").unwrap().vk, 0x20);
+        assert_eq!(Hotkey::parse("ctrl+pageup").unwrap().vk, 0x21);
+        assert_eq!(Hotkey::parse("Ctrl+VK0x7c").unwrap().vk, 0x7C);
+        // Every named key, and a code without a name, round-trip.
+        for &(vk, _) in KEY_NAMES {
+            let key = Hotkey {
+                modifiers: MOD_ALT,
+                vk,
+            };
+            assert_eq!(Hotkey::parse(&key.to_string()).unwrap(), key, "{key}");
+        }
+        let unnamed = Hotkey {
+            modifiers: MOD_CONTROL,
+            vk: 0xE9,
+        };
+        assert_eq!(unnamed.to_string(), "Ctrl+VK0xE9");
+        assert_eq!(Hotkey::parse(&unnamed.to_string()).unwrap(), unnamed);
+        assert_eq!(
+            Hotkey {
+                modifiers: 0,
+                vk: 0x61
+            }
+            .to_string(),
+            "Num1"
+        );
+    }
+
+    #[test]
+    fn only_f1_to_f24_go_without_ctrl_alt_or_win() {
+        for alone in ["F1", "f24", "Shift+F5", "F13"] {
+            assert!(Hotkey::parse(alone).is_ok(), "{alone:?} should be accepted");
+        }
+        for bad in [
+            "PageUp",
+            "S",
+            "7",
+            "Num0",
+            "Space",
+            "Shift+PageUp",
+            "Shift+S",
+            "Pause",
+            "VK0xE9",
+        ] {
+            let err = Hotkey::parse(bad).unwrap_err().to_string();
+            assert!(err.contains("Ctrl, Alt or Win"), "{bad:?}: {err}");
+        }
+        for good in [
+            "Ctrl+PageUp",
+            "Alt+S",
+            "Win+Num0",
+            "Ctrl+Shift+Space",
+            "Alt+Pause",
+        ] {
+            assert!(Hotkey::parse(good).is_ok(), "{good:?} should be accepted");
+        }
+    }
+
+    #[test]
+    fn tab_and_escape_are_refused_even_as_codes() {
+        for bad in [
+            "Ctrl+VK0x09",
+            "Alt+VK0x1B",
+            "Ctrl+vk0x1b",
+            "Alt+Tab",
+            "Alt+Escape",
+        ] {
+            assert!(Hotkey::parse(bad).is_err(), "{bad:?} should be rejected");
+        }
+        assert_eq!(Hotkey::parse("Ctrl+VK0x0A").unwrap().vk, 0x0A);
+    }
+
+    #[test]
+    fn hotkeys_of_older_settings_still_parse() {
+        // Before every key was allowed: F-keys alone, letters and digits
+        // with a modifier.
+        for old in [
+            "Alt+F10",
+            "Alt+F9",
+            "F8",
+            "Ctrl+Alt+S",
+            "Alt+1",
+            "Win+Shift+Z",
+        ] {
+            assert!(Hotkey::parse(old).is_ok(), "{old:?} should still parse");
         }
     }
 

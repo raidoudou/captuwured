@@ -2,8 +2,35 @@ import { describe, expect, it } from 'vitest'
 
 import { comboFromKey, normalizeCombo, pickerKey, sameCombo, type KeyInput } from './hotkey'
 
+/// `code` → the virtual-key code Windows gives that key (QWERTY/AZERTY alike
+/// for the keys used here).
+const VK: Record<string, number> = {
+  F4: 0x73,
+  F9: 0x78,
+  F10: 0x79,
+  F24: 0x87,
+  KeyA: 0x41,
+  KeyS: 0x53,
+  KeyZ: 0x5a,
+  Digit1: 0x31,
+  Digit5: 0x35,
+  Tab: 0x09,
+  Escape: 0x1b,
+  Space: 0x20,
+  PageUp: 0x21,
+  Numpad1: 0x61,
+  NumpadDecimal: 0x6e,
+  AltLeft: 0x12,
+  ControlRight: 0x11,
+  ShiftLeft: 0x10,
+  MetaLeft: 0x5b,
+  Period: 0xbe,
+  Unidentified: 0,
+}
+
 const key = (code: string, mods: Partial<Omit<KeyInput, 'code'>> = {}): KeyInput => ({
   code,
+  keyCode: VK[code],
   altKey: false,
   ctrlKey: false,
   shiftKey: false,
@@ -11,15 +38,15 @@ const key = (code: string, mods: Partial<Omit<KeyInput, 'code'>> = {}): KeyInput
   ...mods,
 })
 
-const UNSUPPORTED = 'Touche non prise en charge : F1–F24, A–Z, 0–9'
-const NEEDS_MODIFIER = 'Ajoutez Ctrl, Alt ou Win : cette touche sert à écrire'
+const UNSUPPORTED = 'Touche non prise en charge (Tab, Échap ou touche inconnue)'
+const NEEDS_MODIFIER = 'Ajoutez Ctrl, Alt ou Win : seules F1 à F24 marchent seules (Maj ne suffit pas)'
 
 describe('comboFromKey', () => {
   it('reads a function key with Alt', () => {
     expect(comboFromKey(key('F10', { altKey: true }))).toEqual({ combo: 'Alt+F10' })
   })
 
-  it('reads the top-row digits from `code`, whatever the layout (AZERTY)', () => {
+  it('reads the top-row digits whatever the layout (AZERTY)', () => {
     expect(comboFromKey(key('Digit1', { ctrlKey: true, altKey: true }))).toEqual({ combo: 'Ctrl+Alt+1' })
   })
 
@@ -30,26 +57,41 @@ describe('comboFromKey', () => {
     })
   })
 
-  it('refuses a letter or a digit without Ctrl, Alt or Win', () => {
+  it('refuses every key but F1–F24 without Ctrl, Alt or Win', () => {
     expect(comboFromKey(key('KeyA'))).toEqual({ error: NEEDS_MODIFIER })
     expect(comboFromKey(key('KeyA', { shiftKey: true }))).toEqual({ error: NEEDS_MODIFIER })
     expect(comboFromKey(key('Digit5'))).toEqual({ error: NEEDS_MODIFIER })
+    expect(comboFromKey(key('Space'))).toEqual({ error: NEEDS_MODIFIER })
+    expect(comboFromKey(key('NumpadDecimal'))).toEqual({ error: NEEDS_MODIFIER })
+    expect(comboFromKey(key('PageUp'))).toEqual({ error: NEEDS_MODIFIER })
+    expect(comboFromKey(key('PageUp', { shiftKey: true }))).toEqual({ error: NEEDS_MODIFIER })
   })
 
-  it('takes a function key alone', () => {
+  it('takes F1–F24 alone, any other key with Ctrl, Alt or Win', () => {
     expect(comboFromKey(key('F9'))).toEqual({ combo: 'F9' })
     expect(comboFromKey(key('F24', { metaKey: true }))).toEqual({ combo: 'Win+F24' })
+    expect(comboFromKey(key('F10', { shiftKey: true }))).toEqual({ combo: 'Shift+F10' })
+    expect(comboFromKey(key('PageUp', { ctrlKey: true }))).toEqual({ combo: 'Ctrl+PageUp' })
+  })
+
+  it('takes any other key: keypad, space, punctuation', () => {
+    expect(comboFromKey(key('NumpadDecimal', { altKey: true }))).toEqual({ combo: 'Alt+Num.' })
+    expect(comboFromKey(key('Numpad1', { ctrlKey: true }))).toEqual({ combo: 'Ctrl+Num1' })
+    expect(comboFromKey(key('Space', { ctrlKey: true }))).toEqual({ combo: 'Ctrl+Space' })
+    expect(comboFromKey(key('Period', { altKey: true }))).toEqual({ combo: 'Alt+OemPeriod' })
+    expect(comboFromKey({ ...key('Unidentified', { ctrlKey: true }), keyCode: 0xe9 })).toEqual({
+      combo: 'Ctrl+VK0xE9',
+    })
   })
 
   it('refuses Alt+F4', () => {
     expect(comboFromKey(key('F4', { altKey: true }))).toEqual({ error: 'Alt+F4 ferme les fenêtres' })
   })
 
-  it('refuses the other keys', () => {
+  it('refuses Tab, Escape and unknown keys', () => {
     expect(comboFromKey(key('Tab', { altKey: true }))).toEqual({ error: UNSUPPORTED })
-    expect(comboFromKey(key('Numpad1', { ctrlKey: true }))).toEqual({ error: UNSUPPORTED })
-    expect(comboFromKey(key('F25', { altKey: true }))).toEqual({ error: UNSUPPORTED })
-    expect(comboFromKey(key('Space', { ctrlKey: true }))).toEqual({ error: UNSUPPORTED })
+    expect(comboFromKey(key('Escape', { ctrlKey: true }))).toEqual({ error: UNSUPPORTED })
+    expect(comboFromKey(key('Unidentified', { altKey: true }))).toEqual({ error: UNSUPPORTED })
   })
 
   it('waits while only modifiers are down', () => {
@@ -66,6 +108,9 @@ describe('normalizeCombo / sameCombo', () => {
     expect(normalizeCombo('Control+z')).toBe('Ctrl+Z')
     expect(normalizeCombo(' win + shift + f24 ')).toBe('Shift+Win+F24')
     expect(normalizeCombo('Alt+F10')).toBe('Alt+F10')
+    expect(normalizeCombo('alt+num.')).toBe('Alt+Num.')
+    expect(normalizeCombo('ctrl+vk0x6e')).toBe('Ctrl+Num.')
+    expect(normalizeCombo('Ctrl+vk0xe9')).toBe('Ctrl+VK0xE9')
   })
 
   it('is null for what is not a hotkey', () => {
@@ -73,11 +118,14 @@ describe('normalizeCombo / sameCombo', () => {
     expect(normalizeCombo('Alt+')).toBeNull()
     expect(normalizeCombo('Hyper+A')).toBeNull()
     expect(normalizeCombo('Alt+Tab')).toBeNull()
+    expect(normalizeCombo('Alt+Banana')).toBeNull()
+    expect(normalizeCombo('Ctrl+VK0xA4')).toBeNull()
   })
 
   it('sees the same hotkey under two spellings', () => {
     expect(sameCombo('alt+ctrl+1', 'Ctrl+Alt+1')).toBe(true)
     expect(sameCombo('alt+f10', 'Alt+F10')).toBe(true)
+    expect(sameCombo('Alt+Num.', 'alt+VK0x6E')).toBe(true)
     expect(sameCombo('Alt+F10', 'Alt+F1')).toBe(false)
     expect(sameCombo('Alt+F10', 'Ctrl+Alt+F10')).toBe(false)
   })
@@ -95,6 +143,7 @@ describe('pickerKey', () => {
 
   it('reads every other key as a combination', () => {
     expect(pickerKey(key('F10', { altKey: true }))).toEqual({ combo: 'Alt+F10' })
+    expect(pickerKey(key('NumpadDecimal', { altKey: true }))).toEqual({ combo: 'Alt+Num.' })
     expect(pickerKey(key('Tab', { altKey: true }))).toEqual({ error: UNSUPPORTED })
     expect(pickerKey(key('AltLeft', { altKey: true }))).toBeNull()
   })
