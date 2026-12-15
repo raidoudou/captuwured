@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use clipper_core::audio::AacEncoder;
 use clipper_edit::{
-    AudioMode, EditError, EditState, ExportPlan, FormatKind, Quality, SourceInfo, SourceStamp,
-    Writer, analyze, builtin_preset, export, plan_export,
+    AudioMode, Container, EditError, EditState, ExportPlan, FormatKind, Quality, SourceInfo,
+    SourceStamp, Writer, analyze, builtin_preset, export, plan_export,
 };
 use common::{ClipSpec, ffprobe, is_faststart, make_clip, tmp};
 use ffmpeg_next::{Packet, Rational, codec};
@@ -496,6 +496,109 @@ fn a_hevc_clip_is_copied_with_its_tag() {
     assert_eq!(decode_errors(&copy), "");
 }
 
+/// `(type, codec, title, default)` of each stream of the file at `path`.
+fn stream_rows(path: &Path) -> Vec<(String, String, String, bool)> {
+    ffprobe(path)
+        .streams
+        .into_iter()
+        .map(|s| (s.codec_type, s.codec_name, s.title, s.default))
+        .collect()
+}
+
+#[test]
+fn fast_export_to_mkv() {
+    let source = clip("mkv");
+    let dir = source.parent().unwrap();
+    let info = analyze(&source).unwrap();
+    let mut state = cuts(&info);
+    let mp4 = run(&source, &state).unwrap();
+    state.container = Container::Mkv;
+    let plan = plan(&state, &info, &source);
+    assert_eq!(plan.container, Container::Mkv);
+    let copy = run(&source, &state).unwrap();
+
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).mkv")));
+    assert_eq!(
+        files(dir),
+        vec![
+            format!("{STEM} (édité).mkv"),
+            format!("{STEM} (édité).mp4"),
+            format!("{STEM}.mp4")
+        ]
+    );
+    let probe = ffprobe(&copy);
+    assert!(probe.format_name.contains("matroska"), "{probe:?}");
+    assert!(
+        (probe.duration_s - 5.0).abs() <= 0.05,
+        "duration {}",
+        probe.duration_s
+    );
+    // The same streams as the MP4: the video of the source, then the tracks.
+    let rows = stream_rows(&copy);
+    assert_eq!(rows[1..], stream_rows(&mp4)[1..]);
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[1], ("audio".into(), "aac".into(), "Mix".into(), true));
+    let video = &probe.streams[0];
+    assert_eq!(
+        (video.codec_type.as_str(), video.codec_name.as_str()),
+        ("video", "h264")
+    );
+    assert_eq!((video.width, video.height), (640, 360));
+    assert!((video.avg_fps - 30.0).abs() <= 0.2, "fps {}", video.avg_fps);
+    for stream in &probe.streams {
+        assert!(stream.start_time_s.abs() <= 0.03, "{stream:?}");
+    }
+    assert_eq!(decode_errors(&copy), "");
+    // The sound follows the cuts, as in the MP4.
+    let game = decode_track(&copy, 1);
+    assert!(
+        (game.len() as i64 - 240_000).abs() <= 2_400,
+        "{}",
+        game.len()
+    );
+    let level = tone(&game[105_600..216_000], 220.0);
+    assert!((0.4..=0.6).contains(&level), "220 Hz at {level}");
+
+    // The number of a second copy is the one free with this extension.
+    let second = run(&source, &state).unwrap();
+    assert_eq!(
+        second,
+        source.with_file_name(format!("{STEM} (édité) (2).mkv"))
+    );
+    assert!(!dir.join(format!("{STEM} (édité) (2).mp4")).exists());
+}
+
+/// HEVC, which carries the `hvc1` tag of the MP4, is copied to Matroska too.
+#[test]
+fn a_hevc_clip_is_copied_to_mkv() {
+    let source = tmp("hevc-mkv").join(format!("{STEM}.mp4"));
+    make_clip(
+        &source,
+        &ClipSpec {
+            codec: "libx265",
+            seconds: 3,
+            tracks: vec![("Mix", 440.0)],
+            ..ClipSpec::default()
+        },
+    );
+    let info = analyze(&source).unwrap();
+    let mut state = raw(&info);
+    state.start_ms = 1_200;
+    state.container = Container::Mkv;
+    let copy = run(&source, &state).unwrap();
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).mkv")));
+    let probe = ffprobe(&copy);
+    assert!(probe.format_name.contains("matroska"), "{probe:?}");
+    assert_eq!(probe.streams[0].codec_name, "hevc");
+    assert_eq!(probe.streams[1].codec_name, "aac");
+    assert!(
+        (probe.duration_s - 2.0).abs() <= 0.05,
+        "duration {}",
+        probe.duration_s
+    );
+    assert_eq!(decode_errors(&copy), "");
+}
+
 #[test]
 fn cancel_leaves_nothing() {
     let source = clip("cancel");
@@ -567,18 +670,31 @@ fn a_dropped_writer_removes_its_part() {
     let part = dir.join(format!("{STEM} (édité).mp4.part"));
     let (stream, packets) = tone_packets();
     for faststart in [false, true] {
-        let mut writer = Writer::create(&path, std::slice::from_ref(&stream), faststart).unwrap();
+        let mut writer = Writer::create(
+            &path,
+            std::slice::from_ref(&stream),
+            Container::Mp4,
+            faststart,
+        )
+        .unwrap();
         assert!(part.exists());
         write_all(&mut writer, &packets);
         // The name is reserved while the copy is written.
-        let other = Writer::create(&path, std::slice::from_ref(&stream), faststart).unwrap();
+        let other = Writer::create(
+            &path,
+            std::slice::from_ref(&stream),
+            Container::Mp4,
+            faststart,
+        )
+        .unwrap();
         assert!(dir.join(format!("{STEM} (édité) (2).mp4.part")).exists());
         drop(other);
         drop(writer);
         assert_eq!(files(&dir), Vec::<String>::new());
     }
     // A stream the copy does not have.
-    let mut writer = Writer::create(&path, std::slice::from_ref(&stream), false).unwrap();
+    let mut writer =
+        Writer::create(&path, std::slice::from_ref(&stream), Container::Mp4, false).unwrap();
     assert!(
         writer
             .write(1, Packet::empty(), Rational(1, 48_000))
@@ -598,7 +714,13 @@ fn the_part_of_a_running_writer_cannot_be_deleted() {
     let part = dir.join(format!("{STEM} (vertical).mp4.part"));
     let (stream, packets) = tone_packets();
     for faststart in [false, true] {
-        let mut writer = Writer::create(&path, std::slice::from_ref(&stream), faststart).unwrap();
+        let mut writer = Writer::create(
+            &path,
+            std::slice::from_ref(&stream),
+            Container::Mp4,
+            faststart,
+        )
+        .unwrap();
         assert!(std::fs::remove_file(&part).is_err(), "deleted at creation");
         write_all(&mut writer, &packets);
         assert!(
@@ -630,7 +752,13 @@ fn a_finished_writer_never_replaces_a_file() {
     let path = dir.join(format!("{STEM} (édité).mp4"));
     let (stream, packets) = tone_packets();
     for faststart in [false, true] {
-        let mut writer = Writer::create(&path, std::slice::from_ref(&stream), faststart).unwrap();
+        let mut writer = Writer::create(
+            &path,
+            std::slice::from_ref(&stream),
+            Container::Mp4,
+            faststart,
+        )
+        .unwrap();
         write_all(&mut writer, &packets);
         std::fs::write(&path, b"someone else's file").unwrap();
         let written = writer.finish().unwrap();

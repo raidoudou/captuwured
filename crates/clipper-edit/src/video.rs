@@ -27,8 +27,9 @@ use ffmpeg_next::{
 
 use crate::audio::{audio_streams, render_audio_with};
 use crate::encode::AmfSoftEncoder;
-use crate::export::{Sound, cancelled};
+use crate::export::{Sound, cancelled, out_path};
 use crate::filters::proxy_filter;
+use crate::model::Container;
 use crate::mux::Writer;
 use crate::source::{
     MICROS, VideoStream, failed, invalid, keep_only, next_packet, open, video_stream,
@@ -51,6 +52,10 @@ const PROXY_BITRATE_BPS: u64 = 8_000_000;
 /// Share of the progress of a precise export that is the rendering of the
 /// sound, when there is some: the pictures are what takes time.
 const PRECISE_AUDIO_SHARE: f32 = 0.1;
+
+/// Share of the progress of an export without video that is the rendering
+/// of the sound: the rest is only writing.
+const SOUND_RENDER_SHARE: f32 = 0.9;
 
 /// How every graph ends: the format of the pictures of [`AmfSoftEncoder`],
 /// and the colours it says they have. The conversion (matrix and range
@@ -699,6 +704,9 @@ pub(crate) fn export_precise(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<PathBuf, EditError> {
+    if !plan.has_video {
+        return export_sound(source, plan, out_dir, cancel, progress);
+    }
     cancelled(cancel)?;
     let reader = Reader::open(source)?;
     progress(0.0);
@@ -714,7 +722,7 @@ pub(crate) fn export_precise(
         progress(done * audio_share)
     })?;
     let audio_streams = audio_streams(plan)?;
-    let mut sound = Sound::new(&audio);
+    let mut sound = Sound::new(&audio, 1);
 
     let job = Job {
         info,
@@ -725,7 +733,7 @@ pub(crate) fn export_precise(
         bitrate_bps: plan.video_bitrate_bps,
         size: Some((plan.width, plan.height)),
     };
-    let path = out_dir.join(format!("{}.mp4", plan.file_stem));
+    let path = out_path(out_dir, plan);
     let mut writer = encode_video(
         reader,
         &job,
@@ -733,7 +741,7 @@ pub(crate) fn export_precise(
         &mut |video| {
             let mut streams = vec![video];
             streams.extend(audio_streams.iter().cloned());
-            Writer::create(&path, &streams, plan.faststart)
+            Writer::create(&path, &streams, plan.container, plan.faststart)
         },
         &mut |writer, dts_us, done| {
             sound.write_until(writer, dts_us)?;
@@ -742,6 +750,38 @@ pub(crate) fn export_precise(
         },
     )?;
     sound.write_until(&mut writer, i64::MAX)?;
+    cancelled(cancel)?;
+    let path = writer.finish()?;
+    progress(1.0);
+    Ok(path)
+}
+
+/// The export of a copy without video (an M4A): the sound of the kept
+/// parts, rendered then written, the pictures of the clip never read and no
+/// video encoder opened.
+fn export_sound(
+    source: &Path,
+    plan: &ExportPlan,
+    out_dir: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<PathBuf, EditError> {
+    cancelled(cancel)?;
+    progress(0.0);
+    cancelled(cancel)?;
+    let streams = audio_streams(plan)?;
+    if streams.is_empty() {
+        return Err(invalid("a copy without video nor sound holds nothing"));
+    }
+    let audio = render_audio_with(source, plan, cancel, &mut |done| {
+        progress(done * SOUND_RENDER_SHARE)
+    })?;
+    let mut sound = Sound::new(&audio, 0);
+    let path = out_path(out_dir, plan);
+    let mut writer = Writer::create(&path, &streams, plan.container, plan.faststart)?;
+    sound.write_all(&mut writer, cancel, &mut |done| {
+        progress(SOUND_RENDER_SHARE + (1.0 - SOUND_RENDER_SHARE) * done)
+    })?;
     cancelled(cancel)?;
     let path = writer.finish()?;
     progress(1.0);
@@ -789,7 +829,7 @@ pub fn make_proxy(
         reader,
         &job,
         cancel,
-        &mut |video| Writer::create(out, &[video], true),
+        &mut |video| Writer::create(out, &[video], Container::Mp4, true),
         &mut |_, _, done| {
             progress(done);
             Ok(())

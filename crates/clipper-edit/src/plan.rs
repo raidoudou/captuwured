@@ -86,7 +86,7 @@ pub struct ExportPlan {
     pub has_video: bool,
     /// Container of the copy.
     pub container: Container,
-    /// `moov` at the start of the file (a vertical MP4).
+    /// `moov` at the start of the file (a vertical MP4, an M4A).
     pub faststart: bool,
     /// File name of the copy, without ` (2)` and without extension.
     pub file_stem: String,
@@ -298,7 +298,11 @@ pub fn plan_export(
         },
         has_video,
         container,
-        faststart: vertical && container == Container::Mp4,
+        faststart: match container {
+            Container::Mp4 => vertical,
+            Container::M4a => true,
+            Container::Mkv | Container::Webm | Container::Gif => false,
+        },
         file_stem: export_stem(source_stem, kind),
         warnings,
     })
@@ -963,6 +967,8 @@ mod tests {
         assert_eq!(plan.audio[0].title, "Mix");
         assert_eq!(plan.segments_us[0], (12_400_000, 48_000_000));
         assert_eq!(plan.duration_ms, 35_600 + 54_700);
+        // `moov` first: the file is small, and plays while it downloads.
+        assert!(plan.faststart);
     }
 
     #[test]

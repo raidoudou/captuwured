@@ -122,6 +122,9 @@ pub fn tmp(name: &str) -> PathBuf {
 /// Container and stream facts reported by ffprobe.
 #[derive(Debug, Clone)]
 pub struct Probe {
+    /// Names of the container, e.g. `matroska,webm` or
+    /// `mov,mp4,m4a,3gp,3g2,mj2`.
+    pub format_name: String,
     pub duration_s: f64,
     pub streams: Vec<ProbeStream>,
 }
@@ -201,6 +204,10 @@ pub fn ffprobe(path: &Path) -> Probe {
         })
         .collect();
     Probe {
+        format_name: json["format"]["format_name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
         duration_s: num(&json["format"]["duration"]),
         streams,
     }
