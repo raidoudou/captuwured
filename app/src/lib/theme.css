@@ -208,8 +208,13 @@ body {
   overflow: hidden;
 }
 
+/* The window itself never scrolls: each page scrolls in its own area. A
+   focused element outside them (an absolute one placed against the
+   window) would otherwise scroll the window, title bar and menu with it. */
 #app {
+  position: relative;
   height: 100%;
+  overflow: clip;
 }
 
 button,
@@ -430,6 +435,12 @@ button {
 .display {
   font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif;
   font-weight: 600;
+}
+
+/* A hidden radio stays inside its label, so inside the area that scrolls:
+   focused, it brings that area to it, not the window. */
+label:has(> .visually-hidden) {
+  position: relative;
 }
 
 .visually-hidden {
