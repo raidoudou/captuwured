@@ -1,9 +1,10 @@
 <script lang="ts" module>
-  // The duotone icons (16 × 16; docs/design/icons/duotone.html). Two
-  // colours: the ink (stroke and small solid details) is the text colour;
-  // the tint (class "t": a filled area, class "h": a halo stroke) is
-  // `--tint` at `--tint-o`, both set by the theme. An icon in a selected
-  // control takes its tint at full opacity (see the style below).
+  // The icons (16 × 16; docs/design/icons/duotone.html). Two colours: the
+  // ink (stroke and small solid details) is the text colour; the tint
+  // (class "t": a filled area, class "h": a halo stroke) is `--tint` at
+  // `--tint-o`, both set by the theme. At rest the tint is off and the
+  // icons are one colour, so every drawing must read from its ink alone;
+  // an icon in a selected control turns duotone (see the style below).
   const PATHS = {
     lib: '<rect class="t" stroke="none" x="2.5" y="6" width="11" height="7.5" rx="1"/><rect x="1.5" y="2.5" width="13" height="3.5" rx=".8"/><path d="M2.5 6v6.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V6M6.5 8.5h3"/>',
     all: '<rect class="t" x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect class="t" x="9" y="9" width="5" height="5" rx="1"/>',
@@ -13,7 +14,7 @@
     home: '<path class="t" stroke="none" d="M1.5 5.5h13v6.8a1.2 1.2 0 0 1-1.2 1.2H2.7a1.2 1.2 0 0 1-1.2-1.2z"/><rect x="1.5" y="2.5" width="13" height="11" rx="1.2"/><path d="M1.5 5.5h13M3.6 4h.01M5.2 4h.01"/>',
     kbd: '<rect class="t" x="6.4" y="3" width="3.2" height="3.2" rx=".6"/><rect x="1.5" y="8.6" width="3.2" height="3.2" rx=".6"/><rect x="6.4" y="8.6" width="3.2" height="3.2" rx=".6"/><rect x="11.3" y="8.6" width="3.2" height="3.2" rx=".6"/>',
     vid: '<rect class="t" x="1.5" y="4" width="9.5" height="8" rx="1.5"/><path d="M11 6.8l2.9-1.7a.4.4 0 0 1 .6.35v5.1a.4.4 0 0 1-.6.35L11 9.2"/>',
-    clip: '<rect class="t" x="1.5" y="1.5" width="13" height="9" rx="1.5"/><path d="M6.8 3.8v4.4L10.3 6z" fill="currentColor" stroke="none"/><path class="h" d="M2 13.5h12"/><path d="M2 13.5h5"/><circle cx="7" cy="13.5" r="1.5" fill="currentColor" stroke="none"/>',
+    clip: '<rect class="t" x="1.5" y="1.5" width="13" height="9" rx="1.5"/><path d="M6.8 3.8v4.4L10.3 6z" fill="currentColor" stroke="none"/><path class="h" d="M2 13.5h12"/><path stroke-width=".8" d="M8 13.5h6"/><path d="M2 13.5h5"/><circle cx="7" cy="13.5" r="1.5" fill="currentColor" stroke="none"/>',
     cam: '<path class="t" d="M1.5 6A1.5 1.5 0 0 1 3 4.5h1.8L6 2.5h4l1.2 2H13A1.5 1.5 0 0 1 14.5 6v6a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12z"/><circle cx="8" cy="8.8" r="2.5"/>',
     folder: '<path class="t" d="M1.5 4a1 1 0 0 1 1-1h3.6l1.5 1.5h5.9a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>',
     tiles: '<rect class="t" x="1.5" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1"/><rect class="t" x="9" y="9" width="5.5" height="5.5" rx="1"/>',
@@ -37,7 +38,7 @@
     chev: '<path class="t" d="M3.5 5.5h9L8 11z"/>',
     chevr: '<path class="t" d="M5.5 3.5v9L11 8z"/>',
     chevu: '<path class="t" d="M3.5 10.5h9L8 5z"/>',
-    sort: '<path d="M8 2.5l3.5 4h-7z" fill="currentColor" stroke="none"/><path class="t" stroke="none" d="M8 13.5l-3.5-4h7z"/>',
+    sort: '<path d="M8 2.5l3.5 4h-7z" fill="currentColor" stroke="none"/><path class="t" d="M8 13.5l-3.5-4h7z"/>',
     play: '<path class="t" d="M4.5 3v10l8.5-5z"/>',
     pause: '<rect class="t" x="4" y="3" width="3" height="10" rx="1"/><rect class="t" x="9" y="3" width="3" height="10" rx="1"/>',
     open: '<rect class="t" x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 10.5l4-4M7 6.5h3v3"/>',
@@ -52,11 +53,11 @@
 
   export type IconName = keyof typeof PATHS
 
-  /// The icons of the controls are drawn 25 % larger than the size their
-  /// callers ask (12 → 15, 14 → 18, 16 → 20). The large ones (illustrations
+  /// The icons of the controls are drawn 50 % larger than the size their
+  /// callers ask (12 → 18, 14 → 21, 16 → 24). The large ones (illustrations
   /// of empty pages, game tiles) and the tiny ones (in an 11 px status dot)
   /// keep their size.
-  export const SCALE = 1.25
+  export const SCALE = 1.5
   export function shown(size: number): number {
     return size >= 12 && size <= 16 ? Math.round(size * SCALE) : size
   }
@@ -90,21 +91,21 @@
     vertical-align: middle;
   }
 
-  /* The tint, from the theme (fallback: the ink at 30 %). The drawings come
-     through {@html}, hence :global. */
+  /* The tint, from the theme. At rest it is off (--tint-o: 0): the icons
+     are one colour. The drawings come through {@html}, hence :global. */
   .ic :global(.t) {
     fill: var(--tint, currentColor);
-    fill-opacity: var(--tint-o, 0.3);
+    fill-opacity: var(--tint-o, 0);
   }
 
   .ic :global(.h) {
     stroke: var(--tint, currentColor);
-    stroke-opacity: var(--tint-o, 0.3);
+    stroke-opacity: var(--tint-o, 0);
   }
 
   /* In a selected control (the current page, a pressed toggle, the chosen
-     option), the tint is at full opacity. */
+     option), the icon turns duotone. */
   :global(:is([aria-current='page'], [aria-pressed='true'], [aria-checked='true'], .on)) .ic {
-    --tint-o: 1;
+    --tint-o: var(--tint-o-on, 0.35);
   }
 </style>
