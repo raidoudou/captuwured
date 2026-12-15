@@ -399,7 +399,17 @@ export interface EditState {
   quality: Quality
   /// `null`: the built-in preset of the format.
   preset: string | null
+  /// The core reads an edit saved before it could be chosen as `mp4`.
+  container: Container
 }
+
+/// `Container` of an exported copy: `mp4` (the default, the only one the
+/// library indexes), `mkv`, `webm` (AV1 + Opus), `gif` (no sound) or `m4a`
+/// (the sound alone).
+export type Container = 'mp4' | 'mkv' | 'webm' | 'gif' | 'm4a'
+
+/// `AudioCodec` of the tracks of a copy: Opus in a WebM, else AAC.
+export type AudioCodec = 'aac' | 'opus'
 
 /// `PresetCodec`: `same` is the codec of the clip.
 export type PresetCodec = 'same' | 'h264' | 'hevc'
@@ -449,7 +459,12 @@ export interface ExportPlan {
   codec: Codec
   video_bitrate_bps: number
   video_filter: string
+  /// Empty in a GIF.
   audio: OutTrack[]
+  audio_codec: AudioCodec
+  /// `false` for an M4A (`width` and `height` are then 0).
+  has_video: boolean
+  container: Container
   faststart: boolean
   /// Name of the copy, without ` (2)` and without extension.
   file_stem: string

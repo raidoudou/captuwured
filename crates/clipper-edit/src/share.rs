@@ -5,8 +5,8 @@
 use clipper_core::settings::{Codec, Track};
 
 use crate::filters::even;
-use crate::model::Quality;
-use crate::plan::{ExportPlan, OutTrack, SourceInfo, discord_stem};
+use crate::model::{Container, Quality};
+use crate::plan::{AudioCodec, ExportPlan, OutTrack, SourceInfo, discord_stem};
 
 /// Which share copy to make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +146,9 @@ pub fn share_plan(
             })
             .into_iter()
             .collect(),
+        audio_codec: AudioCodec::Aac,
+        has_video: true,
+        container: Container::Mp4,
         faststart: true,
         file_stem,
         warnings: Vec::new(),

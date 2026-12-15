@@ -76,6 +76,7 @@
         "muted": false
       }
     },
+    "container": "mp4",
     "end_ms": 120000,
     "format": {
       "crop": null,

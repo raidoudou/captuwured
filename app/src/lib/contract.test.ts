@@ -33,9 +33,11 @@ import sxcuPreviewFixture from './fixtures/sxcu_preview.json'
 import { MOCK_MEDIA_COUNT } from './mock'
 import type {
   AssignResult,
+  AudioCodec,
   AudioMode,
   Codec,
   Config,
+  Container,
   Cover,
   DeleteResult,
   EditorView,
@@ -128,6 +130,8 @@ const THEMES: Theme[] = ['system', 'light', 'dark']
 const FORMAT_KINDS: FormatKind[] = ['original', 'vertical_crop', 'vertical_blur']
 const AUDIO_MODES: AudioMode[] = ['original', 'separate']
 const QUALITIES: Quality[] = ['fast', 'precise']
+const CONTAINERS: Container[] = ['mp4', 'mkv', 'webm', 'gif', 'm4a']
+const AUDIO_CODECS: AudioCodec[] = ['aac', 'opus']
 const PRESET_CODECS: PresetCodec[] = ['same', 'h264', 'hevc']
 const PRESET_AUDIOS: PresetAudio[] = ['all_tracks', 'mix_only']
 const SHARE_STAGES: ShareStage[] = [
@@ -179,8 +183,10 @@ function expectEditState(state: Loose<EditState>): void {
     audio: true,
     quality: true,
     preset: true,
+    container: true,
   })
   expect(state.version).toBe(1)
+  expect(CONTAINERS).toContain(state.container)
   expectKeys<EditState['source']>(state.source, { bytes: true, mtime_ms: true, duration_ms: true })
   expect(FORMAT_KINDS).toContain(state.format.kind)
   expectKeys<EditState['audio']>(state.audio, { mode: true, mix: true, game: true, voice: true, mic: true })
@@ -476,12 +482,19 @@ describe('fixtures of the editor', () => {
       video_bitrate_bps: true,
       video_filter: true,
       audio: true,
+      audio_codec: true,
+      has_video: true,
+      container: true,
       faststart: true,
       file_stem: true,
       warnings: true,
     })
     expect(QUALITIES).toContain(plan.quality)
     expect(CODECS).toContain(plan.codec)
+    expect(plan.container).toBe('mkv')
+    expect(CONTAINERS).toContain(plan.container)
+    expect(AUDIO_CODECS).toContain(plan.audio_codec)
+    expect(plan.has_video).toBe(true)
     for (const segment of plan.segments_us) expect(segment).toHaveLength(2)
     expect(plan.removals_dropped).toBe(1)
     expect(plan.warnings).toHaveLength(1)

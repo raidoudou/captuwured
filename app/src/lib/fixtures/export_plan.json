@@ -34,11 +34,14 @@
       "track": "mic"
     }
   ],
+  "audio_codec": "aac",
   "codec": "hevc",
+  "container": "mkv",
   "duration_ms": 71000,
   "fast_allowed": true,
   "faststart": false,
   "file_stem": "Star Citizen 2026-12-12 21-04-33 (édité)",
+  "has_video": true,
   "height": 1440,
   "quality": "fast",
   "removals_dropped": 1,

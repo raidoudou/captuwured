@@ -26,12 +26,13 @@ pub use export::export;
 pub use filters::{even, proxy_filter, video_filter};
 pub use image::{ImageFormat, export_image};
 pub use model::{
-    AudioEdit, AudioMode, EDIT_STATE_VERSION, EditState, Format, FormatKind, MIN_KEPT_MS, Quality,
-    Rect, SourceStamp, TrackGain,
+    AudioEdit, AudioMode, Container, EDIT_STATE_VERSION, EditState, Format, FormatKind,
+    MIN_KEPT_MS, Quality, Rect, SourceStamp, TrackGain,
 };
 pub use mux::Writer;
 pub use plan::{
-    DISCORD, ExportPlan, OutTrack, SourceInfo, SourceTrack, discord_stem, export_stem, plan_export,
+    AudioCodec, DISCORD, ExportPlan, GIF_FPS, GIF_MAX_HEIGHT, GIF_WARN_S, OutTrack, SourceInfo,
+    SourceTrack, discord_stem, export_stem, plan_export,
 };
 pub use presets::{
     Preset, PresetAudio, PresetCodec, builtin_preset, builtin_presets, import_preset, load_presets,

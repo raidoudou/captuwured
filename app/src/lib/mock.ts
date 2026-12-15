@@ -363,7 +363,9 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
     throw `invalid edit: preset "${preset.name}" is for ${preset.format}, not ${state.format.kind}`
   }
   if (keptMs(state) < 100) throw 'invalid edit: less than 100 ms kept'
-  const fastAllowed = state.format.kind === 'original' && state.format.crop === null
+  const container = state.container
+  const fastAllowed =
+    (container === 'mp4' || container === 'mkv') && state.format.kind === 'original' && state.format.crop === null
   const fast = fastAllowed && state.quality === 'fast'
   const exact = keptRanges(state)
   const kept = exact.map(([from, to]): [number, number] => [fast ? Math.floor(from / 1000) * 1000 : from, to])
@@ -401,7 +403,10 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
     height: vertical ? (preset.height ?? 1920) : (crop?.h ?? item.height ?? base.height),
     codec: vertical ? 'h264' : base.codec,
     audio: vertical ? base.audio.slice(0, 1) : base.audio,
-    faststart: vertical,
+    audio_codec: container === 'webm' ? 'opus' : 'aac',
+    has_video: container !== 'm4a',
+    container,
+    faststart: vertical && container === 'mp4',
     file_stem: `${stem} (${vertical ? 'vertical' : 'édité'})`,
     warnings,
   }

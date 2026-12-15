@@ -18,6 +18,7 @@
       "muted": true
     }
   },
+  "container": "mp4",
   "end_ms": 120000,
   "format": {
     "center_x": 0.625,

@@ -10,7 +10,7 @@ use clipper_core::engine::EngineAction;
 use clipper_core::library::clean_name;
 use clipper_core::settings::{Codec, Track};
 use clipper_edit::{
-    EditError, EditState, ExportPlan, Preset, SourceInfo, SourceStamp, analyze, export,
+    Container, EditError, EditState, ExportPlan, Preset, SourceInfo, SourceStamp, analyze, export,
     extract_track, filmstrip, import_preset, load_presets, make_proxy, plan_export, waveform,
 };
 use clipper_library::{LibraryError, MediaItem, MediaKind};
@@ -409,13 +409,13 @@ pub(crate) fn editor_plan_impl(
     plan_export(edit, &info, &preset, &stem).map_err(|e| e.to_string())
 }
 
-/// The first of `stem`, `stem (2)`, `stem (3)`… that names no `.mp4` (nor
-/// its `.part`) in `dir`: the name the copy will have, unless another file
-/// takes it meanwhile (the writer then numbers it again).
-fn free_stem(dir: &Path, stem: &str) -> String {
+/// The first of `stem`, `stem (2)`, `stem (3)`… that names no `.<ext>`
+/// (nor its `.part`) in `dir`: the name the copy will have, unless another
+/// file takes it meanwhile (the writer then numbers it again).
+fn free_stem(dir: &Path, stem: &str, ext: &str) -> String {
     let free = |candidate: &str| {
-        !dir.join(format!("{candidate}.mp4")).exists()
-            && !dir.join(format!("{candidate}.mp4.part")).exists()
+        !dir.join(format!("{candidate}.{ext}")).exists()
+            && !dir.join(format!("{candidate}.{ext}.part")).exists()
     };
     (1u32..=1000)
         .map(|n| {
@@ -430,9 +430,10 @@ fn free_stem(dir: &Path, stem: &str) -> String {
 }
 
 /// Starts the export of `edit` of the clip `id`, loaded in the editor,
-/// with the preset named `preset`, as `<name>.mp4` (` (2)`… when taken) in
-/// the folder of the clip. The plan is that of [`editor_plan_impl`], with
-/// `name` (cleaned, numbered when taken) in place of its `file_stem`.
+/// with the preset named `preset`, as `<name>.<extension of its container>`
+/// (` (2)`… when taken) in the folder of the clip. The plan is that of
+/// [`editor_plan_impl`], with `name` (cleaned, numbered when taken) in place
+/// of its `file_stem`. Only an MP4 copy is added to the library.
 /// Returns that name once the export is in the queue of the exports
 /// ([`exports::enqueue`], before the share copies that wait): it tells
 /// where it is with [`crate::exports::EDITOR_EXPORT`], and goes on when the
@@ -458,8 +459,9 @@ pub(crate) fn editor_export_impl(
         .to_path_buf();
     // Numbered now rather than by the writer: the window and the log tell
     // the name of the file written.
-    plan.file_stem = free_stem(&out_dir, &asked);
+    plan.file_stem = free_stem(&out_dir, &asked, plan.container.extension());
     let stem = plan.file_stem.clone();
+    let index = plan.container == Container::Mp4;
     let created = std::fs::metadata(&item.path)
         .and_then(|meta| meta.created())
         .ok();
@@ -474,7 +476,7 @@ pub(crate) fn editor_export_impl(
             out_dir,
             created,
             priority: Priority::Editor,
-            index: true,
+            index,
             on_end: None,
         },
     )?;
@@ -1615,5 +1617,87 @@ pub(crate) mod tests {
         );
         assert_eq!(EDITOR_LOAD, "editor-load");
         assert_eq!(EDITOR_PROXY_PROGRESS, "editor-proxy-progress");
+    }
+
+    #[test]
+    fn the_free_name_follows_the_extension() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::write(dir.join("x.gif"), b"gif").unwrap();
+        assert_eq!(free_stem(dir, "x", "gif"), "x (2)");
+        assert_eq!(free_stem(dir, "x", "mp4"), "x");
+        // A copy being written takes its name too.
+        std::fs::write(dir.join("x.mkv.part"), b"mkv").unwrap();
+        assert_eq!(free_stem(dir, "x", "mkv"), "x (2)");
+        assert_eq!(free_stem(dir, "x", "webm"), "x");
+        std::fs::write(dir.join("x (2).gif"), b"gif").unwrap();
+        assert_eq!(free_stem(dir, "x", "gif"), "x (3)");
+    }
+
+    /// The app as an export of these tests sees it: no buffer, no toast.
+    struct QuietEnv {
+        state: AppState,
+        events: Recorder<'static>,
+    }
+
+    impl ExportEnv for QuietEnv {
+        fn app_state(&self) -> &AppState {
+            &self.state
+        }
+
+        fn events(&self) -> &dyn Events {
+            &self.events
+        }
+
+        fn toast(&self, _: crate::status::Toast) {}
+
+        fn buffer(&self) -> &dyn BufferWatch {
+            &NO_BUFFER
+        }
+    }
+
+    #[test]
+    fn only_mp4_copies_are_indexed() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let id = clips[0].id;
+        let view = load(&state, id).unwrap();
+        let env = Arc::new(QuietEnv {
+            state,
+            events: Recorder::default(),
+        });
+        // Writes the clip as `<name>.mp4` whatever the container (as the
+        // export does until it writes the others): only the flag of the job
+        // decides whether it is indexed.
+        let copy = |source: &Path,
+                    _: &SourceInfo,
+                    plan: &ExportPlan,
+                    out_dir: &Path,
+                    _: &AtomicBool,
+                    _: &mut dyn FnMut(f32)|
+         -> Result<std::path::PathBuf, EditError> {
+            let path = out_dir.join(format!("{}.mp4", plan.file_stem));
+            std::fs::copy(source, &path)?;
+            Ok(path)
+        };
+        for (container, indexed) in [
+            (Container::Mkv, false),
+            (Container::Gif, false),
+            (Container::Mp4, true),
+        ] {
+            let mut edit = view.state.clone();
+            edit.container = container;
+            let name = format!("{container:?}");
+            let env_dyn: Arc<dyn ExportEnv> = Arc::clone(&env) as Arc<dyn ExportEnv>;
+            editor_export_impl(env_dyn, Arc::new(copy), id, &edit, "Original", &name).unwrap();
+            env.state.exports.join();
+            let done = env.events.payloads(exports::EDITOR_EXPORT).pop().unwrap();
+            assert_eq!(done["phase"], "done", "{container:?}");
+            assert_eq!(done["copy_id"].is_i64(), indexed, "{container:?}");
+            let listed = crate::commands::testing::indexed(&env.state)
+                .iter()
+                .any(|item| item.name.starts_with(&name));
+            assert_eq!(listed, indexed, "{container:?}");
+        }
     }
 }
