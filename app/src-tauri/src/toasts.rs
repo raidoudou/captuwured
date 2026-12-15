@@ -86,7 +86,9 @@ const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 /// busy with a game).
 const WATCHDOG_NEW: Duration = Duration::from_secs(20);
 /// How long a page that answered before has to lay out a card told to it.
-const WATCHDOG_ALIVE: Duration = Duration::from_secs(5);
+/// A game may load the machine, and recreating the page builds a whole
+/// WebView2 in game: not too short.
+const WATCHDOG_ALIVE: Duration = Duration::from_secs(10);
 
 /// How long a card of this kind stays on screen.
 pub(crate) fn lifetime(error: bool, media: bool) -> Duration {
@@ -239,6 +241,28 @@ pub(crate) fn deadline_on_tell(
         WATCHDOG_NEW
     };
     Some(now + budget)
+}
+
+/// What a `toast_layout` of `height` does, the core holding cards or not
+/// (`list_empty`).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LayoutAnswer {
+    /// The window is shown at that height (else hidden). Never without a
+    /// card: a late layout of cards given up to Windows, or expired, would
+    /// show them twice.
+    pub show: bool,
+    /// The page answered the cards it was told: its deadline goes. Not a
+    /// height of 0 while the core holds cards: the page has not seen them
+    /// yet (its `[]` may have come after them), so it is still awaited.
+    pub answered: bool,
+}
+
+pub(crate) fn layout_answer(height: f64, list_empty: bool) -> LayoutAnswer {
+    let tall = height.is_finite() && height > 0.0;
+    LayoutAnswer {
+        show: tall && !list_empty,
+        answered: tall || list_empty,
+    }
 }
 
 /// The extended style of the window with the clicks let through (`on`) or
@@ -556,17 +580,20 @@ fn worker(app: &AppHandle) {
                     "toast window {label}: its page did not answer ({late:?}), Windows \
                      notifications instead"
                 );
-                for card in cards {
-                    system_notify(app, &card.title, &card.body);
-                }
+                // The window first: should the page answer now, it has
+                // nothing left to show (and a late layout of the cards is
+                // hidden, the list being empty: `layout_answer`), before
+                // they go to Windows.
                 match gone {
                     Some(gone) => destroy(app, &gone),
                     None => {
-                        // Should it answer later: nothing left to show.
                         emit_cards(app, &label, &[]);
                         hide(app, &label);
                         schedule_close(app, IDLE_CLOSE);
                     }
+                }
+                for card in cards {
+                    system_notify(app, &card.title, &card.body);
                 }
                 return;
             }
@@ -681,20 +708,23 @@ pub(crate) fn toast_layout_impl(app: &AppHandle, window: &WebviewWindow, height:
     let Some(toasts) = app.try_state::<Toasts>() else {
         return;
     };
-    let shown = height.is_finite() && height > 0.0;
-    {
+    let shown = {
         let mut inner = lock(&toasts.inner);
+        let answer = layout_answer(height, inner.list.is_empty());
         if !inner.laid_out {
             inner.laid_out = true;
             // Its page listens now: the mouse is told again.
             inner.passive = None;
         }
-        inner.stalled = false;
-        inner.deadline = None;
-        if shown {
+        if answer.answered {
+            inner.stalled = false;
+            inner.deadline = None;
+        }
+        if answer.show {
             inner.last_height = height;
         }
-    }
+        answer.show
+    };
     if shown {
         place(app, window.label(), height);
     } else {
@@ -1030,6 +1060,47 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_never_shows_a_window_without_cards() {
+        // Cards given up to Windows or expired: a late layout hides, and
+        // the page has answered.
+        let late = layout_answer(120.0, true);
+        assert_eq!(
+            late,
+            LayoutAnswer {
+                show: false,
+                answered: true
+            }
+        );
+        assert_eq!(
+            layout_answer(120.0, false),
+            LayoutAnswer {
+                show: true,
+                answered: true
+            }
+        );
+        assert_eq!(
+            layout_answer(0.0, true),
+            LayoutAnswer {
+                show: false,
+                answered: true
+            }
+        );
+        assert!(!layout_answer(f64::NAN, false).show);
+    }
+
+    #[test]
+    fn an_empty_layout_while_cards_wait_keeps_the_page_awaited() {
+        // Its `[]` came after a card it has not drawn yet: still awaited.
+        assert_eq!(
+            layout_answer(0.0, false),
+            LayoutAnswer {
+                show: false,
+                answered: false
+            }
+        );
+    }
+
+    #[test]
     fn a_slow_new_page_is_kept_once_a_stopped_one_recreated() {
         assert_eq!(after_watchdog(false, false), Late::Keep);
         assert_eq!(after_watchdog(false, true), Late::Recreate, "late twice");
@@ -1039,9 +1110,10 @@ mod tests {
     #[test]
     fn click_through_sets_and_clears_only_its_two_bits() {
         let bits = (cursor::WS_EX_TRANSPARENT | cursor::WS_EX_LAYERED) as isize;
-        // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP |
-        // WS_EX_TOPMOST: those of the toast window, kept.
-        let others: isize = 0x0800_0000 | 0x0000_0080 | 0x0020_0000 | 0x0000_0008;
+        // Other bits, whatever the window holds, are kept: here
+        // WS_EX_NOACTIVATE (`focusable(false)`), WS_EX_TOPMOST
+        // (`always_on_top`) and WS_EX_WINDOWEDGE.
+        let others: isize = 0x0800_0000 | 0x0000_0008 | 0x0000_0100;
         assert_eq!(cursor::WS_EX_TRANSPARENT, 0x20);
         assert_eq!(cursor::WS_EX_LAYERED, 0x8_0000);
         assert_eq!(click_through_style(others, true), others | bits);

@@ -12,9 +12,17 @@ import Toasts from './Toasts.svelte'
 const app = mount(Toasts, { target: document.getElementById('app')! })
 
 const theme = startTheme('system')
+/// Set once `config-changed` came: the answer of `settingsGet`, older, is
+/// dropped.
+let changed = false
+void onConfigChanged((config) => {
+  changed = true
+  theme.set(config.ui.theme)
+})
 void settingsGet()
-  .then((view) => theme.set(view.config?.ui.theme ?? 'system'))
+  .then((view) => {
+    if (!changed) theme.set(view.config?.ui.theme ?? 'system')
+  })
   .catch(() => undefined)
-void onConfigChanged((config) => theme.set(config.ui.theme))
 
 export default app
