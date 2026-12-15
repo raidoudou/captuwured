@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::CoreError;
 use crate::capture::CaptureTarget;
 use crate::display::{HDR_WARNING, hdr_active};
-use crate::hotsample::hotsample_screenshot;
+use crate::hotsample::{HotsampleFailure, hotsample_or_before};
 use crate::recorder::Recorder;
 use crate::screenshot::{
     BgraImage, ScreenshotInfo, capture_once, copy_to_clipboard, encode_png, save_png,
@@ -36,7 +36,8 @@ impl ShotSource {
     }
 }
 
-/// A screenshot larger than the screen (see [`hotsample_screenshot`]).
+/// A screenshot larger than the screen (see
+/// [`crate::hotsample::hotsample_screenshot`]).
 pub struct HotsampleRequest {
     pub hwnd: isize,
     pub factor: u32,
@@ -78,14 +79,18 @@ pub fn take_screenshot(
 ) -> Result<ShotOutcome, CoreError> {
     let mut hotsampled = false;
     let image = match &request.hotsample {
-        Some(h) => match hotsample_screenshot(h.hwnd, h.factor, h.recorder.as_deref()) {
+        Some(h) => match hotsample_or_before(h.hwnd, h.factor, h.recorder.as_deref()) {
             Ok(image) => {
                 hotsampled = true;
                 image
             }
-            Err(e) => {
-                warn(format!("{e}; taking a normal screenshot instead"));
-                request.source.take()?
+            Err(HotsampleFailure { error, before }) => {
+                warn(format!("{error}; taking a normal screenshot instead"));
+                // The window as it was asked; else as it is now.
+                match before {
+                    Some(image) => image,
+                    None => request.source.take()?,
+                }
             }
         },
         None => request.source.take()?,

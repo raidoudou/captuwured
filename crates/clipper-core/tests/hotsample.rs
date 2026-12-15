@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use clipper_core::CoreError;
 use clipper_core::capture::{CaptureTarget, list_monitors};
 use clipper_core::display::init_dpi_awareness;
-use clipper_core::hotsample::hotsample_screenshot;
+use clipper_core::hotsample::{hotsample_or_before, hotsample_screenshot};
 use clipper_core::recorder::Recorder;
 use clipper_core::screenshot::{BgraImage, capture_once};
 use clipper_core::settings::{AudioSettings, VideoSettings};
@@ -272,6 +272,34 @@ fn a_recorder_that_cannot_be_frozen_is_not_hotsampled() {
         after.buffered_us >= before.buffered_us,
         "before {before:?}, after {after:?}"
     );
+    drop(leaked);
+    rec.stop().unwrap();
+}
+
+#[test]
+#[ignore = "needs desktop + GPU"]
+fn a_failed_hotsampling_gives_the_window_as_it_was() {
+    // The normal screenshot to take instead: not a capture made after the
+    // failure, which may show a game still changing size.
+    init_dpi_awareness();
+    let window = TestWindow::open(400, 300);
+    let (_presenter, _) = play_astride_the_screen_edge(&window);
+    let rec = record(&window);
+    rec.set_freeze_limit(Duration::from_millis(200));
+    let leaked = rec.freeze();
+    assert!(pump_until(Duration::from_secs(2), || !rec.status().frozen));
+    let normal = capture_once(CaptureTarget::Window(window.handle())).unwrap();
+
+    let failure = hotsample_or_before(window.handle(), 2, Some(&rec)).unwrap_err();
+
+    assert!(
+        matches!(&failure.error, CoreError::Hotsample(m) if m == "the recorder cannot be frozen"),
+        "{:?}",
+        failure.error
+    );
+    let before = failure.before.expect("the window before the enlargement");
+    assert_eq!((before.width, before.height), (normal.width, normal.height));
+    assert_all_white(&before);
     drop(leaked);
     rec.stop().unwrap();
 }

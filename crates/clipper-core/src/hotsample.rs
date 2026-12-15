@@ -29,8 +29,10 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long the enlarged window has to deliver its frames. Measured on
 /// test windows: the first whole frame comes 30 to 50 ms after
 /// `SetWindowPos`, 140 to 330 ms at 13 760 × 5 760; a game also has to
-/// recreate its render targets.
-const ENLARGED_TIMEOUT: Duration = Duration::from_secs(3);
+/// recreate its render targets. STAR WARS Battlefront took about 1 s at
+/// ×2, more than 3 s at ×3: given its size back before it was done, it
+/// crashed creating them.
+const ENLARGED_TIMEOUT: Duration = Duration::from_secs(6);
 /// How long the window has to take the size it is given (test windows take
 /// it in 2 ms) before it is said not to follow.
 const FOLLOW_TIMEOUT: Duration = Duration::from_secs(1);
@@ -121,8 +123,10 @@ pub fn outer_size(window: RECT, client: (u32, u32), target_client: (u32, u32)) -
 ///   does not let this process move the window);
 /// - `the game did not follow the window size (got WxH)`: after 1 s the
 ///   client area is `WxH`, not the size asked for;
-/// - `no frame at WxH within 3 s`: the window has the size, but the game
+/// - `no frame at WxH within 6 s`: the window has the size, but the game
 ///   presented nothing at it;
+/// - `the game kept rendering at …`: it presented, but only at the size it
+///   had (see [`drawn_in`]);
 ///
 /// - `the recorder cannot be frozen` (a freeze guard was never dropped):
 ///   the window is not touched;
@@ -138,6 +142,39 @@ pub fn hotsample_screenshot(
     hwnd: isize,
     factor: u32,
     recorder: Option<&Recorder>,
+) -> Result<BgraImage, CoreError> {
+    hotsample(hwnd, factor, recorder, &mut None)
+}
+
+/// A hotsampling that failed, with the window as it was captured before
+/// it was enlarged, if it was.
+#[derive(Debug)]
+pub struct HotsampleFailure {
+    pub error: CoreError,
+    /// The window at its size, when the screenshot was asked: the normal
+    /// screenshot to take instead. A capture made after the failure may
+    /// show the game still changing size (a game slow to follow renders
+    /// its large image squeezed into the window given back its size).
+    pub before: Option<BgraImage>,
+}
+
+/// [`hotsample_screenshot`], which on failure also gives the window as it
+/// was before the enlargement.
+pub fn hotsample_or_before(
+    hwnd: isize,
+    factor: u32,
+    recorder: Option<&Recorder>,
+) -> Result<BgraImage, HotsampleFailure> {
+    let mut before = None;
+    hotsample(hwnd, factor, recorder, &mut before)
+        .map_err(|error| HotsampleFailure { error, before })
+}
+
+fn hotsample(
+    hwnd: isize,
+    factor: u32,
+    recorder: Option<&Recorder>,
+    before: &mut Option<BgraImage>,
 ) -> Result<BgraImage, CoreError> {
     // Sizes are physical pixels, like the capture's.
     display::init_dpi_awareness();
@@ -155,13 +192,15 @@ pub fn hotsample_screenshot(
     // stop, while the game renders the large image.
     let grabber = FrameGrabber::start(CaptureTarget::Window(hwnd))?;
     let mut frame = (0, 0);
-    let first_frame = grabber.wait(FIRST_FRAME_TIMEOUT, |f| {
+    let first_frame = grabber.stage(FIRST_FRAME_TIMEOUT, |f| {
         frame = (f.width, f.height);
         true
     })?;
-    if !first_frame {
+    let Some(first_frame) = first_frame else {
         return Err(hotsample_err("the window shows nothing to capture"));
-    }
+    };
+    // Read now: the screenshot to fall back on, the window as it was asked.
+    *before = Some(first_frame.read()?);
     let rect = window_rect(window)?;
     let client = client_size(window)?;
     // What is captured besides the client area (title bar, borders) keeps
