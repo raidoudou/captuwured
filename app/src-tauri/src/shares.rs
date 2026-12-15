@@ -501,43 +501,7 @@ impl ShareEnv for AppHandle {
 fn decode_png(path: &Path) -> Result<(BgraImage, Vec<u8>), String> {
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let bytes = std::fs::read(path).map_err(|e| failed(&e))?;
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(&bytes));
-    // 8 bits a channel, palettes and transparency keys expanded.
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info().map_err(|e| failed(&e))?;
-    let size = reader
-        .output_buffer_size()
-        .ok_or_else(|| failed(&"picture too large"))?;
-    let mut pixels = vec![0; size];
-    let info = reader.next_frame(&mut pixels).map_err(|e| failed(&e))?;
-    pixels.truncate(info.buffer_size());
-    let data: Vec<u8> = match info.color_type {
-        png::ColorType::Rgb => pixels
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|p| [p[2], p[1], p[0], 255])
-            .collect(),
-        png::ColorType::Rgba => pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| [p[2], p[1], p[0], p[3]])
-            .collect(),
-        png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => pixels
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .flat_map(|p| [p[0], p[0], p[0], p[1]])
-            .collect(),
-        other => return Err(failed(&format!("unsupported PNG colour type {other:?}"))),
-    };
-    let image = BgraImage {
-        width: info.width,
-        height: info.height,
-        data,
-    };
+    let image = clipper_core::screenshot::decode_png(&bytes).map_err(|e| failed(&e))?;
     Ok((image, bytes))
 }
 

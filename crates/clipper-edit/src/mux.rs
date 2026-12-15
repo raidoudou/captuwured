@@ -135,51 +135,57 @@ impl Writer {
         // A file must be closed to be renamed.
         drop(output);
         self.guard = None;
-        self.rename()?;
+        let final_path = std::mem::take(&mut self.final_path);
+        let final_path = rename_to_free_name(&self.part_path, &self.asked_path, final_path)?;
         self.finished = true;
-        Ok(std::mem::take(&mut self.final_path))
+        Ok(final_path)
     }
+}
 
-    /// Renames the `.part` file to `final_path`, or, as long as a file has
-    /// that name (`std::fs::rename` would replace it), to the next free name
-    /// after the one asked for, which becomes `final_path`.
-    fn rename(&mut self) -> Result<(), EditError> {
-        // The empty `.part` that reserves the new name while it is taken.
-        let mut reserved: Option<PathBuf> = None;
-        let mut tries = 0;
-        let renamed = loop {
-            match rename_no_replace(&self.part_path, &self.final_path) {
-                Err(e) if e.kind() == ErrorKind::AlreadyExists && tries < RENAME_TRIES => {
-                    tries += 1;
-                    if let Some(old) = reserved.take() {
-                        let _ = std::fs::remove_file(old);
-                    }
-                    match reserve_path(&self.asked_path) {
-                        Ok((final_path, part_path)) => {
-                            self.final_path = final_path;
-                            reserved = Some(part_path);
-                        }
-                        Err(e) => break Err(e.into()),
-                    }
+/// Renames the `.part` file `part_path` to `final_path`, or, as long as a
+/// file has that name (`std::fs::rename` would replace it), to the next free
+/// name after `asked_path` (` (2)`, ` (3)`…). Returns the name given. On
+/// error the `.part` file is still there.
+pub(crate) fn rename_to_free_name(
+    part_path: &Path,
+    asked_path: &Path,
+    mut final_path: PathBuf,
+) -> Result<PathBuf, EditError> {
+    // The empty `.part` that reserves the new name while it is taken.
+    let mut reserved: Option<PathBuf> = None;
+    let mut tries = 0;
+    let renamed = loop {
+        match rename_no_replace(part_path, &final_path) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && tries < RENAME_TRIES => {
+                tries += 1;
+                if let Some(old) = reserved.take() {
+                    let _ = std::fs::remove_file(old);
                 }
-                Ok(()) => break Ok(()),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                    break Err(EditError::Io(std::io::Error::new(
-                        ErrorKind::AlreadyExists,
-                        format!(
-                            "no free name for {}: every name tried was taken meanwhile",
-                            self.asked_path.display()
-                        ),
-                    )));
+                match reserve_path(asked_path) {
+                    Ok((free_path, free_part)) => {
+                        final_path = free_path;
+                        reserved = Some(free_part);
+                    }
+                    Err(e) => break Err(e.into()),
                 }
-                Err(e) => break Err(e.into()),
             }
-        };
-        if let Some(reserved) = reserved {
-            let _ = std::fs::remove_file(reserved);
+            Ok(()) => break Ok(()),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                break Err(EditError::Io(std::io::Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!(
+                        "no free name for {}: every name tried was taken meanwhile",
+                        asked_path.display()
+                    ),
+                )));
+            }
+            Err(e) => break Err(e.into()),
         }
-        renamed
+    };
+    if let Some(reserved) = reserved {
+        let _ = std::fs::remove_file(reserved);
     }
+    renamed.map(|()| final_path)
 }
 
 impl Drop for Writer {
