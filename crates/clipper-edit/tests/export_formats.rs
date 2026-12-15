@@ -176,6 +176,83 @@ fn m4a_holds_the_sound_only() {
 }
 
 #[test]
+#[ignore = "needs AMD GPU"]
+fn webm_is_av1_and_opus() {
+    let source = clip("webm");
+    let dir = source.parent().unwrap();
+    let info = analyze(&source).unwrap();
+    let plan = plan(&cuts(&info, Container::Webm), &info, &source);
+    assert_eq!(plan.quality, Quality::Precise);
+    assert!(!plan.fast_allowed);
+    assert_eq!(plan.duration_ms, 4_400);
+
+    let cancel = AtomicBool::new(false);
+    let copy = export(&source, &info, &plan, dir, &cancel, &mut |_| {}).unwrap();
+
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).webm")));
+    assert_eq!(
+        files(dir),
+        vec![format!("{STEM} (édité).webm"), format!("{STEM}.mp4")]
+    );
+    let probe = ffprobe(&copy);
+    assert!(probe.format_name.contains("webm"), "{probe:?}");
+    // The picture in AV1, then one Opus stream per track of the plan.
+    let rows: Vec<(&str, &str, &str, bool)> = probe
+        .streams
+        .iter()
+        .map(|s| {
+            (
+                s.codec_type.as_str(),
+                s.codec_name.as_str(),
+                s.title.as_str(),
+                s.default,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("video", "av1", "", true),
+            ("audio", "opus", "Mix", true),
+            ("audio", "opus", "Jeu", false),
+            ("audio", "opus", "Voix", false),
+            ("audio", "opus", "Micro", false),
+        ]
+    );
+    let video = &probe.streams[0];
+    // AMD's AV1 hardware encoder before RX 9000 codes two more lines (the
+    // last one, repeated) when the height is not a multiple of 16, whatever
+    // its `align` option; ffprobe reports the coded height.
+    assert_eq!(video.width, 640);
+    assert!((360..=362).contains(&video.height), "{video:?}");
+    assert!((video.avg_fps - 30.0).abs() <= 0.01, "{video:?}");
+    let wanted = plan.duration_ms as f64 / 1000.0;
+    assert!(
+        (probe.duration_s - wanted).abs() <= 0.1,
+        "duration {}",
+        probe.duration_s
+    );
+    for stream in &probe.streams {
+        assert!(stream.start_time_s.abs() <= 0.03, "{stream:?}");
+    }
+    // The tracks hold their sound, at their length: the tones of the clip,
+    // and the silence.
+    for (track, wanted) in [(0, 0.5), (1, 0.5), (2, 0.0), (3, 0.5)] {
+        let samples = decode_track(&copy, track);
+        assert!(
+            (samples.len() as i64 - 211_200).abs() <= 2_400,
+            "track {track}: {} samples",
+            samples.len()
+        );
+        let high = peak(&samples[4_800..samples.len() - 4_800]);
+        assert!(
+            (high - wanted).abs() <= 0.1,
+            "track {track} peaks at {high}"
+        );
+    }
+}
+
+#[test]
 fn a_cancelled_m4a_leaves_nothing() {
     let source = clip("m4a-cancel");
     let dir = source.parent().unwrap();

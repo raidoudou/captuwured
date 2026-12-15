@@ -14,6 +14,7 @@ pub mod filters;
 mod image;
 mod model;
 mod mux;
+mod opus;
 mod plan;
 mod presets;
 mod share;

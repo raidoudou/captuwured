@@ -89,12 +89,13 @@ impl Writer {
             add_stream(output, params)?;
         }
         if !mp4 {
+            // For every container that is not an MP4 (Matroska, WebM, GIF).
             // `add_stream` gives HEVC the `hvc1` tag an MP4 needs: an MP4 tag
             // means nothing in the other containers, whose muxer chooses
             // (Matroska takes the tag as it is, but nothing says the others
             // do).
-            // And Matroska counts in ms: without the frame rate of the
-            // stream, written apart, players would guess it from rounded
+            // And Matroska and WebM count in ms: without the frame rate of
+            // the stream, written apart, players would guess it from rounded
             // timestamps (30.3 i/s for 30, 62.5 for 60).
             // SAFETY: `streams` holds `nb_streams` valid streams, each with
             // its parameters, while `output` lives; these fields are the
