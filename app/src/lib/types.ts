@@ -190,7 +190,7 @@ export type Codec = 'hevc' | 'h264' | 'av1'
 export type Track = 'mix' | 'game' | 'voice' | 'mic' | 'gvm'
 
 /// `Resolution`: height of the encoded video.
-export type Resolution = 'native' | '720p' | '1080p' | '1440p' | '2160p'
+export type Resolution = 'native' | '720p' | '900p' | '1080p' | '1440p' | '2160p'
 
 /// `Bitrate`: `"auto"` or whole Mbit/s.
 export type Bitrate = 'auto' | number

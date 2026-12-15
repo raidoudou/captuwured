@@ -21,8 +21,8 @@ use crate::settings::{AudioSettings, Codec, Track, VideoSettings, default_bitrat
 /// Smallest height a profile can ask the encoded video to be scaled to.
 pub const MIN_OUTPUT_HEIGHT: u32 = 144;
 
-/// Height of the encoded video. Written `native`, `720p`, `1080p`, `1440p`
-/// or `2160p` in the profiles. Never an enlargement: a height at or above
+/// Height of the encoded video. Written `native`, `720p`, `900p`, `1080p`,
+/// `1440p` or `2160p` in the profiles. Never an enlargement: a height at or above
 /// the captured one is the native size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Resolution {
@@ -31,7 +31,7 @@ pub enum Resolution {
 }
 
 /// The values a profile accepts for `resolution`.
-const RESOLUTIONS: &[&str] = &["native", "720p", "1080p", "1440p", "2160p"];
+const RESOLUTIONS: &[&str] = &["native", "720p", "900p", "1080p", "1440p", "2160p"];
 
 impl Resolution {
     /// [`VideoSettings::output_height`] for this resolution.
@@ -49,6 +49,7 @@ impl<'de> Deserialize<'de> for Resolution {
         match text.as_str() {
             "native" => Ok(Resolution::Native),
             "720p" => Ok(Resolution::Height(720)),
+            "900p" => Ok(Resolution::Height(900)),
             "1080p" => Ok(Resolution::Height(1080)),
             "1440p" => Ok(Resolution::Height(1440)),
             "2160p" => Ok(Resolution::Height(2160)),
@@ -1044,6 +1045,16 @@ mod tests {
             assert!(error.contains(allowed), "{error}");
         }
         assert!(error.contains("999p"), "{error}");
+    }
+
+    #[test]
+    fn nine_hundred_p_is_read_and_written() {
+        let resolution = overrides("resolution = \"900p\"").unwrap().resolution;
+        assert_eq!(resolution, Some(Resolution::Height(900)));
+        assert_eq!(
+            serde_json::to_value(resolution.unwrap()).unwrap(),
+            serde_json::json!("900p")
+        );
     }
 
     #[test]

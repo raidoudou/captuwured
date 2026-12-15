@@ -370,7 +370,7 @@ exe = "StarCitizen.exe"
 name = "Star Citizen"
 fps = 120
 codec = "av1"
-resolution = "1440p"     # native, 720p, 1080p, 1440p, 2160p (jamais d'agrandissement)
+resolution = "1440p"     # native, 720p, 900p, 1080p, 1440p, 2160p (jamais d'agrandissement)
 hotsampling = true       # screenshots agrandis (jeu fenêtré ou sans bordure)
 hotsampling_factor = 2   # 2 à 4
 ```
