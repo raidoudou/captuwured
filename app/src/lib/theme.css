@@ -19,6 +19,13 @@
   --dim: #8A8D93;
   --acc: #005FB8;
   --on-acc: #FFFFFF;
+  /* The logo: one colour, the ink of the theme (the icons of Windows use
+     the same pair, docs/design/logo/make.py). */
+  --logo: #1B1B1B;
+  /* The second colour of the duotone icons (Icon.svelte): the accent,
+     toned down; full opacity in a selected control. */
+  --tint: var(--acc);
+  --tint-o: .35;
   --line: rgba(0,0,0,.08);
   --ok: #0F7B0F;
   --ok-bg: #DFF6DD;
@@ -61,6 +68,9 @@
   --dim: #9D9D9D;
   --acc: #60CDFF;
   --on-acc: #000000;
+  --logo: #FFFFFF;
+  --tint: var(--acc);
+  --tint-o: .35;
   --line: rgba(255,255,255,.08);
   --ok: #6CCB5F;
   --ok-bg: #393D1B;

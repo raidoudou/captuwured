@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Raidtech Clipper — icônes retenues, en duotone</title>
+<style>
+  /* The board itself stays neutral; each palette card sets its own colours. */
+  * { box-sizing: border-box; }
+  body { margin:0; background:#F4F5F7; color:#1B1B1B; font:14px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
+  header { position:sticky; top:0; z-index:2; display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; padding:12px 24px; background:#F4F5F7; border-bottom:1px solid rgba(0,0,0,.08); }
+  header h1 { font-size:16px; font-weight:600; margin:0 auto 0 0; }
+  .grp { display:flex; gap:4px; align-items:center; color:#5C5F66; }
+  button { font:inherit; color:inherit; background:#fff; border:1px solid rgba(0,0,0,.12); border-radius:4px; padding:4px 10px; cursor:pointer; }
+  button:hover { background:#EEF0F3; }
+  button:focus-visible, input:focus-visible { outline:2px solid #005FB8; outline-offset:1px; }
+  button[aria-pressed="true"] { background:#E3ECF6; border-color:#005FB8; }
+  main { padding:16px 24px 48px; display:grid; gap:16px; }
+  .note { margin:0; color:#5C5F66; max-width:90ch; }
+  .note code { font:12px Consolas,monospace; background:#fff; padding:1px 4px; border-radius:3px; }
+
+  /* The icon recipe: ink = currentColor (stroke and solid details);
+     tint = class "t" (a filled area) or "h" (a halo stroke), coloured by
+     --tint at --tint-o. A theme only sets those two. */
+  .ic { display:block; flex:none; }
+  .ic .t { fill: var(--tint); fill-opacity: var(--tint-o); }
+  .ic .h { stroke: var(--tint); stroke-opacity: var(--tint-o); }
+
+  .pal { --tint: currentColor; border-radius:10px; padding:14px 16px 16px; background:var(--ground); color:var(--main); border:1px solid rgba(0,0,0,.08); display:grid; grid-template-columns: 200px 1fr; gap:16px; }
+  .pal h2 { grid-column:1/-1; margin:0; font-size:14px; font-weight:600; display:flex; gap:10px; align-items:center; }
+  .sw { display:inline-flex; gap:4px; }
+  .sw i { width:14px; height:14px; border-radius:3px; border:1px solid rgba(128,128,128,.4); }
+  .pal h2 small { font-weight:400; opacity:.7; font-size:12px; }
+  .pal[data-tint="ink"]     { --tint: currentColor; }
+  .pal[data-tint="support"] { --tint: var(--support); }
+  .pal[data-tint="accent"]  { --tint: var(--accent); }
+
+  /* A navigation column, at the real size, to judge the set in place. */
+  .nav { display:flex; flex-direction:column; gap:2px; font-size:13px; }
+  .nav div { display:flex; gap:10px; align-items:center; padding:6px 10px; border-radius:5px; }
+  .nav .sub { padding-left:26px; }
+  .nav .on { background: color-mix(in srgb, var(--main) 8%, transparent); position:relative; }
+  .nav .on::before { content:""; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius:2px; background:var(--accent); }
+  .nav .on .ic { --tint: var(--accent); }
+  .nav .sep { height:1px; background:color-mix(in srgb, var(--main) 12%, transparent); margin:6px 4px; padding:0; }
+
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(64px, 1fr)); gap:4px; align-content:start; }
+  .grid div { display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 2px 4px; border-radius:6px; }
+  .grid div:hover { background:color-mix(in srgb, var(--main) 7%, transparent); }
+  .grid span { font-size:10px; line-height:1.2; text-align:center; opacity:.75; }
+
+  .pending { background:#fff; border:1px solid rgba(0,0,0,.08); border-radius:10px; padding:14px 16px; }
+  .pending h2 { margin:0 0 4px; font-size:14px; }
+  .pending .row { display:flex; gap:28px; flex-wrap:wrap; margin-top:10px; }
+  .pending figure { margin:0; display:flex; flex-direction:column; align-items:center; gap:6px; font-size:12px; color:#5C5F66; }
+  .pending .duo { display:flex; gap:10px; align-items:center; }
+  .pending .duo > div { padding:8px; border-radius:6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Icônes retenues — duotone, aux couleurs des thèmes</h1>
+  <div class="grp">Teinte
+    <button data-tint="ink" aria-pressed="true">Encre</button>
+    <button data-tint="support">Appui</button>
+    <button data-tint="accent">Accent</button>
+  </div>
+  <div class="grp"><label for="op">Opacité</label> <input id="op" type="range" min="0.15" max="1" step="0.05" value="0.3"> <output id="opv">30 %</output></div>
+  <div class="grp">Taille <button data-size="16" aria-pressed="true">16</button><button data-size="20">20</button><button data-size="24">24</button><button data-size="32">32</button></div>
+</header>
+<main>
+  <p class="note">Une seule recette pour les 43 icônes : le trait et les petits détails pleins sont à la couleur du texte (<code>currentColor</code>). Les surfaces et halos sont à la <b>teinte</b>, réglée par deux variables du thème : <code>--tint</code> (Encre = la couleur du texte, Appui = le ton d'appui de la palette, Accent) et <code>--tint-o</code> (son opacité). Dans la navigation, l'entrée active prend la teinte d'accent. Tous les traits sont ramenés à 1,4 pour que le jeu soit homogène.</p>
+  <section class="pending" id="pending">
+    <h2>À trancher</h2>
+    <p class="note">La corbeille avec les coins du bas arrondis, en deux rayons, et l'information n° 05 passée en duotone. Les deux sont vues en Fluent clair et en Nuit.</p>
+    <div class="row" id="pending-row"></div>
+  </section>
+  <div id="boards"></div>
+</main>
+
+<script>
+  // ── The set ────────────────────────────────────────────────────────────
+  // [id, label, d, from]: id = name in Icon.svelte (new ones: all, image),
+  // from = the proposal picked on planche.html.
+  const SET = [
+    ['lib', 'Bibliothèque', '<rect class="t" stroke="none" x="2.5" y="6" width="11" height="7.5" rx="1"/><rect x="1.5" y="2.5" width="13" height="3.5" rx=".8"/><path d="M2.5 6v6.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V6M6.5 8.5h3"/>', 'lib 24'],
+    ['all', 'Tout', '<rect class="t" x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect class="t" x="9" y="9" width="5" height="5" rx="1"/>', 'lib 13'],
+    ['scissors', 'Éditeur', '<circle class="t" cx="3.9" cy="3.9" r="1.7"/><circle class="t" cx="3.9" cy="8.5" r="1.7"/><path d="M5.4 4.8l8.1 4.4M5.4 7.6l8.1-4.4M2.2 13.2h2M7 13.2h2M11.8 13.2h2"/>', 'scissors 06'],
+    ['game', 'Jeux', '<rect class="t" x="3.5" y="1.5" width="9" height="13" rx="1.5"/><rect x="5.5" y="3.5" width="5" height="4" rx=".5"/><path d="M6.4 9.4v2.2M5.3 10.5h2.2"/><circle cx="10.2" cy="10.5" r=".95" fill="currentColor" stroke="none"/>', 'game 12'],
+    ['gear', 'Réglages', '<path d="M4 2v2.3M4 7.7V14M8 2v6.3M8 11.7V14M12 2v1.3M12 6.7V14"/><circle class="t" cx="4" cy="6" r="1.7"/><circle class="t" cx="8" cy="10" r="1.7"/><circle class="t" cx="12" cy="5" r="1.7"/>', 'gear 21'],
+    ['home', 'Général', '<path class="t" stroke="none" d="M1.5 5.5h13v6.8a1.2 1.2 0 0 1-1.2 1.2H2.7a1.2 1.2 0 0 1-1.2-1.2z"/><rect x="1.5" y="2.5" width="13" height="11" rx="1.2"/><path d="M1.5 5.5h13M3.6 4h.01M5.2 4h.01"/>', 'home 16'],
+    ['kbd', 'Clavier', '<rect class="t" x="6.4" y="3" width="3.2" height="3.2" rx=".6"/><rect x="1.5" y="8.6" width="3.2" height="3.2" rx=".6"/><rect x="6.4" y="8.6" width="3.2" height="3.2" rx=".6"/><rect x="11.3" y="8.6" width="3.2" height="3.2" rx=".6"/>', 'kbd 24'],
+    ['vid', 'Enregistrement', '<rect class="t" x="1.5" y="4" width="9.5" height="8" rx="1.5"/><path d="M11 6.8l2.9-1.7a.4.4 0 0 1 .6.35v5.1a.4.4 0 0 1-.6.35L11 9.2"/>', 'vid 13'],
+    ['clip', 'Clip', '<rect class="t" x="1.5" y="1.5" width="13" height="9" rx="1.5"/><path d="M6.8 3.8v4.4L10.3 6z" fill="currentColor" stroke="none"/><path class="h" d="M2 13.5h12"/><path d="M2 13.5h5"/><circle cx="7" cy="13.5" r="1.5" fill="currentColor" stroke="none"/>', 'clip 16'],
+    ['cam', 'Capture', '<path class="t" d="M1.5 6A1.5 1.5 0 0 1 3 4.5h1.8L6 2.5h4l1.2 2H13A1.5 1.5 0 0 1 14.5 6v6a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12z"/><circle cx="8" cy="8.8" r="2.5"/>', 'cam 19'],
+    ['folder', 'Dossier', '<path class="t" d="M1.5 4a1 1 0 0 1 1-1h3.6l1.5 1.5h5.9a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>', 'folder 19'],
+    ['tiles', 'Vue en grille', '<rect class="t" x="1.5" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1"/><rect class="t" x="9" y="9" width="5.5" height="5.5" rx="1"/>', 'tiles 19'],
+    ['image', "Changer l'image", '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path class="t" stroke="none" d="M14.5 11l-4-3.5-6.5 6h9a1.5 1.5 0 0 0 1.5-1.5z"/><path d="M14.5 11l-4-3.5-6.5 6"/><circle cx="5.5" cy="6.2" r="1.3"/>', 'tiles 17'],
+    ['list', 'Liste', '<rect class="t" x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M4.5 5h0M6.5 5h5M4.5 8h0M6.5 8h5M4.5 11h0M6.5 11h5"/>', 'list 20'],
+    ['details', 'Détails', '<path class="t" stroke="none" d="M1.5 4A1.5 1.5 0 0 1 3 2.5h10A1.5 1.5 0 0 1 14.5 4v2.2h-13z"/><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 6.2h13M1.5 9.8h13M5.5 2.5v11"/>', 'details 20'],
+    ['search', 'Recherche', '<circle class="t" cx="6.8" cy="6.8" r="4.8"/><path d="M10.3 10.3l4.2 4.2"/><path d="M4.4 6.4a2.5 2.5 0 0 1 2-2"/>', 'search 20'],
+    ['rename', 'Renommer', '<rect class="t" stroke="none" x="1.5" y="4.5" width="13" height="7" rx="1.5"/><path d="M8.5 4.5H3A1.5 1.5 0 0 0 1.5 6v4A1.5 1.5 0 0 0 3 11.5h5.5M11.5 4.5H13A1.5 1.5 0 0 1 14.5 6v4a1.5 1.5 0 0 1-1.5 1.5h-1.5"/><path d="M4 8h2.5"/><path d="M10 2.5v11M8.8 2.5h2.4M8.8 13.5h2.4"/>', 'rename 20'],
+    ['trash', 'Corbeille', null, 'trash 19, coins arrondis'],
+    ['copy', 'Copier', '<rect class="t" x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>', 'copy 19'],
+    ['link', 'Lien', '<path class="t" stroke="none" d="M6.5 5h-2a3 3 0 0 0 0 6h2zM9.5 5h2a3 3 0 0 1 0 6h-2z"/><path d="M6.5 5h-2a3 3 0 0 0 0 6h2M9.5 5h2a3 3 0 0 1 0 6h-2M5.5 8h5"/>', 'link 20'],
+    ['share', 'Partager', '<circle class="t" cx="11.5" cy="4" r="1.8"/><circle class="t" cx="4.5" cy="8" r="1.8"/><circle class="t" cx="11.5" cy="12" r="1.8"/><path d="M6.1 7.1l3.8-2.2M6.1 8.9l3.8 2.2"/>', 'share 20'],
+    ['cloud', 'Nuage', '<path class="t" stroke="none" d="M4.5 12.5h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.3 7a2.8 2.8 0 0 0 .2 5.5z"/><path d="M5 12.5h-.5a2.8 2.8 0 0 1-.2-5.5A4 4 0 0 1 12 6.9a2.8 2.8 0 0 1-.5 5.6H11"/><path d="M8 13.5V8.5M6 10.5l2-2 2 2"/>', 'cloud 20'],
+    ['retry', 'Réessayer', '<circle class="t" stroke="none" cx="8" cy="8" r="5"/><path d="M13 8a5 5 0 1 1-1.8-3.85"/><path d="M12.8 2.5v3.3H9.5z" fill="currentColor"/>', 'retry 17'],
+    ['x', 'Fermer', '<path class="h" stroke-width="4" d="M4 4l8 8M12 4l-8 8"/><path d="M4 4l8 8M12 4l-8 8"/>', 'x 19'],
+    ['check', 'Valider', '<path class="h" stroke-width="4" d="M3.5 8.5l3 3 6-7"/><path d="M3.5 8.5l3 3 6-7"/>', 'check 19'],
+    ['plus', 'Ajouter', '<path class="h" stroke-width="4" d="M8 3v10M3 8h10"/><path d="M8 3v10M3 8h10"/>', 'plus 19'],
+    ['warn', 'Avertissement', '<path class="t" d="M7 3.7Q8 2 9 3.7L13.6 11.8Q14.5 13.5 12.6 13.5H3.4Q1.5 13.5 2.4 11.8Z"/><path d="M8 6.3v3.2"/><circle cx="8" cy="11.4" r=".85" fill="currentColor" stroke="none"/>', 'warn 19'],
+    ['info', 'Information', '<circle class="t" cx="8" cy="8" r="6.5"/><circle cx="8" cy="4.9" r=".9" fill="currentColor" stroke="none"/><path d="M8 7.3v4.2"/>', 'info 05, en duotone'],
+    ['more', 'Plus', '<circle class="t" stroke="none" cx="8" cy="3.8" r="1.9"/><circle class="t" stroke="none" cx="8" cy="8" r="1.9"/><circle class="t" stroke="none" cx="8" cy="12.2" r="1.9"/><circle cx="8" cy="3.8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="12.2" r="1" fill="currentColor" stroke="none"/>', 'more 19'],
+    ['chev', 'Chevron bas', '<path class="t" d="M3.5 5.5h9L8 11z"/>', 'chev 12'],
+    ['chevr', 'Chevron droite', '<path class="t" d="M5.5 3.5v9L11 8z"/>', 'chevr 12'],
+    ['chevu', 'Chevron haut', '<path class="t" d="M3.5 10.5h9L8 5z"/>', 'chevu 12'],
+    ['sort', 'Trier', '<path d="M8 2.5l3.5 4h-7z" fill="currentColor" stroke="none"/><path class="t" stroke="none" d="M8 13.5l-3.5-4h7z"/>', 'sort 12'],
+    ['play', 'Lecture', '<path class="t" d="M4.5 3v10l8.5-5z"/>', 'play 12'],
+    ['pause', 'Pause', '<rect class="t" x="4" y="3" width="3" height="10" rx="1"/><rect class="t" x="9" y="3" width="3" height="10" rx="1"/>', 'pause 12'],
+    ['open', 'Ouvrir', '<rect class="t" x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 10.5l4-4M7 6.5h3v3"/>', 'open 12'],
+    ['speaker', 'Son', '<path class="t" d="M2.5 5.5h2L8 2.5v11l-3.5-3h-2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z"/><path d="M9.5 6a3 3 0 0 1 0 4M11 4.5a5 5 0 0 1 0 7"/>', 'speaker 17'],
+    ['muted', 'Muet', '<path class="t" d="M2.5 5.5h2L8 2.5v11l-3.5-3h-2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z"/><path d="M10.5 6l4 4M14.5 6l-4 4"/>', 'muted 17'],
+    ['undo', 'Annuler', '<rect class="t" x="2.5" y="11" width="11" height="2.5" rx="1"/><path d="M5.5 3 3 5.5 5.5 8"/><path d="M3 5.5h7a2.5 2.5 0 0 1 2.5 2.5v.5"/>', 'undo 17'],
+    ['redo', 'Rétablir', '<rect class="t" x="2.5" y="11" width="11" height="2.5" rx="1"/><path d="M10.5 3 13 5.5 10.5 8"/><path d="M13 5.5H6A2.5 2.5 0 0 0 3.5 8v.5"/>', 'redo 17'],
+    ['mark-in', "Point d'entrée", '<path class="t" stroke="none" d="M5 6h8.5a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H5z"/><rect x="1.5" y="6" width="13" height="4" rx="1"/><path d="M6.5 3H5v10h1.5"/>', 'mark-in 17'],
+    ['mark-out', 'Point de sortie', '<path class="t" stroke="none" d="M11 6H2.5a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1H11z"/><rect x="1.5" y="6" width="13" height="4" rx="1"/><path d="M9.5 3H11v10H9.5"/>', 'mark-out 17'],
+    ['crop', 'Recadrer', '<rect class="t" stroke="none" x="4.5" y="4.5" width="7" height="7"/><path d="M4.5 1.5v10h10"/><path d="M1.5 4.5h10v10"/>', 'crop 05'],
+  ]
+
+  // The trash with rounded bottom corners, two radii; the board uses the one picked.
+  const TRASH = {
+    r1: '<path class="t" stroke="none" d="M4 4l.65 8.5a1 1 0 0 0 1 .95h4.7a1 1 0 0 0 1-.95L12 4z"/><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.65 8.5a1 1 0 0 0 1 .95h4.7a1 1 0 0 0 1-.95L12 4"/><path d="M6.8 6.5v4.5M9.2 6.5v4.5"/>',
+    r2: '<path class="t" stroke="none" d="M4 4l.55 7.6a2 2 0 0 0 2 1.9h2.9a2 2 0 0 0 2-1.9L12 4z"/><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.55 7.6a2 2 0 0 0 2 1.9h2.9a2 2 0 0 0 2-1.9L12 4"/><path d="M6.8 6.5v4.5M9.2 6.5v4.5"/>',
+    old: '<path class="t" stroke="none" d="M4 4l.7 9.5h6.6L12 4z"/><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4"/><path d="M6.8 6.5v4.5M9.2 6.5v4.5"/>',
+  }
+  let trash = 'r1'
+  const INFO_OLD = '<circle cx="8" cy="8" r="6.5"/><circle cx="8" cy="4.9" r=".9" fill="currentColor" stroke="none"/><path d="M8 7.3v4.2"/>'
+
+  // ── The palettes (docs/design/palettes.json), plus the app's current theme ──
+  const PALETTES = [
+    { name: 'App actuelle — clair', ground: '#F9FAFB', main: '#1B1B1B', support: '#8A8D93', accent: '#005FB8' },
+    { name: 'App actuelle — sombre', ground: '#272727', main: '#FFFFFF', support: '#9A9A9A', accent: '#60CDFF' },
+    { name: 'Rec', ground: '#FFFFFF', main: '#111111', support: '#9AA0A8', accent: '#E5322D' },
+    { name: 'Nuit', ground: '#16181D', main: '#FFFFFF', support: '#5B616D', accent: '#FF5A4E' },
+    { name: 'Fluent', ground: '#EEF5FC', main: '#0B2545', support: '#60CDFF', accent: '#005FB8' },
+    { name: 'Braise', ground: '#1A0E08', main: '#FF7A1A', support: '#7A3A12', accent: '#FFD08A' },
+    { name: 'Glacier', ground: '#E8FBF6', main: '#0E3B43', support: '#7FD6C2', accent: '#00A37A' },
+    { name: 'Mono', ground: '#FFFFFF', main: '#111111', support: '#111111', accent: '#111111' },
+  ]
+
+  let tint = 'ink', size = 16
+  const d = id => id === 'trash' ? TRASH[trash] : SET.find(s => s[0] === id)[2]
+  const svg = (body, px) => `<svg class="ic" width="${px}" height="${px}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
+  const vars = p => `--ground:${p.ground};--main:${p.main};--support:${p.support};--accent:${p.accent}`
+
+  const NAV = [['lib', 'Bibliothèque', ''], ['all', 'Tout', 'sub on'], ['clip', 'Clips', 'sub'], ['cam', 'Screenshots', 'sub'], ['game', 'Jeux', 'sub'], ['scissors', 'Éditeur', ''], [null], ['gear', 'Réglages', ''], ['home', 'Général', 'sub'], ['kbd', 'Raccourcis', 'sub'], ['vid', 'Enregistrement', 'sub'], ['search', 'Détection', 'sub'], ['share', 'Partage', 'sub']]
+
+  function render() {
+    document.getElementById('boards').innerHTML = PALETTES.map(p => `
+      <section class="pal" data-tint="${tint}" style="${vars(p)}">
+        <h2>${p.name} <span class="sw"><i style="background:${p.ground}" title="fond"></i><i style="background:${p.main}" title="principal"></i><i style="background:${p.support}" title="appui"></i><i style="background:${p.accent}" title="accent"></i></span></h2>
+        <div class="nav">${NAV.map(([id, label, cls]) => id ? `<div class="${cls}">${svg(d(id), 16)}${label}</div>` : '<div class="sep"></div>').join('')}</div>
+        <div class="grid">${SET.map(([id, label, , from]) => `<div title="${label} — ${id} (depuis ${from})">${svg(d(id), size)}<span>${label}</span></div>`).join('')}</div>
+      </section>`).join('')
+
+    const two = [PALETTES[4], PALETTES[3]]
+    const fig = (body, cap, extra = '') => `<figure ${extra}><div class="duo">${two.map(p => `<div class="pal" data-tint="${tint}" style="${vars(p)};display:block;padding:8px;border:0">${svg(body, 32)}</div>`).join('')}</div>${cap}</figure>`
+    document.getElementById('pending-row').innerHTML =
+      fig(TRASH.old, 'Corbeille 19 telle quelle') +
+      fig(TRASH.r1, `<button data-trash="r1" aria-pressed="${trash === 'r1'}">Coins arrondis, rayon 1</button>`) +
+      fig(TRASH.r2, `<button data-trash="r2" aria-pressed="${trash === 'r2'}">Coins arrondis, rayon 2</button>`) +
+      fig(INFO_OLD, 'Information 05 telle quelle') +
+      fig(d('info'), 'Information 05 en duotone')
+    document.querySelectorAll('[data-trash]').forEach(b => b.onclick = () => { trash = b.dataset.trash; render() })
+  }
+
+  const op = document.getElementById('op')
+  document.querySelectorAll('header [data-tint]').forEach(b => b.onclick = () => {
+    tint = b.dataset.tint
+    document.querySelectorAll('header [data-tint]').forEach(x => x.setAttribute('aria-pressed', x === b))
+    // The support tone is already a mid tone: it is used as is. Ink and accent are toned down.
+    op.value = { ink: .3, support: 1, accent: .35 }[tint]
+    op.oninput()
+    render()
+  })
+  document.querySelectorAll('[data-size]').forEach(b => b.onclick = () => {
+    size = +b.dataset.size
+    document.querySelectorAll('[data-size]').forEach(x => x.setAttribute('aria-pressed', x === b))
+    render()
+  })
+  op.oninput =() => { document.body.style.setProperty('--tint-o', op.value); document.getElementById('opv').textContent = Math.round(op.value * 100) + ' %' }
+  op.oninput()
+  render()
+</script>
+</body>
+</html>

@@ -13,7 +13,7 @@ use crate::state::AppState;
 use crate::status::{EngineStatus, Toast, tray_tooltip};
 use crate::windows::{self, Page};
 
-const TRAY_ID: &str = "main";
+pub(crate) const TRAY_ID: &str = "main";
 
 const ID_LIBRARY: &str = "library";
 const ID_CLIP: &str = "clip";
@@ -102,15 +102,13 @@ pub fn create(app: &AppHandle, status: &EngineStatus, hotkeys: &HotkeyConfig) ->
             &quit,
         ],
     )?;
-    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
+    let tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip(tray_tooltip(status))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(on_menu_event)
-        .on_tray_icon_event(on_tray_icon_event);
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
+        .on_tray_icon_event(on_tray_icon_event)
+        .icon(crate::icons::tray(app));
     tray.build(app)?;
     let items = TrayItems {
         menu,

@@ -19,7 +19,7 @@ export function navEntries(
   const library = route.page === 'library'
   const view = (label: string, kind: MediaKind | null): NavEntry => ({
     label,
-    icon: kind === 'clip' ? 'clip' : kind === 'screenshot' ? 'cam' : 'lib',
+    icon: kind === 'clip' ? 'clip' : kind === 'screenshot' ? 'cam' : 'all',
     active: library && route.kind === kind,
     onclick: () => go({ page: 'library', kind }),
   })

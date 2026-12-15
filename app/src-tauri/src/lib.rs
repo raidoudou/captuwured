@@ -9,6 +9,7 @@ pub mod edit_protocol;
 pub mod editor;
 pub mod exports;
 pub mod host;
+pub mod icons;
 pub mod logging;
 pub mod protocol;
 pub mod shares;
@@ -156,6 +157,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
 
     tray::create(app, &state.host.status(), &state.host.hotkeys())
         .map_err(|e| format!("Zone de notification : {e}"))?;
+    icons::watch(app);
     if let Some(message) = &library_error {
         tracing::error!("{message}");
         notify(app, Toast::error(message.clone()));
@@ -234,6 +236,15 @@ pub(crate) fn stop_work(state: &AppState) -> bool {
     state.host.shutdown();
     let exports = state.exports.stop(EXPORT_STOP_TIMEOUT);
     shares && exports
+}
+
+/// The context of the app. Its default window icon would be the largest
+/// image of `icon.ico`: the tile of the .exe and of the installer, which
+/// is theirs only. Windows (and the tray) show the bare mark instead.
+fn context() -> tauri::Context {
+    let mut context = tauri::generate_context!();
+    context.set_default_window_icon(Some(icons::default_window()));
+    context
 }
 
 /// Runs the app until it exits.
@@ -322,7 +333,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!());
+        .build(context());
     let app = match built {
         Ok(app) => app,
         Err(e) => fatal(&e.to_string()),

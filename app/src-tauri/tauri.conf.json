@@ -28,6 +28,7 @@
       "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": {
         "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
         "languages": ["French", "English"],
         "installerHooks": "installer-hooks.nsh"
       }

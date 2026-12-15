@@ -136,11 +136,12 @@ tierces, puis la commiter :
 .\scripts\third-party-licenses.ps1
 ```
 
-Le logo (« Anneau tranché ») vient de `docs\design\logo\` : `make.py` écrit ses fichiers et la source de l'icône,
-`app\src-tauri\icons\source.svg`. Pour régénérer les icônes : `python docs\design\logo\make.py` puis, depuis `app\` :
-`npm run tauri icon src-tauri/icons/source.svg` ; supprimer les dossiers `android\` et `ios\` qu'il crée et copier
-`src-tauri\icons\icon.ico` vers `public\favicon.ico`. Dans l'interface, le logo (`Logo.svelte`) prend la couleur
-d'accent du thème ; l'icône Windows reste fixe (bleu par défaut).
+Le logo (« Anneau tranché ») vient de `docs\design\logo\`. `python docs\design\logo\make.py` (avec Pillow) écrit ses
+fichiers et toutes les icônes de l'app : `app\src-tauri\icons\` (via `npm run tauri icon`), les petites tailles
+calées sur la grille de pixels (`icons\sized\`, `icon.ico`) et le favicon. Le logo est d'une seule couleur : noir
+en thème clair, blanc en thème sombre (`--logo` dans l'interface). Les icônes de la zone de notification et des
+fenêtres suivent le thème de la barre des tâches de Windows et changent en direct ; celle du `.exe` et de l'installeur
+(menu Démarrer, Explorateur) est fixée à la compilation : marque blanche sur une tuile sombre arrondie avec contour.
 
 ## FFmpeg épinglé
 

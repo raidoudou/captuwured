@@ -1,47 +1,53 @@
 <script lang="ts" module>
-  // The line icons of the mockup (16 × 16, stroke of the text color).
+  // The duotone icons (16 × 16; docs/design/icons/duotone.html). Two
+  // colours: the ink (stroke and small solid details) is the text colour;
+  // the tint (class "t": a filled area, class "h": a halo stroke) is
+  // `--tint` at `--tint-o`, both set by the theme. An icon in a selected
+  // control takes its tint at full opacity (see the style below).
   const PATHS = {
-    clip: '<rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/><path d="M6.5 6.2v3.6L9.8 8z" fill="currentColor" stroke="none"/>',
-    cam: '<path d="M2 5.5h2.6L6 3.5h4l1.4 2H14v7H2z"/><circle cx="8" cy="8.8" r="2.1"/>',
-    folder: '<path d="M1.5 3.5h4.5l1.5 1.5h7v7.5h-13z"/>',
-    gear: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',
-    x: '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>',
-    rename: '<path d="M9.5 2.5l3.5 3.5-6.8 6.8H2.7V9.3z"/><path d="M8.2 3.8l3.5 3.5"/>',
-    trash: '<path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4"/>',
-    search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4L14 14"/>',
-    more: '<circle cx="3.5" cy="8" r=".9" fill="currentColor"/><circle cx="8" cy="8" r=".9" fill="currentColor"/><circle cx="12.5" cy="8" r=".9" fill="currentColor"/>',
-    chev: '<path d="M4 6l4 4 4-4"/>',
-    chevr: '<path d="M6 4l4 4-4 4"/>',
-    chevu: '<path d="M4 10l4-4 4 4"/>',
-    lib: '<rect x="1.5" y="2" width="5.5" height="5" rx="1"/><rect x="9" y="2" width="5.5" height="5" rx="1"/><rect x="1.5" y="9" width="5.5" height="5" rx="1"/><rect x="9" y="9" width="5.5" height="5" rx="1"/>',
-    check: '<path d="M3.5 8.5l3 3 6-7"/>',
-    tiles: '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><circle cx="5.5" cy="6.5" r="1.2"/><path d="M14.5 11l-4-3.5-6.5 6"/>',
-    list: '<rect x="1.5" y="3" width="3" height="3" rx=".6"/><rect x="1.5" y="10" width="3" height="3" rx=".6"/><path d="M7 4.5h7.5M7 11.5h7.5"/>',
-    details: '<path d="M1.5 3.5h13M1.5 8h13M1.5 12.5h13M5.5 2v12"/>',
-    warn: '<path d="M8 2l6.5 11.5h-13z"/><path d="M8 6.5v3.2M8 11.6v.1"/>',
-    info: '<circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.1"/>',
-    sort: '<path d="M5 2.5v11M2.5 11l2.5 2.5L7.5 11M11 13.5v-11M8.5 5L11 2.5 13.5 5"/>',
-    open: '<path d="M3.5 3l9 5-9 5z"/>',
-    home: '<path d="M2.5 7L8 2.5 13.5 7v6.5h-11z"/>',
-    kbd: '<rect x="1.5" y="4" width="13" height="8" rx="1.2"/><path d="M4 6.5h.1M6.5 6.5h.1M9 6.5h.1M11.5 6.5h.1M5 9.5h6"/>',
-    vid: '<rect x="1.5" y="3.5" width="9.5" height="9" rx="1.2"/><path d="M11 7l3.5-2v6L11 9"/>',
-    game: '<path d="M4.5 4.5h7a3 3 0 0 1 3 3.2l-.4 3.2a1.6 1.6 0 0 1-2.8.8L9.8 10H6.2l-1.5 1.7a1.6 1.6 0 0 1-2.8-.8l-.4-3.2a3 3 0 0 1 3-3.2z"/><path d="M5 6.6v2M4 7.6h2M10.6 7.6h.1M12 7.6h.1"/>',
-    plus: '<path d="M8 3v10M3 8h10"/>',
-    speaker: '<path d="M2 6h3l4-3v10l-4-3H2z"/><path d="M11.5 5.5a3.5 3.5 0 0 1 0 5"/>',
-    muted: '<path d="M2 6h3l4-3v10l-4-3H2z"/><path d="M11 6l4 4M15 6l-4 4"/>',
-    scissors: '<circle cx="4" cy="4.5" r="2"/><circle cx="4" cy="11.5" r="2"/><path d="M5.7 5.6L14 12M5.7 10.4L14 4"/>',
-    play: '<path d="M5 3.2v9.6L12.8 8z" fill="currentColor"/>',
-    pause: '<path d="M5 3.5v9M11 3.5v9" stroke-width="2.2"/>',
-    undo: '<path d="M5.5 3.5L2.5 6.5l3 3"/><path d="M2.5 6.5h7a4 4 0 0 1 0 8H7"/>',
-    redo: '<path d="M10.5 3.5l3 3-3 3"/><path d="M13.5 6.5h-7a4 4 0 0 0 0 8H9"/>',
-    'mark-in': '<path d="M6 2.5H3.5v11H6"/><path d="M8 8h5.5M11 5.5L13.5 8 11 10.5"/>',
-    'mark-out': '<path d="M10 2.5h2.5v11H10"/><path d="M2.5 8H8M5.5 5.5L8 8l-2.5 2.5"/>',
-    crop: '<path d="M4.5 1.5v10h10"/><path d="M1.5 4.5h10v10"/>',
-    share: '<path d="M8 10V2.5M5 5.5l3-3 3 3"/><path d="M2.5 9.5v4h11v-4"/>',
-    cloud: '<path d="M4.5 12.5h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.3 7a2.8 2.8 0 0 0 .2 5.5z"/>',
-    copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>',
-    link: '<path d="M6.8 9.2l2.4-2.4"/><path d="M7.5 4.5l1.2-1.2a2.6 2.6 0 0 1 3.7 3.7l-1.2 1.2M8.5 11.5l-1.2 1.2a2.6 2.6 0 0 1-3.7-3.7l1.2-1.2"/>',
-    retry: '<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M11.8 1.8v2.9H8.9"/>',
+    lib: '<rect class="t" stroke="none" x="2.5" y="6" width="11" height="7.5" rx="1"/><rect x="1.5" y="2.5" width="13" height="3.5" rx=".8"/><path d="M2.5 6v6.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V6M6.5 8.5h3"/>',
+    all: '<rect class="t" x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect class="t" x="9" y="9" width="5" height="5" rx="1"/>',
+    scissors: '<circle class="t" cx="3.9" cy="3.9" r="1.7"/><circle class="t" cx="3.9" cy="8.5" r="1.7"/><path d="M5.4 4.8l8.1 4.4M5.4 7.6l8.1-4.4M2.2 13.2h2M7 13.2h2M11.8 13.2h2"/>',
+    game: '<rect class="t" x="3.5" y="1.5" width="9" height="13" rx="1.5"/><rect x="5.5" y="3.5" width="5" height="4" rx=".5"/><path d="M6.4 9.4v2.2M5.3 10.5h2.2"/><circle cx="10.2" cy="10.5" r=".95" fill="currentColor" stroke="none"/>',
+    gear: '<path d="M4 2v2.3M4 7.7V14M8 2v6.3M8 11.7V14M12 2v1.3M12 6.7V14"/><circle class="t" cx="4" cy="6" r="1.7"/><circle class="t" cx="8" cy="10" r="1.7"/><circle class="t" cx="12" cy="5" r="1.7"/>',
+    home: '<path class="t" stroke="none" d="M1.5 5.5h13v6.8a1.2 1.2 0 0 1-1.2 1.2H2.7a1.2 1.2 0 0 1-1.2-1.2z"/><rect x="1.5" y="2.5" width="13" height="11" rx="1.2"/><path d="M1.5 5.5h13M3.6 4h.01M5.2 4h.01"/>',
+    kbd: '<rect class="t" x="6.4" y="3" width="3.2" height="3.2" rx=".6"/><rect x="1.5" y="8.6" width="3.2" height="3.2" rx=".6"/><rect x="6.4" y="8.6" width="3.2" height="3.2" rx=".6"/><rect x="11.3" y="8.6" width="3.2" height="3.2" rx=".6"/>',
+    vid: '<rect class="t" x="1.5" y="4" width="9.5" height="8" rx="1.5"/><path d="M11 6.8l2.9-1.7a.4.4 0 0 1 .6.35v5.1a.4.4 0 0 1-.6.35L11 9.2"/>',
+    clip: '<rect class="t" x="1.5" y="1.5" width="13" height="9" rx="1.5"/><path d="M6.8 3.8v4.4L10.3 6z" fill="currentColor" stroke="none"/><path class="h" d="M2 13.5h12"/><path d="M2 13.5h5"/><circle cx="7" cy="13.5" r="1.5" fill="currentColor" stroke="none"/>',
+    cam: '<path class="t" d="M1.5 6A1.5 1.5 0 0 1 3 4.5h1.8L6 2.5h4l1.2 2H13A1.5 1.5 0 0 1 14.5 6v6a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12z"/><circle cx="8" cy="8.8" r="2.5"/>',
+    folder: '<path class="t" d="M1.5 4a1 1 0 0 1 1-1h3.6l1.5 1.5h5.9a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>',
+    tiles: '<rect class="t" x="1.5" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1"/><rect class="t" x="9" y="9" width="5.5" height="5.5" rx="1"/>',
+    image: '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path class="t" stroke="none" d="M14.5 11l-4-3.5-6.5 6h9a1.5 1.5 0 0 0 1.5-1.5z"/><path d="M14.5 11l-4-3.5-6.5 6"/><circle cx="5.5" cy="6.2" r="1.3"/>',
+    list: '<rect class="t" x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M4.5 5h0M6.5 5h5M4.5 8h0M6.5 8h5M4.5 11h0M6.5 11h5"/>',
+    details: '<path class="t" stroke="none" d="M1.5 4A1.5 1.5 0 0 1 3 2.5h10A1.5 1.5 0 0 1 14.5 4v2.2h-13z"/><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 6.2h13M1.5 9.8h13M5.5 2.5v11"/>',
+    search: '<circle class="t" cx="6.8" cy="6.8" r="4.8"/><path d="M10.3 10.3l4.2 4.2"/><path d="M4.4 6.4a2.5 2.5 0 0 1 2-2"/>',
+    rename: '<rect class="t" stroke="none" x="1.5" y="4.5" width="13" height="7" rx="1.5"/><path d="M8.5 4.5H3A1.5 1.5 0 0 0 1.5 6v4A1.5 1.5 0 0 0 3 11.5h5.5M11.5 4.5H13A1.5 1.5 0 0 1 14.5 6v4a1.5 1.5 0 0 1-1.5 1.5h-1.5"/><path d="M4 8h2.5"/><path d="M10 2.5v11M8.8 2.5h2.4M8.8 13.5h2.4"/>',
+    trash: '<path class="t" stroke="none" d="M4 4l.65 8.5a1 1 0 0 0 1 .95h4.7a1 1 0 0 0 1-.95L12 4z"/><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.65 8.5a1 1 0 0 0 1 .95h4.7a1 1 0 0 0 1-.95L12 4"/><path d="M6.8 6.5v4.5M9.2 6.5v4.5"/>',
+    copy: '<rect class="t" x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>',
+    link: '<path class="t" stroke="none" d="M6.5 5h-2a3 3 0 0 0 0 6h2zM9.5 5h2a3 3 0 0 1 0 6h-2z"/><path d="M6.5 5h-2a3 3 0 0 0 0 6h2M9.5 5h2a3 3 0 0 1 0 6h-2M5.5 8h5"/>',
+    share: '<circle class="t" cx="11.5" cy="4" r="1.8"/><circle class="t" cx="4.5" cy="8" r="1.8"/><circle class="t" cx="11.5" cy="12" r="1.8"/><path d="M6.1 7.1l3.8-2.2M6.1 8.9l3.8 2.2"/>',
+    cloud: '<path class="t" stroke="none" d="M4.5 12.5h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.3 7a2.8 2.8 0 0 0 .2 5.5z"/><path d="M5 12.5h-.5a2.8 2.8 0 0 1-.2-5.5A4 4 0 0 1 12 6.9a2.8 2.8 0 0 1-.5 5.6H11"/><path d="M8 13.5V8.5M6 10.5l2-2 2 2"/>',
+    retry: '<circle class="t" stroke="none" cx="8" cy="8" r="5"/><path d="M13 8a5 5 0 1 1-1.8-3.85"/><path d="M12.8 2.5v3.3H9.5z" fill="currentColor"/>',
+    x: '<path class="h" stroke-width="4" d="M4 4l8 8M12 4l-8 8"/><path d="M4 4l8 8M12 4l-8 8"/>',
+    check: '<path class="h" stroke-width="4" d="M3.5 8.5l3 3 6-7"/><path d="M3.5 8.5l3 3 6-7"/>',
+    plus: '<path class="h" stroke-width="4" d="M8 3v10M3 8h10"/><path d="M8 3v10M3 8h10"/>',
+    warn: '<path class="t" d="M7 3.7Q8 2 9 3.7L13.6 11.8Q14.5 13.5 12.6 13.5H3.4Q1.5 13.5 2.4 11.8Z"/><path d="M8 6.3v3.2"/><circle cx="8" cy="11.4" r=".85" fill="currentColor" stroke="none"/>',
+    info: '<circle class="t" cx="8" cy="8" r="6.5"/><circle cx="8" cy="4.9" r=".9" fill="currentColor" stroke="none"/><path d="M8 7.3v4.2"/>',
+    more: '<circle class="t" stroke="none" cx="8" cy="3.8" r="1.9"/><circle class="t" stroke="none" cx="8" cy="8" r="1.9"/><circle class="t" stroke="none" cx="8" cy="12.2" r="1.9"/><circle cx="8" cy="3.8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="12.2" r="1" fill="currentColor" stroke="none"/>',
+    chev: '<path class="t" d="M3.5 5.5h9L8 11z"/>',
+    chevr: '<path class="t" d="M5.5 3.5v9L11 8z"/>',
+    chevu: '<path class="t" d="M3.5 10.5h9L8 5z"/>',
+    sort: '<path d="M8 2.5l3.5 4h-7z" fill="currentColor" stroke="none"/><path class="t" stroke="none" d="M8 13.5l-3.5-4h7z"/>',
+    play: '<path class="t" d="M4.5 3v10l8.5-5z"/>',
+    pause: '<rect class="t" x="4" y="3" width="3" height="10" rx="1"/><rect class="t" x="9" y="3" width="3" height="10" rx="1"/>',
+    open: '<rect class="t" x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 10.5l4-4M7 6.5h3v3"/>',
+    speaker: '<path class="t" d="M2.5 5.5h2L8 2.5v11l-3.5-3h-2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z"/><path d="M9.5 6a3 3 0 0 1 0 4M11 4.5a5 5 0 0 1 0 7"/>',
+    muted: '<path class="t" d="M2.5 5.5h2L8 2.5v11l-3.5-3h-2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z"/><path d="M10.5 6l4 4M14.5 6l-4 4"/>',
+    undo: '<rect class="t" x="2.5" y="11" width="11" height="2.5" rx="1"/><path d="M5.5 3 3 5.5 5.5 8"/><path d="M3 5.5h7a2.5 2.5 0 0 1 2.5 2.5v.5"/>',
+    redo: '<rect class="t" x="2.5" y="11" width="11" height="2.5" rx="1"/><path d="M10.5 3 13 5.5 10.5 8"/><path d="M13 5.5H6A2.5 2.5 0 0 0 3.5 8v.5"/>',
+    'mark-in': '<path class="t" stroke="none" d="M5 6h8.5a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H5z"/><rect x="1.5" y="6" width="13" height="4" rx="1"/><path d="M6.5 3H5v10h1.5"/>',
+    'mark-out': '<path class="t" stroke="none" d="M11 6H2.5a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1H11z"/><rect x="1.5" y="6" width="13" height="4" rx="1"/><path d="M9.5 3H11v10H9.5"/>',
+    crop: '<rect class="t" stroke="none" x="4.5" y="4.5" width="7" height="7"/><path d="M4.5 1.5v10h10"/><path d="M1.5 4.5h10v10"/>',
   } as const
 
   export type IconName = keyof typeof PATHS
@@ -68,5 +74,23 @@
     display: inline-block;
     flex: none;
     vertical-align: middle;
+  }
+
+  /* The tint, from the theme (fallback: the ink at 30 %). The drawings come
+     through {@html}, hence :global. */
+  .ic :global(.t) {
+    fill: var(--tint, currentColor);
+    fill-opacity: var(--tint-o, 0.3);
+  }
+
+  .ic :global(.h) {
+    stroke: var(--tint, currentColor);
+    stroke-opacity: var(--tint-o, 0.3);
+  }
+
+  /* In a selected control (the current page, a pressed toggle, the chosen
+     option), the tint is at full opacity. */
+  :global(:is([aria-current='page'], [aria-pressed='true'], [aria-checked='true'], .on)) .ic {
+    --tint-o: 1;
   }
 </style>

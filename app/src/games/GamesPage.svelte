@@ -96,7 +96,7 @@
       entries: [
         { label: 'Afficher dans la bibliothèque', icon: 'lib', run: () => onopen(tile.game) },
         null,
-        { label: "Changer l'image…", icon: 'tiles', run: () => void changeImage(tile) },
+        { label: "Changer l'image…", icon: 'image', run: () => void changeImage(tile) },
         ...(tile.cover ? [{ label: 'Image par défaut', icon: 'retry' as const, run: () => void clearImage(tile) }] : []),
       ],
     }

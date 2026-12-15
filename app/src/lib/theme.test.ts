@@ -133,6 +133,7 @@ describe('theme.css', () => {
       ['--dim', '#8A8D93', '#9D9D9D'],
       ['--acc', '#005FB8', '#60CDFF'],
       ['--on-acc', '#FFFFFF', '#000000'],
+      ['--logo', '#1B1B1B', '#FFFFFF'],
       ['--line', 'rgba(0,0,0,.08)', 'rgba(255,255,255,.08)'],
       ['--ok', '#0F7B0F', '#6CCB5F'],
       ['--ok-bg', '#DFF6DD', '#393D1B'],

@@ -1,4 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-<title>Raidtech Clipper, accent sombre</title>
-<path fill="#60CDFF" d="M78 213.67A92 92 0 0 1 170 54.33L153 83.77A58 58 0 0 0 95 184.23Z"/><path fill="#60CDFF" d="M87.23 164.85A48 48 0 0 1 132.34 86.73L130.95 94.61A40 40 0 0 0 93.36 159.71Z"/><g transform="translate(9 -16)"><path fill="#60CDFF" d="M170 54.33A92 92 0 0 1 78 213.67L95 184.23A58 58 0 0 0 153 83.77Z"/></g>
+<title>Raidtech Clipper, thème sombre</title>
+<path fill="#FFFFFF" d="M78 213.67A92 92 0 0 1 170 54.33L153 83.77A58 58 0 0 0 95 184.23Z"/><path fill="#FFFFFF" d="M87.23 164.85A48 48 0 0 1 132.34 86.73L130.95 94.61A40 40 0 0 0 93.36 159.71Z"/><path fill="#FFFFFF" d="M179 38.33A92 92 0 0 1 87 197.67L104 168.23A58 58 0 0 0 162 67.77Z"/>
 </svg>

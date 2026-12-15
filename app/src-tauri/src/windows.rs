@@ -153,13 +153,14 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
     // Before its page can ask anything.
     PICKER.window_opened();
     // Closing it destroys it: the default of Tauri, nothing keeps it hidden.
-    WebviewWindowBuilder::new(app, MAIN.label, WebviewUrl::App(MAIN.page.into()))
+    let window = WebviewWindowBuilder::new(app, MAIN.label, WebviewUrl::App(MAIN.page.into()))
         .title(MAIN.title)
         .inner_size(MAIN.size.0, MAIN.size.1)
         .min_inner_size(MAIN.min_size.0, MAIN.min_size.1)
         .decorations(MAIN.decorations)
         .shadow(true)
         .build()?;
+    crate::icons::set_window_icon(&window);
     Ok(())
 }
 
