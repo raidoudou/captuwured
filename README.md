@@ -153,7 +153,9 @@ fenêtres suivent le thème de la barre des tâches de Windows et changent en di
 
 Le projet compile son propre FFmpeg, **réduit** à ce que l'app utilise : encodeurs AMF et AAC, décodage H.264, HEVC
 et AV1 (dav1d), PNG (zlib), mux MP4 et quelques filtres pour l'éditeur (dont `avgblur`, sous licence MIT, pour le fond
-flou : `boxblur` exigerait une build GPL). Les DLL font environ 13 Mo, contre 160 Mo
+flou : `boxblur` exigerait une build GPL). Pour les autres formats d'export s'ajoutent les mux Matroska, WebM et GIF,
+l'encodeur Opus (libopus), l'encodeur GIF et ses filtres de palette, et l'encodeur WebP (libwebp) ; Opus et libwebp
+sont compilés en statique dans les DLL. Les DLL font environ 13 Mo, contre 160 Mo
 pour un build complet. La recette est dans `scripts\ffmpeg\` :
 
 - `Dockerfile` : la chaîne de compilation (Ubuntu, MinGW-w64), dans un conteneur Linux ;
@@ -193,8 +195,8 @@ La version majeure de FFmpeg doit rester celle que prend en charge la crate `ffm
 
 - Raidtech Clipper : GPL-3.0-or-later (`LICENSE`).
 - FFmpeg : bibliothèques sous LGPL-2.1-or-later, compilées par le projet sans modification des sources, liées
-  dynamiquement et remplaçables par l'utilisateur. Elles contiennent dav1d (BSD-2-Clause), zlib (licence zlib) et les
-  en-têtes AMD AMF (MIT), dont les notices sont jointes. Version exacte, sources et conditions :
+  dynamiquement et remplaçables par l'utilisateur. Elles contiennent dav1d (BSD-2-Clause), zlib (licence zlib), Opus et
+  libwebp (BSD-3-Clause) et les en-têtes AMD AMF (MIT), dont les notices sont jointes. Version exacte, sources et conditions :
   `app\src-tauri\licenses\FFMPEG.md`.
 - Crates Rust et paquets npm inclus dans l'app : `app\src-tauri\licenses\THIRD-PARTY.txt`, généré par
   `scripts\third-party-licenses.ps1`.

@@ -6,4 +6,4 @@
 # url: where the archive is published (a GitHub release asset), or "-" while it is not:
 # then build it with scripts/build-ffmpeg.ps1 and install it with setup-ffmpeg.ps1 -Archive.
 # version  url  archive (without .zip)  SHA-256 of the archive
-9.1  -  raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim  fc3843a4c470bd01d9f010c6762a64c1e5facf978ef7f79de05146403f622ac3
+9.1  -  raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim  eb2534eb26692bb3893bc841e8a60752eaaa3fe6bdc1fe54684f04227cbff6a3

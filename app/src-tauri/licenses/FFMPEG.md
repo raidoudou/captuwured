@@ -8,9 +8,11 @@ Le projet les compile lui-même, sans modifier les sources de FFmpeg, en version
 ce que l'app utilise. Elles comprennent les encodeurs AMD AMF, l'encodeur AAC, et le décodage H.264, HEVC et AV1 pour
 les miniatures et l'éditeur, et les quelques filtres de l'éditeur (coupe, rognage, mise à l'échelle, volume et mixage
 du son, fond flou du format vertical : `split`, `avgblur`, `overlay`, `setsar`). Le flou utilise `avgblur` (licence
-MIT, appliqué deux fois) et non `boxblur`, qui exige une build GPL. La recette complète est dans le dossier
-`scripts/ffmpeg/` des sources de Raidtech Clipper : `Dockerfile`, `build.sh`, et `sources.txt` qui donne les archives
-et leurs empreintes. La compilation est reproductible : la même recette redonne des fichiers identiques au bit près.
+MIT, appliqué deux fois) et non `boxblur`, qui exige une build GPL. S'y ajoutent les autres formats d'export : les
+conteneurs Matroska (MKV), WebM et GIF à côté du MP4, l'encodeur audio Opus (libopus) pour le WebM, l'encodeur GIF et
+ses filtres (`fps`, `palettegen`, `paletteuse`), et l'encodeur WebP (libwebp) pour les screenshots. La recette complète
+est dans le dossier `scripts/ffmpeg/` des sources de Raidtech Clipper : `Dockerfile`, `build.sh`, et `sources.txt` qui
+donne les archives et leurs empreintes. La compilation est reproductible : la même recette redonne des fichiers identiques au bit près.
 
 ## Licences
 
@@ -18,6 +20,10 @@ et leurs empreintes. La compilation est reproductible : la même recette redonne
   `--enable-version3`.
 - **dav1d** (décodeur AV1, compilé dans `avcodec-63.dll`) : licence BSD à 2 clauses (`dav1d-LICENSE.txt`).
 - **zlib** (décodage PNG des miniatures, compilé dans `avcodec-63.dll`) : licence zlib (`zlib-LICENSE.txt`).
+- **Opus** (libopus, encodeur audio du WebM, compilé dans `avcodec-63.dll`) : licence BSD à 3 clauses
+  (`opus-LICENSE.txt`).
+- **libwebp** et sa bibliothèque **libsharpyuv** (encodeur WebP des screenshots, compilés dans `avcodec-63.dll`) :
+  licence BSD à 3 clauses (`libwebp-LICENSE.txt`), avec la concession de brevets de Google (`libwebp-PATENTS.txt`).
 - **En-têtes AMD AMF** (interfaces des encodeurs `*_amf`, compilées dans `avcodec-63.dll`) : licence MIT
   (`AMF-LICENSE.txt`). Le pilote AMD fournit le moteur AMF ; l'app n'en distribue aucun.
 - **Filtre `avgblur`** de FFmpeg (`libavfilter/vf_avgblur.c`, compilé dans `avfilter-12.dll`) : licence MIT, avis
@@ -54,9 +60,11 @@ La LGPL complète la GNU GPL ; le texte de la GPL v3, licence de Raidtech Clippe
 | FFmpeg | `n9.1-34-g0cad0744d7`, commit [`0cad0744d7b8346c4100412f72cf338f814862d9`](https://github.com/FFmpeg/FFmpeg/commit/0cad0744d7b8346c4100412f72cf338f814862d9) (branche `release/9.1`) |
 | dav1d | 1.5.5 |
 | zlib | 1.3.2 |
+| Opus | 1.5.2 |
+| libwebp | 1.5.0 |
 | En-têtes AMF | v1.5.3 |
 | Archive du build | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim.zip` |
-| SHA-256 de l'archive | `fc3843a4c470bd01d9f010c6762a64c1e5facf978ef7f79de05146403f622ac3` |
+| SHA-256 de l'archive | `eb2534eb26692bb3893bc841e8a60752eaaa3fe6bdc1fe54684f04227cbff6a3` |
 
 La ligne `configure` exacte et l'empreinte de chaque source sont dans le fichier `BUILDINFO.txt` de l'archive.
 
@@ -64,11 +72,13 @@ La ligne `configure` exacte et l'empreinte de chaque source sont dans le fichier
 
 Chaque release publique de Raidtech Clipper joint
 `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-sources.tar`. Ce fichier contient les archives sources
-exactes (FFmpeg, dav1d, zlib, en-têtes AMF) et la recette de compilation. Sources officielles :
+exactes (FFmpeg, dav1d, zlib, Opus, libwebp, en-têtes AMF) et la recette de compilation. Sources officielles :
 
 - FFmpeg : <https://git.ffmpeg.org/ffmpeg.git> (miroir <https://github.com/FFmpeg/FFmpeg>) ;
 - dav1d : <https://code.videolan.org/videolan/dav1d> ;
 - zlib : <https://github.com/madler/zlib> ;
+- Opus : <https://opus-codec.org/> (dépôt <https://gitlab.xiph.org/xiph/opus>) ;
+- libwebp : <https://chromium.googlesource.com/webm/libwebp> ;
 - en-têtes AMF : <https://github.com/GPUOpen-LibrariesAndSDKs/AMF>.
 
 Le code source de Raidtech Clipper (GPL-3.0-or-later) est publié avec le projet.

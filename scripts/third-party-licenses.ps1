@@ -167,7 +167,7 @@ $line = "=" * 78
 [void]$sb.AppendLine("Généré par scripts/third-party-licenses.ps1 (ne pas modifier à la main).")
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("Raidtech Clipper est sous GPL-3.0-or-later (LICENSE). FFmpeg, chargé en DLL, est décrit")
-[void]$sb.AppendLine("dans FFMPEG.md (LGPL-2.1-or-later, avec dav1d, zlib et les en-têtes AMF). Ce fichier liste les crates Rust")
+[void]$sb.AppendLine("dans FFMPEG.md (LGPL-2.1-or-later, avec dav1d, zlib, Opus, libwebp et les en-têtes AMF). Ce fichier liste les crates Rust")
 [void]$sb.AppendLine("compilées dans raidtech-clipper.exe et les paquets npm inclus dans l'interface, puis le")
 [void]$sb.AppendLine("texte de leurs licences (chaque texte identique n'est donné qu'une fois).")
 

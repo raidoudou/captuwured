@@ -15,6 +15,10 @@
 #   decoder (the thumbnail tests read the JPEG thumbnails back);
 # - mov demuxer and mp4 muxer, file protocol, the parsers of these codecs, all bitstream
 #   filters (no external library);
+# - the other export formats of the editor (Plan 9): matroska and webm muxers, libopus
+#   encoder (the audio of a WebM; Opus built static), gif encoder and muxer with the fps,
+#   palettegen and paletteuse filters (animated GIF), libwebp encoder with the webp and
+#   image2 muxers (screenshots as WebP or JPEG; libwebp and its libsharpyuv built static);
 # - a few filters for the editor (Plan 5): cut, crop, scale, volume, mix, and the blurred
 #   background of the vertical format (split, avgblur, overlay, setsar). avgblur (MIT),
 #   applied twice, stands in for boxblur, which needs --enable-gpl.
@@ -31,6 +35,8 @@ FFMPEG_COMMIT=0cad0744d7b8346c4100412f72cf338f814862d9
 FFMPEG_VERSION=n9.1-34-g0cad0744d7
 DAV1D_VERSION=1.5.5
 ZLIB_VERSION=1.3.2
+OPUS_VERSION=1.5.2
+WEBP_VERSION=1.5.0
 AMF_VERSION=v1.5.3
 NAME=raidtech-ffmpeg-$FFMPEG_VERSION-win64-lgpl-shared-slim
 # Fixed dates and no PE timestamps: two builds of the same recipe give the same files.
@@ -74,6 +80,26 @@ meson setup dav1d-build "dav1d-$DAV1D_VERSION" \
     -Denable_tools=false -Denable_tests=false -Denable_examples=false
 ninja -C dav1d-build install
 
+echo "== Opus $OPUS_VERSION (static)"
+tar -xzf "/src/opus-$OPUS_VERSION.tar.gz"
+(cd "opus-$OPUS_VERSION" \
+    && ./configure --host="$HOST" CC="$CC" --prefix="$DEPS" --enable-static --disable-shared \
+        --disable-doc --disable-extra-programs \
+    && make -j"$JOBS" \
+    && make install)
+
+echo "== libwebp $WEBP_VERSION (static)"
+tar -xzf "/src/libwebp-$WEBP_VERSION.tar.gz"
+# Only the encoder library and libsharpyuv, which it needs: no mux or demux library, and
+# none of the command-line tools (make in sharpyuv/ and src/ only).
+(cd "libwebp-$WEBP_VERSION" \
+    && ./configure --host="$HOST" CC="$CC" --prefix="$DEPS" --enable-static --disable-shared \
+        --disable-libwebpdemux --disable-libwebpmux \
+    && make -C sharpyuv -j"$JOBS" \
+    && make -C sharpyuv install \
+    && make -C src -j"$JOBS" \
+    && make -C src install)
+
 echo "== FFmpeg $FFMPEG_VERSION"
 tar -xzf "/src/ffmpeg-$FFMPEG_COMMIT.tar.gz"
 cd "FFmpeg-$FFMPEG_COMMIT"
@@ -90,15 +116,16 @@ export PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig"
     --disable-autodetect --disable-everything \
     --disable-programs --disable-doc --disable-avdevice --disable-network --disable-debug \
     --enable-w32threads --enable-zlib --enable-amf --enable-d3d11va --enable-libdav1d \
-    --enable-encoder=hevc_amf,h264_amf,av1_amf,aac,mjpeg,mpeg4 \
+    --enable-libopus --enable-libwebp \
+    --enable-encoder=hevc_amf,h264_amf,av1_amf,aac,mjpeg,mpeg4,libopus,libwebp,gif \
     --enable-decoder=h264,hevc,libdav1d,aac,mpeg4,png,mjpeg \
     --enable-hwaccel=h264_d3d11va,h264_d3d11va2,hevc_d3d11va,hevc_d3d11va2,av1_d3d11va,av1_d3d11va2 \
     --enable-demuxer=mov,image2,png_pipe,jpeg_pipe \
-    --enable-muxer=mp4 \
+    --enable-muxer=mp4,matroska,webm,gif,image2,webp \
     --enable-parser=h264,hevc,av1,aac,mpeg4video,png,mjpeg \
     --enable-bsfs \
     --enable-protocol=file \
-    --enable-filter=buffer,buffersink,abuffer,abuffersink,format,aformat,null,anull,scale,crop,trim,atrim,setpts,asetpts,volume,amix,aresample,concat,split,avgblur,overlay,setsar
+    --enable-filter=buffer,buffersink,abuffer,abuffersink,format,aformat,null,anull,scale,crop,trim,atrim,setpts,asetpts,volume,amix,aresample,concat,split,avgblur,overlay,setsar,fps,palettegen,paletteuse
 make -j"$JOBS"
 make install
 CONFIGURE_LINE=$(sed -n 's/^FFMPEG_CONFIGURATION=//p' ffbuild/config.mak)
@@ -133,6 +160,9 @@ cp "$PREFIX"/lib/*.lib "$PREFIX"/lib/*.def "$PREFIX"/lib/*.dll.a "$STAGE/lib/"
 cp COPYING.LGPLv2.1 "$STAGE/LICENSE.txt"
 cp "$WORK/dav1d-$DAV1D_VERSION/COPYING" "$STAGE/licenses/dav1d-COPYING.txt"
 cp "$WORK/zlib-$ZLIB_VERSION/LICENSE" "$STAGE/licenses/zlib-LICENSE.txt"
+cp "$WORK/opus-$OPUS_VERSION/COPYING" "$STAGE/licenses/opus-COPYING.txt"
+cp "$WORK/libwebp-$WEBP_VERSION/COPYING" "$STAGE/licenses/libwebp-COPYING.txt"
+cp "$WORK/libwebp-$WEBP_VERSION/PATENTS" "$STAGE/licenses/libwebp-PATENTS.txt"
 # The headers archive has no licence file: the notice (MIT) heads every header.
 sed -n '/^\/\//!q; s|^// \{0,1\}||p' "$WORK/amf-headers-$AMF_VERSION/AMF/core/Factory.h" \
     > "$STAGE/licenses/AMF-LICENSE.txt"
@@ -142,6 +172,8 @@ Raidtech Clipper slim FFmpeg build ($NAME)
 FFmpeg $FFMPEG_VERSION, commit $FFMPEG_COMMIT, LGPL v2.1 or later
 dav1d $DAV1D_VERSION (BSD-2-Clause), static in avcodec
 zlib $ZLIB_VERSION (zlib licence), static in avcodec
+Opus $OPUS_VERSION (BSD-3-Clause), static in avcodec
+libwebp $WEBP_VERSION with libsharpyuv (BSD-3-Clause), static in avcodec
 AMF headers $AMF_VERSION (MIT), interfaces only
 Recipe: scripts/ffmpeg/ of Raidtech Clipper (Dockerfile, build.sh, sources.txt)
 configure $CONFIGURE_LINE
