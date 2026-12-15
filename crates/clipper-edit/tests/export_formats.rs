@@ -1,5 +1,5 @@
-//! Exports in the other containers that need no video encoder: the sound
-//! alone (M4A).
+//! Exports in the other containers: the sound alone (M4A), the animated GIF
+//! (encoded in software), and WebM (AMF: ignored without an AMD GPU).
 
 mod common;
 
@@ -249,6 +249,111 @@ fn webm_is_av1_and_opus() {
             (high - wanted).abs() <= 0.1,
             "track {track} peaks at {high}"
         );
+    }
+}
+
+/// The pictures of the GIF at `path`, counted by the `ffprobe` of the
+/// `PATH` (the whole file is read).
+fn count_pictures(path: &Path) -> u64 {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-count_frames", "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .expect("failed to run ffprobe (is it on PATH?)");
+    assert!(out.status.success(), "ffprobe failed on {}", path.display());
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.trim()
+        .trim_end_matches(',')
+        .parse()
+        .unwrap_or_else(|_| panic!("ffprobe counted {text:?} pictures"))
+}
+
+#[test]
+fn a_gif_is_15_fps_480p_without_sound() {
+    // Taller than a GIF may be: 1280 × 720 is brought to 852 × 480.
+    let source = tmp("gif").join(format!("{STEM}.mp4"));
+    let spec = ClipSpec {
+        width: 1280,
+        height: 720,
+        ..ClipSpec::default()
+    };
+    make_clip(&source, &spec);
+    let dir = source.parent().unwrap();
+    let info = analyze(&source).unwrap();
+    let plan = plan(&cuts(&info, Container::Gif), &info, &source);
+    assert_eq!(plan.quality, Quality::Precise);
+    assert!(plan.has_video);
+    assert!(plan.audio.is_empty());
+    assert_eq!((plan.width, plan.height), (852, 480));
+    assert_eq!(plan.duration_ms, 4_400);
+
+    let cancel = AtomicBool::new(false);
+    let mut steps: Vec<f32> = Vec::new();
+    let copy = export(&source, &info, &plan, dir, &cancel, &mut |p| steps.push(p)).unwrap();
+
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).gif")));
+    assert_eq!(
+        files(dir),
+        vec![format!("{STEM} (édité).gif"), format!("{STEM}.mp4")]
+    );
+    let probe = ffprobe(&copy);
+    assert_eq!(probe.format_name, "gif", "{probe:?}");
+    // One stream, of pictures: no sound.
+    assert_eq!(probe.streams.len(), 1, "{probe:?}");
+    let video = &probe.streams[0];
+    assert_eq!(video.codec_type, "video");
+    assert_eq!(video.codec_name, "gif");
+    assert_eq!((video.width, video.height), (852, 480));
+    assert!(video.height <= clipper_edit::GIF_MAX_HEIGHT);
+    assert_eq!(video.r_fps, 15.0, "{video:?}");
+    assert!(
+        probe.streams.iter().all(|s| s.codec_type != "audio"),
+        "{probe:?}"
+    );
+    // 4.4 s at 15 pictures per second: 66 pictures, each written once (67:
+    // the second picture of the clip takes the slot the third one leaves,
+    // see `Pacer`).
+    let wanted = plan.duration_ms as f64 / 1000.0;
+    assert!(
+        (probe.duration_s - wanted).abs() <= 0.1,
+        "duration {}",
+        probe.duration_s
+    );
+    let pictures = count_pictures(&copy);
+    assert!((66..=67).contains(&pictures), "{pictures} pictures");
+    // It plays again and again: the Netscape extension, 0 for ever.
+    let bytes = std::fs::read(&copy).unwrap();
+    assert!(bytes.starts_with(b"GIF89a"));
+    let looping = b"NETSCAPE2.0\x03\x01\x00\x00\x00";
+    assert!(
+        bytes.windows(looping.len()).any(|w| w == looping),
+        "the GIF does not loop for ever"
+    );
+
+    // Progress goes from 0 to 1 and never back.
+    assert_eq!(steps.first(), Some(&0.0));
+    assert_eq!(steps.last(), Some(&1.0));
+    assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+}
+
+#[test]
+fn a_cancelled_gif_leaves_nothing() {
+    let source = clip("gif-cancel");
+    let dir = source.parent().unwrap();
+    let before = files(dir);
+    let info = analyze(&source).unwrap();
+    let plan = plan(&cuts(&info, Container::Gif), &info, &source);
+    // At the first step, then while the pictures are written.
+    for limit in [0.0, 0.5] {
+        let cancel = AtomicBool::new(false);
+        let result = export(&source, &info, &plan, dir, &cancel, &mut |p| {
+            if p >= limit {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        });
+        assert!(matches!(result, Err(EditError::Cancelled)), "{result:?}");
+        assert_eq!(files(dir), before);
     }
 }
 

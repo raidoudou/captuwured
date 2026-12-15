@@ -2,6 +2,7 @@
 //! size handed to the encoder is even, and every crop stays inside the image.
 
 use crate::model::{Format, Rect};
+use crate::plan::GIF_FPS;
 
 /// Size of the vertical formats.
 pub const VERTICAL_WIDTH: u32 = 1080;
@@ -69,6 +70,35 @@ pub fn proxy_filter(width: u32) -> String {
     } else {
         TAIL.to_string()
     }
+}
+
+/// Video filter of an animated GIF, `width` × `height`, 15 pictures per
+/// second: `base` (the video filter of the plan) without its NV12 end, then
+/// the rate, the size, and the 256 colours of each picture (`palettegen`,
+/// `paletteuse`). The pictures come out in `pal8`.
+pub fn gif_filter(base: &str, width: u32, height: u32) -> String {
+    gif_filter_at(base, width, height, (GIF_FPS, 1))
+}
+
+/// [`gif_filter`] at `fps` pictures per second (`(numerator, denominator)`):
+/// the rate of a clip slower than a GIF.
+///
+/// Each picture gets a palette of its own (`stats_mode=single`, `new=1`):
+/// the pictures go through the graph one by one. One palette for the whole
+/// GIF would be known only after its last picture, and every picture would
+/// wait for it in memory (2 MB each, 9 GB for 5 minutes).
+pub fn gif_filter_at(base: &str, width: u32, height: u32, fps: (i32, i32)) -> String {
+    // One scaler does the size and the RGB: no NV12 in between.
+    let head = base.strip_suffix("format=nv12").unwrap_or(base);
+    let head = head.strip_suffix(',').unwrap_or(head);
+    let sep = if head.is_empty() { "" } else { "," };
+    let rate = match fps {
+        (num, 1) => num.to_string(),
+        (num, den) => format!("{num}/{den}"),
+    };
+    format!(
+        "{head}{sep}fps={rate},scale={width}:{height}:flags=lanczos,split[gif_a][gif_b];[gif_a]palettegen=stats_mode=single[gif_p];[gif_b][gif_p]paletteuse=new=1:dither=bayer:bayer_scale=4"
+    )
 }
 
 fn crop_filter(area: Rect) -> String {
@@ -171,6 +201,48 @@ mod tests {
         );
         assert_eq!(proxy_filter(3440), "scale=1280:-2,setsar=1,format=nv12");
         assert_eq!(proxy_filter(1280), "setsar=1,format=nv12");
+    }
+
+    #[test]
+    fn the_gif_filter_makes_a_palette() {
+        let base = video_filter(&Format::Original { crop: None }, 1280, 720);
+        let filter = gif_filter(&base, 852, 480);
+        assert!(filter.contains("palettegen"), "{filter}");
+        assert!(filter.contains("paletteuse"), "{filter}");
+        assert!(filter.contains("fps=15"), "{filter}");
+        assert_eq!(
+            filter,
+            "setsar=1,fps=15,scale=852:480:flags=lanczos,split[gif_a][gif_b];[gif_a]palettegen=stats_mode=single[gif_p];[gif_b][gif_p]paletteuse=new=1:dither=bayer:bayer_scale=4"
+        );
+        // The pictures are not made NV12 on their way to the palette, and
+        // the filter of the plan is kept: its crop, its vertical layout.
+        assert!(!filter.contains("nv12"), "{filter}");
+        let crop = Rect {
+            x: 100,
+            y: 50,
+            w: 1000,
+            h: 700,
+        };
+        let base = video_filter(&Format::Original { crop: Some(crop) }, 1920, 1080);
+        assert!(
+            gif_filter(&base, 684, 480)
+                .starts_with("crop=1000:700:100:50,setsar=1,fps=15,scale=684:480:"),
+            "{base}"
+        );
+        let base = video_filter_to(&Format::VerticalBlur, 1920, 1080, (270, 480));
+        let filter = gif_filter(&base, 270, 480);
+        assert!(
+            filter.contains("[b][f]overlay=0:(H-h)/2,fps=15,scale=270:480:flags=lanczos,split["),
+            "{filter}"
+        );
+        // A clip slower than a GIF keeps its rate: no picture is repeated.
+        let slow = gif_filter_at("setsar=1,format=nv12", 640, 360, (10, 1));
+        assert!(slow.contains(",fps=10,"), "{slow}");
+        let slow = gif_filter_at("setsar=1,format=nv12", 640, 360, (10_000, 1_001));
+        assert!(slow.contains(",fps=10000/1001,"), "{slow}");
+        // Without a filter before it.
+        assert!(gif_filter("", 640, 360).starts_with("fps=15,scale=640:360:"));
+        assert!(gif_filter("format=nv12", 640, 360).starts_with("fps=15,scale=640:360:"));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! AMD AMF hardware encoder fed with NV12 frames in system memory: the
-//! encoder of the precise export and of the preview copy.
+//! encoder of the precise export and of the preview copy. And the software
+//! `gif` encoder of an animated GIF ([`GifEncoder`]).
 //!
 //! Unlike the recorder's `clipper_core::encode::amf::AmfEncoder` (BGRA D3D11
 //! textures of the capture device), nothing here is tied to a D3D11 device of
@@ -194,36 +195,12 @@ impl AmfSoftEncoder {
         if frame.pts().is_none() {
             return Err(invalid("frame without pts"));
         }
-        let mut out = Vec::new();
-        // SAFETY: the codec context is open and `frame` is a valid frame of
-        // the format and size it was opened for; the encoder does not keep
-        // the pointer (it takes its own reference or copy of the data).
-        unsafe {
-            let mut ret = ffi::avcodec_send_frame(self.codec.0, frame.as_ptr());
-            if ret == ffi::AVERROR(ffi::EAGAIN) {
-                // Output must be read before the encoder takes more input.
-                self.drain(&mut out)?;
-                ret = ffi::avcodec_send_frame(self.codec.0, frame.as_ptr());
-            }
-            if ret < 0 {
-                return Err(ff_err("avcodec_send_frame", ret));
-            }
-        }
-        self.drain(&mut out)?;
-        Ok(out)
+        self.codec.encode(frame)
     }
 
     /// Ends the stream and returns the packets still inside the encoder.
     pub fn flush(&mut self) -> Result<Vec<Packet>, EditError> {
-        // SAFETY: a null frame signals end of stream to an open encoder.
-        let ret = unsafe { ffi::avcodec_send_frame(self.codec.0, ptr::null()) };
-        // AVERROR_EOF: already flushed; draining then just reports the end.
-        if ret < 0 && ret != ffi::AVERROR_EOF {
-            return Err(ff_err("avcodec_send_frame (flush)", ret));
-        }
-        let mut out = Vec::new();
-        self.drain(&mut out)?;
-        Ok(out)
+        self.codec.flush()
     }
 
     /// Parameters of the encoded stream (extradata included), for a muxer.
@@ -235,13 +212,50 @@ impl AmfSoftEncoder {
     pub fn time_base(&self) -> Rational {
         self.time_base
     }
+}
+
+impl CodecContext {
+    /// Gives `frame`, of the format and size the (open) encoder was opened
+    /// for, to the encoder. Returns the packets ready so far.
+    fn encode(&mut self, frame: &frame::Video) -> Result<Vec<Packet>, EditError> {
+        let mut out = Vec::new();
+        // SAFETY: the codec context is open and `frame` is a valid frame of
+        // the format and size it was opened for; the encoder does not keep
+        // the pointer (it takes its own reference or copy of the data).
+        unsafe {
+            let mut ret = ffi::avcodec_send_frame(self.0, frame.as_ptr());
+            if ret == ffi::AVERROR(ffi::EAGAIN) {
+                // Output must be read before the encoder takes more input.
+                self.drain(&mut out)?;
+                ret = ffi::avcodec_send_frame(self.0, frame.as_ptr());
+            }
+            if ret < 0 {
+                return Err(ff_err("avcodec_send_frame", ret));
+            }
+        }
+        self.drain(&mut out)?;
+        Ok(out)
+    }
+
+    /// Ends the stream and returns the packets still inside the encoder.
+    fn flush(&mut self) -> Result<Vec<Packet>, EditError> {
+        // SAFETY: a null frame signals end of stream to an open encoder.
+        let ret = unsafe { ffi::avcodec_send_frame(self.0, ptr::null()) };
+        // AVERROR_EOF: already flushed; draining then just reports the end.
+        if ret < 0 && ret != ffi::AVERROR_EOF {
+            return Err(ff_err("avcodec_send_frame (flush)", ret));
+        }
+        let mut out = Vec::new();
+        self.drain(&mut out)?;
+        Ok(out)
+    }
 
     /// Receives every packet currently available.
     fn drain(&mut self, out: &mut Vec<Packet>) -> Result<(), EditError> {
         loop {
             let mut pkt = Packet::empty();
             // SAFETY: the codec context is open and `pkt` is a valid packet.
-            let ret = unsafe { ffi::avcodec_receive_packet(self.codec.0, pkt.as_mut_ptr()) };
+            let ret = unsafe { ffi::avcodec_receive_packet(self.0, pkt.as_mut_ptr()) };
             if ret == ffi::AVERROR(ffi::EAGAIN) || ret == ffi::AVERROR_EOF {
                 return Ok(());
             }
@@ -261,6 +275,118 @@ impl AmfSoftEncoder {
             }
             out.push(pkt);
         }
+    }
+}
+
+/// The `gif` encoder of FFmpeg (software, on the caller's thread) taking
+/// `pal8` frames, each with its palette, with timestamps counted in frames
+/// (time base `1/fps`): the encoder of an animated GIF.
+pub(crate) struct GifEncoder {
+    codec: CodecContext,
+    params: codec::Parameters,
+    width: u32,
+    height: u32,
+    time_base: Rational,
+}
+
+impl GifEncoder {
+    /// Opens the encoder for `pal8` frames of exactly `width`x`height` at
+    /// `fps`.
+    pub(crate) fn new(width: u32, height: u32, fps: Rational) -> Result<Self, EditError> {
+        let size = |n: u32| {
+            c_int::try_from(n)
+                .ok()
+                .filter(|&n| n > 0)
+                .ok_or_else(|| invalid(format!("invalid frame size {width}x{height}")))
+        };
+        let (w, h) = (size(width)?, size(height)?);
+        let Rational(num, den) = fps;
+        if num <= 0 || den <= 0 {
+            return Err(invalid(format!("invalid frame rate {num}/{den}")));
+        }
+        clipper_core::init()?;
+        let time_base = fps.invert();
+
+        // SAFETY: every FFmpeg object is checked for null / error before use;
+        // the codec context is owned by an RAII wrapper, so early returns free it.
+        unsafe {
+            let encoder = ffi::avcodec_find_encoder(ffi::AVCodecID::AV_CODEC_ID_GIF);
+            if encoder.is_null() {
+                return Err(EditError::Ffmpeg(
+                    "encoder gif not found in this FFmpeg build".into(),
+                ));
+            }
+            let context = CodecContext(ffi::avcodec_alloc_context3(encoder));
+            let ctx = context.0;
+            if ctx.is_null() {
+                return Err(EditError::Ffmpeg("avcodec_alloc_context3 failed".into()));
+            }
+            (*ctx).width = w;
+            (*ctx).height = h;
+            (*ctx).pix_fmt = ffi::AVPixelFormat::AV_PIX_FMT_PAL8;
+            (*ctx).time_base = time_base.into();
+            (*ctx).framerate = fps.into();
+            // No thread of FFmpeg's own: the caller chose this one.
+            (*ctx).thread_count = 1;
+            let ret = ffi::avcodec_open2(ctx, encoder, ptr::null_mut());
+            if ret < 0 {
+                return Err(ff_err("opening gif", ret));
+            }
+
+            let mut params = codec::Parameters::new();
+            let ret = ffi::avcodec_parameters_from_context(params.as_mut_ptr(), ctx);
+            if ret < 0 {
+                return Err(ff_err("avcodec_parameters_from_context", ret));
+            }
+
+            Ok(GifEncoder {
+                codec: context,
+                params,
+                width,
+                height,
+                time_base,
+            })
+        }
+    }
+
+    /// Encodes one `pal8` frame of the encoder's size, whose pts counts
+    /// frames (time base [`Self::time_base`]). Returns the packets ready so
+    /// far, timestamps in the same time base.
+    pub(crate) fn encode(&mut self, frame: &frame::Video) -> Result<Vec<Packet>, EditError> {
+        if frame.format() != Pixel::PAL8 {
+            return Err(invalid(format!(
+                "frame format {:?} is not PAL8",
+                frame.format()
+            )));
+        }
+        if (frame.width(), frame.height()) != (self.width, self.height) {
+            return Err(invalid(format!(
+                "frame is {}x{}, encoder expects {}x{}",
+                frame.width(),
+                frame.height(),
+                self.width,
+                self.height
+            )));
+        }
+        if frame.pts().is_none() {
+            return Err(invalid("frame without pts"));
+        }
+        self.codec.encode(frame)
+    }
+
+    /// Ends the stream and returns the packets still inside the encoder.
+    pub(crate) fn flush(&mut self) -> Result<Vec<Packet>, EditError> {
+        self.codec.flush()
+    }
+
+    /// Parameters of the encoded stream, for a muxer.
+    pub(crate) fn parameters(&self) -> codec::Parameters {
+        self.params.clone()
+    }
+
+    /// Time base of the packets: one frame (`fps` inverted).
+    pub(crate) fn time_base(&self) -> Rational {
+        self.time_base
     }
 }
 

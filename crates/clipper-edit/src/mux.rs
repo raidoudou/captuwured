@@ -117,6 +117,10 @@ impl Writer {
         if faststart && mp4 {
             options.set("movflags", "+faststart");
         }
+        if container == Container::Gif {
+            // Played again and again, for ever.
+            options.set("loop", "0");
+        }
         output
             .write_header_with(options)
             .map_err(failed("cannot start the copy"))?;

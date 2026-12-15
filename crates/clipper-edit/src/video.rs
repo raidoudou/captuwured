@@ -4,6 +4,8 @@
 //! their own at the lowest priority (the decoder starts none), go through
 //! an FFmpeg filter graph that ends in NV12, BT.709, limited range
 //! (what [`AmfSoftEncoder`] says its pictures are), and are encoded by AMF.
+//! An animated GIF is the exception: its graph ends in `pal8` pictures, each
+//! with its palette ([`gif_filter_at`]), encoded in software ([`GifEncoder`]).
 //! Each kept part is read from the keyframe before its start; the pictures
 //! outside the part are decoded and thrown away. In the copy the pictures
 //! follow each other on a grid of `1/fps`.
@@ -26,9 +28,9 @@ use ffmpeg_next::{
 };
 
 use crate::audio::{audio_streams, render_audio_with};
-use crate::encode::AmfSoftEncoder;
+use crate::encode::{AmfSoftEncoder, GifEncoder};
 use crate::export::{Sound, cancelled, out_path};
-use crate::filters::proxy_filter;
+use crate::filters::{gif_filter_at, proxy_filter};
 use crate::model::Container;
 use crate::mux::Writer;
 use crate::source::{
@@ -374,14 +376,20 @@ fn colours(picture: &frame::Video) -> Option<(ffi::AVColorSpace, ffi::AVColorRan
 }
 
 /// A filter graph from the pictures of the clip to those of the encoder:
-/// NV12, BT.709, limited range. Timestamps count pictures (`1/fps`) and go
-/// through unchanged.
+/// NV12, BT.709, limited range (`pal8` for a GIF). Timestamps count pictures
+/// (`1/fps`), in as out.
 struct Filter {
     graph: filter::Graph,
     shape: Shape,
     colours: Option<(ffi::AVColorSpace, ffi::AVColorRange)>,
     width: u32,
     height: u32,
+    /// One picture: the time base of the pictures given, and of those
+    /// taken.
+    slot: Rational,
+    /// The time base the graph gives its pictures: `slot`, unless one of
+    /// its filters chose another.
+    out_time_base: Rational,
 }
 
 impl Filter {
@@ -432,10 +440,11 @@ impl Filter {
             .get("out")
             .ok_or_else(|| invalid("the filters have no output"))?;
         // SAFETY: the sink is a configured `buffersink` of the graph.
-        let (width, height) = unsafe {
+        let (width, height, out_time_base) = unsafe {
             (
                 ffi::av_buffersink_get_w(sink.as_ptr()),
                 ffi::av_buffersink_get_h(sink.as_ptr()),
+                Rational::from(ffi::av_buffersink_get_time_base(sink.as_ptr())),
             )
         };
         let size = |n: c_int| u32::try_from(n).map_err(|_| invalid("the filters give no size"));
@@ -445,6 +454,8 @@ impl Filter {
             colours,
             width: size(width)?,
             height: size(height)?,
+            slot: fps.invert(),
+            out_time_base,
         })
     }
 
@@ -470,6 +481,11 @@ impl Filter {
                 (*raw).color_range = range;
             }
         }
+        // A picture lasts one slot. The decoder counted in the time base of
+        // the clip: read as slots, that length would have the `fps` filter
+        // of a GIF repeat the last picture for minutes.
+        // SAFETY: `picture` holds a valid frame.
+        unsafe { (*picture.as_mut_ptr()).duration = 1 };
         self.graph
             .get("in")
             .ok_or_else(|| invalid("the filters have no input"))?
@@ -495,7 +511,14 @@ impl Filter {
             .get("out")
             .ok_or_else(|| invalid("the filters have no output"))?;
         match sink.sink().frame(out) {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                if self.out_time_base != self.slot
+                    && let Some(pts) = out.pts()
+                {
+                    out.set_pts(Some(pts.rescale(self.out_time_base, self.slot)));
+                }
+                Ok(true)
+            }
             Err(ff::Error::Eof) => Ok(false),
             Err(ff::Error::Other { errno }) if errno == ff::util::error::EAGAIN => Ok(false),
             Err(e) => Err(failed("cannot filter a picture")(e)),
@@ -511,12 +534,67 @@ struct Job<'a> {
     fps: (i32, i32),
     /// The parts of the clip to keep, in µs, in order.
     segments: &'a [(i64, i64)],
-    /// See [`graph_spec`].
+    /// See [`graph_spec`]; of a GIF, [`gif_filter_at`].
     spec: String,
-    codec: Codec,
-    bitrate_bps: u64,
+    coding: Coding,
     /// The size the pictures must have once filtered, when it is known.
     size: Option<(u32, u32)>,
+}
+
+/// How the pictures of a copy are encoded.
+#[derive(Debug, Clone, Copy)]
+enum Coding {
+    /// By AMF, from NV12 pictures.
+    Amf { codec: Codec, bitrate_bps: u64 },
+    /// By the `gif` encoder of FFmpeg, from `pal8` pictures.
+    Gif,
+}
+
+/// The encoder of a [`Coding`].
+enum Encoder {
+    Amf(AmfSoftEncoder),
+    Gif(GifEncoder),
+}
+
+impl Encoder {
+    /// Opens the encoder of `coding` for pictures of `width` × `height` at
+    /// `fps`.
+    fn new(coding: Coding, width: u32, height: u32, fps: Rational) -> Result<Encoder, EditError> {
+        Ok(match coding {
+            Coding::Amf { codec, bitrate_bps } => {
+                Encoder::Amf(AmfSoftEncoder::new(codec, width, height, fps, bitrate_bps)?)
+            }
+            Coding::Gif => Encoder::Gif(GifEncoder::new(width, height, fps)?),
+        })
+    }
+
+    fn encode(&mut self, picture: &frame::Video) -> Result<Vec<Packet>, EditError> {
+        match self {
+            Encoder::Amf(encoder) => encoder.encode(picture),
+            Encoder::Gif(encoder) => encoder.encode(picture),
+        }
+    }
+
+    fn flush(&mut self) -> Result<Vec<Packet>, EditError> {
+        match self {
+            Encoder::Amf(encoder) => encoder.flush(),
+            Encoder::Gif(encoder) => encoder.flush(),
+        }
+    }
+
+    fn parameters(&self) -> codec::Parameters {
+        match self {
+            Encoder::Amf(encoder) => encoder.parameters(),
+            Encoder::Gif(encoder) => encoder.parameters(),
+        }
+    }
+
+    fn time_base(&self) -> Rational {
+        match self {
+            Encoder::Amf(encoder) => encoder.time_base(),
+            Encoder::Gif(encoder) => encoder.time_base(),
+        }
+    }
 }
 
 /// The filters, the encoder and the file of a [`Job`], each opened when the
@@ -529,7 +607,7 @@ struct Pipeline<'a> {
     total_us: i64,
     filter: Option<Filter>,
     filtered: frame::Video,
-    output: Option<(AmfSoftEncoder, Writer)>,
+    output: Option<(Encoder, Writer)>,
     /// Starts the file, given its video stream.
     create: &'a mut dyn FnMut(StreamParams) -> Result<Writer, EditError>,
     /// Called before each video packet is written, with its dts in µs and
@@ -571,13 +649,7 @@ impl Pipeline<'_> {
                             self.job.size
                         )));
                     }
-                    let encoder = AmfSoftEncoder::new(
-                        self.job.codec,
-                        size.0,
-                        size.1,
-                        self.fps,
-                        self.job.bitrate_bps,
-                    )?;
+                    let encoder = Encoder::new(self.job.coding, size.0, size.1, self.fps)?;
                     let writer = (self.create)(StreamParams {
                         kind: StreamKind::Video,
                         parameters: encoder.parameters(),
@@ -724,13 +796,24 @@ pub(crate) fn export_precise(
     let audio_streams = audio_streams(plan)?;
     let mut sound = Sound::new(&audio, 1);
 
+    let gif = plan.container == Container::Gif;
     let job = Job {
         info,
         fps: plan.fps,
         segments: &plan.segments_us,
-        spec: graph_spec(&plan.video_filter),
-        codec: plan.codec,
-        bitrate_bps: plan.video_bitrate_bps,
+        spec: if gif {
+            gif_filter_at(&plan.video_filter, plan.width, plan.height, plan.fps)
+        } else {
+            graph_spec(&plan.video_filter)
+        },
+        coding: if gif {
+            Coding::Gif
+        } else {
+            Coding::Amf {
+                codec: plan.codec,
+                bitrate_bps: plan.video_bitrate_bps,
+            }
+        },
         size: Some((plan.width, plan.height)),
     };
     let path = out_path(out_dir, plan);
@@ -821,8 +904,10 @@ pub fn make_proxy(
         // All of it, on its own clock.
         segments: &[(0, i64::MAX)],
         spec: graph_spec(&proxy_filter(info.width)),
-        codec: Codec::H264,
-        bitrate_bps: PROXY_BITRATE_BPS,
+        coding: Coding::Amf {
+            codec: Codec::H264,
+            bitrate_bps: PROXY_BITRATE_BPS,
+        },
         size: None,
     };
     let writer = encode_video(
@@ -1060,6 +1145,67 @@ mod tests {
                     "{format:?}, {what}: {got:?}, not {wanted:?}"
                 );
             }
+        }
+    }
+
+    /// The graph of a GIF, really run: every picture comes out once, in
+    /// `pal8` with its palette, at its slot, and without waiting for the
+    /// pictures after it (a GIF of minutes must not be held in memory).
+    #[test]
+    fn the_gif_graph_gives_each_picture_as_it_comes() {
+        // (format, source, size of the GIF)
+        let cases = [
+            (Format::Original { crop: None }, (1280, 720), (852, 480)),
+            (Format::VerticalBlur, (1280, 720), (270, 480)),
+            (
+                Format::VerticalCrop { center_x: 0.5 },
+                (1280, 720),
+                (270, 480),
+            ),
+        ];
+        for (format, source, size) in cases {
+            let base = crate::filters::video_filter_to(&format, source.0, source.1, size);
+            let spec = gif_filter_at(&base, size.0, size.1, (15, 1));
+            // Pure red, BT.709.
+            let mut first = flat(Pixel::YUV420P, source.0, source.1, [63, 102, 240], 0);
+            let mut graph = Filter::new(&first, Rational(15, 1), &spec).unwrap();
+            assert_eq!((graph.width, graph.height), size, "{format:?}");
+            let mut out = frame::Video::empty();
+            let mut given = 0;
+            for slot in 0..40 {
+                let mut picture = flat(Pixel::YUV420P, source.0, source.1, [63, 102, 240], slot);
+                // As a decoder leaves it: a length in the ticks of the clip.
+                // SAFETY: `picture` holds a valid frame.
+                unsafe { (*picture.as_mut_ptr()).duration = 512 };
+                let picture = if slot == 0 { &mut first } else { &mut picture };
+                graph.push(picture).unwrap();
+                while graph.pull(&mut out).unwrap() {
+                    assert_eq!(out.format(), Pixel::PAL8, "{format:?}");
+                    assert_eq!((out.width(), out.height()), size, "{format:?}");
+                    assert_eq!(out.pts(), Some(given), "{format:?}");
+                    // The colour of the middle, through the palette: red.
+                    let index = out.data(0)[240 * out.stride(0) + size.0 as usize / 2];
+                    // SAFETY: the second plane of a `pal8` picture is its
+                    // palette, 256 colours of 4 bytes.
+                    let palette =
+                        unsafe { std::slice::from_raw_parts((*out.as_ptr()).data[1], 1024) };
+                    let bgra = &palette[usize::from(index) * 4..][..4];
+                    assert!(
+                        bgra[2] >= 245 && bgra[1] <= 10 && bgra[0] <= 10,
+                        "{format:?}: {bgra:?}"
+                    );
+                    given += 1;
+                }
+                // At most two pictures are inside the graph.
+                assert!(given >= slot - 1, "{format:?}: {given} out of {}", slot + 1);
+            }
+            graph.finish().unwrap();
+            while graph.pull(&mut out).unwrap() {
+                assert_eq!(out.pts(), Some(given), "{format:?}");
+                given += 1;
+            }
+            // None is repeated at the end.
+            assert_eq!(given, 40, "{format:?}");
         }
     }
 

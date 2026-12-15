@@ -12,7 +12,7 @@ use crate::presets::{Preset, PresetAudio, PresetCodec};
 
 /// Tallest animated GIF, in pixels: a taller image is scaled down.
 pub const GIF_MAX_HEIGHT: u32 = 480;
-/// Frame rate of an animated GIF.
+/// Highest frame rate of an animated GIF: a slower clip keeps its own.
 pub const GIF_FPS: i32 = 15;
 /// Length of an animated GIF beyond which the plan warns, in seconds.
 pub const GIF_WARN_S: u64 = 30;
@@ -71,7 +71,7 @@ pub struct ExportPlan {
     pub codec: Codec,
     pub video_bitrate_bps: u64,
     /// Frame rate of the copy, `(numerator, denominator)`: the source's, or
-    /// lower for a share copy. Not shown to the front.
+    /// lower for a share copy or a GIF. Not shown to the front.
     #[serde(skip)]
     pub fps: (i32, i32),
     /// FFmpeg video filter of the precise export; empty in fast mode and
@@ -246,8 +246,12 @@ pub fn plan_export(
         _ => (width, height),
     };
     let video_bitrate_bps = if has_video { video_bitrate_bps } else { 0 };
+    // A GIF shows at most 15 pictures per second; a slower clip keeps its
+    // rate (no picture is written twice).
     let fps = if container == Container::Gif {
-        (GIF_FPS, 1)
+        let (num, den) = info.fps;
+        let slower = num > 0 && den > 0 && i64::from(num) < i64::from(GIF_FPS) * i64::from(den);
+        if slower { info.fps } else { (GIF_FPS, 1) }
     } else {
         info.fps
     };
@@ -936,6 +940,29 @@ mod tests {
         let vertical = super::tests::plan(&state, &info());
         assert_eq!((vertical.width, vertical.height), (270, 480));
         assert!(vertical.audio.is_empty());
+    }
+
+    #[test]
+    fn a_gif_is_never_faster_than_its_clip() {
+        let state = in_container(Container::Gif, Quality::Precise);
+        let fps = |fps| {
+            let mut info = info();
+            info.fps = fps;
+            plan(&state, &info).fps
+        };
+        // Slower than 15 pictures per second: the rate of the clip, no
+        // picture repeated.
+        assert_eq!(fps((10, 1)), (10, 1));
+        assert_eq!(fps((10_000, 1_001)), (10_000, 1_001));
+        assert_eq!(fps((15_000, 1_001)), (15_000, 1_001));
+        // From 15 up: 15.
+        assert_eq!(fps((15, 1)), (GIF_FPS, 1));
+        assert_eq!(fps((30_000, 1_001)), (GIF_FPS, 1));
+        assert_eq!(fps((60, 1)), (GIF_FPS, 1));
+        // A rate that is none: 15.
+        assert_eq!(fps((0, 1)), (GIF_FPS, 1));
+        assert_eq!(fps((30, 0)), (GIF_FPS, 1));
+        assert_eq!(fps((-30, 1)), (GIF_FPS, 1));
     }
 
     #[test]

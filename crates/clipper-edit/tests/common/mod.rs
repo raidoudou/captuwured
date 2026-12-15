@@ -141,6 +141,9 @@ pub struct ProbeStream {
     pub width: u32,
     pub height: u32,
     pub avg_fps: f64,
+    /// The lowest frame rate that shows every picture at its time
+    /// (`r_frame_rate`).
+    pub r_fps: f64,
     /// Track title, empty if absent.
     pub title: String,
     /// Whether the stream carries the "default" disposition.
@@ -191,6 +194,7 @@ pub fn ffprobe(path: &Path) -> Probe {
                 width: s["width"].as_u64().unwrap_or(0) as u32,
                 height: s["height"].as_u64().unwrap_or(0) as u32,
                 avg_fps: parse_ratio(s["avg_frame_rate"].as_str().unwrap_or("0/0")),
+                r_fps: parse_ratio(s["r_frame_rate"].as_str().unwrap_or("0/0")),
                 title: s["tags"]["title"]
                     .as_str()
                     .or(s["tags"]["name"].as_str())
