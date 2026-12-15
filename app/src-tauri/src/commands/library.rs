@@ -421,9 +421,7 @@ pub(crate) fn library_export_image_impl(
                 EditError::Core(CoreError::Screenshot(_)) => {
                     "Ce fichier n'est pas un PNG lisible.".into()
                 }
-                EditError::Invalid(message) if message.contains("too large") => {
-                    "Cette image est trop grande pour ce format.".into()
-                }
+                EditError::TooLarge { .. } => "Cette image est trop grande pour ce format.".into(),
                 other => titled("Impossible d'exporter cette image", other),
             })
         }
@@ -1223,6 +1221,54 @@ mod tests {
             gone.starts_with("Impossible d'exporter cette image : "),
             "{gone}"
         );
+    }
+
+    #[test]
+    fn a_picture_too_large_says_so_in_french() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Jeu").join("shot.png"));
+        let state = state_with_library(temp.path(), &root);
+        let shot = indexed(&state).remove(0);
+        let too_large = "Cette image est trop grande pour ce format.";
+
+        // Readable, but wider than a WebP may be (16 383 pixels).
+        let wide = clipper_core::screenshot::BgraImage {
+            width: 16_384,
+            height: 1,
+            data: [0, 0, 0, 255].repeat(16_384),
+        };
+        fs::write(
+            &shot.path,
+            clipper_core::screenshot::encode_png(&wide).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            library_export_image_impl(&state, shot.id, ImageFormat::Webp).unwrap_err(),
+            too_large
+        );
+
+        // Too large to decode at all: not « pas un PNG lisible ».
+        let mut header = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+        header.extend_from_slice(&13u32.to_be_bytes());
+        header.extend_from_slice(b"IHDR");
+        header.extend_from_slice(&100_000u32.to_be_bytes());
+        header.extend_from_slice(&100_000u32.to_be_bytes());
+        header.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        fs::write(&shot.path, header).unwrap();
+        for format in [ImageFormat::Jpeg, ImageFormat::Webp] {
+            assert_eq!(
+                library_export_image_impl(&state, shot.id, format).unwrap_err(),
+                too_large,
+                "{format:?}"
+            );
+        }
+        let mut names: Vec<_> = fs::read_dir(root.join("Jeu"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["shot.png"]);
     }
 
     #[test]

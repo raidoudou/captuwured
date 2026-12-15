@@ -54,15 +54,16 @@ impl ImageFormat {
 pub fn export_image(source: &Path, format: ImageFormat) -> Result<PathBuf, EditError> {
     clipper_core::init()?;
     let png = std::fs::read(source)?;
+    // Told by the header, before anything is decoded: a picture too large
+    // for the format may also be too large to decode.
+    let max = format.max_side();
+    if let Some((width, height)) = png_size(&png)
+        && (width > max || height > max)
+    {
+        return Err(EditError::TooLarge { width, height, max });
+    }
     let image = decode_png(&png)?;
     drop(png);
-    let max = format.max_side();
-    if image.width > max || image.height > max {
-        return Err(invalid(format!(
-            "a {}x{} picture is too large for this format ({max} pixels a side at most)",
-            image.width, image.height
-        )));
-    }
     let encoded = encode(&image, format)?;
     drop(image);
 
@@ -75,6 +76,19 @@ pub fn export_image(source: &Path, format: ImageFormat) -> Result<PathBuf, EditE
         let _ = std::fs::remove_file(&part_path);
     }
     written
+}
+
+/// (width, height) of the PNG file whose bytes are `png`, read in its
+/// `IHDR` chunk (always the first); `None` when the bytes do not start as a
+/// PNG file does.
+fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+    if png.get(..8)? != SIGNATURE || png.get(12..16)? != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(png.get(16..20)?.try_into().ok()?);
+    let height = u32::from_be_bytes(png.get(20..24)?.try_into().ok()?);
+    Some((width, height))
 }
 
 /// A picture encoded, not yet written.
@@ -371,6 +385,53 @@ mod tests {
             Err(EditError::Core(_))
         ));
         assert_eq!(files_in(dir.path()), ["x.png"]);
+    }
+
+    #[test]
+    fn a_picture_too_large_for_the_format_is_refused_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("x.png");
+        // A real PNG one pixel wider than a WebP may be.
+        write_png(&png, 16_384, 1, [128, 128, 128]);
+        assert!(matches!(
+            export_image(&png, ImageFormat::Webp),
+            Err(EditError::TooLarge {
+                width: 16_384,
+                height: 1,
+                max: 16_383
+            })
+        ));
+        assert_eq!(files_in(dir.path()), ["x.png"]);
+    }
+
+    #[test]
+    fn a_picture_too_large_to_decode_is_too_large_not_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("x.png");
+        // Only a header: 100 000 x 100 000 pixels, never decoded.
+        let mut bytes = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+        bytes.extend_from_slice(&13u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&100_000u32.to_be_bytes());
+        bytes.extend_from_slice(&100_000u32.to_be_bytes());
+        bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        std::fs::write(&png, &bytes).unwrap();
+        for format in [ImageFormat::Jpeg, ImageFormat::Webp] {
+            assert!(
+                matches!(
+                    export_image(&png, format),
+                    Err(EditError::TooLarge {
+                        width: 100_000,
+                        height: 100_000,
+                        ..
+                    })
+                ),
+                "{format:?}"
+            );
+        }
+        assert_eq!(files_in(dir.path()), ["x.png"]);
+        assert_eq!(png_size(b"not a PNG"), None);
+        assert_eq!(png_size(&bytes), Some((100_000, 100_000)));
     }
 
     #[test]

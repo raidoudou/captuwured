@@ -57,6 +57,9 @@ pub enum EditError {
     /// A request that cannot be carried out as given (sizes, edit model…).
     #[error("{0}")]
     Invalid(String),
+    /// A picture larger than its export format allows.
+    #[error("a {width}x{height} picture is too large for this format ({max} pixels a side at most)")]
+    TooLarge { width: u32, height: u32, max: u32 },
     #[error(transparent)]
     Core(#[from] clipper_core::CoreError),
 }
