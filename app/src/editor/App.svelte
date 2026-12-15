@@ -13,6 +13,7 @@
     editorReset,
     editorSave,
     editorShare,
+    libraryRevealPath,
     libraryShow,
     openPage,
     onEditorExport,
@@ -56,7 +57,7 @@
   } from './edit'
   import ExportPanel from './ExportPanel.svelte'
   import ExportStatus from './ExportStatus.svelte'
-  import { ExportEvents, followShare, refusal, sameCuts, shareAnswer, shareOffer } from './exporting'
+  import { ExportEvents, extension, followShare, refusal, sameCuts, shareAnswer, shareOffer } from './exporting'
   import { aspectCrop, cropOrNull } from './frame'
   import FrameOverlay from './FrameOverlay.svelte'
   import { editorKey } from './keys'
@@ -441,7 +442,7 @@
     const mark = exportEvents.mark()
     // The name the copy is to have, not the one typed: cleaned, and
     // ` (2)`… when taken.
-    exportName = await editorExport(id, edit, presetOf(edit), name)
+    exportName = `${await editorExport(id, edit, presetOf(edit), name)}.${extension(edit.container)}`
     exportOpen = false
     // Shown at once, until the first event of the app; never over an event
     // that came before the answer (a quick `done` or `failed`).
@@ -690,6 +691,7 @@
             planError={planFor === edit ? planError : null}
             {busy}
             onquality={(q) => edit && commit(setQuality(edit, q))}
+            oncontainer={(c) => edit && edit.container !== c && commit({ ...edit, container: c })}
             onpreset={(name) => edit && commit(setPreset(edit, name))}
             onimport={importPreset}
             onexport={startExport}
@@ -706,6 +708,7 @@
             onpause={editorPauseBuffer}
             oncancel={cancelExport}
             onshow={libraryShow}
+            onreveal={libraryRevealPath}
             {share}
             {shareInfo}
             {sharing}

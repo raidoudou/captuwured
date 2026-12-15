@@ -20,6 +20,7 @@ import shareSettingsFixture from './fixtures/share_settings.json'
 import type {
   AssignResult,
   Config,
+  Container,
   Cover,
   DeleteResult,
   EditorView,
@@ -352,10 +353,13 @@ function fakeTracks(): TrackView[] {
   return all
 }
 
-/// The plan of a fake export of `item`: in fast mode, each kept part starts
-/// on the whole second before it (one keyframe per second, as the clips
-/// have); a vertical copy is H.264 1080×1920 with the Mix alone; a crop gives
-/// its size. Same names and warnings as `plan_export`.
+/// The plan of a fake export of `item`: in fast mode (MP4, MKV), each kept
+/// part starts on the whole second before it (one keyframe per second, as
+/// the clips have); a vertical copy is H.264 1080×1920 with the Mix alone; a
+/// crop gives its size. A WebM is AV1 + Opus; a GIF at most 480 px high,
+/// without sound; an M4A without image, refused without sound. The tracks
+/// are those `?tracks=` leaves. Same names, refusals and warnings as
+/// `plan_export`; the video filter and bitrates are the fixture's.
 function fakePlan(item: MediaItem, state: EditState, presetName: string): ExportPlan {
   const preset = presets.find((p) => p.name === presetName)
   if (!preset) throw `Préréglage inconnu : ${presetName}`
@@ -391,6 +395,23 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
   if (preset.max_duration_s !== null && duration_ms > preset.max_duration_s * 1000) {
     warnings.push(`Plus long que ${preset.max_duration_s} s : la plateforme refusera peut-être la copie.`)
   }
+  if (container === 'gif' && duration_ms > 30_000) {
+    warnings.push('Un GIF de plus de 30 s est très lourd : préférez un clip plus court.')
+  }
+  let width = vertical ? (preset.width ?? 1080) : (crop?.w ?? item.width ?? base.width)
+  let height = vertical ? (preset.height ?? 1920) : (crop?.h ?? item.height ?? base.height)
+  // A GIF is at most 480 px high (the width follows, even; never enlarged);
+  // its rate, the clip's up to 15 i/s, is not in the plan the front gets.
+  if (container === 'gif' && height > 480) {
+    width = Math.max(2, Math.floor((width * 480) / height / 2) * 2)
+    height = 480
+  }
+  if (container === 'm4a') [width, height] = [0, 0]
+  // The sound of the clip as `?tracks=` has it: the Mix alone for a vertical copy.
+  const present = fakeTracks().map((t) => t.track)
+  const tracks = base.audio.filter((t) => present.includes(t.track))
+  const audio = container === 'gif' ? [] : vertical ? tracks.slice(0, 1) : tracks
+  if (container === 'm4a' && audio.length === 0) throw "Ce clip n'a pas de son."
   return {
     ...base,
     quality: fast ? 'fast' : 'precise',
@@ -399,14 +420,15 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
     start_extra_ms: Math.max(0, start_extra_ms),
     removals_dropped: dropped,
     duration_ms,
-    width: vertical ? (preset.width ?? 1080) : (crop?.w ?? item.width ?? base.width),
-    height: vertical ? (preset.height ?? 1920) : (crop?.h ?? item.height ?? base.height),
-    codec: vertical ? 'h264' : base.codec,
-    audio: vertical ? base.audio.slice(0, 1) : base.audio,
+    width,
+    height,
+    codec: container === 'webm' ? 'av1' : vertical ? 'h264' : base.codec,
+    video_bitrate_bps: container === 'm4a' ? 0 : base.video_bitrate_bps,
+    audio,
     audio_codec: container === 'webm' ? 'opus' : 'aac',
     has_video: container !== 'm4a',
     container,
-    faststart: vertical && container === 'mp4',
+    faststart: container === 'm4a' || (vertical && container === 'mp4'),
     file_stem: `${stem} (${vertical ? 'vertical' : 'édité'})`,
     warnings,
   }
@@ -680,10 +702,13 @@ const commands: Record<string, (args: Args) => unknown> = {
     fakePlan(item, state, String(args.preset))
     // As the app: ` (2)`… when the name is taken in the folder of the clip.
     const folder = item.path.slice(0, item.path.lastIndexOf('\\') + 1).toLowerCase()
-    const taken = (stem: string) => media.some((m) => m.path.toLowerCase() === `${folder}${stem.toLowerCase()}.mp4`)
+    // The copies outside the library (MKV, WebM, GIF, M4A) are kept here.
+    const ext = state.container
+    const taken = (stem: string) =>
+      [...media.map((m) => m.path), ...unindexed].some((p) => p.toLowerCase() === `${folder}${stem.toLowerCase()}.${ext}`)
     let free = name
     for (let n = 2; taken(free); n++) free = `${name} (${n})`
-    fakeExport(item, free, state.format.kind !== 'original' || state.quality === 'precise')
+    fakeExport(item, free, ext, state.format.kind !== 'original' || state.quality === 'precise' || ext !== 'mp4')
     return free
   },
   editor_export_cancel: () => {
@@ -989,7 +1014,10 @@ let exporting: { cancelled: boolean } | null = null
 /// the copy joins the library at the end. `?export=wait`: a precise export
 /// waits for the buffer (as when two AMF sessions cannot run together)
 /// until « Mettre le buffer en pause »; `?export=fail`: it fails half-way.
-function fakeExport(item: MediaItem, name: string, precise: boolean): void {
+/// The copies written that the library does not index (`ext` not `mp4`).
+const unindexed: string[] = []
+
+function fakeExport(item: MediaItem, name: string, ext: Container, precise: boolean): void {
   const job = { cancelled: false }
   exporting = job
   const tell = (event: Partial<ExportEvent>) =>
@@ -1018,14 +1046,20 @@ function fakeExport(item: MediaItem, name: string, precise: boolean): void {
         tell({
           phase: 'failed',
           progress: 0.5,
-          error: `L'export de ${name}.mp4 a échoué : the source file is gone (os error 2)`,
+          error: `L'export de ${name}.${ext} a échoué : the source file is gone (os error 2)`,
         })
         return
       }
       tell({ progress: step / 20 })
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
-    const path = `${item.path.slice(0, item.path.lastIndexOf('\\') + 1)}${name}.mp4`
+    const path = `${item.path.slice(0, item.path.lastIndexOf('\\') + 1)}${name}.${ext}`
+    if (ext !== 'mp4') {
+      unindexed.push(path)
+      exporting = null
+      tell({ phase: 'done', progress: 1, path, copy_id: null })
+      return
+    }
     const copy: MediaItem = { ...item, id: media.reduce((max, m) => Math.max(max, m.id), 0) + 1, name: `${name}.mp4`, path }
     media.unshift(copy)
     emit('library-changed', { added: [copy], updated: [], removed: [], reset: false, root_missing: null })
