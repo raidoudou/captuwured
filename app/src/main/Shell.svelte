@@ -2,15 +2,27 @@
   import { onMount } from 'svelte'
 
   import EditorPage from '../editor/App.svelte'
+  import GamePage from '../games/GamePage.svelte'
+  import GameProfile from '../games/GameProfile.svelte'
   import GamesPage from '../games/GamesPage.svelte'
+  import { tileOf } from '../games/tiles'
   import LibraryPage from '../library/App.svelte'
   import SettingsPage from '../settings/App.svelte'
   import AppFrame, { type NavEntry } from '../lib/AppFrame.svelte'
   import Icon from '../lib/Icon.svelte'
-  import { appPendingPage, editorOpen, onAppNavigate, openPage, settingsGet, type Unlisten } from '../lib/api'
-  import type { MediaKind, Page, Theme } from '../lib/types'
+  import {
+    appPendingPage,
+    editorOpen,
+    libraryGameTiles,
+    onAppNavigate,
+    onLibraryChanged,
+    openPage,
+    settingsGet,
+    type Unlisten,
+  } from '../lib/api'
+  import type { GameTile, MediaKind, Page, Theme } from '../lib/types'
   import LeaveSettings from './LeaveSettings.svelte'
-  import { navEntries, type Route } from './nav'
+  import { navEntries, type GameTab, type Route } from './nav'
 
   // The one window of the app: the column, the bar, and the page shown.
   // The library stays mounted (its list, selection and scroll are kept);
@@ -30,27 +42,81 @@
   /// A page asked while the settings have changes: « Quitter sans
   /// enregistrer ? » decides.
   let leaving = $state<Route | null>(null)
+  /// How `leaving` was asked: by the column (`go`, the core not asked yet)
+  /// or by the core (`show`).
+  let leavingVia: 'go' | 'show' = 'show'
+  /// What « Quitter sans enregistrer ? » says would be lost.
+  let leavingText = $derived(route.page === 'game' ? 'Vos modifications du profil seront perdues.' : undefined)
   let navError = $state<string | null>(null)
   /// The clip selected alone in the library (« Éditer » would open it).
   let editable = $state<number | null>(null)
   let library = $state<ReturnType<typeof LibraryPage>>()
 
-  /// Shows `next` (the settings with changes ask first).
+  // The page of a game (a route of the window, not of the core): its tile,
+  // read again when the library changes (gone: back to Jeux), and whether
+  // its tab Profil has edits not saved.
+  let gameTile = $state.raw<GameTile | null>(null)
+  let profileDirty = $state(false)
+  /// Wait after the last change of the library before reading the tile.
+  const TILE_RELOAD_MS = 500
+
+  /// Whether leaving the route shown for `next` would lose edits.
+  function losesEdits(next: Route): boolean {
+    if (route.page === 'settings') return next.page !== 'settings' && settingsDirty
+    if (route.page === 'game' && route.tab === 'profile' && profileDirty) {
+      return !(next.page === 'game' && next.tab === 'profile' && next.game === route.game)
+    }
+    return false
+  }
+
+  /// Shows `next` (a page with edits not saved asks first).
   function show(next: Route) {
-    if (route.page === 'settings' && next.page !== 'settings' && settingsDirty) {
+    if (losesEdits(next)) {
       leaving = next
+      leavingVia = 'show'
       return
     }
     route = next
     if (next.page === 'library') kind = next.kind
     if (next.page === 'library' && next.reset) library?.resetFilters()
     if (next.page !== 'settings') settingsSections = null
+    if (next.page !== 'game') {
+      gameTile = null
+      profileDirty = false
+    }
+  }
+
+  /// The page of the game of `tile`, on `tab`.
+  function openGame(tile: GameTile, tab: GameTab) {
+    navError = null
+    gameTile = tile
+    show({ page: 'game', kind: null, game: tile.game, tab })
+  }
+
+  /// The tile of the game shown, read again; none: back to Jeux.
+  let tileReading = 0
+  async function readGameTile() {
+    const name = route.page === 'game' ? route.game : undefined
+    if (!name) return
+    const call = ++tileReading
+    try {
+      const tile = tileOf(await libraryGameTiles(), name)
+      if (call !== tileReading || route.page !== 'game' || route.game !== name) return
+      if (tile) gameTile = tile
+      else {
+        profileDirty = false
+        go({ page: 'games', kind: null })
+      }
+    } catch {
+      // The library cannot be read: the page keeps the tile it has.
+    }
   }
 
   /// An entry of the column: a library view needs no round trip; a page
   /// is asked of the core (the window follows its `app-navigate`).
   function go(next: Route) {
     navError = null
+    if (next.page === 'game') return show(next)
     if (next.page === 'library' && route.page === 'library') return show(next)
     // Éditeur, from the library with one clip selected alone: that clip,
     // as « Éditer » does.
@@ -60,6 +126,13 @@
     }
     pendingKind = next.page === 'library' ? next.kind : undefined
     pendingReset = next.page === 'library' && !!next.reset
+    // The page of a game is the window's own: its edits are asked about
+    // before the core is (« Quitter » asks it then).
+    if (route.page === 'game' && losesEdits(next)) {
+      leaving = next
+      leavingVia = 'go'
+      return
+    }
     openPage(next.page).catch((e) => (navError = String(e)))
   }
 
@@ -72,10 +145,16 @@
   onMount(() => {
     let stop: Unlisten | null = null
     let gone = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     // Listened to before asking what was asked before (a window just made).
     void onAppNavigate(({ page }) => arrive(page)).then((unlisten) => {
       if (gone) unlisten()
       else stop = unlisten
+    })
+    const changed = onLibraryChanged(() => {
+      if (route.page !== 'game') return
+      clearTimeout(timer)
+      timer = setTimeout(() => void readGameTile(), TILE_RELOAD_MS)
     })
     appPendingPage()
       .then((page) => page && arrive(page))
@@ -83,6 +162,8 @@
     return () => {
       gone = true
       stop?.()
+      clearTimeout(timer)
+      void changed.then((unlisten) => unlisten())
     }
   })
 
@@ -99,12 +180,29 @@
     show(page === 'library' && route.page === 'library' ? { page, kind } : next)
   }
 
-  let nav = $derived(navEntries({ page: route.page, kind: route.page === 'library' ? kind : null }, settingsSections, go))
+  let nav = $derived(navEntries({ ...route, kind: route.page === 'library' ? kind : null }, settingsSections, go))
+  /// The library shows: its own page, or the tab Médias of a game.
+  let libraryShown = $derived(route.page === 'library' || (route.page === 'game' && route.tab === 'media' && !!gameTile))
+  let lockedGame = $derived(route.page === 'game' && gameTile ? gameTile.game : null)
 </script>
+
+{#snippet gameHead(tile: GameTile, tab: GameTab)}
+  <GamePage
+    {tile}
+    {tab}
+    ontab={(next) => show({ page: 'game', kind: null, game: tile.game, tab: next })}
+    onback={() => go({ page: 'games', kind: null })}
+  />
+{/snippet}
+
+<!-- The head of the library on the tab Médias of a game. -->
+{#snippet headerOfGame()}
+  {#if gameTile}{@render gameHead(gameTile, 'media')}{/if}
+{/snippet}
 
 <AppFrame {nav}>
   {#snippet top()}
-    {#if route.page === 'library'}
+    {#if libraryShown}
       <label class="search">
         <Icon name="search" size={14} />
         <input
@@ -119,16 +217,33 @@
   {/snippet}
 
   {#if navError}<p class="nav-error" role="alert">{navError}</p>{/if}
-  <LibraryPage bind:this={library} active={route.page === 'library'} bind:kind bind:game bind:search bind:editable />
+  <LibraryPage
+    bind:this={library}
+    active={libraryShown}
+    bind:kind
+    bind:game
+    bind:search
+    bind:editable
+    {lockedGame}
+    header={lockedGame && gameTile && route.page === 'game' ? headerOfGame : undefined}
+  />
   {#if route.page === 'games'}
     <GamesPage
-      onopen={(name) => {
+      onopen={openGame}
+      onlibrary={(name) => {
         // The whole library of the game: « Tout », no search.
         game = name
         search = ''
         go({ page: 'library', kind: null })
       }}
     />
+  {:else if route.page === 'game' && route.tab === 'profile' && gameTile}
+    <div class="game-page">
+      {@render gameHead(gameTile, 'profile')}
+      {#key gameTile.game}
+        <GameProfile tile={gameTile} bind:dirty={profileDirty} onchanged={() => void readGameTile()} />
+      {/key}
+    </div>
   {:else if route.page === 'editor'}
     <EditorPage />
   {:else if route.page === 'settings'}
@@ -140,12 +255,14 @@
 
 {#if leaving}
   <LeaveSettings
+    text={leavingText}
     onleave={() => {
       // Read before `leaving` is cleared.
       const next = leaving
       leaving = null
       settingsDirty = false
-      if (next) show(next)
+      profileDirty = false
+      if (next) (leavingVia === 'go' ? go : show)(next)
     }}
     onclose={() => (leaving = null)}
   />
@@ -186,6 +303,13 @@
 
   .search input::placeholder {
     color: var(--mut);
+  }
+
+  .game-page {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
 
   .nav-error {

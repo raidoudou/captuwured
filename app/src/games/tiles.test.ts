@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import tilesFixture from '../lib/fixtures/game_tiles.json'
 import type { GameTile } from '../lib/types'
-import { filterTiles, tileImage } from './tiles'
+import { filterTiles, isDesktop, nameInitials, tileImage, tileOf } from './tiles'
 
 const tiles = tilesFixture as unknown as GameTile[]
 const urls = {
@@ -21,6 +21,33 @@ describe('the image of a tile', () => {
 
   it('neither: no image', () => {
     expect(tileImage(tiles[1], urls)).toBeNull()
+  })
+
+  it('a game with a profile and no media: no image', () => {
+    const hades: GameTile = { ...tiles[1], game: 'Hades', exe: 'Hades.exe', latest: null, cover: null }
+    expect(tileImage(hades, urls)).toBeNull()
+  })
+})
+
+describe('the tile of a game', () => {
+  it('found by its folder, case ignored', () => {
+    const all: GameTile[] = [{ ...tiles[1], game: 'ARC Raiders' }, tiles[0]]
+    expect(tileOf(all, 'arc raiders')?.game).toBe('ARC Raiders')
+    expect(tileOf(all, 'Star Citizen')).toBe(tiles[0])
+    expect(tileOf(all, 'Hades')).toBeNull()
+  })
+
+  it('the desktop is no game', () => {
+    expect(isDesktop('Bureau')).toBe(true)
+    expect(isDesktop('bureau')).toBe(true)
+    expect(isDesktop('Bureau 2')).toBe(false)
+  })
+
+  it('initials when there is no icon', () => {
+    expect(nameInitials('Star Citizen')).toBe('SC')
+    expect(nameInitials('hades')).toBe('HA')
+    expect(nameInitials('The Witcher 3: Wild Hunt')).toBe('TW')
+    expect(nameInitials('')).toBe('?')
   })
 })
 

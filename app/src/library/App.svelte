@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte'
+  import { onMount, tick, untrack, type Snippet } from 'svelte'
 
   import Icon from '../lib/Icon.svelte'
   import StatusBanner from '../lib/StatusBanner.svelte'
@@ -108,18 +108,26 @@
   // `game`: the Jeu filter, which a tile of the page Jeux sets; `search`:
   // the field of the bar of the window. `editable`: the clip selected
   // alone (the one « Éditer » would open), for the entry Éditeur.
+  // On the page of a game (tab Médias), `header` is the head of that page,
+  // in place of the title, and `lockedGame` the game: the list shows it
+  // alone, its menu Jeu hidden; the Jeu filter of the library is kept for
+  // when the library shows again.
   let {
     active,
     kind = $bindable(null),
     game = $bindable(null),
     search: searchText = $bindable(''),
     editable = $bindable(null),
+    header,
+    lockedGame = null,
   }: {
     active: boolean
     kind?: MediaKind | null
     game?: string | null
     search?: string
     editable?: number | null
+    header?: Snippet
+    lockedGame?: string | null
   } = $props()
 
   /// « Bibliothèque » in the column: the whole library again, without the
@@ -141,7 +149,9 @@
   /// Cards of a size, list or details; kept for the next session.
   let view = $state<View>(loadView())
   let today = $state(localDay())
-  let query = $derived(toQuery(filters, today))
+  /// The filters as applied: the game of the page shown, if any.
+  let applied = $derived<FilterState>(lockedGame ? { ...filters, game: lockedGame } : filters)
+  let query = $derived(toQuery(applied, today))
   let groups = $derived(groupByGame(sortItems(items, sort)))
   /// Games folded by their header: out of the keyboard moves, the Shift
   /// ranges and the actions.
@@ -675,7 +685,9 @@
   }
 
   function clearFilters() {
-    filters = { ...NO_FILTERS }
+    // On the page of a game, the Jeu filter of the library is not shown:
+    // it stays for when the library shows again.
+    filters = { ...NO_FILTERS, game: lockedGame ? filters.game : null }
     searchText = ''
   }
 
@@ -760,6 +772,9 @@
 <svelte:window onkeydown={keydown} />
 
 <div class="page" class:off={!active}>
+  {#if header}
+    {@render header()}
+  {:else}
   <div class="ph">
     <h1 class="display">Bibliothèque</h1>
     <button
@@ -772,6 +787,7 @@
     >
     <button class="btn" onclick={() => reveal(null)}><Icon name="folder" size={14} />Ouvrir le dossier de la bibliothèque</button>
   </div>
+  {/if}
 
   <StatusBanner {status} {hotkeys} />
   <Notices {notices} />
@@ -784,7 +800,7 @@
       <button class="btn" onclick={() => void load().then(rescan)}>Réessayer</button>
     </div>
   {:else}
-    <Filters bind:filters bind:sort {games}>
+    <Filters bind:filters bind:sort {games} hideGame={!!lockedGame}>
       {#snippet end()}
         {#if selection.length}
           {@const toEdit = editTarget(selection)}
@@ -856,7 +872,20 @@
       />
     {:else if loading}
       <div class="state quiet" role="status">Chargement de la bibliothèque…</div>
-    {:else if isFiltered(filters)}
+    {:else if isFiltered({ ...filters, game: null })}
+      <div class="state">
+        <Icon name="search" size={32} weight={1.2} />
+        <h2 class="display">Aucun résultat</h2>
+        <p>Aucun clip ni screenshot ne correspond à ces filtres.</p>
+        <button class="btn" onclick={clearFilters}>Effacer les filtres</button>
+      </div>
+    {:else if lockedGame}
+      <div class="state">
+        <Icon name="clip" size={32} weight={1.2} />
+        <h2 class="display">Aucun média</h2>
+        <p>Les clips et les screenshots de {lockedGame} s'afficheront ici.</p>
+      </div>
+    {:else if filters.game !== null}
       <div class="state">
         <Icon name="search" size={32} weight={1.2} />
         <h2 class="display">Aucun résultat</h2>

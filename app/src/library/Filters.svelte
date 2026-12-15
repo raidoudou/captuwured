@@ -13,8 +13,16 @@
     filters = $bindable(),
     sort = $bindable(),
     games,
+    hideGame = false,
     end,
-  }: { filters: FilterState; sort: SortKey; games: GameCount[]; end?: Snippet } = $props()
+  }: {
+    filters: FilterState
+    sort: SortKey
+    games: GameCount[]
+    /// The page of one game: no menu Jeu.
+    hideGame?: boolean
+    end?: Snippet
+  } = $props()
 
   const KINDS: { value: MediaKind | null; label: string }[] = [
     { value: null, label: 'Clips et screenshots' },
@@ -49,9 +57,11 @@
 </script>
 
 <div class="cmd">
-  <Select label="Jeu" bind:value={filters.game} options={gameOptions} display={filters.game ?? 'Tous'}>
-    {#snippet lead()}<span class="lbl">Jeu</span>{/snippet}
-  </Select>
+  {#if !hideGame}
+    <Select label="Jeu" bind:value={filters.game} options={gameOptions} display={filters.game ?? 'Tous'}>
+      {#snippet lead()}<span class="lbl">Jeu</span>{/snippet}
+    </Select>
+  {/if}
   <Select label="Type" bind:value={filters.kind} options={KINDS}>
     {#snippet lead()}<span class="lbl">Type</span>{/snippet}
   </Select>

@@ -30,6 +30,14 @@ describe('the navigation column', () => {
     expect(active(nav[0].children)).toEqual(['Jeux'])
   })
 
+  it('the page of a game: « Jeux » under Bibliothèque, not « Tout »', () => {
+    for (const tab of ['media', 'profile'] as const) {
+      const nav = at({ page: 'game', kind: null, game: 'Hades', tab })
+      expect(active(nav)).toEqual(['Bibliothèque'])
+      expect(active(nav[0].children)).toEqual(['Jeux'])
+    }
+  })
+
   it('the settings show their sections as children', () => {
     const sections: NavEntry[] = [
       { label: 'Général', icon: 'home', active: true },

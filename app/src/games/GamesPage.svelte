@@ -8,7 +8,9 @@
     libraryGameTiles,
     librarySetCover,
     onLibraryChanged,
+    pickExe,
     pickImage,
+    profileAdd,
     thumbUrl,
     type Unlisten,
   } from '../lib/api'
@@ -16,12 +18,24 @@
   import Icon from '../lib/Icon.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import type { GameTile } from '../lib/types'
-  import { filterTiles, tileImage } from './tiles'
+  import type { GameTab } from '../main/nav'
+  import GameIcon from './GameIcon.svelte'
+  import { filterTiles, isDesktop, tileImage } from './tiles'
 
   // The page Jeux: a tile per game (its cover, else the thumbnail of its
-  // latest clip), like the game shelves of the media servers. A tile opens
-  // the library on its game; its menu changes its image.
-  let { onopen }: { onopen: (game: string) => void } = $props()
+  // latest clip), like the game shelves of the media servers; a game with
+  // a profile and no media has its tile too. A tile opens the page of its
+  // game; its menu changes its image, opens its profile or the library on
+  // it. « Ajouter un jeu… » makes the profile of an executable picked.
+  let {
+    onopen,
+    onlibrary,
+  }: {
+    /// The page of the game of `tile`, on `tab`.
+    onopen: (tile: GameTile, tab: GameTab) => void
+    /// The library, filtered on `game`.
+    onlibrary: (game: string) => void
+  } = $props()
 
   /// Wait after the last change of the library before reading the tiles.
   const RELOAD_DELAY_MS = 500
@@ -88,13 +102,35 @@
     }
   }
 
+  let adding = $state(false)
+
+  /// A game from its executable: its profile, empty (its tile appears).
+  async function addGame() {
+    actionError = null
+    try {
+      const exe = await pickExe('Exécutable du jeu')
+      if (exe === null) return
+      adding = true
+      await profileAdd(exe, null)
+      await load()
+    } catch (e) {
+      actionError = `Le jeu n'a pas été ajouté : ${String(e)}`
+    } finally {
+      adding = false
+    }
+  }
+
   function openMenu(tile: GameTile, x: number, y: number, element: HTMLElement) {
     menu = {
       x,
       y,
       tile: element,
       entries: [
-        { label: 'Afficher dans la bibliothèque', icon: 'lib', run: () => onopen(tile.game) },
+        { label: 'Ouvrir', icon: 'open', run: () => onopen(tile, 'media') },
+        ...(isDesktop(tile.game)
+          ? []
+          : [{ label: 'Profil du jeu', icon: 'gear' as const, run: () => onopen(tile, 'profile') }]),
+        { label: 'Afficher dans la bibliothèque', icon: 'lib', run: () => onlibrary(tile.game) },
         null,
         { label: "Changer l'image…", icon: 'image', run: () => void changeImage(tile) },
         ...(tile.cover ? [{ label: 'Image par défaut', icon: 'retry' as const, run: () => void clearImage(tile) }] : []),
@@ -133,6 +169,9 @@
       <Icon name="search" size={14} />
       <input type="search" placeholder="Rechercher un jeu" aria-label="Rechercher un jeu" bind:value={search} />
     </label>
+    <button class="btn" disabled={adding} aria-busy={adding} onclick={addGame}
+      ><Icon name="plus" size={14} />{adding ? 'Ajout…' : 'Ajouter un jeu…'}</button
+    >
   </div>
   <Notices {notices} />
 
@@ -150,18 +189,19 @@
       <ul class="grid" aria-label="Jeux">
         {#each shown as tile (tile.game)}
           {@const image = tileImage(tile, urls)}
+          {@const pictured = !!image && !broken.has(image)}
           <li>
             <button
               class="tile"
               aria-label="{tile.game}, {formatCount(tile.count, 'élément', 'éléments')}"
-              onclick={() => onopen(tile.game)}
+              onclick={() => onopen(tile, 'media')}
               oncontextmenu={(e) => {
                 e.preventDefault()
                 openMenu(tile, e.clientX, e.clientY, e.currentTarget)
               }}
               onkeydown={(e) => keydown(e, tile)}
             >
-              {#if image && !broken.has(image)}
+              {#if image && pictured}
                 <img
                   src={image}
                   alt=""
@@ -170,11 +210,20 @@
                   onerror={() => (broken = new Set([...broken, image]))}
                 />
               {:else}
-                <span class="none"><Icon name="game" size={40} weight={1.1} /></span>
+                <span class="none">
+                  {#if tile.icon || tile.exe}
+                    <GameIcon icon={tile.icon} name={tile.game} size={64} />
+                  {:else}
+                    <Icon name="game" size={40} weight={1.1} />
+                  {/if}
+                </span>
               {/if}
               <span class="shade"></span>
               <span class="text">
-                <span class="name">{tile.game}</span>
+                <span class="name">
+                  {#if tile.icon && pictured}<span class="badge"><GameIcon icon={tile.icon} name={tile.game} size={28} /></span>{/if}
+                  <span class="label">{tile.game}</span>
+                </span>
                 <span class="meta">{formatCount(tile.count, 'élément', 'éléments')} · {formatBytes(tile.bytes)}</span>
               </span>
             </button>
@@ -306,7 +355,9 @@
     inset: 0;
     display: grid;
     place-items: center;
+    padding-bottom: 36px;
     color: var(--dim);
+    background: var(--acc-bg);
   }
 
   .shade {
@@ -326,13 +377,26 @@
   }
 
   .name {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
     font-size: 20px;
     font-weight: 700;
-    line-height: 26px;
+    line-height: 28px;
+    text-shadow: 0 1px 3px var(--scrim);
+  }
+
+  .label {
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    text-shadow: 0 1px 3px var(--scrim);
+  }
+
+  .badge {
+    flex: none;
+    filter: drop-shadow(0 1px 2px var(--scrim));
   }
 
   .meta {

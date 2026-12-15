@@ -1,8 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte'
 
-  // Another page asked while the settings have changes not saved.
-  let { onleave, onclose }: { onleave: () => void; onclose: () => void } = $props()
+  // Another page asked while the settings (or the profile of a game) have
+  // changes not saved. `text`: what would be lost.
+  let {
+    text = 'Vos modifications des réglages seront perdues.',
+    onleave,
+    onclose,
+  }: { text?: string; onleave: () => void; onclose: () => void } = $props()
 
   let dialog: HTMLDialogElement
   let cancel: HTMLButtonElement
@@ -22,7 +27,7 @@
   aria-describedby="leave-text"
 >
   <h2 id="leave-title" class="display">Quitter sans enregistrer ?</h2>
-  <p id="leave-text">Vos modifications des réglages seront perdues.</p>
+  <p id="leave-text">{text}</p>
   <div class="actions">
     <button
       class="btn danger"

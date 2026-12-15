@@ -5,8 +5,19 @@ import type { MediaKind, Page } from '../lib/types'
 
 /// Where the window is: its page and, for the library, the kind of media
 /// it lists (`null`: all). `reset`: asked by « Bibliothèque », whose
-/// library comes back without its filters Jeu, Type and Date.
-export type Route = { page: Page; kind: MediaKind | null; reset?: boolean }
+/// library comes back without its filters Jeu, Type and Date. `game`: the
+/// page of one game (a route of the window only, not a page of the core),
+/// `game` its folder and `tab` its tab.
+export type Route = {
+  page: Page | 'game'
+  kind: MediaKind | null
+  reset?: boolean
+  game?: string
+  tab?: GameTab
+}
+
+/// The tabs of the page of a game.
+export type GameTab = 'media' | 'profile'
 
 /// Bibliothèque (children: Tout, Clips, Screenshots, Jeux), Éditeur, then
 /// Réglages at the foot, whose children are the sections of the settings
@@ -18,6 +29,7 @@ export function navEntries(
   go: (route: Route) => void,
 ): NavEntry[] {
   const library = route.page === 'library'
+  const games = route.page === 'games' || route.page === 'game'
   const view = (label: string, kind: MediaKind | null): NavEntry => ({
     label,
     icon: kind === 'clip' ? 'clip' : kind === 'screenshot' ? 'cam' : 'all',
@@ -28,7 +40,7 @@ export function navEntries(
     {
       label: 'Bibliothèque',
       icon: 'lib',
-      active: library || route.page === 'games',
+      active: library || games,
       onclick: () => go({ page: 'library', kind: null, reset: true }),
       children: [
         view('Tout', null),
@@ -37,7 +49,7 @@ export function navEntries(
         {
           label: 'Jeux',
           icon: 'game',
-          active: route.page === 'games',
+          active: games,
           onclick: () => go({ page: 'games', kind: null }),
         },
       ],

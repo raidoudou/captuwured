@@ -28,3 +28,26 @@ export function filterTiles(tiles: GameTile[], search: string): GameTile[] {
   const wanted = fold(search.trim())
   return wanted ? tiles.filter((tile) => fold(tile.game).includes(wanted)) : tiles
 }
+
+/// The tile of the game `game` (its folder: case ignored, as Windows);
+/// `null` when it has none (no media and no profile left).
+export function tileOf(tiles: GameTile[], game: string): GameTile | null {
+  const wanted = game.toLowerCase()
+  return tiles.find((tile) => tile.game.toLowerCase() === wanted) ?? null
+}
+
+/// The folder of what is recorded outside a game
+/// (`clipper_core::library::DESKTOP_NAME`).
+export const DESKTOP = 'Bureau'
+
+/// Whether `game` is the desktop: no game, so no profile of its own.
+export function isDesktop(game: string): boolean {
+  return game.toLowerCase() === DESKTOP.toLowerCase()
+}
+
+/// One or two letters for a game without an icon.
+export function nameInitials(name: string): string {
+  const words = name.split(/[\s_\-.:]+/).filter(Boolean)
+  const letters = words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? '?').slice(0, 2)
+  return letters.toUpperCase()
+}
