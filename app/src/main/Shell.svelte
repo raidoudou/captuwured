@@ -93,6 +93,19 @@
     show({ page: 'game', kind: null, game: tile.game, tab })
   }
 
+  /// The profile of the game named `name` (« Profil » beside its name in
+  /// the library).
+  async function openGameProfile(name: string) {
+    navError = null
+    try {
+      const tile = tileOf(await libraryGameTiles(), name)
+      if (tile) openGame(tile, 'profile')
+      else navError = `${name} n'est plus dans la bibliothèque.`
+    } catch (e) {
+      navError = String(e)
+    }
+  }
+
   /// The tile of the game shown, read again: by its name, else by its
   /// executable (a game with no media is named after its profile, which
   /// the tab Profil may have just renamed); none: back to Jeux.
@@ -232,6 +245,7 @@
     bind:search
     bind:editable
     {lockedGame}
+    ongame={(name) => void openGameProfile(name)}
     header={lockedGame && gameTile && route.page === 'game' ? headerOfGame : undefined}
   />
   {#if route.page === 'games'}

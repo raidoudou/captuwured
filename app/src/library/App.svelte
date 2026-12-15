@@ -120,6 +120,7 @@
     editable = $bindable(null),
     header,
     lockedGame = null,
+    ongame,
   }: {
     active: boolean
     kind?: MediaKind | null
@@ -128,6 +129,8 @@
     editable?: number | null
     header?: Snippet
     lockedGame?: string | null
+    /// « Profil » beside the name of a game: the profile of that game.
+    ongame?: (game: string) => void
   } = $props()
 
   /// « Bibliothèque » in the column: the whole library again, without the
@@ -869,6 +872,7 @@
         onmenu={showMenu}
         onkey={cardKey}
         onclear={() => (sel = NONE)}
+        onprofile={lockedGame ? undefined : ongame}
       />
     {:else if loading}
       <div class="state quiet" role="status">Chargement de la bibliothèque…</div>

@@ -33,6 +33,7 @@
     onmenu,
     onkey,
     onclear,
+    onprofile,
   }: {
     view: View
     sort: SortKey
@@ -55,6 +56,9 @@
     onkey: (item: MediaItem, event: KeyboardEvent) => void
     /// A click beside the cards.
     onclear: () => void
+    /// « Profil » beside a game's name: its page, tab Profil. Not given on
+    /// the page of a game (its profile is a tab away).
+    onprofile?: (game: string) => void
   } = $props()
 
   let scroller: HTMLDivElement
@@ -136,6 +140,11 @@
           <span class="display">{group.game}</span>
         </button>
         <span class="meta">{formatCount(group.count, 'élément', 'éléments')}, {formatBytes(group.bytes)}</span>
+        {#if onprofile}
+          <button class="btn ghost prof" aria-label="Profil de {group.game}" title="Profil de {group.game}" onclick={() => onprofile(group.game)}
+            ><Icon name="gear" size={14} />Profil</button
+          >
+        {/if}
       </h2>
       {#if !folded.has(group.game)}
         <!-- A click beside the cards clears the selection (Escape does it from the keyboard). -->
@@ -222,6 +231,19 @@
   .meta {
     color: var(--mut);
     font-size: 13px;
+  }
+
+  .prof {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 8px;
+    font-size: 13px;
+  }
+
+  .prof :global(.ic) {
+    color: var(--mut);
   }
 
   .grid {
