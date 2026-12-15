@@ -332,23 +332,32 @@ fn enlarged_frame(
     }
 }
 
-/// Whether `image` has a pixel other than pure black in the rectangle from
-/// `from` (included) to `to` (excluded). A window enlarged around a game
-/// that did not follow is black there, to the last pixel.
+/// One pixel in this many, across and down, is looked at by [`drawn_in`].
+const DRAWN_STEP: usize = 4;
+/// The share of those that must not be pure black, in thousandths.
+const DRAWN_PER_MILLE: usize = 10;
+
+/// Whether the game drew in the rectangle of `image` from `from` (included)
+/// to `to` (excluded): at least 1 % of it is not pure black. A window
+/// enlarged around a game that did not follow is black there, but for an
+/// overlay drawn at the window's new size (STAR WARS Battlefront: a 400 ×
+/// 70 px one in a corner).
 fn drawn_in(image: &BgraImage, from: (u32, u32), to: (u32, u32)) -> bool {
     let to = (to.0.min(image.width), to.1.min(image.height));
     if from.0 >= to.0 || from.1 >= to.1 {
         return true;
     }
     let stride = image.width as usize * 4;
-    (from.1..to.1).any(|y| {
-        let row = y as usize * stride;
-        image.data[row + from.0 as usize * 4..row + to.0 as usize * 4]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|px| px[..3] != [0, 0, 0])
-    })
+    let (mut seen, mut drawn) = (0usize, 0usize);
+    for y in (from.1 as usize..to.1 as usize).step_by(DRAWN_STEP) {
+        let row = y * stride;
+        for x in (from.0 as usize..to.0 as usize).step_by(DRAWN_STEP) {
+            let px = &image.data[row + x * 4..row + x * 4 + 3];
+            seen += 1;
+            drawn += usize::from(px != [0, 0, 0]);
+        }
+    }
+    drawn * 1000 >= seen * DRAWN_PER_MILLE
 }
 
 /// Gives an enlarged window its rectangle back when dropped, then lets the
@@ -576,21 +585,40 @@ mod tests {
         }
     }
 
+    /// The pixels of the rectangle from `from` to `to`.
+    fn area(from: (u32, u32), to: (u32, u32)) -> Vec<(u32, u32)> {
+        (from.0..to.0)
+            .flat_map(|x| (from.1..to.1).map(move |y| (x, y)))
+            .collect()
+    }
+
     #[test]
     fn a_game_that_did_not_follow_leaves_black_past_its_size() {
-        // A 4×2 game in a window enlarged to 8×4: it drew its corner only.
-        let corner: Vec<_> = (0..4).flat_map(|x| (0..2).map(move |y| (x, y))).collect();
-        assert!(!drawn_in(&image(8, 4, &corner), (4, 2), (8, 4)));
-        // One pixel past its former size is enough.
+        // A 400×200 game in a window enlarged to 800×400: it drew its
+        // corner only.
+        let corner = area((0, 0), (400, 200));
+        let past = ((400, 200), (800, 400));
+        assert!(!drawn_in(&image(800, 400, &corner), past.0, past.1));
+        // An overlay drawn at the new size, in the other corner, is not the
+        // game following.
+        let mut overlay = corner.clone();
+        overlay.extend(area((760, 390), (800, 400)));
+        assert!(!drawn_in(&image(800, 400, &overlay), past.0, past.1));
+        // The game drawing there is, even mostly dark (2 % lit).
         let mut followed = corner.clone();
-        followed.push((7, 3));
-        assert!(drawn_in(&image(8, 4, &followed), (4, 2), (8, 4)));
-        followed.pop();
-        followed.push((4, 2));
-        assert!(drawn_in(&image(8, 4, &followed), (4, 2), (8, 4)));
+        followed.extend(
+            area((400, 200), (800, 400))
+                .into_iter()
+                .filter(|(x, y)| (x + y) % 50 == 0),
+        );
+        assert!(drawn_in(&image(800, 400, &followed), past.0, past.1));
         // A rectangle past the image is cut to it, an empty one says yes.
-        assert!(!drawn_in(&image(8, 4, &corner), (4, 2), (20, 20)));
-        assert!(drawn_in(&image(8, 4, &[]), (8, 2), (8, 4)));
+        assert!(!drawn_in(
+            &image(800, 400, &corner),
+            (400, 200),
+            (2000, 2000)
+        ));
+        assert!(drawn_in(&image(800, 400, &[]), (800, 200), (800, 400)));
     }
 
     #[test]
