@@ -123,14 +123,33 @@ export interface Cover {
   mtime_ms: number
 }
 
+/// `ExeIcon`: the icon of a game's .exe, 64 px (`exeIconUrl`).
+export interface ExeIcon {
+  key: string
+  mtime_ms: number
+}
+
 /// `GameTile` of `library_game_tiles`: a tile of the page Jeux. `latest`:
-/// its latest clip, else its latest screenshot.
+/// its latest clip, else its latest screenshot. A game with a profile and
+/// no media has a tile too (`count` 0). `exe`: the executable of its
+/// profile; `icon`: that executable's icon, once extracted.
 export interface GameTile {
   game: string
   count: number
   bytes: number
   latest: MediaItem | null
   cover: Cover | null
+  exe: string | null
+  icon: ExeIcon | null
+}
+
+/// `RunningProgram` of `running_programs`: a program with a window. The
+/// game the engine follows comes first, `current`.
+export interface RunningProgram {
+  exe: string
+  title: string
+  current: boolean
+  icon: ExeIcon | null
 }
 
 /// `DeleteResult` of `library_delete`.

@@ -293,6 +293,7 @@ pub fn run() {
             commands::engine::hotkeys_suspend,
             commands::engine::engine_request,
             commands::engine::engine_status,
+            commands::engine::running_programs,
             commands::engine::open_window,
             commands::engine::app_pending_page,
             commands::editor::editor_open,

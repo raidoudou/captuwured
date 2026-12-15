@@ -25,10 +25,12 @@ use clipper_edit::{
 };
 
 use super::editor::{EditorView, TrackView};
+use super::engine::RunningProgram;
 use super::library::{AssignResult, DeleteResult, GameTile, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
 use super::share::{ShareSettingsView, ShareStartResult, SxcuPreview, UploaderView};
 use crate::covers::Cover;
+use crate::exe_icons::ExeIcon;
 use crate::exports::{ExportEvent, ExportPhase};
 use crate::shares::{ShareItem, ShareRequest};
 use crate::state::LibraryChange;
@@ -385,6 +387,11 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
                         key: "7374617220636974697a656e".into(),
                         mtime_ms: 1_765_540_000_000,
                     }),
+                    exe: Some("StarCitizen.exe".into()),
+                    icon: Some(ExeIcon {
+                        key: "737461726369746978656e2e657865".into(),
+                        mtime_ms: 1_765_540_100_000,
+                    }),
                 },
                 GameTile {
                     game: "Bureau".into(),
@@ -392,6 +399,28 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
                     bytes: 0,
                     latest: None,
                     cover: None,
+                    exe: None,
+                    icon: None,
+                },
+            ]),
+        ),
+        (
+            "running_programs",
+            json(vec![
+                RunningProgram {
+                    exe: "StarCitizen.exe".into(),
+                    title: "Star Citizen".into(),
+                    current: true,
+                    icon: Some(ExeIcon {
+                        key: "737461726369746978656e2e657865".into(),
+                        mtime_ms: 1_765_540_100_000,
+                    }),
+                },
+                RunningProgram {
+                    exe: "ShareX.exe".into(),
+                    title: "ShareX".into(),
+                    current: false,
+                    icon: None,
                 },
             ]),
         ),

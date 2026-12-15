@@ -21,6 +21,7 @@ import type {
   EditState,
   EngineRequest,
   EngineStatus,
+  ExeIcon,
   ExportEvent,
   ExportPlan,
   FireshareTest,
@@ -40,6 +41,7 @@ import type {
   ProfileOverrides,
   ProfilesView,
   ProxyProgress,
+  RunningProgram,
   SecretKey,
   SettingsView,
   ShareDestination,
@@ -60,6 +62,7 @@ export interface Backend {
   listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten>
   thumbUrl(item: MediaItem): string
   coverUrl(cover: Cover): string
+  exeIconUrl(icon: ExeIcon): string
   /// The folder picker of Windows; `null` when cancelled.
   pickFolder(title: string, start: string | null): Promise<string | null>
   /// The file picker of Windows, `.exe` only; `null` when cancelled.
@@ -90,6 +93,10 @@ const tauriBackend: Backend = {
   /// `http://thumb.localhost/cover/<key>-<mtime_ms>`.
   coverUrl(cover: Cover): string {
     return convertFileSrc(`cover/${cover.key}-${cover.mtime_ms}`, 'thumb')
+  },
+  /// `http://thumb.localhost/exe-icon/<key>-<mtime_ms>`.
+  exeIconUrl(icon: ExeIcon): string {
+    return convertFileSrc(`exe-icon/${icon.key}-${icon.mtime_ms}`, 'thumb')
   },
   async pickImage(title: string): Promise<string | null> {
     const picked = await open({
@@ -222,6 +229,9 @@ export const hotkeysSuspend = (suspended: boolean) => call<void>('hotkeys_suspen
 
 export const engineRequest = (action: EngineRequest) => call<void>('engine_request', { action })
 export const engineStatus = () => call<EngineStatus>('engine_status')
+/// The programs that have a window, the detected game first (« Jeux en
+/// cours » of the exclusions).
+export const runningPrograms = () => call<RunningProgram[]>('running_programs')
 /// Shows the window on `page` (every page asks through the core: the`n/// window follows `onAppNavigate`, whoever asked).
 export const openPage = (page: Page) => call<void>('open_window', { page })
 /// For the window when it mounts: the page asked before it listened, once.
@@ -377,6 +387,11 @@ export async function pickSxcu(title: string): Promise<string | null> {
 /// the backend, which is loaded by then.
 export function coverUrl(cover: Cover): string {
   return isTauri() ? tauriBackend.coverUrl(cover) : (fakeBackend?.coverUrl(cover) ?? '')
+}
+
+/// URL of the icon of a game's .exe (`thumb` protocol).
+export function exeIconUrl(icon: ExeIcon): string {
+  return isTauri() ? tauriBackend.exeIconUrl(icon) : (fakeBackend?.exeIconUrl(icon) ?? '')
 }
 
 export async function pickImage(title: string): Promise<string | null> {

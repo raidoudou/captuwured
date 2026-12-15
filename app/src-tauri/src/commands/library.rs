@@ -8,7 +8,12 @@ use clipper_library::{
     move_to_recycle_bin,
 };
 
+use clipper_core::config::profile::{GameProfile, find_profile_by_game, load_game_profiles};
+use clipper_core::game::GameLists;
+use clipper_core::library::sanitize_name;
+
 use crate::covers::{self, Cover};
+use crate::exe_icons::ExeIcon;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -69,25 +74,36 @@ pub struct GameTile {
     /// thumbnail is the image of the tile without a cover.
     pub latest: Option<MediaItem>,
     pub cover: Option<Cover>,
+    /// The executable of the game's profile; `None` without one.
+    pub exe: Option<String>,
+    /// The icon of that executable, once extracted.
+    pub icon: Option<ExeIcon>,
 }
 
 /// The tiles of `items`, one per game (case ignored, as the folders of
-/// Windows), by name.
+/// Windows), and one for each profile of `profiles` without media (named
+/// [`GameLists::display_name`]), by name. A tile finds its profile by
+/// [`find_profile_by_game`]; its icon is `icon(exe)`.
 pub(crate) fn game_tiles(
     items: Vec<MediaItem>,
+    profiles: &[GameProfile],
     cover: impl Fn(&str) -> Option<Cover>,
+    icon: impl Fn(&str) -> Option<ExeIcon>,
 ) -> Vec<GameTile> {
+    let empty = |game: String| GameTile {
+        game,
+        count: 0,
+        bytes: 0,
+        latest: None,
+        cover: None,
+        exe: None,
+        icon: None,
+    };
     let mut tiles: std::collections::BTreeMap<String, GameTile> = std::collections::BTreeMap::new();
     for item in items {
         let tile = tiles
             .entry(item.game.to_lowercase())
-            .or_insert_with(|| GameTile {
-                game: item.game.clone(),
-                count: 0,
-                bytes: 0,
-                latest: None,
-                cover: None,
-            });
+            .or_insert_with(|| empty(item.game.clone()));
         tile.count += 1;
         tile.bytes += item.bytes;
         // A clip wins over any screenshot; then the most recent.
@@ -100,10 +116,30 @@ pub(crate) fn game_tiles(
             tile.latest = Some(item);
         }
     }
+    for tile in tiles.values_mut() {
+        tile.exe = find_profile_by_game(profiles, &tile.game).map(|p| p.exe.clone());
+    }
+    let names = GameLists::new(profiles, &[]);
+    for profile in profiles {
+        let has_tile = tiles.values().any(|tile| {
+            tile.exe
+                .as_deref()
+                .is_some_and(|exe| exe.eq_ignore_ascii_case(&profile.exe))
+        });
+        if has_tile {
+            continue;
+        }
+        let game = sanitize_name(&names.display_name(&profile.exe));
+        let tile = tiles
+            .entry(game.to_lowercase())
+            .or_insert_with(|| empty(game));
+        tile.exe.get_or_insert_with(|| profile.exe.clone());
+    }
     tiles
         .into_values()
         .map(|mut tile| {
             tile.cover = cover(&tile.game);
+            tile.icon = tile.exe.as_deref().and_then(&icon);
             tile
         })
         .collect()
@@ -113,8 +149,25 @@ pub(crate) fn library_game_tiles_impl(state: &AppState) -> Result<Vec<GameTile>,
     let items = state
         .with_library(|library| library.list(&LibraryQuery::default()))?
         .map_err(read_failed)?;
-    let dir = crate::protocol::covers_dir(state);
-    Ok(game_tiles(items, |game| covers::cover_of(&dir, game)))
+    // An excluded executable is no game: its profile alone makes no tile.
+    let excluded: Vec<String> = match &*lock(&state.config) {
+        Ok(config) => config.detection.exclude.clone(),
+        Err(_) => Vec::new(),
+    };
+    let (mut profiles, _) = load_game_profiles(&state.paths);
+    profiles.retain(|profile| {
+        !excluded
+            .iter()
+            .any(|exe| exe.trim().eq_ignore_ascii_case(profile.exe.trim()))
+    });
+    let covers_dir = crate::protocol::covers_dir(state);
+    let icons_dir = crate::exe_icons::icons_dir(state);
+    Ok(game_tiles(
+        items,
+        &profiles,
+        |game| covers::cover_of(&covers_dir, game),
+        |exe| crate::exe_icons::icon_of(&icons_dir, exe),
+    ))
 }
 
 /// The image `path` becomes the cover of `game` (a copy).
@@ -527,7 +580,12 @@ mod tests {
             key: "6162".into(),
             mtime_ms: 7,
         };
-        let tiles = game_tiles(items, |game| (game == "Elden Ring").then(|| cover.clone()));
+        let tiles = game_tiles(
+            items,
+            &[],
+            |game| (game == "Elden Ring").then(|| cover.clone()),
+            |_| None,
+        );
 
         assert_eq!(tiles.len(), 2, "one tile per game, case ignored");
         assert_eq!(tiles[0].game, "bureau");
@@ -540,6 +598,97 @@ mod tests {
         // A newer screenshot does not win over the latest clip.
         assert_eq!(tiles[1].latest.as_ref().map(|m| m.id), Some(2));
         assert_eq!(tiles[1].cover, Some(cover));
+    }
+
+    fn profile(exe: &str, name: Option<&str>) -> GameProfile {
+        GameProfile {
+            exe: exe.into(),
+            name: name.map(str::to_string),
+            overrides: Default::default(),
+            file: PathBuf::from("unused.toml"),
+        }
+    }
+
+    /// A media of `game` (from a real indexed one).
+    fn media_of(game: &str) -> MediaItem {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Bureau").join("shot.png"));
+        let state = state_with_library(temp.path(), &root);
+        MediaItem {
+            game: game.into(),
+            ..indexed(&state).remove(0)
+        }
+    }
+
+    #[test]
+    fn a_profile_without_media_has_a_tile() {
+        let tiles = game_tiles(
+            Vec::new(),
+            &[profile("Hades.exe", None)],
+            |_| None,
+            |_| None,
+        );
+        assert_eq!(tiles.len(), 1);
+        assert_eq!(tiles[0].game, "Hades");
+        assert_eq!((tiles[0].count, tiles[0].bytes), (0, 0));
+        assert_eq!(tiles[0].latest, None);
+        assert_eq!(tiles[0].exe.as_deref(), Some("Hades.exe"));
+    }
+
+    #[test]
+    fn a_tile_finds_its_profile_whatever_the_folder() {
+        let profiles = [profile("PioneerGame.exe", Some("ARC Raiders"))];
+        let tiles = game_tiles(vec![media_of("arc raiders")], &profiles, |_| None, |_| None);
+        assert_eq!(tiles.len(), 1, "{tiles:?}");
+        assert_eq!(tiles[0].game, "arc raiders");
+        assert_eq!(tiles[0].count, 1);
+        assert_eq!(tiles[0].exe.as_deref(), Some("PioneerGame.exe"));
+        // A media without a profile keeps its tile, without exe.
+        let tiles = game_tiles(vec![media_of("Bureau")], &profiles, |_| None, |_| None);
+        assert_eq!(tiles.len(), 2);
+        assert_eq!(tiles[0].game, "ARC Raiders");
+        assert_eq!(tiles[1].exe, None);
+    }
+
+    #[test]
+    fn the_icon_comes_from_the_profile_exe() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let icon = ExeIcon {
+            key: "70".into(),
+            mtime_ms: 3,
+        };
+        let tiles = game_tiles(
+            vec![media_of("ARC Raiders"), media_of("Bureau")],
+            &[profile("PioneerGame.exe", None)],
+            |_| None,
+            |exe| {
+                asked.borrow_mut().push(exe.to_string());
+                Some(icon.clone())
+            },
+        );
+        assert_eq!(*asked.borrow(), ["PioneerGame.exe"]);
+        assert_eq!(tiles[0].icon, Some(icon));
+        assert_eq!(tiles[1].icon, None);
+    }
+
+    #[test]
+    fn an_excluded_profile_alone_makes_no_tile() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Bureau").join("shot.png"));
+        let state = state_with_library(temp.path(), &root);
+        clipper_core::config::profile::add_game_profile(&state.paths, "ShareX.exe", None).unwrap();
+        clipper_core::config::profile::add_game_profile(&state.paths, "Hades.exe", None).unwrap();
+        if let Ok(config) = &mut *lock(&state.config) {
+            config.detection.exclude = vec!["sharex.exe".into()];
+        }
+        let games: Vec<String> = library_game_tiles_impl(&state)
+            .unwrap()
+            .into_iter()
+            .map(|tile| tile.game)
+            .collect();
+        assert_eq!(games, ["Bureau", "Hades"]);
     }
 
     #[test]

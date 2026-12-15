@@ -21,6 +21,7 @@ import mediaItem from './fixtures/media_item.json'
 import moveProgress from './fixtures/move_progress.json'
 import moveReport from './fixtures/move_report.json'
 import presets from './fixtures/presets.json'
+import runningPrograms from './fixtures/running_programs.json'
 import profilesView from './fixtures/profiles_view.json'
 import libraryRescan from './fixtures/library_rescan.json'
 import settingsView from './fixtures/settings_view.json'
@@ -40,6 +41,7 @@ import type {
   EditorView,
   EditState,
   EngineStatus,
+  ExeIcon,
   ExportPlan,
   FormatKind,
   GameCount,
@@ -56,6 +58,7 @@ import type {
   Quality,
   Resolution,
   LibraryRescan,
+  RunningProgram,
   SettingsView,
   ShareConfig,
   ShareItem,
@@ -99,6 +102,7 @@ const fixtures = {
   moveReport: moveReport satisfies Loose<MoveReport>,
   presets: presets satisfies Loose<Preset[]>,
   profilesView: profilesView satisfies Loose<ProfilesView>,
+  runningPrograms: runningPrograms satisfies Loose<RunningProgram[]>,
   libraryRescan: libraryRescan satisfies Loose<LibraryRescan>,
   settingsView: settingsView satisfies Loose<SettingsView>,
   shareItem: shareItem satisfies Loose<ShareItem>,
@@ -311,11 +315,16 @@ describe('fixtures of the core', () => {
     for (const item of fixtures.assignResult.moved) expectMedia(item)
     expect(fixtures.assignResult.kept[0]).toEqual({ id: 43, reason: 'the file is open in another program' })
     for (const tile of fixtures.gameTiles) {
-      expectKeys<GameTile>(tile, { game: true, count: true, bytes: true, latest: true, cover: true })
+      expectKeys<GameTile>(tile, { game: true, count: true, bytes: true, latest: true, cover: true, exe: true, icon: true })
       if (tile.latest) expectMedia(tile.latest)
     }
     expectKeys<Cover>(fixtures.gameTiles[0].cover!, { key: true, mtime_ms: true })
-    expect(fixtures.gameTiles[1]).toMatchObject({ latest: null, cover: null })
+    expectKeys<ExeIcon>(fixtures.gameTiles[0].icon!, { key: true, mtime_ms: true })
+    expect(fixtures.gameTiles[1]).toMatchObject({ latest: null, cover: null, exe: null, icon: null })
+    for (const program of fixtures.runningPrograms) {
+      expectKeys<RunningProgram>(program, { exe: true, title: true, current: true, icon: true })
+    }
+    expect(fixtures.runningPrograms.map((p) => p.current)).toEqual([true, false])
     expect(fixtures.moveProgress.moved?.id).toBe(42)
     expect(fixtures.moveReport.failed[0]).toHaveLength(2)
     expectKeys<LibraryRescan>(fixtures.libraryRescan, {

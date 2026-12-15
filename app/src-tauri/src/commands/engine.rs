@@ -3,10 +3,12 @@
 //! hotkey picker listens, the page the window is to show.
 
 use clipper_core::engine::EngineAction;
-use serde::Deserialize;
+use clipper_core::game::{ProgramWindow, visible_programs};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use super::blocking;
+use crate::exe_icons::ExeIcon;
 use crate::state::AppState;
 use crate::status::EngineStatus;
 use crate::windows::{self, Page};
@@ -67,6 +69,63 @@ pub async fn open_window(app: AppHandle, page: Page) -> Result<(), String> {
     .await
 }
 
+/// A program with a window, for « Jeux en cours » of the exclusions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunningProgram {
+    pub exe: String,
+    /// Title of its window.
+    pub title: String,
+    /// The game the engine follows.
+    pub current: bool,
+    pub icon: Option<ExeIcon>,
+}
+
+/// `programs` with the game `current` first (marked), then the others in
+/// their order. `icon(program)` gives each its icon.
+pub(crate) fn running_programs_impl(
+    programs: Vec<ProgramWindow>,
+    current: Option<&str>,
+    icon: impl Fn(&ProgramWindow) -> Option<ExeIcon>,
+) -> Vec<RunningProgram> {
+    let is_current =
+        |p: &ProgramWindow| current.is_some_and(|exe| exe.eq_ignore_ascii_case(&p.exe));
+    let (first, rest): (Vec<_>, Vec<_>) = programs.into_iter().partition(is_current);
+    first
+        .into_iter()
+        .chain(rest)
+        .map(|program| RunningProgram {
+            current: is_current(&program),
+            icon: icon(&program),
+            exe: program.exe,
+            title: program.title,
+        })
+        .collect()
+}
+
+/// The programs that have a window, the detected game first. Their icons
+/// are extracted on the way (the first time only).
+#[tauri::command]
+pub async fn running_programs(app: AppHandle) -> Result<Vec<RunningProgram>, String> {
+    blocking(app, |app| {
+        let state = app.state::<AppState>();
+        let current = state.host.status().game_exe;
+        let dir = crate::exe_icons::icons_dir(&state);
+        Ok(running_programs_impl(
+            visible_programs(),
+            current.as_deref(),
+            |program| {
+                crate::exe_icons::icon_of(&dir, &program.exe).or_else(|| {
+                    program
+                        .path
+                        .as_deref()
+                        .and_then(|path| crate::exe_icons::cache_icon(&dir, path).ok())
+                })
+            },
+        ))
+    })
+    .await
+}
+
 /// The page the window was asked to show before it listened, once.
 #[tauri::command]
 pub async fn app_pending_page(app: AppHandle) -> Result<Option<Page>, String> {
@@ -91,5 +150,27 @@ mod tests {
             ]
         );
         assert!(serde_json::from_str::<EngineRequest>(r#""SaveClip""#).is_err());
+    }
+
+    fn program(exe: &str) -> ProgramWindow {
+        ProgramWindow {
+            pid: 1,
+            exe: exe.into(),
+            path: None,
+            title: format!("{exe} window"),
+        }
+    }
+
+    #[test]
+    fn the_current_game_comes_first() {
+        let programs = vec![program("a.exe"), program("B.exe"), program("c.exe")];
+        let list = running_programs_impl(programs, Some("b.exe"), |_| None);
+        let order: Vec<(&str, bool)> = list.iter().map(|p| (p.exe.as_str(), p.current)).collect();
+        assert_eq!(order, [("B.exe", true), ("a.exe", false), ("c.exe", false)]);
+        assert_eq!(list[0].title, "B.exe window");
+        // No game: the order as given.
+        let list = running_programs_impl(vec![program("a.exe"), program("b.exe")], None, |_| None);
+        assert!(list.iter().all(|p| !p.current));
+        assert_eq!(list[0].exe, "a.exe");
     }
 }

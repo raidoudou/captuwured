@@ -883,7 +883,17 @@ pub async fn profile_add(
     name: Option<String>,
 ) -> Result<GameProfile, String> {
     blocking(app, move |app| {
-        profile_add_impl(&app.state::<AppState>().paths, &exe, name.as_deref())
+        let state = app.state::<AppState>();
+        let profile = profile_add_impl(&state.paths, &exe, name.as_deref())?;
+        // A path from the file picker: its icon, for the tiles (a failure
+        // only leaves the initials).
+        let path = std::path::Path::new(&exe);
+        if path.is_file()
+            && let Err(e) = crate::exe_icons::cache_icon(&crate::exe_icons::icons_dir(&state), path)
+        {
+            tracing::debug!("no icon for {exe}: {e}");
+        }
+        Ok(profile)
     })
     .await
 }

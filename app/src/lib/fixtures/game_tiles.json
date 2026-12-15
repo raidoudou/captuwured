@@ -6,7 +6,12 @@
       "key": "7374617220636974697a656e",
       "mtime_ms": 1765540000000
     },
+    "exe": "StarCitizen.exe",
     "game": "Star Citizen",
+    "icon": {
+      "key": "737461726369746978656e2e657865",
+      "mtime_ms": 1765540100000
+    },
     "latest": {
       "bytes": 742000000,
       "duration_ms": 120000,
@@ -28,7 +33,9 @@
     "bytes": 0,
     "count": 0,
     "cover": null,
+    "exe": null,
     "game": "Bureau",
+    "icon": null,
     "latest": null
   }
 ]

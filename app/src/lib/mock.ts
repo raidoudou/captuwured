@@ -25,6 +25,7 @@ import type {
   EditorView,
   EditState,
   EngineStatus,
+  ExeIcon,
   ExportEvent,
   ExportPlan,
   FireshareTest,
@@ -42,6 +43,7 @@ import type {
   Preset,
   ProfileOverrides,
   ProfilesView,
+  RunningProgram,
   SettingsView,
   ShareConfig,
   ShareDestination,
@@ -177,7 +179,44 @@ if (brokenConfig) {
 }
 if (staleConfig) settings = { ...settings, stale: true }
 const profiles = clone(profilesViewFixture as ProfilesView)
+// A game detected once, never clipped: its profile, created empty, alone.
+profiles.profiles.push({
+  exe: 'Hades.exe',
+  name: null,
+  overrides: {},
+  file: 'C:\\Users\\Exemple\\AppData\\Roaming\\Raidtech Clipper\\profiles\\Hades.toml',
+})
 const status = clone(engineStatusFixture as EngineStatus)
+
+/// The executables whose icon was extracted (lower case); the others show
+/// their initials.
+const exeIcons = new Set(['starcitizen.exe', 'hades.exe', 'helldivers2.exe', 'discord.exe'])
+
+function exeIconOf(exe: string): ExeIcon | null {
+  return exeIcons.has(exe.toLowerCase()) ? { key: exe.toLowerCase(), mtime_ms: 1 } : null
+}
+
+/// Names of the built-in games, as `GameLists::display_name` gives them.
+const BUILTIN_NAMES: Record<string, string> = {
+  'starcitizen.exe': 'Star Citizen',
+  'helldivers2.exe': 'Helldivers 2',
+  'pioneergame.exe': 'ARC Raiders',
+}
+
+/// The folder of a profile's game: its name, else the built-in one, else
+/// the executable without `.exe`.
+function profileGame(profile: GameProfile): string {
+  return profile.name || BUILTIN_NAMES[profile.exe.toLowerCase()] || profile.exe.replace(/\.exe$/i, '')
+}
+
+/// The profile of the game folder `game` (as `find_profile_by_game`, simplified).
+function profileOfGame(game: string): GameProfile | undefined {
+  const wanted = game.toLowerCase()
+  return (
+    profiles.profiles.find((p) => profileGame(p).toLowerCase() === wanted) ??
+    profiles.profiles.find((p) => p.exe.replace(/\.exe$/i, '').toLowerCase() === wanted)
+  )
+}
 const listeners = new Map<string, Set<(payload: unknown) => void>>()
 
 function emit(event: string, payload: unknown): void {
@@ -376,21 +415,32 @@ const commands: Record<string, (args: Args) => unknown> = {
     [...new Set(media.map((item) => item.game))]
       .sort((a, b) => a.localeCompare(b))
       .map((game) => ({ game, count: media.filter((item) => item.game === game).length })),
-  library_game_tiles: (): GameTile[] =>
-    [...new Set(media.map((item) => item.game))]
+  library_game_tiles: (): GameTile[] => {
+    const games = [...new Set(media.map((item) => item.game))]
+    const excluded = (settings.config?.detection.exclude ?? []).map((exe) => exe.toLowerCase())
+    for (const profile of profiles.profiles) {
+      if (excluded.includes(profile.exe.toLowerCase())) continue
+      const game = profileGame(profile)
+      if (!games.some((g) => profileOfGame(g) === profile || g.toLowerCase() === game.toLowerCase())) games.push(game)
+    }
+    return games
       .sort((a, b) => a.localeCompare(b))
       .map((game) => {
         const items = media.filter((item) => item.game === game)
         const rank = (m: MediaItem) => `${m.kind === 'clip' ? 1 : 0} ${m.taken_at}`
         const latest = items.reduce<MediaItem | null>((best, m) => (!best || rank(m) > rank(best) ? m : best), null)
+        const exe = profileOfGame(game)?.exe ?? null
         return {
           game,
           count: items.length,
           bytes: items.reduce((sum, m) => sum + m.bytes, 0),
           latest: latest && clone(latest),
           cover: covers.get(game.toLowerCase()) ?? null,
+          exe,
+          icon: exe ? exeIconOf(exe) : null,
         }
-      }),
+      })
+  },
   library_set_cover: (args): Cover => {
     const game = String(args.game)
     if (!/\.(png|jpe?g|webp)$/i.test(String(args.path))) throw 'Choisissez une image PNG, JPEG ou WebP.'
@@ -538,6 +588,18 @@ const commands: Record<string, (args: Args) => unknown> = {
   hotkeys_suspend: () => undefined,
   engine_request: () => undefined,
   engine_status: () => status,
+  running_programs: (): RunningProgram[] => {
+    const programs = [
+      { exe: 'StarCitizen.exe', title: 'Star Citizen' },
+      { exe: 'Discord.exe', title: '#général - Discord' },
+      { exe: 'ShareX.exe', title: 'ShareX 17.0' },
+      { exe: 'Spotify.exe', title: 'Spotify Premium' },
+    ]
+    const current = status.game_exe?.toLowerCase()
+    return programs
+      .map((p) => ({ ...p, current: p.exe.toLowerCase() === current, icon: exeIconOf(p.exe) }))
+      .sort((a, b) => Number(b.current) - Number(a.current))
+  },
   open_window: (args) => navigate(args.page as Page),
   app_pending_page: () => {
     const page = pendingPage
@@ -972,6 +1034,16 @@ function mockCoverUrl(cover: Cover): string {
   return `data:image/svg+xml,${encodeURIComponent(svg)}`
 }
 
+/// A fake .exe icon: a rounded square of a colour per executable.
+function mockExeIconUrl(icon: ExeIcon): string {
+  const hue = [...icon.key].reduce((sum, c) => sum + c.charCodeAt(0), 0) % 360
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">` +
+    `<rect x="4" y="4" width="56" height="56" rx="12" fill="hsl(${hue} 65% 50%)"/>` +
+    `<circle cx="32" cy="32" r="12" fill="hsl(${hue} 65% 85%)"/></svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+
 function mockThumbUrl(item: MediaItem): string {
   const hue = (GAMES.indexOf(item.game) * 67 + 200) % 360
   const light = 30 + (item.id % 5) * 6
@@ -996,6 +1068,7 @@ export const mockBackend: Backend = {
   },
   thumbUrl: mockThumbUrl,
   coverUrl: mockCoverUrl,
+  exeIconUrl: mockExeIconUrl,
   /// No dialog in a browser: always the same image.
   async pickImage(): Promise<string | null> {
     return 'D:\\Images\\jaquette.png'

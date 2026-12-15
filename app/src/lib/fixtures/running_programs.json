@@ -1,0 +1,17 @@
+[
+  {
+    "current": true,
+    "exe": "StarCitizen.exe",
+    "icon": {
+      "key": "737461726369746978656e2e657865",
+      "mtime_ms": 1765540100000
+    },
+    "title": "Star Citizen"
+  },
+  {
+    "current": false,
+    "exe": "ShareX.exe",
+    "icon": null,
+    "title": "ShareX"
+  }
+]
