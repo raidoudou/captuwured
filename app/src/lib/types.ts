@@ -8,6 +8,10 @@
 /// `MediaKind`.
 export type MediaKind = 'clip' | 'screenshot'
 
+/// `clipper_edit::ImageFormat`: the formats a screenshot is exported to
+/// (« Exporter en… »; the PNG stays the original).
+export type ImageFormat = 'jpeg' | 'webp'
+
 /// `UploadStatus` (Plan 6; always `none` before).
 export type UploadStatus = 'none' | 'queued' | 'uploading' | 'done' | 'failed'
 

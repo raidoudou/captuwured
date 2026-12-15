@@ -29,6 +29,7 @@ import type {
   GameProfile,
   GameTile,
   HotkeyConfig,
+  ImageFormat,
   LibraryChange,
   LibraryQuery,
   LibraryRescan,
@@ -177,6 +178,13 @@ export const libraryAssignGame = (ids: number[], game: string) =>
   call<AssignResult>('library_assign_game', { ids, game })
 /// The file selected in the Explorer; without `id`, the library folder.
 export const libraryReveal = (id: number | null = null) => call<void>('library_reveal', { id })
+/// A file of the library folder (a copy exported, not indexed) selected in
+/// the Explorer; a path outside the library is refused.
+export const libraryRevealPath = (path: string) => call<void>('library_reveal_path', { path })
+/// « Exporter en… »: a JPEG or WebP copy of the screenshot `id` beside it
+/// (not indexed). Resolves to the path written.
+export const libraryExportImage = (id: number, format: ImageFormat) =>
+  call<string>('library_export_image', { id, format })
 /// The file in its default application.
 export const libraryOpen = (id: number) => call<void>('library_open', { id })
 /// To call when the library window opens (catches up a lost event). While

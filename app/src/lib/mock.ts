@@ -490,6 +490,14 @@ const commands: Record<string, (args: Args) => unknown> = {
     return { moved, kept }
   },
   library_reveal: () => undefined,
+  library_reveal_path: () => undefined,
+  library_export_image: (args): string => {
+    const item = media.find((m) => m.id === args.id)
+    if (!item) throw "Ce média n'est plus dans la bibliothèque"
+    if (item.kind !== 'screenshot') throw "Seuls les screenshots s'exportent en image."
+    const ext = args.format === 'webp' ? 'webp' : 'jpg'
+    return `${item.path.slice(0, item.path.lastIndexOf('.'))}.${ext}`
+  },
   library_open: () => undefined,
   library_rescan: (): LibraryRescan => ({
     added: [],

@@ -277,6 +277,8 @@ pub fn run() {
             commands::library::library_set_cover,
             commands::library::library_clear_cover,
             commands::library::library_reveal,
+            commands::library::library_reveal_path,
+            commands::library::library_export_image,
             commands::library::library_open,
             commands::library::library_rescan,
             commands::settings::settings_get,

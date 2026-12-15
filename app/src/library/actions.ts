@@ -5,7 +5,7 @@ import type { MediaItem } from '../lib/types'
 
 type Media = Pick<MediaItem, 'id' | 'kind'>
 
-export type Action = 'open' | 'edit' | 'share' | 'rename' | 'assign' | 'reveal' | 'delete'
+export type Action = 'open' | 'edit' | 'share' | 'rename' | 'assign' | 'reveal' | 'export' | 'delete'
 
 /// The clip selected alone, the only media the editor takes; else `null`.
 export function editTarget(selection: readonly Media[]): number | null {
@@ -13,13 +13,15 @@ export function editTarget(selection: readonly Media[]): number | null {
 }
 
 /// The actions of the selection, in the order of the menu: one media is
-/// opened, edited (a clip only), shared and renamed; any are given to a
-/// game, revealed and deleted.
+/// opened, edited (a clip only), shared, renamed and exported in another
+/// picture format (a screenshot only); any are given to a game, revealed
+/// and deleted.
 export function actionsFor(selection: readonly Media[]): Action[] {
   if (!selection.length) return []
   if (selection.length > 1) return ['assign', 'reveal', 'delete']
   const edit: Action[] = editTarget(selection) !== null ? ['edit'] : []
-  return ['open', ...edit, 'share', 'rename', 'assign', 'reveal', 'delete']
+  const exportAs: Action[] = selection[0].kind === 'screenshot' ? ['export'] : []
+  return ['open', ...edit, 'share', 'rename', 'assign', 'reveal', ...exportAs, 'delete']
 }
 
 /// `E` (Shift or not, no other modifier): the clip to edit, if any. A key
