@@ -353,6 +353,14 @@ impl Engine {
         let hotkey_set = config.hotkeys()?;
         let library = library_root(&config)?;
         let (events, events_rx) = Events::new();
+        // Older settings: kept, but the user is asked to change them.
+        for text in config.hotkeys_alone() {
+            tracing::warn!("hotkey {text} has no Ctrl, Alt or Win");
+            events.send(EngineEvent::Warning(format!(
+                "{}{text}",
+                crate::hotkey::HOTKEY_ALONE
+            )));
+        }
         let (requests_tx, requests_rx) = mpsc::channel();
 
         let relay = HotkeyRelay::spawn(hotkey_set, requests_tx.clone())?;
@@ -422,6 +430,9 @@ impl Engine {
     pub fn apply_config(&mut self, config: Config) -> Result<(), CoreError> {
         let wanted = config.hotkeys()?;
         let library = library_root(&config)?;
+        for text in config.hotkeys_alone() {
+            tracing::warn!("hotkey {text} has no Ctrl, Alt or Win");
+        }
         {
             let mut hotkeys = self.hotkeys();
             if wanted != hotkeys.set || hotkeys.relay.is_none() {

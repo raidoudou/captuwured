@@ -86,16 +86,23 @@ impl Hotkey {
             }
         }
         let vk = vk.ok_or_else(|| invalid("no key (only modifiers)"))?;
-        if !is_function_key(vk) && modifiers & (MOD_CONTROL | MOD_ALT | MOD_WIN) == 0 {
-            // Typed anywhere, it would trigger the hotkey and never reach
-            // the window (Shift alone still types).
-            return Err(invalid(
-                "needs Ctrl, Alt or Win: only F1–F24 may be used alone (Shift is not enough)",
-            ));
-        }
         Ok(Hotkey { modifiers, vk })
     }
+
+    /// Whether this combination lacks the Ctrl, Alt or Win every key but
+    /// F1–F24 needs (Shift alone still types): pressed anywhere, it would
+    /// trigger the hotkey and never reach the window. [`Hotkey::parse`]
+    /// still reads it, so that older settings keep working (the engine warns,
+    /// [`HOTKEY_ALONE`]); the settings window refuses to save a new one, as
+    /// the picker (`app/src/lib/hotkey.ts`) does.
+    pub fn needs_modifier(&self) -> bool {
+        !is_function_key(self.vk) && self.modifiers & (MOD_CONTROL | MOD_ALT | MOD_WIN) == 0
+    }
 }
+
+/// Start of the engine warning about a hotkey of the settings that
+/// [`Hotkey::needs_modifier`]: followed by the combination as written.
+pub const HOTKEY_ALONE: &str = "hotkey without Ctrl, Alt or Win, change it in the settings: ";
 
 /// F1–F24: the only keys a hotkey may use without Ctrl, Alt or Win.
 fn is_function_key(vk: u32) -> bool {
@@ -177,16 +184,36 @@ fn parse_key(key: &str) -> Option<u32> {
     }
     if let Some(hex) = upper.strip_prefix("VK0X") {
         let vk = u32::from_str_radix(hex, 16).ok()?;
-        // Not a mouse button, a modifier, Tab or Escape (they leave and
-        // cancel the picker), or out of range.
-        return ((0x08..=0xFE).contains(&vk)
-            && modifier_of(vk) == 0
-            && vk != VK_TAB
-            && vk != VK_ESCAPE)
-            .then_some(vk);
+        return usable_code(vk).then_some(vk);
     }
     let n: u32 = upper.strip_prefix('F')?.parse().ok()?;
     (1..=24).contains(&n).then(|| VK_F1 + n - 1)
+}
+
+/// Whether a virtual-key code given as `VK0x…` can be a hotkey: not a mouse
+/// button, a modifier, Tab or Escape (they leave and cancel the picker), a
+/// reserved or unassigned code, the IME's `VK_PROCESSKEY` (0xE5, keyCode
+/// 229 in a page) or `VK_PACKET` (0xE7), nor out of range. Kept in step
+/// with `keyName` of `app/src/lib/hotkey.ts`.
+fn usable_code(vk: u32) -> bool {
+    const RESERVED: &[(u32, u32)] = &[
+        (0x0A, 0x0B),
+        (0x0E, 0x0F),
+        (0x3A, 0x40),
+        (0x5E, 0x5E),
+        (0x88, 0x8F),
+        (0x97, 0x9F),
+        (0xB8, 0xB9),
+        (0xC1, 0xDA),
+        (0xE0, 0xE0),
+        (0xE5, 0xE5),
+        (0xE7, 0xE8),
+    ];
+    (0x08..=0xFE).contains(&vk)
+        && modifier_of(vk) == 0
+        && vk != VK_TAB
+        && vk != VK_ESCAPE
+        && !RESERVED.iter().any(|&(lo, hi)| (lo..=hi).contains(&vk))
 }
 
 impl fmt::Display for Hotkey {
@@ -569,7 +596,7 @@ mod tests {
     #[test]
     fn only_f1_to_f24_go_without_ctrl_alt_or_win() {
         for alone in ["F1", "f24", "Shift+F5", "F13"] {
-            assert!(Hotkey::parse(alone).is_ok(), "{alone:?} should be accepted");
+            assert!(!Hotkey::parse(alone).unwrap().needs_modifier(), "{alone:?}");
         }
         for bad in [
             "PageUp",
@@ -582,8 +609,8 @@ mod tests {
             "Pause",
             "VK0xE9",
         ] {
-            let err = Hotkey::parse(bad).unwrap_err().to_string();
-            assert!(err.contains("Ctrl, Alt or Win"), "{bad:?}: {err}");
+            // Read (older settings keep working), but flagged.
+            assert!(Hotkey::parse(bad).unwrap().needs_modifier(), "{bad:?}");
         }
         for good in [
             "Ctrl+PageUp",
@@ -592,28 +619,42 @@ mod tests {
             "Ctrl+Shift+Space",
             "Alt+Pause",
         ] {
-            assert!(Hotkey::parse(good).is_ok(), "{good:?} should be accepted");
+            assert!(!Hotkey::parse(good).unwrap().needs_modifier(), "{good:?}");
         }
     }
 
     #[test]
-    fn tab_and_escape_are_refused_even_as_codes() {
+    fn tab_escape_and_reserved_codes_are_refused_even_as_codes() {
         for bad in [
             "Ctrl+VK0x09",
             "Alt+VK0x1B",
             "Ctrl+vk0x1b",
             "Alt+Tab",
             "Alt+Escape",
+            // keyCode 229 of an IME, VK_PACKET, reserved and unassigned codes.
+            "Ctrl+VK0xE5",
+            "Ctrl+VK0xE7",
+            "Ctrl+VK0x0A",
+            "Ctrl+VK0x3A",
+            "Ctrl+VK0x88",
+            "Ctrl+VK0xC1",
+            "Ctrl+VK0xDA",
+            "Ctrl+VK0xE0",
+            "Ctrl+VK0xFF",
         ] {
             assert!(Hotkey::parse(bad).is_err(), "{bad:?} should be rejected");
         }
-        assert_eq!(Hotkey::parse("Ctrl+VK0x0A").unwrap().vk, 0x0A);
+        for good in [0x0C, 0x92, 0xDB, 0xE9, 0xFE] {
+            let text = format!("Ctrl+VK0x{good:02X}");
+            assert_eq!(Hotkey::parse(&text).unwrap().vk, good, "{text}");
+        }
     }
 
     #[test]
     fn hotkeys_of_older_settings_still_parse() {
-        // Before every key was allowed: F-keys alone, letters and digits
-        // with a modifier.
+        // F-keys alone, letters and digits with a modifier (the picker), and
+        // by hand a letter alone or with Shift only: all read; the last
+        // ones are flagged for the engine's warning.
         for old in [
             "Alt+F10",
             "Alt+F9",
@@ -622,10 +663,12 @@ mod tests {
             "Alt+1",
             "Win+Shift+Z",
         ] {
-            assert!(Hotkey::parse(old).is_ok(), "{old:?} should still parse");
+            assert!(!Hotkey::parse(old).unwrap().needs_modifier(), "{old:?}");
+        }
+        for alone in ["S", "7", "Shift+S"] {
+            assert!(Hotkey::parse(alone).unwrap().needs_modifier(), "{alone:?}");
         }
     }
-
     #[test]
     fn displays_in_parseable_form() {
         let key = Hotkey::parse("shift+ctrl+f5").unwrap();

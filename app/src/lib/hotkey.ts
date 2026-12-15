@@ -85,11 +85,29 @@ const UNSUPPORTED = 'Touche non prise en charge (Tab, Échap ou touche inconnue)
 const NEEDS_MODIFIER = 'Ajoutez Ctrl, Alt ou Win : seules F1 à F24 marchent seules (Maj ne suffit pas)'
 const ALT_F4 = 'Alt+F4 ferme les fenêtres'
 
+/// Reserved and unassigned codes, the IME's `VK_PROCESSKEY` (0xE5, the
+/// keyCode 229 of a key typed into an IME) and `VK_PACKET` (0xE7): never a
+/// key of their own. `usable_code` of `clipper_core::hotkey`, kept in step.
+const RESERVED_VKS: [number, number][] = [
+  [0x0a, 0x0b],
+  [0x0e, 0x0f],
+  [0x3a, 0x40],
+  [0x5e, 0x5e],
+  [0x88, 0x8f],
+  [0x97, 0x9f],
+  [0xb8, 0xb9],
+  [0xc1, 0xda],
+  [0xe0, 0xe0],
+  [0xe5, 0xe5],
+  [0xe7, 0xe8],
+]
+
 /// Virtual-key code → name, as `Hotkey` writes it; `null` for Tab, Escape,
-/// the modifiers, mouse buttons and codes out of range.
+/// the modifiers, mouse buttons, reserved codes and codes out of range.
 function keyName(vk: number): string | null {
   if (!Number.isInteger(vk) || vk < 0x08 || vk > 0xfe) return null
   if (vk === VK_TAB || vk === VK_ESCAPE || MODIFIER_VKS.has(vk)) return null
+  if (RESERVED_VKS.some(([lo, hi]) => vk >= lo && vk <= hi)) return null
   if ((vk >= 0x30 && vk <= 0x39) || (vk >= 0x41 && vk <= 0x5a)) return String.fromCharCode(vk)
   if (vk >= VK_F1 && vk < VK_F1 + 24) return `F${vk - VK_F1 + 1}`
   const named = KEY_NAMES.find(([v]) => v === vk)

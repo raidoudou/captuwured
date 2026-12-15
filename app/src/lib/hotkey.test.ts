@@ -92,6 +92,10 @@ describe('comboFromKey', () => {
     expect(comboFromKey(key('Tab', { altKey: true }))).toEqual({ error: UNSUPPORTED })
     expect(comboFromKey(key('Escape', { ctrlKey: true }))).toEqual({ error: UNSUPPORTED })
     expect(comboFromKey(key('Unidentified', { altKey: true }))).toEqual({ error: UNSUPPORTED })
+    // An IME's keyCode 229, VK_PACKET, reserved codes.
+    for (const keyCode of [229, 0xe7, 0x0a, 0x3a, 0x88, 0xc1, 0xda, 0xe0]) {
+      expect(comboFromKey({ ...key('Unidentified', { ctrlKey: true }), keyCode })).toEqual({ error: UNSUPPORTED })
+    }
   })
 
   it('waits while only modifiers are down', () => {
@@ -120,6 +124,7 @@ describe('normalizeCombo / sameCombo', () => {
     expect(normalizeCombo('Alt+Tab')).toBeNull()
     expect(normalizeCombo('Alt+Banana')).toBeNull()
     expect(normalizeCombo('Ctrl+VK0xA4')).toBeNull()
+    expect(normalizeCombo('Ctrl+VK0xE5')).toBeNull()
   })
 
   it('sees the same hotkey under two spellings', () => {

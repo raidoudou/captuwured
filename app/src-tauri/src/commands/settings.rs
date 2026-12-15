@@ -150,14 +150,33 @@ pub(crate) fn settings_view(state: &AppState, autostart: bool) -> SettingsView {
 }
 
 /// The checks of `config.toml` reading, before anything is applied or
-/// written: ranges of `[profile]` (the error names the key), hotkeys.
-fn check(config: &Config) -> Result<(), String> {
+/// written: ranges of `[profile]` (the error names the key), hotkeys. And
+/// one more than the reading: a hotkey other than F1–F24 needs Ctrl, Alt or
+/// Win, unless it is already in use (`old`: older settings keep theirs).
+fn check(config: &Config, old: &Config) -> Result<(), String> {
     config
         .profile
         .validate()
         .map_err(|e| titled(NOT_SAVED, format!("[profile] {e}")))?;
     config.hotkeys().map_err(|e| titled(NOT_SAVED, e))?;
+    let kept = old.hotkeys_alone();
+    if let Some(alone) = config
+        .hotkeys_alone()
+        .into_iter()
+        .find(|text| !kept.contains(text))
+    {
+        return Err(titled(NOT_SAVED, hotkey_alone_refusal(&alone)));
+    }
     Ok(())
+}
+
+/// Why a new hotkey without Ctrl, Alt or Win is refused (the picker says
+/// the same, `app/src/lib/hotkey.ts`).
+fn hotkey_alone_refusal(combo: &str) -> String {
+    format!(
+        "Le raccourci « {combo} » : ajoutez Ctrl, Alt ou Win, seules F1 à F24 marchent seules \
+         (Maj ne suffit pas)."
+    )
 }
 
 /// Whether two folders are the same, whatever the case of their letters
@@ -326,7 +345,7 @@ pub(crate) fn settings_save_impl(
     if load_config(&state.paths).ok().as_ref() != Some(&old) {
         return Err(CONFIG_STALE.into());
     }
-    check(&config)?;
+    check(&config, &old)?;
     let relocation = relocation_for(state, &config, move_files, NOT_SAVED)?;
     let running = match host.apply_running(&config) {
         Some(Err(refusal)) => return Err(titled(NOT_APPLIED, refusal)),
@@ -1004,6 +1023,30 @@ mod tests {
         assert_eq!(config_text(&state), MINE);
         assert!(host.log().is_empty(), "nothing applied: {:?}", host.log());
         assert!(events.names().is_empty());
+    }
+
+    #[test]
+    fn a_new_hotkey_without_ctrl_alt_or_win_is_refused_but_an_old_one_kept() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        let host = FakeHost::running();
+        let events = Recorder::default();
+        for alone in ["PageUp", "Shift+S"] {
+            let error = settings_save_impl(&state, &host, &events, with_clip(alone), false, false)
+                .unwrap_err();
+            assert!(error.contains(&format!("« {alone} »")), "{error}");
+            assert!(error.contains("Ctrl, Alt ou Win"), "{error}");
+        }
+        assert_eq!(config_text(&state), MINE);
+        assert!(host.log().is_empty(), "nothing applied: {:?}", host.log());
+
+        // Written by hand before: read, and other settings can still be saved.
+        let by_hand = format!("{MINE}[hotkeys]\nscreenshot = \"S\"\n");
+        let state = state_with_config(temp.path(), &by_hand);
+        let mut config = lock(&state.config).clone().unwrap();
+        assert_eq!(config.hotkeys.screenshot, "S");
+        config.feedback_sound = !config.feedback_sound;
+        settings_save_impl(&state, &host, &events, config, false, false).unwrap();
     }
 
     #[test]

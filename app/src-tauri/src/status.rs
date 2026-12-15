@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use clipper_core::display::HDR_WARNING;
 use clipper_core::engine::{EngineEvent, HOTKEYS_BACK, NO_BUFFER, SETTINGS_PENDING, SHOT_BUSY};
+use clipper_core::hotkey::HOTKEY_ALONE;
 use clipper_core::settings::Codec;
 use serde::Serialize;
 
@@ -194,6 +195,16 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
             Some(Toast::new("Screenshot enregistré", body).with_media(&info.path))
         }
         EngineEvent::Error(message) => Some(Toast::error(message.clone())),
+        EngineEvent::Warning(message) if message.starts_with(HOTKEY_ALONE) => {
+            let combo = &message[HOTKEY_ALONE.len()..];
+            Some(Toast::new(
+                APP_TITLE,
+                format!(
+                    "Le raccourci « {combo} » n'a ni Ctrl, ni Alt, ni Win : sa touche ne sert plus \
+                     qu'à lui. Changez-le dans Réglages › Raccourcis."
+                ),
+            ))
+        }
         EngineEvent::Warning(message) => {
             let body = match message.as_str() {
                 NO_BUFFER => "Aucun buffer en cours",
@@ -372,6 +383,14 @@ mod tests {
             toast_for(&EngineEvent::Warning(HOTKEYS_BACK.into())),
             toast("Raidtech Clipper", "Les raccourcis sont de nouveau actifs")
         );
+    }
+
+    #[test]
+    fn a_hotkey_without_ctrl_alt_or_win_asks_to_be_changed() {
+        let toast = toast_for(&EngineEvent::Warning(format!("{HOTKEY_ALONE}Shift+S"))).unwrap();
+        assert_eq!(toast.title, "Raidtech Clipper");
+        assert!(toast.body.contains("« Shift+S »"), "{}", toast.body);
+        assert!(toast.body.contains("Réglages"), "{}", toast.body);
     }
 
     #[test]

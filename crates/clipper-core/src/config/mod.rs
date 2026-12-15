@@ -309,6 +309,23 @@ impl Config {
         }
         Ok([parsed[0].1, parsed[1].1, parsed[2].1])
     }
+
+    /// The hotkeys that are read but lack Ctrl, Alt or Win
+    /// ([`Hotkey::needs_modifier`]), as written: older settings, or
+    /// `config.toml` edited by hand. They still work; the engine warns
+    /// ([`crate::hotkey::HOTKEY_ALONE`]) and the settings window refuses to
+    /// save a new one.
+    pub fn hotkeys_alone(&self) -> Vec<String> {
+        [
+            &self.hotkeys.clip,
+            &self.hotkeys.screenshot,
+            &self.hotkeys.toggle_buffer,
+        ]
+        .into_iter()
+        .filter(|text| Hotkey::parse(text).is_ok_and(|hotkey| hotkey.needs_modifier()))
+        .cloned()
+        .collect()
+    }
 }
 
 /// `text` without the UTF-8 byte order mark some editors (Notepad) add.
@@ -674,5 +691,21 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_hotkey_without_ctrl_alt_or_win_still_loads_and_is_flagged() {
+        let (_temp, paths) = temp_paths();
+        write_config(
+            &paths,
+            "[hotkeys]\nclip = \"S\"\nscreenshot = \"Shift+S\"\ntoggle_buffer = \"F8\"\n",
+        );
+        let config = load_config(&paths).unwrap();
+        assert!(config.hotkeys().is_ok());
+        assert_eq!(config.hotkeys_alone(), ["S", "Shift+S"]);
+        assert!(Config::default().hotkeys_alone().is_empty());
+        // Tab and Escape stay refused.
+        write_config(&paths, "[hotkeys]\nclip = \"Ctrl+VK0x09\"\n");
+        assert!(load_config(&paths).is_err());
     }
 }
