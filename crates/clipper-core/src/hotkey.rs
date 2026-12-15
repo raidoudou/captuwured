@@ -204,10 +204,13 @@ fn usable_code(vk: u32) -> bool {
         (0x88, 0x8F),
         (0x97, 0x9F),
         (0xB8, 0xB9),
-        (0xC1, 0xDA),
+        // 0xC1 and 0xC2 are keys of Brazilian keyboards (ABNT_C1, ABNT_C2).
+        (0xC3, 0xDA),
         (0xE0, 0xE0),
         (0xE5, 0xE5),
         (0xE7, 0xE8),
+        // VK_NONAME.
+        (0xFC, 0xFC),
     ];
     (0x08..=0xFE).contains(&vk)
         && modifier_of(vk) == 0
@@ -637,14 +640,15 @@ mod tests {
             "Ctrl+VK0x0A",
             "Ctrl+VK0x3A",
             "Ctrl+VK0x88",
-            "Ctrl+VK0xC1",
+            "Ctrl+VK0xC3",
+            "Ctrl+VK0xFC",
             "Ctrl+VK0xDA",
             "Ctrl+VK0xE0",
             "Ctrl+VK0xFF",
         ] {
             assert!(Hotkey::parse(bad).is_err(), "{bad:?} should be rejected");
         }
-        for good in [0x0C, 0x92, 0xDB, 0xE9, 0xFE] {
+        for good in [0x0C, 0x92, 0xC1, 0xC2, 0xDB, 0xE9, 0xFE] {
             let text = format!("Ctrl+VK0x{good:02X}");
             assert_eq!(Hotkey::parse(&text).unwrap().vk, good, "{text}");
         }

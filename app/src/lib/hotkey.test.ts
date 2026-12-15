@@ -93,9 +93,12 @@ describe('comboFromKey', () => {
     expect(comboFromKey(key('Escape', { ctrlKey: true }))).toEqual({ error: UNSUPPORTED })
     expect(comboFromKey(key('Unidentified', { altKey: true }))).toEqual({ error: UNSUPPORTED })
     // An IME's keyCode 229, VK_PACKET, reserved codes.
-    for (const keyCode of [229, 0xe7, 0x0a, 0x3a, 0x88, 0xc1, 0xda, 0xe0]) {
+    for (const keyCode of [229, 0xe7, 0x0a, 0x3a, 0x88, 0xc3, 0xda, 0xe0, 0xfc]) {
       expect(comboFromKey({ ...key('Unidentified', { ctrlKey: true }), keyCode })).toEqual({ error: UNSUPPORTED })
     }
+    // ABNT_C1 and ABNT_C2 of Brazilian keyboards are keys.
+    expect(comboFromKey({ ...key('Unidentified', { ctrlKey: true }), keyCode: 0xc1 })).toEqual({ combo: 'Ctrl+VK0xC1' })
+    expect(comboFromKey({ ...key('Unidentified', { ctrlKey: true }), keyCode: 0xc2 })).toEqual({ combo: 'Ctrl+VK0xC2' })
   })
 
   it('waits while only modifiers are down', () => {
