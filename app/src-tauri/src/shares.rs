@@ -89,6 +89,10 @@ use crate::status::{EngineStatus, Toast};
 /// Name of the event that tells a share changed ([`ShareItem`]).
 pub const SHARE_CHANGED: &str = "share-changed";
 
+/// Name of the event that tells shares were cleared from the list
+/// (`{ ids: [...] }`).
+pub const SHARES_CLEARED: &str = "shares-cleared";
+
 /// Most transient failures of one share: the last one fails it.
 pub const MAX_ATTEMPTS: u32 = 8;
 
@@ -1032,6 +1036,22 @@ impl ShareQueue {
 
     fn cache_of(&self, id: i64) -> PathBuf {
         self.cache.join(id.to_string())
+    }
+
+    /// What is left of the temporary copy of `share`, deleted from the
+    /// list: its `copy_path` when it is in the cache and still there, then
+    /// its cache folder. A `copy_path` outside the cache (the original, or
+    /// a Discord copy kept in the library) is never touched. Errors are
+    /// logged only.
+    pub(crate) fn forget_copy_of(&self, share: &Share) {
+        if let Some(copy) = &share.copy_path
+            && copy.starts_with(&self.cache)
+            && copy.is_file()
+            && let Err(e) = std::fs::remove_file(copy)
+        {
+            tracing::warn!("{} not deleted: {e}", copy.display());
+        }
+        self.remove_cache(share.id);
     }
 
     /// Deletes the cache folder of the share `id`.

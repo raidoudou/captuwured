@@ -317,6 +317,7 @@ pub fn run() {
             commands::share::share_cancel,
             commands::share::share_retry,
             commands::share::shares_list,
+            commands::share::shares_clear,
             commands::share::share_copy_link,
             commands::share::share_destinations,
             commands::share::share_settings,
