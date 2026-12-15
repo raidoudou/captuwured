@@ -52,6 +52,7 @@ const BUILTIN_EXCLUSIONS: &[&str] = &[
 const BUILTIN_GAMES: &[(&str, &str)] = &[
     ("StarCitizen.exe", "Star Citizen"),
     ("helldivers2.exe", "Helldivers 2"),
+    ("PioneerGame.exe", "ARC Raiders"),
 ];
 
 /// The built-in games: (executable, name).
@@ -170,6 +171,8 @@ mod tests {
         assert!(lists.is_excluded("DISCORD.EXE"));
         assert!(!lists.is_known("chrome.exe"));
         assert!(lists.is_known("starcitizen.exe"));
+        assert!(lists.is_known("PioneerGame.exe"));
+        assert_eq!(lists.display_name("pioneergame.exe"), "ARC Raiders");
         assert!(!lists.is_excluded("StarCitizen.exe"));
         assert!(!lists.is_excluded("unknown.exe"));
         assert!(!lists.is_known("unknown.exe"));
