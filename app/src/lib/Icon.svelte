@@ -51,20 +51,34 @@
   } as const
 
   export type IconName = keyof typeof PATHS
+
+  /// The icons of the controls are drawn 25 % larger than the size their
+  /// callers ask (12 → 15, 14 → 18, 16 → 20). The large ones (illustrations
+  /// of empty pages, game tiles) and the tiny ones (in an 11 px status dot)
+  /// keep their size.
+  export const SCALE = 1.25
+  export function shown(size: number): number {
+    return size >= 12 && size <= 16 ? Math.round(size * SCALE) : size
+  }
 </script>
 
 <script lang="ts">
   let { name, size = 16, weight = 1.4 }: { name: IconName; size?: number; weight?: number } = $props()
+
+  const px = $derived(shown(size))
+  // The stroke is in units of the 16 grid: scaled with the icon it would
+  // thicken. Brought back so the line keeps about the weight it had.
+  const stroke = $derived(px === size ? weight : weight / Math.sqrt(px / size))
 </script>
 
 <svg
   class="ic"
-  width={size}
-  height={size}
+  width={px}
+  height={px}
   viewBox="0 0 16 16"
   fill="none"
   stroke="currentColor"
-  stroke-width={weight}
+  stroke-width={stroke}
   stroke-linecap="round"
   stroke-linejoin="round"
   aria-hidden="true">{@html PATHS[name]}</svg>
