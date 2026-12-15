@@ -50,7 +50,9 @@
 
   onMount(() => closeButton.focus())
 
-  async function clear(which: 'history' | 'unavailable'): Promise<void> {
+  /// `origin`: the button that started the action. The panel must keep the
+  /// focus, or the library's shortcuts (Suppr, E, P) would act behind it.
+  async function clear(which: 'history' | 'unavailable', origin?: HTMLButtonElement): Promise<void> {
     if (clearing) return
     clearing = true
     said = null
@@ -66,6 +68,10 @@
         confirming = false
         await tick()
         closeButton.focus()
+      } else if (origin) {
+        // « Retirer les indisponibles » goes disabled once nothing is left.
+        await tick()
+        if (origin.disabled || !origin.isConnected) closeButton.focus()
       }
     }
   }
@@ -184,8 +190,13 @@
       </div>
     {:else}
       <div class="actions">
-        <button class="btn" disabled={clearing || counts.history === 0} onclick={() => void clear('unavailable')}
-          >Retirer les indisponibles</button
+        <!-- aria-disabled, not disabled, while clearing: a disabled button
+             drops the focus to <body> (the `clearing` guard refuses the click). -->
+        <button
+          class="btn"
+          disabled={counts.history === 0}
+          aria-disabled={clearing}
+          onclick={(e) => void clear('unavailable', e.currentTarget)}>Retirer les indisponibles</button
         >
         <button
           class="btn ghost danger-text"
