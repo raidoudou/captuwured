@@ -50,7 +50,6 @@ use clipper_core::config::{Config, ConfigPaths, HotkeyConfig};
 use clipper_core::engine::{Engine, EngineAction, EngineEvent};
 use clipper_library::{MediaItem, MediaKind};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_notification::NotificationExt;
 
 use crate::shares::{Destination, ShareEnv};
 use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
@@ -137,18 +136,9 @@ pub(crate) fn after_death(restarted_at: Option<Instant>, now: Instant) -> AfterD
     }
 }
 
-/// Shows `toast` as a Windows notification. Silent: the sound is the
-/// engine's.
+/// Shows `toast` in the notification window of the app ([`crate::toasts`]).
 pub fn notify(app: &AppHandle, toast: Toast) {
-    let shown = app
-        .notification()
-        .builder()
-        .title(toast.title)
-        .body(toast.body)
-        .show();
-    if let Err(e) = shown {
-        tracing::warn!("toast not shown: {e}");
-    }
+    crate::toasts::notify(app, toast);
 }
 
 /// The sink of the real app.
@@ -178,6 +168,7 @@ impl EventSink for AppSink {
         let added = state.with_library(|library| library.add_file(path));
         match added {
             Ok(Ok(Some(item))) => {
+                crate::toasts::media_indexed(&self.0, path, &item);
                 if let Err(e) = self
                     .0
                     .emit(LIBRARY_CHANGED, LibraryChange::added(item.clone()))
@@ -205,6 +196,8 @@ impl EventSink for AppSink {
     }
 
     fn game_changed(&self) {
+        // Kept while a game runs, released after it (never waits).
+        crate::toasts::game_changed(&self.0);
         // Off this thread: the rate of an upload follows the profile, read
         // under the `config` lock. Whichever runs last reads the game as it
         // is then.

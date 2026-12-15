@@ -2,7 +2,7 @@
 //! the state sent to the windows (`engine-status`), the toasts and the
 //! tooltip of the notification-area icon. Pure logic, no Tauri.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use clipper_core::display::HDR_WARNING;
 use clipper_core::engine::{EngineEvent, HOTKEYS_BACK, NO_BUFFER, SETTINGS_PENDING, SHOT_BUSY};
@@ -118,11 +118,16 @@ impl EngineStatus {
     }
 }
 
-/// A Windows notification.
+/// A notification of the app ([`crate::toasts`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toast {
     pub title: String,
     pub body: String,
+    /// It tells an error (shown longer, in the colour of errors).
+    pub error: bool,
+    /// The clip or screenshot it announces: its card shows it, with its
+    /// actions, once the library has indexed it.
+    pub media: Option<PathBuf>,
 }
 
 impl Toast {
@@ -130,13 +135,25 @@ impl Toast {
         Toast {
             title: title.into(),
             body: body.into(),
+            error: false,
+            media: None,
         }
     }
 
     /// The toast of an error: the engine's message (English) under a French
     /// title.
     pub fn error(message: impl Into<String>) -> Toast {
-        Toast::new("Raidtech Clipper : erreur", message)
+        Toast {
+            error: true,
+            ..Toast::new("Raidtech Clipper : erreur", message)
+        }
+    }
+
+    fn with_media(self, path: &Path) -> Toast {
+        Toast {
+            media: Some(path.to_path_buf()),
+            ..self
+        }
     }
 
     /// A toast of the app itself, under its name.
@@ -159,10 +176,13 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
     match event {
         EngineEvent::ClipSaved { info, .. } => {
             let seconds = (info.duration_us as f64 / 1_000_000.0).round() as i64;
-            Some(Toast::new(
-                "Clip enregistré",
-                format!("{} · {seconds} s", file_name(&info.path)),
-            ))
+            Some(
+                Toast::new(
+                    "Clip enregistré",
+                    format!("{} · {seconds} s", file_name(&info.path)),
+                )
+                .with_media(&info.path),
+            )
         }
         EngineEvent::ScreenshotSaved {
             info, clipboard, ..
@@ -171,7 +191,7 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
             if *clipboard {
                 body.push_str(" · copié dans le presse-papier");
             }
-            Some(Toast::new("Screenshot enregistré", body))
+            Some(Toast::new("Screenshot enregistré", body).with_media(&info.path))
         }
         EngineEvent::Error(message) => Some(Toast::error(message.clone())),
         EngineEvent::Warning(message) => {
@@ -273,21 +293,24 @@ mod tests {
     }
 
     fn toast(title: &str, body: &str) -> Option<Toast> {
-        Some(Toast {
-            title: title.into(),
-            body: body.into(),
-        })
+        Some(Toast::new(title, body))
+    }
+
+    fn media_toast(title: &str, body: &str, path: &str) -> Option<Toast> {
+        Some(Toast::new(title, body).with_media(Path::new(path)))
     }
 
     #[test]
     fn a_saved_clip_is_announced_with_its_name_and_rounded_length() {
-        let event = clip_saved(
-            r"C:\Videos\Raidtech Clipper\Bureau\Bureau 2026-12-13 10-00-00.mp4",
-            119_600_000,
-        );
+        let path = r"C:\Videos\Raidtech Clipper\Bureau\Bureau 2026-12-13 10-00-00.mp4";
+        let event = clip_saved(path, 119_600_000);
         assert_eq!(
             toast_for(&event),
-            toast("Clip enregistré", "Bureau 2026-12-13 10-00-00.mp4 · 120 s")
+            media_toast(
+                "Clip enregistré",
+                "Bureau 2026-12-13 10-00-00.mp4 · 120 s",
+                path
+            )
         );
     }
 
@@ -296,13 +319,18 @@ mod tests {
         let path = r"C:\Videos\Raidtech Clipper\Bureau\Bureau 2026-12-13 10-00-00.png";
         assert_eq!(
             toast_for(&screenshot_saved(path, false)),
-            toast("Screenshot enregistré", "Bureau 2026-12-13 10-00-00.png")
+            media_toast(
+                "Screenshot enregistré",
+                "Bureau 2026-12-13 10-00-00.png",
+                path
+            )
         );
         assert_eq!(
             toast_for(&screenshot_saved(path, true)),
-            toast(
+            media_toast(
                 "Screenshot enregistré",
-                "Bureau 2026-12-13 10-00-00.png · copié dans le presse-papier"
+                "Bureau 2026-12-13 10-00-00.png · copié dans le presse-papier",
+                path
             )
         );
     }
@@ -311,7 +339,12 @@ mod tests {
     fn an_error_is_shown_as_is_under_a_french_title() {
         assert_eq!(
             toast_for(&EngineEvent::Error("recorder: device lost".into())),
-            toast("Raidtech Clipper : erreur", "recorder: device lost")
+            Some(Toast {
+                title: "Raidtech Clipper : erreur".into(),
+                body: "recorder: device lost".into(),
+                error: true,
+                media: None,
+            })
         );
     }
 

@@ -11,6 +11,21 @@ export type MediaKind = 'clip' | 'screenshot'
 /// `UploadStatus` (Plan 6; always `none` before).
 export type UploadStatus = 'none' | 'queued' | 'uploading' | 'done' | 'failed'
 
+/// `ShownToast` (`toasts.rs`): a card of the notification window.
+export interface ShownToast {
+  id: number
+  title: string
+  body: string
+  /// It tells an error.
+  error: boolean
+  /// The clip or screenshot announced, once indexed.
+  item: MediaItem | null
+  /// Announces a clip or a screenshot (`item` may not be there yet).
+  media: boolean
+  /// How long the card stays, in ms (`lifetime` of `toasts.rs`).
+  lifetime_ms: number
+}
+
 /// `MediaItem`: one clip or screenshot of the index.
 export interface MediaItem {
   id: number

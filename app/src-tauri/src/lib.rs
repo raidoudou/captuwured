@@ -14,6 +14,7 @@ pub mod protocol;
 pub mod shares;
 pub mod state;
 pub mod status;
+pub mod toasts;
 pub mod tray;
 pub mod windows;
 
@@ -150,6 +151,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     });
     app.manage(protocol::ThumbPool::default());
     app.manage(edit_protocol::EditPool::default());
+    app.manage(toasts::Toasts::default());
     let state = app.state::<AppState>();
 
     tray::create(app, &state.host.status(), &state.host.hotkeys())
@@ -309,6 +311,9 @@ pub fn run() {
             commands::share::share_import_sxcu,
             commands::share::share_remove_uploader,
             commands::share::share_accept_public,
+            commands::toast::toast_list,
+            commands::toast::toast_dismiss,
+            commands::toast::toast_layout,
         ])
         .on_window_event(windows::on_window_event)
         .setup(|app| {

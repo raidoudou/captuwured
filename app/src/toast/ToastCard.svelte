@@ -1,0 +1,323 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte'
+
+  import Icon from '../lib/Icon.svelte'
+  import { editorOpen, libraryOpen, libraryReveal, libraryShow, thumbUrl } from '../lib/api'
+  import type { ShownToast } from '../lib/types'
+
+  // One card of the notification window: title, text, the media it
+  // announces with its actions, and the time it has left (a bar). Its time
+  // stops while the mouse is over it; it never runs out under the mouse.
+  let {
+    card,
+    passive,
+    ondismiss,
+  }: {
+    card: ShownToast
+    /// The mouse is held by a game: the clicks go through the window.
+    passive: boolean
+    ondismiss: (id: number) => void
+  } = $props()
+
+  // How long the card stays, in ms: given by the core (`toasts.rs`,
+  // `lifetime`: 5 s, 7 s with a media, 10 s for an error), which removes
+  // it itself some time after. A card keeps its lifetime: read once.
+  const lifetime = (() => card.lifetime_ms)()
+
+  let left = lifetime
+  let since = performance.now()
+  let hovered = $state(false)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  /// The bar: its width runs from 100 % to 0 over what is left.
+  let bar = $state<HTMLElement>()
+
+  function run() {
+    since = performance.now()
+    timer = setTimeout(() => ondismiss(card.id), left)
+    if (bar) {
+      bar.style.transition = 'none'
+      bar.style.transform = `scaleX(${left / lifetime})`
+      void bar.offsetWidth
+      bar.style.transition = `transform ${left}ms linear`
+      bar.style.transform = 'scaleX(0)'
+    }
+  }
+
+  function hold() {
+    clearTimeout(timer)
+    left = Math.max(0, left - (performance.now() - since))
+    if (bar) {
+      bar.style.transition = 'none'
+      bar.style.transform = `scaleX(${left / lifetime})`
+    }
+  }
+
+  function enter() {
+    if (passive || hovered) return
+    hovered = true
+    hold()
+  }
+
+  function leave() {
+    if (!hovered) return
+    hovered = false
+    left = Math.max(left, 1500)
+    run()
+  }
+
+  // Passive, the window no longer gets the mouse: a card held stays not.
+  $effect(() => {
+    if (passive) leave()
+  })
+
+  onMount(run)
+  onDestroy(() => clearTimeout(timer))
+
+  /// An action of the card, then the card goes.
+  function act(action: () => Promise<unknown>) {
+    action().catch((e) => console.warn('toast action:', e))
+    ondismiss(card.id)
+  }
+
+  let item = $derived(card.item)
+  let icon = $derived<'warn' | 'cam' | 'clip' | 'info'>(
+    card.error ? 'warn' : item?.kind === 'screenshot' ? 'cam' : card.media ? 'clip' : 'info',
+  )
+</script>
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<article
+  class="card"
+  class:error={card.error}
+  class:passive
+  onmouseenter={enter}
+  onmouseleave={leave}
+  aria-live={card.error ? 'assertive' : 'polite'}
+>
+  <header>
+    <span class="ic"><Icon name={icon} size={16} /></span>
+    <div class="text">
+      <strong>{card.title}</strong>
+      <span class="body" title={card.body}>{card.body}</span>
+    </div>
+    <button class="close" aria-label="Fermer la notification" onclick={() => ondismiss(card.id)}>
+      <Icon name="x" size={12} />
+    </button>
+  </header>
+
+  {#if card.media}
+    <div class="media">
+      {#if item}
+        <button class="thumb" aria-label="Afficher dans la bibliothèque" onclick={() => act(() => libraryShow(item.id))}>
+          <img src={thumbUrl(item)} alt="" />
+        </button>
+        <div class="actions">
+          <button aria-label="Ouvrir" title="Ouvrir" onclick={() => act(() => libraryOpen(item.id))}>
+            <Icon name="open" size={16} />
+          </button>
+          {#if item.kind === 'clip'}
+            <button aria-label="Éditer" title="Éditer" onclick={() => act(() => editorOpen(item.id))}>
+              <Icon name="scissors" size={16} />
+            </button>
+          {/if}
+          <button
+            aria-label="Afficher dans la bibliothèque"
+            title="Afficher dans la bibliothèque"
+            onclick={() => act(() => libraryShow(item.id))}
+          >
+            <Icon name="lib" size={16} />
+          </button>
+          <button
+            aria-label="Afficher dans l'explorateur"
+            title="Afficher dans l'explorateur"
+            onclick={() => act(() => libraryReveal(item.id))}
+          >
+            <Icon name="folder" size={16} />
+          </button>
+        </div>
+      {:else}
+        <div class="thumb pending"></div>
+      {/if}
+    </div>
+  {/if}
+
+  <div class="time"><div class="bar" bind:this={bar}></div></div>
+</article>
+
+<style>
+  .card {
+    position: relative;
+    overflow: hidden;
+    background: var(--card);
+    color: var(--tx);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    box-shadow: var(--shadow-menu);
+  }
+
+  .card.error {
+    border-color: var(--danger);
+  }
+
+  header {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px 10px 10px 14px;
+  }
+
+  .ic {
+    margin-top: 2px;
+    color: var(--acc);
+  }
+
+  .error .ic {
+    color: var(--danger);
+  }
+
+  .text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  strong {
+    font-weight: 600;
+    font-size: 14px;
+  }
+
+  .body {
+    color: var(--mut);
+    font-size: 12.5px;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow-wrap: anywhere;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .close {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--mut);
+  }
+
+  .close:hover {
+    background: var(--hover);
+    color: var(--tx);
+  }
+
+  .media {
+    position: relative;
+    margin: 0 10px 12px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--stage);
+    aspect-ratio: 16 / 9;
+  }
+
+  .thumb {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: var(--stage);
+  }
+
+  .thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .thumb.pending {
+    animation: pulse 1.2s ease-in-out infinite alternate;
+  }
+
+  @keyframes pulse {
+    to {
+      opacity: .6;
+    }
+  }
+
+  .actions {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px;
+    background: linear-gradient(to top, var(--scrim), transparent);
+  }
+
+  .actions button {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 36px;
+    border: 1px solid var(--line-strong);
+    border-radius: 7px;
+    background: var(--scrim);
+    color: var(--on-scrim);
+  }
+
+  .actions button:hover {
+    background: var(--acc);
+    color: var(--on-acc);
+    border-color: var(--acc);
+  }
+
+  button:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: 1px;
+  }
+
+  /* The mouse is held by a game: nothing can be clicked, so nothing
+     looks clickable. */
+  .passive .actions,
+  .passive .close {
+    opacity: 0;
+  }
+
+  .time {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+  }
+
+  .bar {
+    height: 100%;
+    background: var(--acc);
+    transform-origin: left;
+  }
+
+  .error .bar {
+    background: var(--danger);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .thumb.pending {
+      animation: none;
+    }
+  }
+</style>

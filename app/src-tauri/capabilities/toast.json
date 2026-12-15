@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "toast",
+  "description": "Permissions of the notification windows (toast-1, toast-2…): listening to the events of the core, the theme of the app. The app's own commands need none.",
+  "windows": ["toast-*"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-set-theme"
+  ]
+}

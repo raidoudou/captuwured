@@ -49,6 +49,7 @@ import type {
   ShareSettingsView,
   ShareStage,
   ShareStartResult,
+  ShownToast,
   SxcuPreview,
   TrackView,
   UploaderView,
@@ -625,6 +626,43 @@ const commands: Record<string, (args: Args) => unknown> = {
     emit('library-select', { id: item.id })
   },
   library_pending_select: () => null,
+  // The notification window (`/toast.html` in a browser): a clip, a
+  // screenshot and an error.
+  toast_list: (): ShownToast[] => {
+    const clip = media.find((m) => m.kind === 'clip') ?? null
+    const shot = media.find((m) => m.kind === 'screenshot') ?? null
+    return [
+      {
+        id: 1,
+        title: 'Raidtech Clipper : erreur',
+        body: 'recorder: device lost',
+        error: true,
+        item: null,
+        media: false,
+        lifetime_ms: 10000,
+      },
+      {
+        id: 2,
+        title: 'Screenshot enregistré',
+        body: shot?.name ?? '',
+        error: false,
+        item: shot,
+        media: true,
+        lifetime_ms: 7000,
+      },
+      {
+        id: 3,
+        title: 'Clip enregistré',
+        body: `${clip?.name ?? ''} · 120 s`,
+        error: false,
+        item: clip,
+        media: true,
+        lifetime_ms: 7000,
+      },
+    ]
+  },
+  toast_dismiss: () => undefined,
+  toast_layout: () => undefined,
   share_start: (args): ShareStartResult =>
     startShare(mediaById(args.id), (args.destination as string | null) ?? null, (args.public as boolean | null) ?? null),
   editor_share: (args): ShareStartResult => startShare(mediaById(args.copyId), null, null),

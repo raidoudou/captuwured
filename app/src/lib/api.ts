@@ -46,6 +46,7 @@ import type {
   ShareItem,
   ShareSettingsView,
   ShareStartResult,
+  ShownToast,
   SxcuPreview,
   UploaderView,
 } from './types'
@@ -274,6 +275,19 @@ export const editorPauseBuffer = () => call<void>('editor_pause_buffer')
 export const libraryShow = (id: number) => call<void>('library_show', { id })
 /// For the library page when it mounts: the media `libraryShow` asked it to select (once), else `null`.
 export const libraryPendingSelect = () => call<number | null>('library_pending_select')
+
+// The notification window (`toasts.rs`).
+
+/// The cards to show, as the page loads (then `onToasts`).
+export const toastList = () => call<ShownToast[]>('toast_list')
+/// The card `id` goes (its time is up, or it was closed).
+export const toastDismiss = (id: number) => call<void>('toast_dismiss', { id })
+/// The cards take `height` CSS pixels (0: none, the window hides).
+export const toastLayout = (height: number) => call<void>('toast_layout', { height })
+/// Every card, oldest first, whenever one comes, goes or gets its media.
+export const onToasts = (callback: (cards: ShownToast[]) => void) => on<ShownToast[]>('toasts-changed', callback)
+/// `true`: the mouse is held by a game, the clicks go through the window.
+export const onToastPassive = (callback: (passive: boolean) => void) => on<boolean>('toast-passive', callback)
 
 // Shares.
 
