@@ -133,6 +133,19 @@ export function setValue<F extends Field>(
   return { ...game, [field]: Array.isArray(value) ? [...value] : value }
 }
 
+/// `game` with each of `fields` set for this game: those it inherits take
+/// the value they had (nothing changes until the user edits one).
+export function customizeAll(
+  base: ProfileOverrides,
+  game: ProfileOverrides,
+  fields: readonly Field[],
+): ProfileOverrides {
+  return fields.reduce(
+    (o, field) => (o[field] === undefined ? setValue(o, field, effective(field, base, o).value) : o),
+    game,
+  )
+}
+
 /// Whether two profiles set the same keys to the same values.
 export function sameOverrides(a: ProfileOverrides, b: ProfileOverrides): boolean {
   const text = (o: ProfileOverrides) =>

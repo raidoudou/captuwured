@@ -16,6 +16,7 @@
     SHARE_ROWS,
     UPLOAD_WHEN,
     autoPublicWarning,
+    customizeAll,
     displayName,
     effective,
     formatValue,
@@ -181,6 +182,12 @@
 
   function resetAll() {
     void apply(ROWS.reduce((o, { field }) => setInherited(o, field), draft.overrides))
+  }
+
+  /// Every line set for this game, from the value it inherits: the game no
+  /// longer follows the default profile (until « Tout rétablir »).
+  function customizeEvery() {
+    void apply(customizeAll(base, draft.overrides, ROWS.map(({ field }) => field)))
   }
 
   function toggleTrack(track: Track, on: boolean) {
@@ -416,6 +423,7 @@
   <div class="actions">
     <button class="btn ghost danger-text" id="{uid}-del" onclick={ondelete} disabled={busy}><Icon name="trash" size={14} />Supprimer le profil</button>
     <button class="btn ghost" onclick={resetAll} disabled={saving || own === 0}>Tout rétablir</button>
+    <button class="btn ghost" onclick={customizeEvery} disabled={saving || own === ROWS.length}>Tout personnaliser</button>
     <span class="grow"></span>
     {#if Object.keys(errors).length}
       <span class="status danger">Corrigez les champs en rouge</span>
@@ -621,6 +629,7 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-top: 12px;

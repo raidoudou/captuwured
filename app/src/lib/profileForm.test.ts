@@ -8,6 +8,7 @@ import {
   SHARE_FIELDS,
   SHARE_ROWS,
   autoPublicWarning,
+  customizeAll,
   displayName,
   effective,
   findProfile,
@@ -208,6 +209,23 @@ describe('formatValue', () => {
   })
 })
 
+describe('customizeAll', () => {
+  it('sets every field inherited to the value it had, keeps those already set', () => {
+    const base = defaults()
+    const game = customizeAll(base, { fps: 120 }, ['fps', 'codec', 'buffer_seconds'])
+    expect(game).toEqual({ fps: 120, codec: base.codec, buffer_seconds: base.buffer_seconds })
+    for (const field of ['fps', 'codec', 'buffer_seconds'] as const) {
+      expect(effective(field, base, game).value).toEqual(effective(field, base, { fps: 120 }).value)
+    }
+  })
+
+  it('copies a list, never shares it with the default', () => {
+    const base = defaults()
+    const game = customizeAll(base, {}, ['tracks'])
+    expect(game.tracks).toEqual(effective('tracks', base, {}).value)
+    expect(game.tracks).not.toBe(base.tracks)
+  })
+})
 describe('splitWarning', () => {
   it('finds the file and the reason of a profile ignored', () => {
     const [warning] = (profilesViewFixture as ProfilesView).warnings
