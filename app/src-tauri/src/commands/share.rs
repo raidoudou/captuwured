@@ -14,6 +14,8 @@
 //! written there.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -23,7 +25,7 @@ use clipper_library::{LibraryError, ShareStage};
 use clipper_upload::fireshare::{Fireshare, PublicError, ServerInfo};
 use clipper_upload::sxcu::{self, Uploader};
 use clipper_upload::{Http, UploadError, redact};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use super::settings::{CONFIG_STALE, CONFIG_UNREADABLE};
@@ -41,6 +43,7 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 const NO_LINK: &str = "Ce média n'a pas encore de lien";
 const READ_FAILED: &str = "Les partages n'ont pas pu être lus";
+const NOT_CLEARED: &str = "Les partages n'ont pas pu être effacés";
 const NOT_SAVED: &str = "Le réglage de partage n'a pas été enregistré";
 const NOT_IMPORTED: &str = "L'uploader n'a pas été importé";
 const NOT_REMOVED: &str = "L'uploader n'a pas été retiré";
@@ -451,6 +454,124 @@ pub(crate) fn shares_list_impl(state: &AppState, limit: u32) -> Result<Vec<Share
         .iter()
         .map(|(share, media)| state.shares.item(share, media))
         .collect())
+}
+
+/// Which shares `shares_clear` deletes from the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareClear {
+    /// « Effacer l'historique »: every share that is not open.
+    History,
+    /// « Retirer les indisponibles »: failed or cancelled, or whose media
+    /// file is gone.
+    Unavailable,
+}
+
+/// Deletes from the list the shares `which` says (never an open one: those
+/// go on), and what is left of their temporary copies. The media keep their
+/// share state (`upload_status`, `share_url`): the link stays online. Tells
+/// the ids deleted (`shares-cleared`) and returns them.
+pub(crate) fn shares_clear_impl(
+    state: &AppState,
+    events: &dyn Events,
+    which: ShareClear,
+) -> Result<Vec<i64>, String> {
+    let (root, found) = state
+        .with_library(|library| -> Result<_, LibraryError> {
+            let mut found = Vec::new();
+            for share in library.recent_shares(u32::MAX)? {
+                if share.stage.is_open() {
+                    continue;
+                }
+                match library.get(share.media_id) {
+                    Ok(media) => found.push((share, media.path)),
+                    Err(LibraryError::NotFound(_)) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok((library.root().to_path_buf(), found))
+        })?
+        .map_err(|e| titled(READ_FAILED, e))?;
+    // The library released: the files are looked at without its lock.
+    let mut gone = GoneFiles::new(root);
+    let chosen: Vec<_> = found
+        .into_iter()
+        .filter(|(share, path)| match which {
+            ShareClear::History => true,
+            ShareClear::Unavailable => {
+                matches!(share.stage, ShareStage::Failed | ShareStage::Cancelled)
+                    || gone.is_gone(path)
+            }
+        })
+        .map(|(share, _)| share)
+        .collect();
+    if chosen.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<i64> = chosen.iter().map(|share| share.id).collect();
+    // A share reopened meanwhile is kept by `delete_shares`: the ids still
+    // there after it are not told.
+    let deleted = state
+        .with_library(|library| -> Result<_, LibraryError> {
+            library.delete_shares(&ids)?;
+            Ok(ids
+                .iter()
+                .copied()
+                .filter(|id| matches!(library.share(*id), Err(LibraryError::NotFound(_))))
+                .collect::<Vec<i64>>())
+        })?
+        .map_err(|e| titled(NOT_CLEARED, e))?;
+    for share in chosen.iter().filter(|share| deleted.contains(&share.id)) {
+        state.shares.forget_copy_of(share);
+    }
+    tracing::info!("{} shares cleared ({which:?})", deleted.len());
+    if !deleted.is_empty() {
+        send(
+            events,
+            shares::SHARES_CLEARED,
+            &serde_json::json!({ "ids": deleted }),
+        );
+    }
+    Ok(deleted)
+}
+
+/// Whether the files of media are gone, as the library rescan tells it: a
+/// file that cannot be reached is not gone. Under the library root while
+/// the root is not there (unplugged disk, share away), or on a drive or a
+/// share that cannot be reached now: nothing says the file is gone.
+struct GoneFiles {
+    root: PathBuf,
+    root_reached: bool,
+    /// Whether each drive or share (the first component of the paths)
+    /// cannot be reached, asked once: a share that is away answers slowly.
+    offline: HashMap<OsString, bool>,
+}
+
+impl GoneFiles {
+    fn new(root: PathBuf) -> Self {
+        let root_reached = root.is_dir();
+        Self {
+            root,
+            root_reached,
+            offline: HashMap::new(),
+        }
+    }
+
+    fn is_gone(&mut self, path: &Path) -> bool {
+        if path.exists() {
+            return false;
+        }
+        if !self.root_reached && path.starts_with(&self.root) {
+            return false;
+        }
+        let Some(volume) = path.components().next() else {
+            return true;
+        };
+        !*self
+            .offline
+            .entry(volume.as_os_str().to_owned())
+            .or_insert_with(|| clipper_library::volume_offline(path))
+    }
 }
 
 /// « Copier le lien »: the link of the media `id` (its last share done
@@ -875,6 +996,14 @@ pub async fn share_retry(app: AppHandle, share_id: i64) -> Result<(), String> {
 pub async fn shares_list(app: AppHandle, limit: u32) -> Result<Vec<ShareItem>, String> {
     blocking(app, move |app| {
         shares_list_impl(&app.state::<AppState>(), limit)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shares_clear(app: AppHandle, which: ShareClear) -> Result<Vec<i64>, String> {
+    blocking(app, move |app| {
+        shares_clear_impl(&app.state::<AppState>(), app, which)
     })
     .await
 }

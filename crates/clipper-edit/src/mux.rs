@@ -1,5 +1,5 @@
-//! Writing of a copy: an MP4 written as `<name>.mp4.part`, renamed once
-//! complete. The name is reserved at creation (` (2)`, ` (3)`… when taken);
+//! Writing of a copy: a file of the container asked for, written as
+//! `<name>.<extension>.part`, renamed once complete. The name is reserved at creation (` (2)`, ` (3)`… when taken);
 //! a copy that is not finished leaves no file, and a finished one never
 //! replaces a file.
 
@@ -15,6 +15,7 @@ use ffmpeg_next::format::context::Output;
 use ffmpeg_next::{Dictionary, Packet, Rational, format};
 
 use crate::EditError;
+use crate::model::Container;
 use crate::source::{failed, invalid};
 
 /// `FILE_SHARE_READ | FILE_SHARE_WRITE`, without `FILE_SHARE_DELETE`.
@@ -24,7 +25,7 @@ const SHARE_READ_WRITE: u32 = 0x1 | 0x2;
 /// is taken while it is written, before it gives up.
 const RENAME_TRIES: u32 = 100;
 
-/// The MP4 of a copy being written.
+/// The file of a copy being written.
 ///
 /// Dropped without [`Writer::finish`] (error, cancellation), it deletes its
 /// `.part` file.
@@ -48,13 +49,15 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// Starts the MP4 at `path` (or ` (2)`, ` (3)`… when the name is taken)
-    /// with `streams`, in this order. `faststart`: the `moov` box is moved to
-    /// the start of the file by [`Writer::finish`] (the file is written
-    /// twice).
+    /// Starts the file at `path` (or ` (2)`, ` (3)`… when the name is taken)
+    /// in `container`, whatever the extension of `path`, with `streams`, in
+    /// this order. `faststart`: the `moov` box is moved to the start of the
+    /// file by [`Writer::finish`] (the file is written twice); only an MP4
+    /// or an M4A has one.
     pub fn create(
         path: &Path,
         streams: &[StreamParams],
+        container: Container,
         faststart: bool,
     ) -> Result<Writer, EditError> {
         clipper_core::init()?;
@@ -75,16 +78,48 @@ impl Writer {
                 .share_mode(SHARE_READ_WRITE)
                 .open(&writer.part_path)?,
         );
-        let output = format::output_as(&writer.part_path, "mp4").map_err(|e| {
+        // The muxer by its name: the `.part` extension says nothing, and an
+        // M4A is written by the MP4 muxer.
+        let output = format::output_as(&writer.part_path, container.muxer()).map_err(|e| {
             EditError::Ffmpeg(format!("cannot create {}: {e}", writer.part_path.display()))
         })?;
         let output = writer.output.insert(output);
+        let mp4 = matches!(container, Container::Mp4 | Container::M4a);
         for params in streams {
             add_stream(output, params)?;
         }
+        if !mp4 {
+            // For every container that is not an MP4 (Matroska, WebM, GIF).
+            // `add_stream` gives HEVC the `hvc1` tag an MP4 needs: an MP4 tag
+            // means nothing in the other containers, whose muxer chooses
+            // (Matroska takes the tag as it is, but nothing says the others
+            // do).
+            // And Matroska and WebM count in ms: without the frame rate of
+            // the stream, written apart, players would guess it from rounded
+            // timestamps (30.3 i/s for 30, 62.5 for 60).
+            // SAFETY: `streams` holds `nb_streams` valid streams, each with
+            // its parameters, while `output` lives; these fields are the
+            // caller's to set until the header is written.
+            unsafe {
+                let context = output.as_mut_ptr();
+                for index in 0..(*context).nb_streams as usize {
+                    let stream = *(*context).streams.add(index);
+                    let parameters = (*stream).codecpar;
+                    (*parameters).codec_tag = 0;
+                    let rate = (*parameters).framerate;
+                    if rate.num > 0 && rate.den > 0 {
+                        (*stream).avg_frame_rate = rate;
+                    }
+                }
+            }
+        }
         let mut options = Dictionary::new();
-        if faststart {
+        if faststart && mp4 {
             options.set("movflags", "+faststart");
+        }
+        if container == Container::Gif {
+            // Played again and again, for ever.
+            options.set("loop", "0");
         }
         output
             .write_header_with(options)
@@ -135,51 +170,57 @@ impl Writer {
         // A file must be closed to be renamed.
         drop(output);
         self.guard = None;
-        self.rename()?;
+        let final_path = std::mem::take(&mut self.final_path);
+        let final_path = rename_to_free_name(&self.part_path, &self.asked_path, final_path)?;
         self.finished = true;
-        Ok(std::mem::take(&mut self.final_path))
+        Ok(final_path)
     }
+}
 
-    /// Renames the `.part` file to `final_path`, or, as long as a file has
-    /// that name (`std::fs::rename` would replace it), to the next free name
-    /// after the one asked for, which becomes `final_path`.
-    fn rename(&mut self) -> Result<(), EditError> {
-        // The empty `.part` that reserves the new name while it is taken.
-        let mut reserved: Option<PathBuf> = None;
-        let mut tries = 0;
-        let renamed = loop {
-            match rename_no_replace(&self.part_path, &self.final_path) {
-                Err(e) if e.kind() == ErrorKind::AlreadyExists && tries < RENAME_TRIES => {
-                    tries += 1;
-                    if let Some(old) = reserved.take() {
-                        let _ = std::fs::remove_file(old);
-                    }
-                    match reserve_path(&self.asked_path) {
-                        Ok((final_path, part_path)) => {
-                            self.final_path = final_path;
-                            reserved = Some(part_path);
-                        }
-                        Err(e) => break Err(e.into()),
-                    }
+/// Renames the `.part` file `part_path` to `final_path`, or, as long as a
+/// file has that name (`std::fs::rename` would replace it), to the next free
+/// name after `asked_path` (` (2)`, ` (3)`…). Returns the name given. On
+/// error the `.part` file is still there.
+pub(crate) fn rename_to_free_name(
+    part_path: &Path,
+    asked_path: &Path,
+    mut final_path: PathBuf,
+) -> Result<PathBuf, EditError> {
+    // The empty `.part` that reserves the new name while it is taken.
+    let mut reserved: Option<PathBuf> = None;
+    let mut tries = 0;
+    let renamed = loop {
+        match rename_no_replace(part_path, &final_path) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && tries < RENAME_TRIES => {
+                tries += 1;
+                if let Some(old) = reserved.take() {
+                    let _ = std::fs::remove_file(old);
                 }
-                Ok(()) => break Ok(()),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                    break Err(EditError::Io(std::io::Error::new(
-                        ErrorKind::AlreadyExists,
-                        format!(
-                            "no free name for {}: every name tried was taken meanwhile",
-                            self.asked_path.display()
-                        ),
-                    )));
+                match reserve_path(asked_path) {
+                    Ok((free_path, free_part)) => {
+                        final_path = free_path;
+                        reserved = Some(free_part);
+                    }
+                    Err(e) => break Err(e.into()),
                 }
-                Err(e) => break Err(e.into()),
             }
-        };
-        if let Some(reserved) = reserved {
-            let _ = std::fs::remove_file(reserved);
+            Ok(()) => break Ok(()),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                break Err(EditError::Io(std::io::Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!(
+                        "no free name for {}: every name tried was taken meanwhile",
+                        asked_path.display()
+                    ),
+                )));
+            }
+            Err(e) => break Err(e.into()),
         }
-        renamed
+    };
+    if let Some(reserved) = reserved {
+        let _ = std::fs::remove_file(reserved);
     }
+    renamed.map(|()| final_path)
 }
 
 impl Drop for Writer {

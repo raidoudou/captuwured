@@ -168,11 +168,12 @@ fn editor_view() -> EditorView {
     }
 }
 
-/// What `editor_plan` answers for a fast export of [`clip`] cut from 12,5 s
-/// to 100 s, with a passage of half a second removed (too short for the
-/// fast mode) and another of 17 s.
+/// What `editor_plan` answers for a fast export of [`clip`] in MKV cut from
+/// 12,5 s to 100 s, with a passage of half a second removed (too short for
+/// the fast mode) and another of 17 s.
 fn export_plan() -> clipper_edit::ExportPlan {
     let mut edit = clip_edit();
+    edit.container = clipper_edit::Container::Mkv;
     edit.start_ms = 12_500;
     edit.end_ms = 100_000;
     edit.splits_ms = vec![30_200, 30_700, 48_000, 65_000];

@@ -1,5 +1,6 @@
 //! Commands of the library window: list, rename, delete (recycle bin),
-//! show in the Explorer, open, rescan.
+//! show in the Explorer, open, rescan, export a screenshot in another
+//! picture format.
 
 use std::path::{Path, PathBuf};
 
@@ -8,9 +9,11 @@ use clipper_library::{
     move_to_recycle_bin,
 };
 
+use clipper_core::CoreError;
 use clipper_core::config::profile::{GameProfile, find_profile_by_game, load_game_profiles};
 use clipper_core::game::GameLists;
 use clipper_core::library::sanitize_name;
+use clipper_edit::{EditError, ImageFormat, export_image};
 
 use crate::covers::{self, Cover};
 use crate::exe_icons::ExeIcon;
@@ -390,6 +393,69 @@ pub(crate) fn library_rescan_impl(
     })
 }
 
+/// « Exporter en… » : the screenshot `id` written as a `format` copy beside
+/// it ([`export_image`]). Returns the path written. The copy is not a media
+/// (only `.png` and `.mp4` are): the library does not change.
+pub(crate) fn library_export_image_impl(
+    state: &AppState,
+    id: i64,
+    format: ImageFormat,
+) -> Result<String, String> {
+    let item = state
+        .with_library(|library| library.get(id))?
+        .map_err(|e| match e {
+            LibraryError::NotFound(_) => "Ce média n'est plus dans la bibliothèque".into(),
+            other => read_failed(other),
+        })?;
+    if item.kind != MediaKind::Screenshot {
+        return Err("Seuls les screenshots s'exportent en image.".into());
+    }
+    match export_image(&item.path, format) {
+        Ok(path) => Ok(path.to_string_lossy().into_owned()),
+        Err(e) => {
+            tracing::warn!(
+                "export of {} as {format:?} failed: {e}",
+                item.path.display()
+            );
+            Err(match e {
+                EditError::Core(CoreError::Screenshot(_)) => {
+                    "Ce fichier n'est pas un PNG lisible.".into()
+                }
+                EditError::TooLarge { .. } => "Cette image est trop grande pour ce format.".into(),
+                other => titled("Impossible d'exporter cette image", other),
+            })
+        }
+    }
+}
+
+/// The file `path`, canonical, if it is in the library folder; refused
+/// otherwise (and when it does not exist): the Explorer is only opened on
+/// the files of the library.
+pub(crate) fn library_reveal_path_impl(state: &AppState, path: &str) -> Result<PathBuf, String> {
+    const REFUSED: &str = "Ce fichier n'est pas dans la bibliothèque.";
+    let root = state.with_library(|library| library.root().to_path_buf())?;
+    let root = std::fs::canonicalize(root).map_err(|_| REFUSED.to_string())?;
+    let file = std::fs::canonicalize(path).map_err(|_| REFUSED.to_string())?;
+    if file != root && file.starts_with(&root) {
+        Ok(file)
+    } else {
+        Err(REFUSED.into())
+    }
+}
+
+/// `path` without the `\\?\` prefix `std::fs::canonicalize` adds: the
+/// Explorer does not read it.
+fn without_verbatim(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 /// The command line of the Explorer: the file selected in its folder, or
 /// the folder itself. Quoted by hand: the Explorer does not read the quotes
 /// Rust puts around a whole `/select,…` argument.
@@ -485,6 +551,30 @@ pub async fn library_reveal(app: AppHandle, id: Option<i64>) -> Result<(), Strin
             }
         };
         explorer(argument)
+    })
+    .await
+}
+
+/// « Exporter en… » ([`library_export_image_impl`]): the path written.
+#[tauri::command]
+pub async fn library_export_image(
+    app: AppHandle,
+    id: i64,
+    format: ImageFormat,
+) -> Result<String, String> {
+    blocking(app, move |app| {
+        library_export_image_impl(&app.state::<AppState>(), id, format)
+    })
+    .await
+}
+
+/// The file `path` selected in the Explorer, if it is in the library
+/// ([`library_reveal_path_impl`]).
+#[tauri::command]
+pub async fn library_reveal_path(app: AppHandle, path: String) -> Result<(), String> {
+    blocking(app, move |app| {
+        let file = library_reveal_path_impl(&app.state::<AppState>(), &path)?;
+        explorer(reveal_argument(&without_verbatim(&file), true))
     })
     .await
 }
@@ -1062,6 +1152,163 @@ mod tests {
         library_show_impl(&state, &events, a.id).unwrap();
         library_window_closed(&state);
         assert_eq!(library_pending_select_impl(&state), None);
+    }
+
+    #[test]
+    fn a_screenshot_is_exported_as_jpeg() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Jeu").join("shot.png"));
+        let state = state_with_library(temp.path(), &root);
+        let before = indexed(&state);
+        let shot = before[0].clone();
+
+        let written = library_export_image_impl(&state, shot.id, ImageFormat::Jpeg).unwrap();
+        assert_eq!(PathBuf::from(&written), root.join("Jeu").join("shot.jpg"));
+        let bytes = fs::read(&written).unwrap();
+        assert_eq!(bytes[..3], [0xff, 0xd8, 0xff], "a JPEG file");
+        // The copy is not a media: the list does not change, even rescanned.
+        assert_eq!(indexed(&state), before);
+        state.rescan_and_tidy().unwrap();
+        assert_eq!(indexed(&state), before);
+
+        let webp = library_export_image_impl(&state, shot.id, ImageFormat::Webp).unwrap();
+        assert_eq!(PathBuf::from(&webp), root.join("Jeu").join("shot.webp"));
+        assert_eq!(
+            library_export_image_impl(&state, 999, ImageFormat::Jpeg).unwrap_err(),
+            "Ce média n'est plus dans la bibliothèque"
+        );
+    }
+
+    #[test]
+    fn a_clip_is_not_exported_as_an_image() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        let game = root.join("Jeu");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("clip.mp4"), b"not really a video").unwrap();
+        let state = state_with_library(temp.path(), &root);
+        let clip = indexed(&state).remove(0);
+        assert_eq!(clip.kind, MediaKind::Clip);
+
+        assert_eq!(
+            library_export_image_impl(&state, clip.id, ImageFormat::Jpeg).unwrap_err(),
+            "Seuls les screenshots s'exportent en image."
+        );
+        let mut names: Vec<_> = fs::read_dir(&game)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["clip.mp4"]);
+    }
+
+    #[test]
+    fn a_broken_png_says_so_in_french() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Jeu").join("shot.png"));
+        let state = state_with_library(temp.path(), &root);
+        let shot = indexed(&state).remove(0);
+        fs::write(&shot.path, b"not a PNG").unwrap();
+        assert_eq!(
+            library_export_image_impl(&state, shot.id, ImageFormat::Webp).unwrap_err(),
+            "Ce fichier n'est pas un PNG lisible."
+        );
+        fs::remove_file(&shot.path).unwrap();
+        let gone = library_export_image_impl(&state, shot.id, ImageFormat::Webp).unwrap_err();
+        assert!(
+            gone.starts_with("Impossible d'exporter cette image : "),
+            "{gone}"
+        );
+    }
+
+    #[test]
+    fn a_picture_too_large_says_so_in_french() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Jeu").join("shot.png"));
+        let state = state_with_library(temp.path(), &root);
+        let shot = indexed(&state).remove(0);
+        let too_large = "Cette image est trop grande pour ce format.";
+
+        // Readable, but wider than a WebP may be (16 383 pixels).
+        let wide = clipper_core::screenshot::BgraImage {
+            width: 16_384,
+            height: 1,
+            data: [0, 0, 0, 255].repeat(16_384),
+        };
+        fs::write(
+            &shot.path,
+            clipper_core::screenshot::encode_png(&wide).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            library_export_image_impl(&state, shot.id, ImageFormat::Webp).unwrap_err(),
+            too_large
+        );
+
+        // Too large to decode at all: not « pas un PNG lisible ».
+        let mut header = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+        header.extend_from_slice(&13u32.to_be_bytes());
+        header.extend_from_slice(b"IHDR");
+        header.extend_from_slice(&100_000u32.to_be_bytes());
+        header.extend_from_slice(&100_000u32.to_be_bytes());
+        header.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        fs::write(&shot.path, header).unwrap();
+        for format in [ImageFormat::Jpeg, ImageFormat::Webp] {
+            assert_eq!(
+                library_export_image_impl(&state, shot.id, format).unwrap_err(),
+                too_large,
+                "{format:?}"
+            );
+        }
+        let mut names: Vec<_> = fs::read_dir(root.join("Jeu"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["shot.png"]);
+    }
+
+    #[test]
+    fn reveal_refuses_a_path_outside_the_library() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Jeu").join("shot.png"));
+        let state = state_with_library(temp.path(), &root);
+        let outside = temp.path().join("secret.txt");
+        fs::write(&outside, b"x").unwrap();
+        let inside = root.join("Jeu").join("shot.jpg");
+        fs::write(&inside, b"x").unwrap();
+        const REFUSED: &str = "Ce fichier n'est pas dans la bibliothèque.";
+
+        assert_eq!(
+            library_reveal_path_impl(&state, &outside.to_string_lossy()).unwrap_err(),
+            REFUSED
+        );
+        // Not fooled by `..`.
+        let escaping = root.join("Jeu").join("..").join("..").join("secret.txt");
+        assert_eq!(
+            library_reveal_path_impl(&state, &escaping.to_string_lossy()).unwrap_err(),
+            REFUSED
+        );
+        // A file that does not exist is refused too.
+        let missing = root.join("Jeu").join("absent.jpg");
+        assert_eq!(
+            library_reveal_path_impl(&state, &missing.to_string_lossy()).unwrap_err(),
+            REFUSED
+        );
+        let shown = library_reveal_path_impl(&state, &inside.to_string_lossy()).unwrap();
+        assert_eq!(shown, fs::canonicalize(&inside).unwrap());
+        // The Explorer gets it without the `\\?\` prefix.
+        let plain = without_verbatim(&shown);
+        assert!(!plain.to_string_lossy().starts_with(r"\\?\"), "{plain:?}");
+        assert!(plain.ends_with(r"lib\Jeu\shot.jpg"), "{plain:?}");
+        assert_eq!(
+            without_verbatim(Path::new(r"\\?\UNC\nas\clips\a.jpg")),
+            Path::new(r"\\nas\clips\a.jpg")
+        );
     }
 
     #[test]

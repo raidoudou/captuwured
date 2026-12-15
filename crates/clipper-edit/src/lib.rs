@@ -3,15 +3,18 @@
 //! the export plan ([`plan_export`]), the FFmpeg filters, the export encoder
 //! ([`AmfSoftEncoder`]), the analysis of a clip ([`analyze`],
 //! [`extract_track`], [`waveform`], [`filmstrip`]), the export of a copy
-//! ([`export`], [`render_audio`], [`Writer`]) and the preview proxy
-//! ([`make_proxy`]).
+//! ([`export`], [`render_audio`], [`Writer`]), the preview proxy
+//! ([`make_proxy`]) and the export of a screenshot in another picture format
+//! ([`export_image`]).
 
 mod audio;
 mod encode;
 mod export;
 pub mod filters;
+mod image;
 mod model;
 mod mux;
+mod opus;
 mod plan;
 mod presets;
 mod share;
@@ -22,13 +25,15 @@ pub use audio::{mix_into, render_audio};
 pub use encode::AmfSoftEncoder;
 pub use export::export;
 pub use filters::{even, proxy_filter, video_filter};
+pub use image::{ImageFormat, export_image};
 pub use model::{
-    AudioEdit, AudioMode, EDIT_STATE_VERSION, EditState, Format, FormatKind, MIN_KEPT_MS, Quality,
-    Rect, SourceStamp, TrackGain,
+    AudioEdit, AudioMode, Container, EDIT_STATE_VERSION, EditState, Format, FormatKind,
+    MIN_KEPT_MS, Quality, Rect, SourceStamp, TrackGain,
 };
 pub use mux::Writer;
 pub use plan::{
-    DISCORD, ExportPlan, OutTrack, SourceInfo, SourceTrack, discord_stem, export_stem, plan_export,
+    AudioCodec, DISCORD, ExportPlan, GIF_FPS, GIF_MAX_HEIGHT, GIF_WARN_S, OutTrack, SourceInfo,
+    SourceTrack, discord_stem, export_stem, plan_export,
 };
 pub use presets::{
     Preset, PresetAudio, PresetCodec, builtin_preset, builtin_presets, import_preset, load_presets,
@@ -52,6 +57,9 @@ pub enum EditError {
     /// A request that cannot be carried out as given (sizes, edit model…).
     #[error("{0}")]
     Invalid(String),
+    /// A picture larger than its export format allows.
+    #[error("a {width}x{height} picture is too large for this format ({max} pixels a side at most)")]
+    TooLarge { width: u32, height: u32, max: u32 },
     #[error(transparent)]
     Core(#[from] clipper_core::CoreError),
 }
@@ -59,7 +67,7 @@ pub enum EditError {
 #[cfg(test)]
 mod tests {
     /// The project's slim FFmpeg must contain every filter the editor uses
-    /// (preview proxy, precise export, blurred-background vertical layout).
+    /// (preview proxy, precise export, blurred-background vertical layout, GIF palette).
     #[test]
     fn the_ffmpeg_build_has_the_editor_filters() {
         clipper_core::init().unwrap();
@@ -76,6 +84,9 @@ mod tests {
             "avgblur",
             "overlay",
             "setsar",
+            "fps",
+            "palettegen",
+            "paletteuse",
         ]
         .into_iter()
         .filter(|name| ffmpeg_next::filter::find(name).is_none())

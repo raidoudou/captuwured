@@ -837,6 +837,231 @@ fn the_shares_are_listed_with_the_names_of_their_media() {
     assert_eq!(shares_list_impl(&state, 1).unwrap().len(), 1);
 }
 
+/// The media `names` written in `temp\lib\Jeu` and indexed, then one share
+/// per `(media name, destination, stage, copy)`; returns their ids in that
+/// order.
+fn shared(
+    state: &AppState,
+    temp: &Path,
+    names: &[&str],
+    wanted: &[(&str, &str, ShareStage, Option<PathBuf>)],
+) -> Vec<i64> {
+    for name in names {
+        write_png(&temp.join(r"lib\Jeu").join(name));
+    }
+    state.rescan_and_tidy().unwrap();
+    state
+        .with_library(|library| {
+            let media = library.list(&Default::default()).unwrap();
+            wanted
+                .iter()
+                .map(|(name, destination, stage, copy)| {
+                    let id = media.iter().find(|item| item.name == *name).unwrap().id;
+                    let mut share = library.add_share(id, destination, "{}", true).unwrap();
+                    share.stage = *stage;
+                    share.copy_path = copy.clone();
+                    library.update_share(&share).unwrap();
+                    share.id
+                })
+                .collect()
+        })
+        .unwrap()
+}
+
+/// A file `<temp>\shares\<folder>\copy.mp4`, as the queue keeps its copies.
+fn cache_copy(temp: &Path, folder: &str) -> PathBuf {
+    let path = temp.join("shares").join(folder).join("copy.mp4");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"copy").unwrap();
+    path
+}
+
+fn sorted(mut ids: Vec<i64>) -> Vec<i64> {
+    ids.sort_unstable();
+    ids
+}
+
+fn left(state: &AppState) -> Vec<i64> {
+    sorted(
+        state
+            .with_library(|library| library.recent_shares(100).unwrap())
+            .unwrap()
+            .iter()
+            .map(|share| share.id)
+            .collect(),
+    )
+}
+
+#[test]
+fn history_keeps_the_uploads_in_progress() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let original = temp.path().join(r"lib\Jeu\a.png");
+    // The copies are named by folder before the ids are known: ids 1 to 5.
+    let sending = cache_copy(temp.path(), "1");
+    let failed_copy = cache_copy(temp.path(), "3");
+    let ids = shared(
+        &state,
+        temp.path(),
+        &["a.png"],
+        &[
+            (
+                "a.png",
+                "fireshare",
+                ShareStage::Uploading,
+                Some(sending.clone()),
+            ),
+            ("a.png", "sxcu:x", ShareStage::Done, None),
+            (
+                "a.png",
+                "sxcu:y",
+                ShareStage::Failed,
+                Some(failed_copy.clone()),
+            ),
+            ("a.png", "sxcu:z", ShareStage::Cancelled, None),
+            // Sent as it is: its copy is the original.
+            ("a.png", "discord", ShareStage::Done, Some(original.clone())),
+        ],
+    );
+    assert_eq!(ids, [1, 2, 3, 4, 5]);
+    let media_before = state
+        .with_library(|library| library.list(&Default::default()).unwrap())
+        .unwrap();
+
+    let cleared = shares_clear_impl(&state, &Recorder::default(), ShareClear::History).unwrap();
+
+    assert_eq!(sorted(cleared), [2, 3, 4, 5]);
+    assert_eq!(left(&state), [1]);
+    // The upload in progress keeps its copy; the copy of the failed one,
+    // in the cache, goes; the original is never touched.
+    assert!(sending.is_file());
+    assert!(!failed_copy.exists());
+    assert!(!temp.path().join(r"shares\3").exists());
+    assert!(original.is_file());
+    // The media keep their share state.
+    let media_after = state
+        .with_library(|library| library.list(&Default::default()).unwrap())
+        .unwrap();
+    assert_eq!(media_after, media_before);
+}
+
+#[test]
+fn unavailable_takes_failures_cancels_and_missing_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let ids = shared(
+        &state,
+        temp.path(),
+        &["a.png", "b.png"],
+        &[
+            ("a.png", "fireshare", ShareStage::Done, None),
+            ("b.png", "fireshare", ShareStage::Done, None),
+            ("a.png", "sxcu:x", ShareStage::Failed, None),
+            ("a.png", "sxcu:y", ShareStage::Cancelled, None),
+            ("b.png", "discord", ShareStage::Pending, None),
+        ],
+    );
+    // b.png deleted from the disk, still in the index.
+    std::fs::remove_file(temp.path().join(r"lib\Jeu\b.png")).unwrap();
+
+    let cleared = shares_clear_impl(&state, &Recorder::default(), ShareClear::Unavailable).unwrap();
+
+    // Done with its file there, and open (even without its file): kept.
+    assert_eq!(sorted(cleared), [ids[1], ids[2], ids[3]]);
+    assert_eq!(left(&state), [ids[0], ids[4]]);
+}
+
+#[test]
+fn unavailable_keeps_the_shares_of_a_library_out_of_reach() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let ids = shared(
+        &state,
+        temp.path(),
+        &["a.png", "b.png"],
+        &[
+            ("a.png", "fireshare", ShareStage::Done, None),
+            ("b.png", "sxcu:x", ShareStage::Done, None),
+            ("b.png", "sxcu:y", ShareStage::Failed, None),
+        ],
+    );
+    // The library folder away (an unplugged disk, a NAS off): its files
+    // are not gone, only out of reach.
+    std::fs::rename(temp.path().join("lib"), temp.path().join("away")).unwrap();
+
+    let cleared = shares_clear_impl(&state, &Recorder::default(), ShareClear::Unavailable).unwrap();
+
+    // Only the failure goes.
+    assert_eq!(cleared, [ids[2]]);
+    assert_eq!(left(&state), [ids[0], ids[1]]);
+}
+
+#[test]
+fn a_file_on_a_drive_out_of_reach_is_not_gone() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("lib");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut gone = GoneFiles::new(root.clone());
+    // In the library, the file deleted: gone; there: not gone.
+    assert!(gone.is_gone(&root.join(r"Jeu\a.png")));
+    write_png(&root.join(r"Jeu\b.png"));
+    assert!(!gone.is_gone(&root.join(r"Jeu\b.png")));
+    // Outside the library (an old folder), on a drive not mounted: not gone.
+    let unmounted = ('D'..='Z')
+        .map(|letter| PathBuf::from(format!(r"{letter}:\")))
+        .find(|drive| !drive.is_dir())
+        .expect("a drive letter not mounted");
+    assert!(!gone.is_gone(&unmounted.join(r"Clips\Jeu\a.png")));
+    assert!(!gone.is_gone(&unmounted.join(r"Clips\Jeu\b.png")));
+
+    // The library root away: what is under it is not gone.
+    let away =
+        GoneFiles::new(temp.path().join("absent")).is_gone(&temp.path().join(r"absent\Jeu\a.png"));
+    assert!(!away);
+}
+
+#[test]
+fn clearing_tells_the_ids() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let ids = shared(
+        &state,
+        temp.path(),
+        &["a.png"],
+        &[
+            ("a.png", "sxcu:x", ShareStage::Failed, None),
+            ("a.png", "fireshare", ShareStage::Linking, None),
+        ],
+    );
+    let events = Recorder::default();
+    let cleared = shares_clear_impl(&state, &events, ShareClear::History).unwrap();
+    assert_eq!(cleared, [ids[0]]);
+    assert_eq!(
+        events.payloads(shares::SHARES_CLEARED),
+        [serde_json::json!({ "ids": [ids[0]] })]
+    );
+    assert_eq!(shares::SHARES_CLEARED, "shares-cleared");
+
+    // Nothing left to clear: nothing told.
+    let again = Recorder::default();
+    assert!(
+        shares_clear_impl(&state, &again, ShareClear::History)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(again.names().is_empty());
+
+    // As the window names them.
+    assert_eq!(
+        serde_json::from_str::<ShareClear>("\"history\"").unwrap(),
+        ShareClear::History
+    );
+    assert_eq!(
+        serde_json::from_str::<ShareClear>("\"unavailable\"").unwrap(),
+        ShareClear::Unavailable
+    );
+}
+
 #[test]
 fn the_json_forms_of_the_share_commands() {
     fn json(value: impl Serialize) -> serde_json::Value {

@@ -5,6 +5,8 @@ import exportPlan from '../lib/fixtures/export_plan.json'
 import shareEvent from '../lib/fixtures/share_event.json'
 import type { EditorView, EditState, ExportEvent, ExportPlan, Preset, ShareItem, ShareStartResult } from '../lib/types'
 import {
+  CONTAINERS,
+  describeCopy,
   describeTracks,
   ExportEvents,
   fastGap,
@@ -74,6 +76,56 @@ describe('fastRefusal', () => {
     expect(fastRefusal(base, original, 'hevc')).toBe(
       'Ce clip ne permet pas l’export rapide (images B, ou pas d’images clés lisibles).',
     )
+  })
+})
+
+describe('fastRefusal of a container', () => {
+  it('says why a WebM, a GIF or the sound alone is never fast', () => {
+    expect(fastRefusal({ ...base, container: 'webm' }, original, 'hevc')).toBe('Le WebM est toujours réencodé en AV1.')
+    expect(fastRefusal({ ...base, container: 'gif' }, original, 'hevc')).toBe('Un GIF est toujours recalculé.')
+    expect(fastRefusal({ ...base, container: 'm4a' }, original, 'hevc')).toBe('L’audio seul est toujours réencodé.')
+    // The container comes first: a vertical GIF is refused as a GIF.
+    expect(fastRefusal({ ...base, container: 'gif', format: { kind: 'vertical_blur' } }, original, 'hevc')).toBe(
+      'Un GIF est toujours recalculé.',
+    )
+    // An MKV is refused as an MP4.
+    expect(fastRefusal({ ...base, container: 'mkv' }, original, null)).toBe('Le codec de ce clip ne permet pas l’export rapide.')
+  })
+})
+
+describe('CONTAINERS', () => {
+  it('lists the formats of a copy, MP4 first', () => {
+    expect(CONTAINERS).toEqual([
+      { value: 'mp4', label: 'MP4' },
+      { value: 'mkv', label: 'MKV' },
+      { value: 'webm', label: 'WebM (AV1)' },
+      { value: 'gif', label: 'GIF animé' },
+      { value: 'm4a', label: 'Audio seul (M4A)' },
+    ])
+  })
+})
+
+describe('describeCopy', () => {
+  it('says what an MP4, an MKV or a WebM copy will be', () => {
+    expect(describeCopy(plan)).toBe('3440×1440 · HEVC · 1:11.0 · 3 pistes : Mix, Jeu, Micro')
+    expect(describeCopy({ ...plan, container: 'webm', codec: 'av1', audio_codec: 'opus' })).toBe(
+      '3440×1440 · AV1 · 1:11.0 · 3 pistes : Mix, Jeu, Micro',
+    )
+  })
+
+  it('says the size, the rate and the silence of a GIF', () => {
+    const gif: ExportPlan = { ...plan, container: 'gif', width: 1146, height: 480, audio: [], duration_ms: 12_000 }
+    expect(describeCopy(gif)).toBe('1146×480 · GIF · 15 i/s · sans son · 0:12.0')
+    // A slower clip keeps its own rate.
+    expect(describeCopy(gif, [10, 1])).toBe('1146×480 · GIF · 10 i/s · sans son · 0:12.0')
+    expect(describeCopy(gif, [60, 1])).toBe('1146×480 · GIF · 15 i/s · sans son · 0:12.0')
+    expect(describeCopy(gif, [25, 2])).toBe('1146×480 · GIF · 12,5 i/s · sans son · 0:12.0')
+  })
+
+  it('says the tracks of the sound alone', () => {
+    const m4a: ExportPlan = { ...plan, container: 'm4a', has_video: false, width: 0, height: 0, duration_ms: 42_000 }
+    expect(describeCopy({ ...m4a, audio: plan.audio.slice(0, 1) })).toBe('Audio seul · AAC · 0:42.0 · Mix')
+    expect(describeCopy(m4a)).toBe('Audio seul · AAC · 0:42.0 · Mix, Jeu, Micro')
   })
 })
 

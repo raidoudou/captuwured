@@ -33,9 +33,11 @@ import sxcuPreviewFixture from './fixtures/sxcu_preview.json'
 import { MOCK_MEDIA_COUNT } from './mock'
 import type {
   AssignResult,
+  AudioCodec,
   AudioMode,
   Codec,
   Config,
+  Container,
   Cover,
   DeleteResult,
   EditorView,
@@ -123,11 +125,13 @@ const MEDIA_KINDS: MediaKind[] = ['clip', 'screenshot']
 const UPLOAD_STATUSES: UploadStatus[] = ['none', 'queued', 'uploading', 'done', 'failed']
 const CODECS: Codec[] = ['hevc', 'h264', 'av1']
 const TRACKS: Track[] = ['mix', 'game', 'voice', 'mic', 'gvm']
-const RESOLUTIONS: Resolution[] = ['native', '720p', '1080p', '1440p', '2160p']
+const RESOLUTIONS: Resolution[] = ['native', '720p', '900p', '1080p', '1440p', '2160p']
 const THEMES: Theme[] = ['system', 'light', 'dark']
 const FORMAT_KINDS: FormatKind[] = ['original', 'vertical_crop', 'vertical_blur']
 const AUDIO_MODES: AudioMode[] = ['original', 'separate']
 const QUALITIES: Quality[] = ['fast', 'precise']
+const CONTAINERS: Container[] = ['mp4', 'mkv', 'webm', 'gif', 'm4a']
+const AUDIO_CODECS: AudioCodec[] = ['aac', 'opus']
 const PRESET_CODECS: PresetCodec[] = ['same', 'h264', 'hevc']
 const PRESET_AUDIOS: PresetAudio[] = ['all_tracks', 'mix_only']
 const SHARE_STAGES: ShareStage[] = [
@@ -179,8 +183,10 @@ function expectEditState(state: Loose<EditState>): void {
     audio: true,
     quality: true,
     preset: true,
+    container: true,
   })
   expect(state.version).toBe(1)
+  expect(CONTAINERS).toContain(state.container)
   expectKeys<EditState['source']>(state.source, { bytes: true, mtime_ms: true, duration_ms: true })
   expect(FORMAT_KINDS).toContain(state.format.kind)
   expectKeys<EditState['audio']>(state.audio, { mode: true, mix: true, game: true, voice: true, mic: true })
@@ -476,12 +482,19 @@ describe('fixtures of the editor', () => {
       video_bitrate_bps: true,
       video_filter: true,
       audio: true,
+      audio_codec: true,
+      has_video: true,
+      container: true,
       faststart: true,
       file_stem: true,
       warnings: true,
     })
     expect(QUALITIES).toContain(plan.quality)
     expect(CODECS).toContain(plan.codec)
+    expect(plan.container).toBe('mkv')
+    expect(CONTAINERS).toContain(plan.container)
+    expect(AUDIO_CODECS).toContain(plan.audio_codec)
+    expect(plan.has_video).toBe(true)
     for (const segment of plan.segments_us) expect(segment).toHaveLength(2)
     expect(plan.removals_dropped).toBe(1)
     expect(plan.warnings).toHaveLength(1)
@@ -622,6 +635,24 @@ describe('outside Tauri, the fake backend answers', () => {
     expect(configs.at(-1)?.share.public_ok).toEqual(['catbox.moe'])
     expect((await api.shareSettings()).uploaders).toEqual([])
     await expect(api.shareRemoveUploader('Zipline')).rejects.toMatch("n'est pas importé")
+
+    // Clearing: the failed and cancelled ones, then every share over; the
+    // open ones stay. `shares-cleared` only when something went.
+    const cleared: number[][] = []
+    const unlistenCleared = await api.onSharesCleared((ids) => cleared.push(ids))
+    await api.shareCancel(started.share_id!)
+    const before = await api.sharesList(500)
+    const isOver = (s: ShareItem) => !['pending', 'copying', 'uploading', 'linking', 'publishing'].includes(s.stage)
+    const dead = before.filter((s) => s.stage === 'failed' || s.stage === 'cancelled').map((s) => s.id)
+    expect(dead).toContain(started.share_id)
+    expect((await api.sharesClear('unavailable')).sort()).toEqual([...dead].sort())
+    const over = (await api.sharesList(500)).filter(isOver).map((s) => s.id)
+    const removed = await api.sharesClear('history')
+    expect(removed.sort()).toEqual([...over].sort())
+    expect((await api.sharesList(500)).every((s) => !isOver(s))).toBe(true)
+    expect(await api.sharesClear('history')).toEqual([])
+    unlistenCleared()
+    expect(cleared.map((ids) => [...ids].sort())).toEqual([dead.sort(), removed].filter((ids) => ids.length))
   })
 
   it('with the errors of the core', async () => {

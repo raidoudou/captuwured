@@ -2,9 +2,10 @@
 // how much more the fast copy keeps, the tracks of the copy. The front never
 // moves cuts to keyframes itself: the gap is read from the plan.
 
-import type { Codec, EditState, ExportEvent, ExportPlan, Preset, ShareItem, ShareStartResult } from '../lib/types'
+import type { Codec, Container, EditState, ExportEvent, ExportPlan, Preset, ShareItem, ShareStartResult } from '../lib/types'
 import { isOpen, setupNotice, shareStatus } from '../library/share'
 import { keptMs } from './edit'
+import { formatClock } from './timeline'
 
 /// Below this, a gap is not worth saying (the plan rounds µs down to ms).
 const NOTICEABLE_MS = 50
@@ -33,6 +34,9 @@ export function fastGap(plan: ExportPlan, edit: EditState): string[] {
 /// Why the core gives no fast export (`plan.fast_allowed` false), as
 /// `plan_export` decides it.
 export function fastRefusal(edit: EditState, preset: Preset | undefined, codec: Codec | null): string {
+  if (edit.container === 'webm') return 'Le WebM est toujours réencodé en AV1.'
+  if (edit.container === 'gif') return 'Un GIF est toujours recalculé.'
+  if (edit.container === 'm4a') return 'L’audio seul est toujours réencodé.'
   if (edit.format.kind !== 'original') return 'Les formats verticaux sont toujours réencodés.'
   if (edit.format.crop) return 'Un rognage demande un réencodage.'
   if (preset && (preset.codec !== 'same' || preset.width || preset.height || preset.video_bitrate_bps)) {
@@ -44,6 +48,42 @@ export function fastRefusal(edit: EditState, preset: Preset | undefined, codec: 
 
 export function codecName(codec: Codec): string {
   return { h264: 'H.264', hevc: 'HEVC', av1: 'AV1' }[codec]
+}
+
+/// The « Fichier » choices of the export panel, MP4 (the default) first.
+export const CONTAINERS: readonly { value: Container; label: string }[] = [
+  { value: 'mp4', label: 'MP4' },
+  { value: 'mkv', label: 'MKV' },
+  { value: 'webm', label: 'WebM (AV1)' },
+  { value: 'gif', label: 'GIF animé' },
+  { value: 'm4a', label: 'Audio seul (M4A)' },
+]
+
+/// Highest frame rate of a GIF (`GIF_FPS` of `plan.rs`): a slower clip keeps its own.
+const GIF_FPS = 15
+
+/// The extension of a copy in `container`, without the dot.
+export function extension(container: Container): string {
+  return container
+}
+
+/// What the copy will be: `3440×1440 · HEVC · 1:11.0 · 3 pistes : Mix, Jeu,
+/// Micro`; a GIF `480×200 · GIF · 15 i/s · sans son · 0:12.0`; the sound
+/// alone `Audio seul · AAC · 0:42.0 · Mix`. The plan does not carry the frame
+/// rate: a GIF's is that of the clip (`fps`, `[num, den]`) up to 15.
+export function describeCopy(plan: ExportPlan, fps?: [number, number]): string {
+  const clock = formatClock(plan.duration_ms)
+  if (!plan.has_video) {
+    const tracks = plan.audio.map((t) => t.title).join(', ')
+    return `Audio seul · ${plan.audio_codec === 'opus' ? 'Opus' : 'AAC'} · ${clock} · ${tracks}`
+  }
+  const size = `${plan.width}×${plan.height}`
+  if (plan.container === 'gif') {
+    const [num, den] = fps ?? [GIF_FPS, 1]
+    const rate = num > 0 && den > 0 && num < GIF_FPS * den ? Math.round((num / den) * 10) / 10 : GIF_FPS
+    return `${size} · GIF · ${String(rate).replace('.', ',')} i/s · sans son · ${clock}`
+  }
+  return `${size} · ${codecName(plan.codec)} · ${clock} · ${describeTracks(plan)}`
 }
 
 /// `3 pistes : Mix, Jeu, Micro`, `1 piste : Mix`, `sans son`.

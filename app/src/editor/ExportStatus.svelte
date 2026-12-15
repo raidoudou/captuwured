@@ -6,7 +6,8 @@
   // Where the export is (`editor-export`): waiting for the encoder of the
   // replay buffer (with « Mettre le buffer en pause »), running (progress,
   // « Annuler »), done (« Afficher dans la bibliothèque », « Partager »),
-  // failed or cancelled. The export belongs to the app: it may be the one
+  // failed or cancelled; a copy the library does not index (MKV, WebM, GIF,
+  // M4A) gets « Ouvrir le dossier » instead, and no « Partager ». The export belongs to the app: it may be the one
   // of another clip, started before this one was opened. Under it, once
   // « Partager » is asked, where the share of the copy is (`share-changed`).
   let {
@@ -18,12 +19,14 @@
     onpause,
     oncancel,
     onshow,
+    onreveal,
     onshare,
     onsharecancel,
     ondismiss,
   }: {
     event: ExportEvent
-    /// The name of the copy, when this window started the export.
+    /// The file name of the copy (extension included), when this window
+    /// started the export.
     name: string | null
     /// The share of the copy followed (`followShare`), if any.
     share: ShareItem | null
@@ -34,6 +37,9 @@
     onpause: () => Promise<void>
     oncancel: () => void
     onshow: (id: number) => Promise<void>
+    /// « Ouvrir le dossier » of a copy the library does not index (MKV,
+    /// WebM, GIF, M4A): Explorer on the file.
+    onreveal: (path: string) => Promise<void>
     /// « Partager » the copy `id` (`editor_share`), as exported.
     onshare: (id: number) => Promise<void>
     onsharecancel: (shareId: number) => Promise<void>
@@ -49,7 +55,9 @@
   let percent = $derived(Math.round(Math.min(1, Math.max(0, event.progress)) * 100))
   /// The file name of the copy, once done.
   let file = $derived(event.path ? event.path.slice(event.path.lastIndexOf('\\') + 1) : null)
-  let label = $derived(name ? `Export de « ${name}.mp4 »` : 'Export en cours')
+  let label = $derived(name ? `Export de « ${name} »` : 'Export en cours')
+  /// A copy done that the library does not index: its folder is opened instead.
+  let unindexed = $derived(event.phase === 'done' && event.copy_id === null ? event.path : null)
 
   async function pause(): Promise<void> {
     pausing = true
@@ -69,6 +77,15 @@
       await onshow(id)
     } catch (e) {
       problem = String(e)
+    }
+  }
+
+  async function reveal(path: string): Promise<void> {
+    problem = null
+    try {
+      await onreveal(path)
+    } catch (e) {
+      problem = refusal('Le dossier n’a pas été ouvert', e)
     }
   }
 
@@ -114,6 +131,9 @@
       {@const id = offer}
       <button class="btn sm ghost" onclick={() => show(id)}>Afficher dans la bibliothèque</button>
       <button class="btn sm pri" disabled={shareBusy} onclick={() => shareCopy(id)}><Icon name="share" size={14} />Partager</button>
+    {:else if unindexed !== null}
+      {@const path = unindexed}
+      <button class="btn sm ghost" onclick={() => reveal(path)}>Ouvrir le dossier</button>
     {/if}
     <button class="btn ghost x" aria-label="Fermer" onclick={ondismiss}><Icon name="x" size={14} /></button>
   {:else if event.phase === 'failed'}

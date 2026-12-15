@@ -20,7 +20,8 @@
 //!   stay untouched, and no missing row is removed during that rescan. A
 //!   folder Windows refuses to list and that holds no row is ignored instead
 //!   (`System Volume Information` in a library that is the root of a drive);
-//! - `<root>\<folder>\<name> <date>.mp4.part` or `.png.part` (the date maybe
+//! - `<root>\<folder>\<name> <date>.<ext>.part`, `<ext>` a format the app
+//!   writes (`mp4`, `png`, `mkv`, `webm`, `gif`, `m4a`, `jpg`, `webp`; the date maybe
 //!   followed by ` (n)`, ` (édité)`, ` (vertical)`, ` (Discord)`), named as the app names
 //!   its files and exported copies, older than 10 minutes: deleted (an orphan of a crash);
 //!   more recent: kept (a save in progress). Any other `.part` is another
@@ -49,6 +50,7 @@ pub use model::{
 };
 pub use recycle::{RecycleReport, move_to_recycle_bin};
 pub use relocate::{Move, MoveProgress, MoveReport, move_files, rename_no_replace};
+pub use scan::volume_offline;
 #[doc(hidden)]
 pub use thumbs::ThumbStats;
 pub use thumbs::{THUMB_WIDTH, Thumbnailer, encode_jpeg, frame_time_us, scale_for_jpeg};

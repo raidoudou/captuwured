@@ -52,6 +52,7 @@ export const RESOLUTIONS: readonly { value: Resolution; label: string }[] = [
   { value: '2160p', label: '2160p' },
   { value: '1440p', label: '1440p' },
   { value: '1080p', label: '1080p' },
+  { value: '900p', label: '900p' },
   { value: '720p', label: '720p' },
 ]
 

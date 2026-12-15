@@ -8,6 +8,7 @@
     engineStatus,
     libraryAssignGame,
     libraryDelete,
+    libraryExportImage,
     libraryGames,
     libraryList,
     libraryOpen,
@@ -15,6 +16,7 @@
     libraryRename,
     libraryRescan,
     libraryReveal,
+    libraryRevealPath,
     onConfigChanged,
     onEngineStatus,
     onLibraryChanged,
@@ -22,6 +24,7 @@
     onMoveDone,
     onMoveProgress,
     onShareChanged,
+    onSharesCleared,
     openPage,
     settingsGet,
     shareAcceptPublic,
@@ -30,6 +33,7 @@
     shareDestinations,
     shareRetry,
     shareStart,
+    sharesClear,
     sharesList,
     type Unlisten,
   } from '../lib/api'
@@ -51,6 +55,7 @@
     EngineStatus,
     GameCount,
     HotkeyConfig,
+    ImageFormat,
     LibraryChange,
     MediaItem,
     MediaKind,
@@ -68,6 +73,7 @@
     isOpen,
     menuFor,
     mergeShare,
+    removeShares,
     requestShare,
     setupNotice,
     shareShortcut,
@@ -189,6 +195,9 @@
   let openShares = $derived(shares.filter((s) => isOpen(s.stage)).length)
   let confirming = $state<{ name: string; answer: (yes: boolean) => void } | null>(null)
   let shareInfo = $state<string | null>(null)
+  /// The last copy « Exporter en… » wrote (not indexed: « Ouvrir le
+  /// dossier » shows it).
+  let exported = $state<string | null>(null)
 
   // Selection, keyboard focus, menu, dialogs.
   let sel = $state.raw<Selection>(NONE)
@@ -389,6 +398,7 @@
       onMoveProgress((progress) => (moving = progress)),
       onMoveDone(() => (moving = null)),
       onShareChanged((item) => (shares = mergeShare(shares, item, SHARES_SHOWN))),
+      onSharesCleared((ids) => (shares = removeShares(shares, ids))),
     ]
     // « Afficher dans la bibliothèque »: listened to before asking what was
     // sent before (a window created by it was not listening yet).
@@ -516,6 +526,15 @@
   const open = (item: MediaItem) => attempt(() => libraryOpen(item.id))
   const edit = (id: number) => attempt(() => editorOpen(id))
   const reveal = (item: MediaItem | null) => attempt(() => libraryReveal(item?.id ?? null))
+
+  /// « Exporter en… » : a copy of the screenshot `id` beside it; the copy is
+  /// not a media, a notice names it and opens its folder.
+  async function exportImage(id: number, format: ImageFormat) {
+    exported = null
+    await attempt(async () => {
+      exported = await libraryExportImage(id, format)
+    })
+  }
 
   async function rename(item: MediaItem, name: string) {
     const renamed = await libraryRename(item.id, name)
@@ -666,6 +685,16 @@
       rename: [{ label: 'Renommer', icon: 'rename', shortcut: 'F2', run: () => (renaming = item) }],
       assign: [{ label: 'Attribuer à un jeu…', icon: 'game', run: () => (assigning = targets) }],
       reveal: [{ label: 'Ouvrir le dossier', icon: 'folder', run: () => reveal(item) }],
+      export: [
+        {
+          label: 'Exporter en…',
+          icon: 'image',
+          submenu: [
+            { label: 'JPEG', icon: 'image', hint: '.jpg', run: () => void exportImage(item.id, 'jpeg') },
+            { label: 'WebP', icon: 'image', hint: '.webp', run: () => void exportImage(item.id, 'webp') },
+          ],
+        },
+      ],
       delete: [
         null,
         { label: 'Mettre à la corbeille', icon: 'trash', shortcut: 'Suppr', danger: true, run: () => askDelete(targets) },
@@ -675,7 +704,7 @@
     const actions = actionsFor(media)
     menu = { x, y, entries: actions.flatMap((action) => entry[action]) }
     // Through the state of the menu, so that the submenu shows once read.
-    const proxied = menu.entries.find((e) => e?.submenu !== undefined)
+    const proxied = menu.entries.find((e) => e?.submenu === null)
     if (proxied) void fillShareMenu(item, proxied)
   }
 
@@ -766,6 +795,16 @@
         dismiss: () => (kept = []),
       })
     if (shareInfo) list.push({ key: 'share', tone: 'info', text: shareInfo, dismiss: () => (shareInfo = null) })
+    if (exported) {
+      const path = exported
+      list.push({
+        key: 'exported',
+        tone: 'info',
+        text: `Copie exportée : ${path.slice(path.lastIndexOf('\\') + 1)}`,
+        action: { label: 'Ouvrir le dossier', run: () => void attempt(() => libraryRevealPath(path)) },
+        dismiss: () => (exported = null),
+      })
+    }
     if (actionError) list.push({ key: 'error', tone: 'danger', text: actionError, dismiss: () => (actionError = null) })
     return list
   })
@@ -917,6 +956,11 @@
     oncancel={(s) => void attempt(() => shareCancel(s.id))}
     onretry={(s) => void attempt(() => shareRetry(s.id))}
     oncopy={(s) => void (s.destination === 'discord' ? startShare(s.media_id, 'discord') : copyLink(s.media_id))}
+    onclear={async (which) => {
+      const ids = await sharesClear(which)
+      shares = removeShares(shares, ids)
+      return ids.length
+    }}
     onshow={(s) => {
       panelOpen = false
       void showMedia(s.media_id)

@@ -7,8 +7,18 @@ use serde::Serialize;
 
 use crate::EditError;
 use crate::filters::{VERTICAL_HEIGHT, VERTICAL_WIDTH, even, fit_crop, video_filter_to};
-use crate::model::{AudioMode, EditState, Format, FormatKind, Quality, Rect};
+use crate::model::{AudioMode, Container, EditState, Format, FormatKind, Quality, Rect};
 use crate::presets::{Preset, PresetAudio, PresetCodec};
+
+/// Tallest animated GIF, in pixels: a taller image is scaled down.
+pub const GIF_MAX_HEIGHT: u32 = 480;
+/// Highest frame rate of an animated GIF: a slower clip keeps its own.
+pub const GIF_FPS: i32 = 15;
+/// Length of an animated GIF beyond which the plan warns, in seconds.
+pub const GIF_WARN_S: u64 = 30;
+
+const LONG_GIF: &str = "Un GIF de plus de 30 s est très lourd : préférez un clip plus court.";
+const SILENT: &str = "Ce clip n'a pas de son.";
 
 /// What the export needs to know of its source (read by the clip analysis).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -61,18 +71,34 @@ pub struct ExportPlan {
     pub codec: Codec,
     pub video_bitrate_bps: u64,
     /// Frame rate of the copy, `(numerator, denominator)`: the source's, or
-    /// lower for a share copy. Not shown to the front.
+    /// lower for a share copy or a GIF. Not shown to the front.
     #[serde(skip)]
     pub fps: (i32, i32),
-    /// FFmpeg video filter of the precise export; empty in fast mode.
+    /// FFmpeg video filter of the precise export; empty in fast mode and
+    /// without video.
     pub video_filter: String,
-    /// Audio tracks of the copy, in order.
+    /// Audio tracks of the copy, in order; none in a GIF.
     pub audio: Vec<OutTrack>,
-    /// `moov` at the start of the file.
+    /// Codec of the audio tracks.
+    pub audio_codec: AudioCodec,
+    /// Whether the copy has a video stream (not an M4A: `width` and `height`
+    /// are then 0).
+    pub has_video: bool,
+    /// Container of the copy.
+    pub container: Container,
+    /// `moov` at the start of the file (a vertical MP4, an M4A).
     pub faststart: bool,
     /// File name of the copy, without ` (2)` and without extension.
     pub file_stem: String,
     pub warnings: Vec<String>,
+}
+
+/// Codec of the audio tracks of a copy: AAC, Opus in a WebM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioCodec {
+    Aac,
+    Opus,
 }
 
 /// One audio track of the copy: the sum of `sources` (`(stream_index, gain)`,
@@ -108,7 +134,10 @@ pub fn plan_export(
         )));
     }
     let vertical = kind.is_vertical();
-    let fast_allowed = state.format == (Format::Original { crop: None })
+    let container = state.container;
+    let has_video = container != Container::M4a;
+    let fast_allowed = matches!(container, Container::Mp4 | Container::Mkv)
+        && state.format == (Format::Original { crop: None })
         && !info.has_b_frames
         && info.codec.is_some()
         && !info.keyframes_us.is_empty()
@@ -201,7 +230,33 @@ pub fn plan_export(
         )
     };
 
-    let video_filter = if fast {
+    // A WebM is AV1; a GIF is at most 480 pixels high (the width follows,
+    // even); an M4A has no image.
+    let codec = if container == Container::Webm {
+        Codec::Av1
+    } else {
+        codec
+    };
+    let (width, height) = match container {
+        Container::Gif if height > GIF_MAX_HEIGHT => {
+            let scaled = u64::from(width) * u64::from(GIF_MAX_HEIGHT) / u64::from(height);
+            (even(scaled as u32).max(2), GIF_MAX_HEIGHT)
+        }
+        Container::M4a => (0, 0),
+        _ => (width, height),
+    };
+    let video_bitrate_bps = if has_video { video_bitrate_bps } else { 0 };
+    // A GIF shows at most 15 pictures per second; a slower clip keeps its
+    // rate (no picture is written twice).
+    let fps = if container == Container::Gif {
+        let (num, den) = info.fps;
+        let slower = num > 0 && den > 0 && i64::from(num) < i64::from(GIF_FPS) * i64::from(den);
+        if slower { info.fps } else { (GIF_FPS, 1) }
+    } else {
+        info.fps
+    };
+
+    let video_filter = if fast || !has_video {
         String::new()
     } else {
         video_filter_to(&state.format, info.width, info.height, (width, height))
@@ -213,7 +268,18 @@ pub fn plan_export(
             "Plus long que {max} s : la plateforme refusera peut-être la copie."
         ));
     }
+    if container == Container::Gif && duration_ms > GIF_WARN_S * 1000 {
+        warnings.push(LONG_GIF.to_string());
+    }
     let mix_only = vertical || preset.audio == PresetAudio::MixOnly;
+    let audio = if container == Container::Gif {
+        Vec::new()
+    } else {
+        out_tracks(&state, info, mix_only)
+    };
+    if container == Container::M4a && audio.is_empty() {
+        return Err(EditError::Invalid(SILENT.into()));
+    }
 
     Ok(ExportPlan {
         quality,
@@ -226,10 +292,21 @@ pub fn plan_export(
         height,
         codec,
         video_bitrate_bps,
-        fps: info.fps,
+        fps,
         video_filter,
-        audio: out_tracks(&state, info, mix_only),
-        faststart: vertical,
+        audio,
+        audio_codec: if container == Container::Webm {
+            AudioCodec::Opus
+        } else {
+            AudioCodec::Aac
+        },
+        has_video,
+        container,
+        faststart: match container {
+            Container::Mp4 => vertical,
+            Container::M4a => true,
+            Container::Mkv | Container::Webm | Container::Gif => false,
+        },
         file_stem: export_stem(source_stem, kind),
         warnings,
     })
@@ -769,6 +846,172 @@ mod tests {
             plan_export(&state, &info(), &same, "x").unwrap().codec,
             Codec::Hevc
         );
+    }
+
+    fn in_container(container: Container, quality: Quality) -> EditState {
+        let mut state = cuts(quality);
+        state.container = container;
+        state
+    }
+
+    #[test]
+    fn mp4_is_unchanged() {
+        let plan = plan(&in_container(Container::Mp4, Quality::Fast), &info());
+        assert_eq!(plan.container, Container::Mp4);
+        assert_eq!(plan.audio_codec, AudioCodec::Aac);
+        assert!(plan.has_video);
+        assert!(plan.fast_allowed);
+        assert_eq!(plan.fps, (60, 1));
+        let mut vertical = in_container(Container::Mp4, Quality::Fast);
+        vertical.format = Format::VerticalBlur;
+        assert!(super::tests::plan(&vertical, &info()).faststart);
+    }
+
+    #[test]
+    fn mkv_keeps_the_fast_export() {
+        let plan = plan(&in_container(Container::Mkv, Quality::Fast), &info());
+        assert_eq!(plan.container, Container::Mkv);
+        assert!(plan.fast_allowed);
+        assert_eq!(plan.quality, Quality::Fast);
+        assert_eq!(plan.codec, Codec::Hevc);
+        assert_eq!(plan.audio_codec, AudioCodec::Aac);
+        assert!(plan.has_video);
+        assert_eq!(plan.audio.len(), 4);
+        assert!(!plan.faststart);
+        // Not even for a vertical copy.
+        let mut vertical = in_container(Container::Mkv, Quality::Fast);
+        vertical.format = Format::VerticalBlur;
+        assert!(!super::tests::plan(&vertical, &info()).faststart);
+    }
+
+    #[test]
+    fn webm_is_av1_and_opus_and_precise() {
+        let plan = plan(&in_container(Container::Webm, Quality::Fast), &info());
+        assert_eq!(plan.container, Container::Webm);
+        assert!(!plan.fast_allowed);
+        assert_eq!(plan.quality, Quality::Precise);
+        assert_eq!(plan.codec, Codec::Av1);
+        assert_eq!(plan.audio_codec, AudioCodec::Opus);
+        assert!(plan.has_video);
+        assert_eq!((plan.width, plan.height), (3440, 1440));
+        assert_eq!(plan.segments_us[0], (12_400_000, 48_000_000));
+        assert_eq!(plan.audio.len(), 4);
+        assert!(!plan.faststart);
+        // A vertical copy too.
+        let mut vertical = in_container(Container::Webm, Quality::Fast);
+        vertical.format = Format::VerticalCrop { center_x: 0.5 };
+        let vertical = super::tests::plan(&vertical, &info());
+        assert_eq!(vertical.codec, Codec::Av1);
+        assert_eq!((vertical.width, vertical.height), (1080, 1920));
+    }
+
+    #[test]
+    fn a_gif_is_480p_15_fps_without_sound() {
+        // 35.6 s + 54.7 s kept: shortened to 20 s, under the warning.
+        let mut state = in_container(Container::Gif, Quality::Fast);
+        state.start_ms = 28_000;
+        state.end_ms = 48_000;
+        state.splits_ms.clear();
+        state.removed_ms.clear();
+        let plan = plan(&state, &info());
+        assert_eq!(plan.container, Container::Gif);
+        assert!(!plan.fast_allowed);
+        assert_eq!(plan.quality, Quality::Precise);
+        assert!(plan.audio.is_empty());
+        assert!(plan.has_video);
+        // 3440 × 1440 → 1146.67 × 480: even.
+        assert_eq!((plan.width, plan.height), (1146, 480));
+        assert_eq!(plan.fps, (GIF_FPS, 1));
+        assert!(plan.warnings.is_empty());
+        assert!(!plan.faststart);
+        // A cropped image smaller than 480 keeps its size.
+        state.format = Format::Original {
+            crop: Some(Rect {
+                x: 0,
+                y: 0,
+                w: 640,
+                h: 360,
+            }),
+        };
+        let small = super::tests::plan(&state, &info());
+        assert_eq!((small.width, small.height), (640, 360));
+        // A vertical one: 1080 × 1920 → 270 × 480.
+        state.format = Format::VerticalBlur;
+        let vertical = super::tests::plan(&state, &info());
+        assert_eq!((vertical.width, vertical.height), (270, 480));
+        assert!(vertical.audio.is_empty());
+    }
+
+    #[test]
+    fn a_gif_is_never_faster_than_its_clip() {
+        let state = in_container(Container::Gif, Quality::Precise);
+        let fps = |fps| {
+            let mut info = info();
+            info.fps = fps;
+            plan(&state, &info).fps
+        };
+        // Slower than 15 pictures per second: the rate of the clip, no
+        // picture repeated.
+        assert_eq!(fps((10, 1)), (10, 1));
+        assert_eq!(fps((10_000, 1_001)), (10_000, 1_001));
+        assert_eq!(fps((15_000, 1_001)), (15_000, 1_001));
+        // From 15 up: 15.
+        assert_eq!(fps((15, 1)), (GIF_FPS, 1));
+        assert_eq!(fps((30_000, 1_001)), (GIF_FPS, 1));
+        assert_eq!(fps((60, 1)), (GIF_FPS, 1));
+        // A rate that is none: 15.
+        assert_eq!(fps((0, 1)), (GIF_FPS, 1));
+        assert_eq!(fps((30, 0)), (GIF_FPS, 1));
+        assert_eq!(fps((-30, 1)), (GIF_FPS, 1));
+    }
+
+    #[test]
+    fn a_long_gif_warns() {
+        let mut state = in_container(Container::Gif, Quality::Precise);
+        state.start_ms = 0;
+        state.splits_ms.clear();
+        state.removed_ms.clear();
+        // Exactly 30 s: no warning.
+        state.end_ms = GIF_WARN_S * 1000;
+        assert!(plan(&state, &info()).warnings.is_empty());
+        state.end_ms = GIF_WARN_S * 1000 + 1;
+        assert_eq!(
+            plan(&state, &info()).warnings,
+            ["Un GIF de plus de 30 s est très lourd : préférez un clip plus court."]
+        );
+    }
+
+    #[test]
+    fn m4a_has_no_video() {
+        let plan = plan(&in_container(Container::M4a, Quality::Fast), &info());
+        assert_eq!(plan.container, Container::M4a);
+        assert!(!plan.fast_allowed);
+        assert_eq!(plan.quality, Quality::Precise);
+        assert!(!plan.has_video);
+        assert_eq!((plan.width, plan.height), (0, 0));
+        assert_eq!(plan.audio_codec, AudioCodec::Aac);
+        assert_eq!(plan.audio.len(), 4);
+        assert_eq!(plan.audio[0].title, "Mix");
+        assert_eq!(plan.segments_us[0], (12_400_000, 48_000_000));
+        assert_eq!(plan.duration_ms, 35_600 + 54_700);
+        // `moov` first: the file is small, and plays while it downloads.
+        assert!(plan.faststart);
+    }
+
+    #[test]
+    fn m4a_of_a_silent_clip_is_refused() {
+        let mut silent = info();
+        silent.tracks.clear();
+        let state = in_container(Container::M4a, Quality::Fast);
+        let preset = builtin_preset(FormatKind::Original);
+        match plan_export(&state, &silent, &preset, "x") {
+            Err(EditError::Invalid(message)) => assert_eq!(message, "Ce clip n'a pas de son."),
+            other => panic!("expected Invalid, got {other:?}"),
+        }
+        // A clip without Mix still has sound: its Mix is recomputed.
+        let mut no_mix = info();
+        no_mix.tracks.retain(|t| t.track != Track::Mix);
+        assert!(plan_export(&state, &no_mix, &preset, "x").is_ok());
     }
 
     #[test]

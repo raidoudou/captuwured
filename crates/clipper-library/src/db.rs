@@ -693,6 +693,27 @@ impl Library {
         Ok(share)
     }
 
+    /// Deletes the shares `ids` that are closed (see [`ShareStage::is_open`]):
+    /// the stage is checked by the `DELETE` itself, so a share reopened
+    /// meanwhile is never deleted. Unknown ids are skipped. Returns how many
+    /// rows went.
+    pub fn delete_shares(&mut self, ids: &[i64]) -> Result<u32, LibraryError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut deleted = 0u32;
+        {
+            let mut stmt = tx.prepare(&format!(
+                "DELETE FROM shares WHERE id = ?1 AND stage NOT IN ({OPEN_STAGES})"
+            ))?;
+            for id in ids {
+                deleted += u32::try_from(stmt.execute([id])?).unwrap_or(u32::MAX);
+            }
+        }
+        tx.commit()?;
+        Ok(deleted)
+    }
+
     /// `(id, path)` of every row.
     pub(crate) fn all_paths(&self) -> Result<Vec<(i64, PathBuf)>, LibraryError> {
         let mut stmt = self
@@ -1480,5 +1501,76 @@ mod tests {
             lib.set_edit(9999, None),
             Err(LibraryError::NotFound(9999))
         ));
+    }
+
+    /// A library of one screenshot, with one share of it per stage.
+    fn shares_of_every_stage() -> (tempfile::TempDir, Library, Vec<Share>) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Lib");
+        write_png(&root.join("G1").join("a.png"), 4);
+        let mut lib = Library::open(&dir.path().join("library.db"), root).unwrap();
+        let media = lib.rescan().unwrap().added[0].id;
+        let stages = [
+            ShareStage::Pending,
+            ShareStage::Copying,
+            ShareStage::Uploading,
+            ShareStage::Linking,
+            ShareStage::Publishing,
+            ShareStage::Done,
+            ShareStage::Failed,
+            ShareStage::Cancelled,
+        ];
+        let shares = stages
+            .iter()
+            .enumerate()
+            .map(|(i, stage)| {
+                let mut share = lib
+                    .add_share(media, &format!("sxcu:u{i}"), "{}", true)
+                    .unwrap();
+                share.stage = *stage;
+                lib.update_share(&share).unwrap();
+                lib.share(share.id).unwrap()
+            })
+            .collect();
+        (dir, lib, shares)
+    }
+
+    #[test]
+    fn an_open_share_is_never_deleted() {
+        let (_dir, mut lib, shares) = shares_of_every_stage();
+        let open: Vec<i64> = shares
+            .iter()
+            .filter(|s| s.stage.is_open())
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(open.len(), 5);
+        assert_eq!(lib.delete_shares(&open).unwrap(), 0);
+        for id in &open {
+            assert!(lib.share(*id).is_ok(), "share {id} deleted");
+        }
+    }
+
+    #[test]
+    fn finished_shares_are_deleted() {
+        let (_dir, mut lib, shares) = shares_of_every_stage();
+        let all: Vec<i64> = shares.iter().map(|s| s.id).collect();
+        // Every id asked, and one unknown: only the closed ones go.
+        let mut asked = all.clone();
+        asked.push(9999);
+        assert_eq!(lib.delete_shares(&asked).unwrap(), 3);
+        for share in &shares {
+            let found = lib.share(share.id);
+            if share.stage.is_open() {
+                assert!(found.is_ok(), "{:?} deleted", share.stage);
+            } else {
+                assert!(
+                    matches!(found, Err(LibraryError::NotFound(_))),
+                    "{:?} kept",
+                    share.stage
+                );
+            }
+        }
+        assert_eq!(lib.open_shares().unwrap().len(), 5);
+        assert_eq!(lib.delete_shares(&[]).unwrap(), 0);
     }
 }

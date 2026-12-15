@@ -3,13 +3,13 @@
 
   import Icon from '../lib/Icon.svelte'
   import Select from '../lib/Select.svelte'
-  import type { EditorView, EditState, ExportPlan, Preset, Quality } from '../lib/types'
+  import type { Container, EditorView, EditState, ExportPlan, Preset, Quality } from '../lib/types'
   import { formatTag } from './edit'
-  import { codecName, describeTracks, fastGap, fastRefusal, refusal } from './exporting'
-  import { formatClock } from './timeline'
+  import { CONTAINERS, describeCopy, extension, fastGap, fastRefusal, refusal } from './exporting'
 
-  // « Exporter… » (spec, Export): the format (from the bar), the preset of
-  // that format, Rapide | Précis, the name of the copy (the one of the plan
+  // « Exporter… » (spec, Export): the format (from the bar), the file (MP4,
+  // MKV, WebM, GIF, the sound alone), the preset of that format, Rapide |
+  // Précis, the name of the copy (the one of the plan
   // until it is typed over), what the copy will be, and in fast mode how
   // much more it keeps than the cuts asked. Everything shown comes from the
   // plan of the core for the edit as it is (`plan`, `null` while it is
@@ -23,6 +23,7 @@
     planError,
     busy,
     onquality,
+    oncontainer,
     onpreset,
     onimport,
     onexport,
@@ -37,6 +38,7 @@
     /// An export runs (one at a time, for the whole app).
     busy: boolean
     onquality: (quality: Quality) => void
+    oncontainer: (container: Container) => void
     onpreset: (name: string) => void
     /// « Importer… » a preset file; rejects with the reason.
     onimport: () => Promise<void>
@@ -123,6 +125,16 @@
     <dt>Format</dt>
     <dd>{formatTag(edit.format, view.width, view.height)}</dd>
 
+    <dt><label for="export-container">Fichier</label></dt>
+    <dd>
+      <Select
+        id="export-container"
+        value={edit.container}
+        options={CONTAINERS}
+        onchange={oncontainer}
+      />
+    </dd>
+
     <dt><label for="export-preset">Préréglage</label></dt>
     <dd>
       <div class="preset">
@@ -193,7 +205,7 @@
           aria-invalid={blank && !!plan}
           aria-describedby="export-where"
         />
-        <span class="ext">.mp4</span>
+        <span class="ext">.{extension(plan?.container ?? edit.container)}</span>
       </div>
       <p class="note" id="export-where">
         {#if blank && plan}Donnez un nom à la copie.{:else}À côté de l’original, dans le dossier {view.item.game}.{/if}
@@ -203,7 +215,7 @@
     <dt>Copie</dt>
     <dd>
       {#if plan}
-        {plan.width}×{plan.height} · {codecName(plan.codec)} · {formatClock(plan.duration_ms)} · {describeTracks(plan)}
+        {describeCopy(plan, view.fps)}
       {:else if !planError}
         <span class="muted">Calcul…</span>
       {:else}

@@ -146,10 +146,27 @@ fn is_part(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("part"))
 }
 
-/// Whether the `.part` file `path` is one the app wrote: `<name>.mp4.part`
-/// or `<name>.png.part` where `<name>` ends with the date the app puts in
-/// its file names, possibly followed by ` (n)`, ` (édité)`, ` (vertical)`,
-/// ` (Discord)` (see [`taken_at_from_name`]: exported copies too). The library folder is any folder the user chose, so any
+/// The ends of the `.part` files the app writes: `reserve_path` (and the
+/// export muxer) add `.part` to the whole name, `<name>.<ext>.part`. The
+/// clips and screenshots, the copies exported in every container, the
+/// pictures exported.
+const OWN_PART_SUFFIXES: [&str; 8] = [
+    ".mp4.part",
+    ".png.part",
+    ".mkv.part",
+    ".webm.part",
+    ".gif.part",
+    ".m4a.part",
+    ".jpg.part",
+    ".webp.part",
+];
+
+/// Whether the `.part` file `path` is one the app wrote: `<name>.<ext>.part`
+/// ([`OWN_PART_SUFFIXES`]: the clips and screenshots, the exported copies
+/// in every container, the pictures exported) where `<name>` ends with the
+/// date the app puts in its file names, possibly followed by ` (n)`,
+/// ` (édité)`, ` (vertical)`, ` (Discord)` (see [`taken_at_from_name`]:
+/// exported copies too). The library folder is any folder the user chose, so any
 /// other `.part` there (a download of a browser, of yt-dlp…) is someone
 /// else's file. A leftover of a file the user renamed is not recognized
 /// either: it stays.
@@ -158,7 +175,7 @@ fn is_own_part(path: &Path) -> bool {
         return false;
     };
     let lower = name.to_lowercase();
-    [".mp4.part", ".png.part"]
+    OWN_PART_SUFFIXES
         .iter()
         .filter(|suffix| lower.ends_with(*suffix))
         // The suffixes are ASCII: as long in `name` as in `lower`.
@@ -229,6 +246,13 @@ pub(crate) fn volume_root(path: &Path) -> Option<PathBuf> {
         }
         _ => None,
     }
+}
+
+/// Whether the drive or the network share `path` is on cannot be reached
+/// now (unplugged disk, share away): nothing then says its files are gone.
+/// A path that names no drive nor share is never offline.
+pub fn volume_offline(path: &Path) -> bool {
+    volume_root(path).is_some_and(|volume| !volume.is_dir())
 }
 
 /// Whether two paths name the same file (case ignored).
@@ -398,6 +422,33 @@ mod tests {
             "Jeu 2026-12-12 21-14-03 (Vertical).mp4.part"
         )));
         assert!(!is_own_part(Path::new("video.mp4.part")));
+    }
+
+    #[test]
+    fn a_drive_not_mounted_is_offline() {
+        let here = std::env::current_dir().unwrap();
+        assert!(!volume_offline(&here.join("absent.mp4")));
+        assert!(!volume_offline(Path::new(r"relative\a.mp4")));
+        let unmounted = ('D'..='Z')
+            .map(|letter| PathBuf::from(format!(r"{letter}:\")))
+            .find(|drive| !drive.is_dir())
+            .expect("a drive letter not mounted");
+        assert!(volume_offline(&unmounted.join(r"Clips\Jeu\a.mp4")));
+    }
+
+    #[test]
+    fn the_parts_of_every_export_format_are_the_apps() {
+        for ext in ["mkv", "webm", "gif", "m4a", "jpg", "webp", "MKV", "Jpg"] {
+            let name = format!("Jeu 2026-12-12 21-14-03 (édité) (2).{ext}.part");
+            assert!(is_own_part(Path::new(&name)), "{name}");
+            let shot = format!("Jeu 2026-12-12 21-14-03.{ext}.part");
+            assert!(is_own_part(Path::new(&shot)), "{shot}");
+            // Without the date of the app: someone else's.
+            let foreign = format!("film.{ext}.part");
+            assert!(!is_own_part(Path::new(&foreign)), "{foreign}");
+        }
+        assert!(!is_own_part(Path::new("Jeu 2026-12-12 21-14-03.avi.part")));
+        assert!(!is_own_part(Path::new("Jeu 2026-12-12 21-14-03.part")));
     }
 
     #[test]

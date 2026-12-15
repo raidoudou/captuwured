@@ -153,7 +153,9 @@ fenêtres suivent le thème de la barre des tâches de Windows et changent en di
 
 Le projet compile son propre FFmpeg, **réduit** à ce que l'app utilise : encodeurs AMF et AAC, décodage H.264, HEVC
 et AV1 (dav1d), PNG (zlib), mux MP4 et quelques filtres pour l'éditeur (dont `avgblur`, sous licence MIT, pour le fond
-flou : `boxblur` exigerait une build GPL). Les DLL font environ 13 Mo, contre 160 Mo
+flou : `boxblur` exigerait une build GPL). Pour les autres formats d'export s'ajoutent les mux Matroska, WebM et GIF,
+l'encodeur Opus (libopus), l'encodeur GIF et ses filtres de palette, et l'encodeur WebP (libwebp) ; Opus et libwebp
+sont compilés en statique dans les DLL. Les DLL font environ 13 Mo, contre 160 Mo
 pour un build complet. La recette est dans `scripts\ffmpeg\` :
 
 - `Dockerfile` : la chaîne de compilation (Ubuntu, MinGW-w64), dans un conteneur Linux ;
@@ -193,8 +195,8 @@ La version majeure de FFmpeg doit rester celle que prend en charge la crate `ffm
 
 - Raidtech Clipper : GPL-3.0-or-later (`LICENSE`).
 - FFmpeg : bibliothèques sous LGPL-2.1-or-later, compilées par le projet sans modification des sources, liées
-  dynamiquement et remplaçables par l'utilisateur. Elles contiennent dav1d (BSD-2-Clause), zlib (licence zlib) et les
-  en-têtes AMD AMF (MIT), dont les notices sont jointes. Version exacte, sources et conditions :
+  dynamiquement et remplaçables par l'utilisateur. Elles contiennent dav1d (BSD-2-Clause), zlib (licence zlib), Opus et
+  libwebp (BSD-3-Clause) et les en-têtes AMD AMF (MIT), dont les notices sont jointes. Version exacte, sources et conditions :
   `app\src-tauri\licenses\FFMPEG.md`.
 - Crates Rust et paquets npm inclus dans l'app : `app\src-tauri\licenses\THIRD-PARTY.txt`, généré par
   `scripts\third-party-licenses.ps1`.
@@ -343,6 +345,11 @@ pas un jeu, candidat), l'utilisation 3D, la décision et le jeu courant.
 Fichiers : `%USERPROFILE%\Videos\Raidtech Clipper\<Jeu>\<Jeu> AAAA-MM-JJ HH-MM-SS.mp4|png` (` (2)`… si le nom est
 pris), `<Jeu>` = `Bureau` hors jeu. La racine se change avec `library_dir` dans `config.toml`.
 
+Le PNG reste l'original d'un screenshot. « Exporter en… » (menu d'un screenshot dans la bibliothèque) en écrit une
+copie **JPEG** (qualité ≈ 95 %) ou **WebP** (avec perte, qualité 90) à côté de lui, même nom, extension `.jpg` ou
+`.webp` (` (2)`… si le nom est pris). La copie n'entre pas dans la bibliothèque (seuls les `.mp4` et `.png` en sont) :
+la notification « Copie exportée : <nom> » propose « Ouvrir le dossier ».
+
 ### Raccourcis
 
 | Action | Défaut | Clé de `[hotkeys]` |
@@ -370,14 +377,15 @@ exe = "StarCitizen.exe"
 name = "Star Citizen"
 fps = 120
 codec = "av1"
-resolution = "1440p"     # native, 720p, 1080p, 1440p, 2160p (jamais d'agrandissement)
+resolution = "1440p"     # native, 720p, 900p, 1080p, 1440p, 2160p (jamais d'agrandissement)
 hotsampling = true       # screenshots agrandis (jeu fenêtré ou sans bordure)
 hotsampling_factor = 2   # 2 à 4
 ```
 
 Clés d'un profil : `auto_buffer`, `buffer_seconds`, `resolution`, `fps`, `bitrate_mbps` (`"auto"` ou un nombre),
 `codec`, `tracks`, `mic`, `voice`, `hotsampling`, `hotsampling_factor` (voir les commentaires de `config.toml`), et
-celles du partage (voir « Partage »).
+celles du partage (voir « Partage »). `resolution = "900p"` se place entre 720p et 1080p : l'image est réduite à 900
+pixels de haut, format d'image gardé, et jamais agrandie (une source plus petite reste telle quelle).
 
 ## Éditeur
 
@@ -427,8 +435,22 @@ de durée, les coupes sont ramenées dans le clip, avec un avertissement.
 
 ### Exporter
 
-« Exporter… » ouvre le panneau : format, préréglage, qualité (**Rapide** ou **Précis**, pas de débit à régler) et nom
-du fichier.
+« Exporter… » ouvre le panneau : fichier, format, préréglage, qualité (**Rapide** ou **Précis**, pas de débit à
+régler) et nom du fichier.
+
+**Fichier** (MP4 par défaut) :
+
+| Fichier | Contenu | Rapide |
+|---|---|---|
+| MP4 | vidéo selon le format et le préréglage (voir ci-dessous), pistes AAC | oui, aux conditions ci-dessous |
+| MKV | comme le MP4, dans un conteneur Matroska | oui, aux mêmes conditions |
+| WebM (AV1) | vidéo AV1 (AMF), son Opus | non : toujours réencodé |
+| GIF animé | 480 px de haut au plus (largeur en proportion), 15 i/s au plus (un clip plus lent garde les siennes), sans son, une palette par image | non : toujours recalculé |
+| Audio seul (M4A) | les pistes audio de la copie, en AAC, sans image | non : toujours réencodé |
+
+Au-delà de 30 s, un GIF n'est pas refusé, mais le panneau prévient : « Un GIF de plus de 30 s est très lourd :
+préférez un clip plus court. ». Un clip sans aucune piste à exporter est refusé en audio seul : « Ce clip n'a pas de
+son. », et aucun fichier n'est écrit.
 
 - **Rapide** : l'image est copiée sans réencodage. Les coupes tombent sur les images clés (une par seconde dans les
   clips de l'app) : un début de morceau recule à l'image clé précédente, on ne perd donc jamais ce qu'on voulait
@@ -443,14 +465,16 @@ du fichier.
   sur un clip 1440p à 60 fps.
 
 La copie va dans le même dossier de jeu que l'original : `<nom de l'original> (édité).mp4` (Original) ou
-`<nom de l'original> (vertical).mp4`, avec ` (2)`, ` (3)`… si le nom est pris. Elle est écrite via un `.part` puis
-renommée, et apparaît aussitôt dans la bibliothèque, au même jeu et à la date de l'original. Un export annulé ou raté
-ne laisse aucun fichier.
+`<nom de l'original> (vertical).mp4`, avec ` (2)`, ` (3)`… si le nom est pris (l'extension est celle du fichier
+choisi : `.mkv`, `.webm`, `.gif`, `.m4a`). Elle est écrite via un `.part` puis renommée. Une copie MP4 apparaît aussitôt
+dans la bibliothèque, au même jeu et à la date de l'original ; les autres n'y entrent pas (seuls les `.mp4` et `.png`
+sont des médias). Un export annulé ou raté ne laisse aucun fichier.
 
 L'export tourne en arrière-plan, en priorité minimale, et ne gêne pas le replay buffer : sur une RX 7900 XT, un export
 AMF et l'enregistrement tournent ensemble sans perte d'image (`docs/benchmarks/2026-12-plan-5.md`). Fermer l'éditeur ne
 l'arrête pas ; un toast « Copie exportée : <nom> » annonce la fin, et l'éditeur, s'il est ouvert, propose « Afficher
-dans la bibliothèque », puis « Partager » (voir « Partage »). Un seul export de l'éditeur à la fois ; il passe devant
+dans la bibliothèque », puis « Partager » (voir « Partage ») ; pour une copie MKV, WebM, GIF ou M4A, « Ouvrir le
+dossier » à la place, sans « Partager ». Un seul export de l'éditeur à la fois ; il passe devant
 les copies de partage en attente, sans interrompre celle en cours.
 
 ### Préréglages d'export
@@ -499,7 +523,15 @@ part est une copie, ou le fichier lu tel quel.
   réglée, sans nouvelle copie si elle est déjà en H.264 avec une piste au plus et 1080 de haut au plus.
 - Panneau « Partages » de la bibliothèque : partages en cours et récents, avec progression, « Annuler », « Réessayer »
   et « Copier le lien ». Un envoi automatique retenu par « Après la partie » affiche « En attente de la fin de la
-  partie » ; une vidéo Fireshare rendue publique, « Partagé · publique ».
+  partie » ; une vidéo Fireshare rendue publique, « Partagé · publique ». Le panneau s'ouvre en volet flottant, comme
+  celui de l'export. En bas :
+  - « Retirer les indisponibles » retire de la liste les partages échoués, annulés et ceux dont le média n'existe
+    plus ;
+  - « Effacer l'historique » (confirmé dans le panneau) retire tous les partages terminés : les envois en cours
+    continuent et restent dans la liste, et les liens déjà en ligne restent valables.
+
+  Retirer un partage n'efface que sa ligne et, s'il en avait une, sa copie temporaire (seulement dans le dossier des
+  copies de partage) ; jamais le média lui-même.
 - Réussi : le lien est copié dans le presse-papier, avec la notification `Lien copié : <url>`, et la carte affiche
   « Partagé ». Un média déjà partagé vers une destination n'est jamais renvoyé : le lien est recopié (pour Discord, la
   copie est remise dans le presse-papier). Un partage échoué ou annulé se relance.

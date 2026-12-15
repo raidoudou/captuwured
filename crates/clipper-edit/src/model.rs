@@ -36,6 +36,9 @@ pub struct EditState {
     pub quality: Quality,
     /// Name of the last preset chosen; `None`: the built-in one of the format.
     pub preset: Option<String>,
+    /// Container of the copy; MP4 for an edit saved before it could be chosen.
+    #[serde(default)]
+    pub container: Container,
 }
 
 /// What identifies the version of the file an edit was made on.
@@ -163,6 +166,43 @@ pub enum Quality {
     Precise,
 }
 
+/// Container of the copy: MP4 (the default, the only one the library
+/// indexes), MKV, WebM (AV1 + Opus), animated GIF (no sound) or the sound
+/// alone (M4A).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Container {
+    #[default]
+    Mp4,
+    Mkv,
+    Webm,
+    Gif,
+    M4a,
+}
+
+impl Container {
+    /// Extension of the file written, without the dot.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Container::Mp4 => "mp4",
+            Container::Mkv => "mkv",
+            Container::Webm => "webm",
+            Container::Gif => "gif",
+            Container::M4a => "m4a",
+        }
+    }
+
+    /// Name of the FFmpeg muxer that writes it.
+    pub fn muxer(self) -> &'static str {
+        match self {
+            Container::Mp4 | Container::M4a => "mp4",
+            Container::Mkv => "matroska",
+            Container::Webm => "webm",
+            Container::Gif => "gif",
+        }
+    }
+}
+
 impl EditState {
     /// The raw clip: all of it, no cut, original format without crop.
     pub fn new(stamp: SourceStamp, has_mix: bool) -> EditState {
@@ -184,6 +224,7 @@ impl EditState {
             },
             quality: Quality::Fast,
             preset: None,
+            container: Container::Mp4,
         }
     }
 
@@ -605,6 +646,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_edit_without_container_is_mp4() {
+        let mut json = serde_json::to_value(fixture_state()).unwrap();
+        json.as_object_mut().unwrap().remove("container");
+        let read: EditState = serde_json::from_value(json).unwrap();
+        assert_eq!(read.container, Container::Mp4);
+        assert_eq!(read, fixture_state());
+        // Its JSON names and file extensions.
+        for (container, name, extension, muxer) in [
+            (Container::Mp4, "mp4", "mp4", "mp4"),
+            (Container::Mkv, "mkv", "mkv", "matroska"),
+            (Container::Webm, "webm", "webm", "webm"),
+            (Container::Gif, "gif", "gif", "gif"),
+            (Container::M4a, "m4a", "m4a", "mp4"),
+        ] {
+            assert_eq!(serde_json::to_value(container).unwrap(), name);
+            assert_eq!(container.extension(), extension);
+            assert_eq!(container.muxer(), muxer);
+        }
+    }
+
+    #[test]
     fn new_state_follows_the_tracks() {
         let with_mix = EditState::new(stamp(60_000), true);
         assert_eq!(with_mix.version, 1);
@@ -613,6 +675,7 @@ pub(crate) mod tests {
         assert_eq!(with_mix.audio.mode, AudioMode::Original);
         assert_eq!(with_mix.quality, Quality::Fast);
         assert_eq!(with_mix.preset, None);
+        assert_eq!(with_mix.container, Container::Mp4);
         assert_eq!(
             EditState::new(stamp(60_000), false).audio.mode,
             AudioMode::Separate

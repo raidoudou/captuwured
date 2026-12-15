@@ -1,6 +1,6 @@
 //! Sound of a copy: the audio tracks of the source decoded, cut to the kept
-//! parts, mixed with their volumes and re-encoded in AAC, one list of packets
-//! per track of the copy.
+//! parts, mixed with their volumes and re-encoded (AAC, or Opus in a WebM),
+//! one list of packets per track of the copy.
 //!
 //! The sound is always re-encoded, in fast mode too: volumes and cuts apply
 //! to the samples. Everything is 48 kHz stereo, like the tracks of the app;
@@ -18,8 +18,9 @@ use ffmpeg_next::format::{Sample, sample};
 use ffmpeg_next::software::resampling;
 use ffmpeg_next::{self as ff, ChannelLayout, Packet, Rational, Rescale, codec, ffi, frame, media};
 
+use crate::opus::OpusEncoder;
 use crate::source::{MICROS, failed, invalid, open};
-use crate::{EditError, ExportPlan, OutTrack};
+use crate::{AudioCodec, EditError, ExportPlan, OutTrack};
 
 /// Samples (per channel) mixed and sent to the encoders at a time: 100 ms.
 const CHUNK: usize = 4_800;
@@ -48,25 +49,63 @@ pub fn mix_into(out: &mut [f32], inputs: &[(&[f32], f32)]) {
     }
 }
 
-/// The AAC encoder of the track `index` of the copy.
-fn encoder(index: usize, track: &OutTrack) -> Result<AacEncoder, EditError> {
+/// The encoder of one track of the copy: both take interleaved stereo
+/// samples at 48 kHz and give packets in µs.
+enum Encoder {
+    Aac(AacEncoder),
+    Opus(OpusEncoder),
+}
+
+impl Encoder {
+    fn push(&mut self, interleaved: &[f32]) -> Result<Vec<EncodedPacket>, EditError> {
+        match self {
+            Encoder::Aac(encoder) => Ok(encoder.push(interleaved)?),
+            Encoder::Opus(encoder) => encoder.push(interleaved),
+        }
+    }
+
+    fn flush(&mut self) -> Result<Vec<EncodedPacket>, EditError> {
+        match self {
+            Encoder::Aac(encoder) => Ok(encoder.flush()?),
+            Encoder::Opus(encoder) => encoder.flush(),
+        }
+    }
+
+    fn stream_params(&self, title: &str, default: bool) -> StreamParams {
+        match self {
+            Encoder::Aac(encoder) => encoder.stream_params(title, default),
+            Encoder::Opus(encoder) => encoder.stream_params(title, default),
+        }
+    }
+}
+
+/// The encoder, in `codec`, of the track `index` of the copy. An Opus track
+/// has the bitrate of the AAC one, within what [`OpusEncoder`] allows.
+fn encoder(codec: AudioCodec, index: usize, track: &OutTrack) -> Result<Encoder, EditError> {
     let index = u8::try_from(index).map_err(|_| invalid("too many audio tracks"))?;
-    Ok(AacEncoder::new(index, track.bitrate_bps, 0)?)
+    Ok(match codec {
+        AudioCodec::Aac => Encoder::Aac(AacEncoder::new(index, track.bitrate_bps, 0)?),
+        AudioCodec::Opus => Encoder::Opus(OpusEncoder::new(index, track.bitrate_bps, 0)?),
+    })
 }
 
 /// The audio streams of the copy `plan` writes, in the order of the lists
-/// of [`render_audio`]: AAC, titled, the Mix alone being « default ».
+/// of [`render_audio`]: in `plan.audio_codec`, titled, the Mix alone being
+/// « default ».
 pub(crate) fn audio_streams(plan: &ExportPlan) -> Result<Vec<StreamParams>, EditError> {
     plan.audio
         .iter()
         .enumerate()
-        .map(|(index, track)| Ok(encoder(index, track)?.stream_params(&track.title, track.default)))
+        .map(|(index, track)| {
+            let encoder = encoder(plan.audio_codec, index, track)?;
+            Ok(encoder.stream_params(&track.title, track.default))
+        })
         .collect()
 }
 
 /// The sound of the copy `plan` makes of the clip at `path`: for each track
-/// of `plan.audio`, its AAC packets (µs, at [`OutTrack::bitrate_bps`]). The
-/// kept parts (`plan.segments_us`) follow each other without a gap, the
+/// of `plan.audio`, its packets in `plan.audio_codec` (µs, at
+/// [`OutTrack::bitrate_bps`]). The kept parts (`plan.segments_us`) follow each other without a gap, the
 /// first sample at time 0; where a track of the source has no sound, the
 /// copy is silent. `cancel` is checked at every packet read.
 pub fn render_audio(
@@ -117,7 +156,7 @@ pub(crate) fn render_audio_with(
                 })
                 .collect();
             Ok(Out {
-                encoder: encoder(index, track)?,
+                encoder: encoder(plan.audio_codec, index, track)?,
                 inputs,
                 packets: Vec::new(),
             })
@@ -166,7 +205,7 @@ fn keep_only(input: &mut Input, keep: &[usize]) {
 
 /// One track of the copy being rendered.
 struct Out {
-    encoder: AacEncoder,
+    encoder: Encoder,
     /// `(position in the sources, gain)` of what the track sums.
     inputs: Vec<(usize, f32)>,
     packets: Vec<EncodedPacket>,

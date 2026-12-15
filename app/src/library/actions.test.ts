@@ -10,8 +10,13 @@ describe('actions of the selection', () => {
     expect(actionsFor([clip(1)])).toEqual(['open', 'edit', 'share', 'rename', 'assign', 'reveal', 'delete'])
   })
 
-  it('a screenshot is never edited, but shared', () => {
-    expect(actionsFor([shot(2)])).toEqual(['open', 'share', 'rename', 'assign', 'reveal', 'delete'])
+  it('a screenshot is never edited, but shared and exported in another format after « Ouvrir le dossier »', () => {
+    expect(actionsFor([shot(2)])).toEqual(['open', 'share', 'rename', 'assign', 'reveal', 'export', 'delete'])
+  })
+
+  it('« Exporter en… » is for a screenshot alone', () => {
+    expect(actionsFor([clip(1)])).not.toContain('export')
+    expect(actionsFor([shot(1), shot(2)])).not.toContain('export')
   })
 
   it('two media, clips or not, are only given to a game, revealed or deleted (shared one by one)', () => {

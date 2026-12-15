@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest'
 import type { Config, ShareDestination, ShareItem, ShareStage, ShareStartResult } from '../lib/types'
 import {
   badgeFor,
+  clearable,
   defaultDestination,
   menuFor,
   mergeShare,
+  removeShares,
   requestShare,
   setupNotice,
   shareShortcut,
@@ -360,5 +362,27 @@ describe('the list of the panel', () => {
     const { open, recent } = splitShares(list)
     expect(open.map((s) => s.id)).toEqual([2, 4])
     expect(recent.map((s) => s.id)).toEqual([1, 3])
+  })
+})
+
+describe('clearing the panel', () => {
+  const list = [
+    share({ id: 1, stage: 'done' }),
+    share({ id: 2, stage: 'uploading' }),
+    share({ id: 3, stage: 'failed' }),
+    share({ id: 4, stage: 'pending' }),
+    share({ id: 5, stage: 'cancelled' }),
+    share({ id: 6, stage: 'linking' }),
+  ]
+
+  it('history counts every share over; unavailable, the failed and cancelled ones', () => {
+    expect(clearable(list)).toEqual({ history: 3, unavailable: 2 })
+    expect(clearable([share({ stage: 'publishing' })])).toEqual({ history: 0, unavailable: 0 })
+    expect(clearable([])).toEqual({ history: 0, unavailable: 0 })
+  })
+
+  it('removes only the ids given, the order kept', () => {
+    expect(removeShares(list, [3, 5, 99]).map((s) => s.id)).toEqual([1, 2, 4, 6])
+    expect(removeShares(list, []).map((s) => s.id)).toEqual([1, 2, 3, 4, 5, 6])
   })
 })

@@ -57,6 +57,50 @@ pub fn encode_png(image: &BgraImage) -> Result<Vec<u8>, CoreError> {
     Ok(png)
 }
 
+/// The picture of the PNG file whose bytes are `png`, 8 bits a channel:
+/// palettes, transparency keys and 16-bit channels are converted, greys are
+/// spread over the three colours, a picture without alpha is opaque.
+pub fn decode_png(png: &[u8]) -> Result<BgraImage, CoreError> {
+    let failed = |e: &dyn std::fmt::Display| CoreError::Screenshot(format!("PNG decoding: {e}"));
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    // 8 bits a channel, palettes and transparency keys expanded.
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().map_err(|e| failed(&e))?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or_else(|| failed(&"picture too large"))?;
+    let mut pixels = vec![0; size];
+    let info = reader.next_frame(&mut pixels).map_err(|e| failed(&e))?;
+    pixels.truncate(info.buffer_size());
+    let data: Vec<u8> = match info.color_type {
+        png::ColorType::Rgb => pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[2], p[1], p[0], 255])
+            .collect(),
+        png::ColorType::Rgba => pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[2], p[1], p[0], p[3]])
+            .collect(),
+        png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::GrayscaleAlpha => pixels
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        other => return Err(failed(&format!("unsupported colour type {other:?}"))),
+    };
+    Ok(BgraImage {
+        width: info.width,
+        height: info.height,
+        data,
+    })
+}
+
 /// Writes `png` (a `width` × `height` image) to
 /// `dir\<name_prefix> YYYY-MM-DD HH-MM-SS.png` (local time, ` (2)`… if the
 /// name is taken), through a `.part` file renamed once complete. `dir` must
@@ -331,6 +375,27 @@ mod tests {
             255, 0, 0,   0, 255, 0,     0, 0, 255,
             30, 20, 10,  50, 100, 200,  3, 2, 1, // alpha 0 keeps its colour
         ]);
+    }
+
+    #[test]
+    fn a_png_is_decoded_back_to_bgra() {
+        let png = encode_png(&sample()).unwrap();
+        let image = decode_png(&png).unwrap();
+        assert_eq!((image.width, image.height), (3, 2));
+        #[rustfmt::skip]
+        assert_eq!(image.data, [
+            // B, G, R, A: the PNG of a screenshot has no alpha, all is opaque.
+            0, 0, 255, 255,    0, 255, 0, 255,    255, 0, 0, 255,
+            10, 20, 30, 255,   200, 100, 50, 255, 1, 2, 3, 255,
+        ]);
+        assert!(matches!(
+            decode_png(b"not a PNG"),
+            Err(CoreError::Screenshot(_))
+        ));
+        assert!(matches!(
+            decode_png(&png[..png.len() / 2]),
+            Err(CoreError::Screenshot(_))
+        ));
     }
 
     #[test]

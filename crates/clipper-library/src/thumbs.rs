@@ -391,13 +391,16 @@ fn decode_frame(path: &Path, kind: MediaKind, deadline: Instant) -> Result<frame
     }
     let mut decoded = frame::Video::empty();
     let mut last: Option<frame::Video> = None;
-    let mut packet = ff::Packet::empty();
     let mut reached = false;
     // Whether the reading stopped at the real end of the file.
     let mut ended = false;
     let mut end = String::from("out of time");
     // Bounded: every turn reads further into the file, until its end or the deadline.
     'read: while !out_of_time() {
+        // A packet per turn, freed at its end: `av_read_frame` writes over a
+        // packet without freeing what it holds, so one packet read again and
+        // again would keep every packet read in memory.
+        let mut packet = ff::Packet::empty();
         if let Err(e) = packet.read(&mut input) {
             // End of the file, or a file that breaks here.
             ended = matches!(e, ff::Error::Eof);
