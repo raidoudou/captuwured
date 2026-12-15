@@ -225,15 +225,23 @@ fn old_part_files_of_the_app_are_deleted_recent_ones_kept() {
     let old = game.join("Jeu A 2026-03-07 09-04-05.mp4.part");
     let old_shot = game.join("Jeu A 2026-03-07 09-04-06 (2).PNG.part");
     let recent = game.join("Jeu A 2026-03-07 09-04-07.mp4.part");
-    for part in [&old, &old_shot] {
+    // The exported copies and pictures, in the other formats.
+    let old_exports: Vec<_> = ["mkv", "webm", "gif", "m4a", "jpg", "webp"]
+        .iter()
+        .map(|ext| game.join(format!("Jeu A 2026-03-07 09-04-05 (édité).{ext}.part")))
+        .collect();
+    for part in old_exports.iter().chain([&old, &old_shot]) {
         std::fs::write(part, b"crashed save").unwrap();
         set_mtime(part, SystemTime::now() - Duration::from_secs(11 * 60));
     }
     std::fs::write(&recent, b"save in progress").unwrap();
     let mut lib = open(dir.path(), &root);
     let report = lib.rescan().unwrap();
-    assert_eq!(report.parts_deleted, 2);
+    assert_eq!(report.parts_deleted as usize, 2 + old_exports.len());
     assert!(!old.exists() && !old_shot.exists());
+    for part in &old_exports {
+        assert!(!part.exists(), "{} was kept", part.display());
+    }
     assert!(recent.exists());
     assert_eq!(all(&lib).len(), 2, "a .part is never indexed");
 }
@@ -243,11 +251,11 @@ fn part_files_of_other_programs_are_never_deleted() {
     let (dir, root) = sample_root();
     let game = root.join("Jeu A");
     // Downloads in progress (a browser, yt-dlp…) in a folder the user chose
-    // as the library, and a dated name that is not a `.mp4` nor a `.png`.
+    // as the library, and a dated name of a format the app never writes.
     let foreign = [
         game.join("film.mkv.part"),
         game.join("video.mp4.part"),
-        game.join("Jeu A 2026-03-07 09-04-05.mkv.part"),
+        game.join("Jeu A 2026-03-07 09-04-05.avi.part"),
         game.join("Jeu A 2026-03-07 09-04-05.part"),
     ];
     for part in &foreign {
