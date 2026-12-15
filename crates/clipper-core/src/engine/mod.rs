@@ -20,7 +20,7 @@
 
 mod state;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -38,7 +38,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::CoreError;
 use crate::audio::process::window_process_id;
 use crate::capture::{CaptureTarget, list_monitors};
-use crate::config::profile::{GameProfile, Profile, find_profile, load_game_profiles, resolve};
+use crate::config::profile::{
+    GameProfile, Profile, ensure_game_profile, find_profile, load_game_profiles, resolve,
+};
 use crate::config::{Config, ConfigPaths};
 use crate::display::{
     HDR_WARNING, hdr_active, init_dpi_awareness, monitor_of_window, monitor_or_primary,
@@ -572,6 +574,9 @@ struct Core {
     profile_warnings: Vec<String>,
     /// What `profiles\` held at the last reading.
     profiles_stamp: ProfilesStamp,
+    /// Games (lowercase exe) whose profile could not be created at
+    /// detection: warned once per run of the app.
+    profile_failures: HashSet<String>,
     /// The resolved profile of the current game.
     game_profile: Option<Profile>,
     current: Option<Running>,
@@ -608,6 +613,7 @@ impl Core {
             profiles: Vec::new(),
             profile_warnings: Vec::new(),
             profiles_stamp: ProfilesStamp::default(),
+            profile_failures: HashSet::new(),
             game_profile: None,
             current: None,
             last: None,
@@ -731,6 +737,7 @@ impl Core {
         for event in self.detector.poll(now) {
             match event {
                 GameEvent::Started(mut game) => {
+                    self.ensure_profile(&game.exe);
                     // A profile changed since the last start applies now.
                     self.reload_profiles();
                     game.name = GameLists::new(&self.profiles, &self.config.detection.exclude)
@@ -760,6 +767,21 @@ impl Core {
                     if self.session.game().is_none() {
                         self.game_profile = None;
                     }
+                }
+            }
+        }
+    }
+
+    /// Gives the game `exe` its profile file if it has none. A failure is
+    /// logged once per game and per run of the app; the game starts all the
+    /// same.
+    fn ensure_profile(&mut self, exe: &str) {
+        match ensure_game_profile(&self.paths, &self.profiles, exe) {
+            Ok(true) => tracing::info!("created the profile of {exe}"),
+            Ok(false) => {}
+            Err(e) => {
+                if self.profile_failures.insert(exe.to_lowercase()) {
+                    tracing::warn!("{e}");
                 }
             }
         }

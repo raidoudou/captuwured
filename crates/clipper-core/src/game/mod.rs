@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 pub use classify::{Verdict, WindowFacts, classify, covers};
 pub use lists::{GameLists, builtin_exclusions, builtin_games};
-pub use probe::{GpuUsage, foreground_facts, main_window_of};
+pub use probe::{
+    GpuUsage, ProgramWindow, foreground_facts, main_window_of, process_path, visible_programs,
+};
 
 use crate::audio::process::snapshot;
 

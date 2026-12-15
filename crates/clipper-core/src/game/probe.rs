@@ -1,12 +1,14 @@
-//! What Windows says of the foreground window and of GPU activity. Nothing
-//! here opens a handle on another process: window facts come from USER and
+//! What Windows says of the foreground window and of GPU activity. Detection
+//! never opens a handle on another process: window facts come from USER and
 //! DWM, executable names from the process snapshot, GPU activity from the
-//! system's "GPU Engine" performance counters.
+//! system's "GPU Engine" performance counters. Only [`process_path`], asked
+//! for an icon, opens one, with the least right there is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
+use std::path::PathBuf;
 
-use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
@@ -16,11 +18,15 @@ use windows::Win32::System::Performance::{
     PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery,
     PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetForegroundWindow, GetWindowRect, IsIconic, IsWindow,
-    IsWindowVisible,
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW,
 };
-use windows::core::{BOOL, PCWSTR, w};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindowLongPtrW,
+    GetWindowRect, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible, WS_EX_TOOLWINDOW,
+};
+use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
 use super::classify::{WindowFacts, covers};
 use crate::CoreError;
@@ -180,6 +186,101 @@ pub(crate) fn window_to_follow(pid: u32, known: isize) -> Option<isize> {
     }
 }
 
+/// Full path of the executable of process `pid`. `None` when the process
+/// cannot be opened (ended, protected, run as administrator by an
+/// anti-cheat) or does not say.
+pub fn process_path(pid: u32) -> Option<PathBuf> {
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: no precondition; a refusal is an error.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buffer = vec![0u16; 32 * 1024];
+    let mut len = buffer.len() as u32;
+    // SAFETY: the handle is open; `buffer` holds `len` u16.
+    let read = unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut len,
+        )
+    };
+    // SAFETY: the handle is open and not used afterwards.
+    let _ = unsafe { CloseHandle(process) };
+    read.ok()?;
+    let path = String::from_utf16_lossy(&buffer[..len as usize]);
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+/// A program with a window on the desktop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramWindow {
+    pub pid: u32,
+    /// Executable file name, without its path.
+    pub exe: String,
+    /// Full path of the executable; `None` if the process cannot be opened.
+    pub path: Option<PathBuf>,
+    /// Title of its window.
+    pub title: String,
+}
+
+/// The programs that have a window the user sees: visible, not hidden by
+/// the system, not a tool window, with a title. One per executable (its
+/// first window in Z order), this process left out, sorted by executable
+/// name without case.
+pub fn visible_programs() -> Vec<ProgramWindow> {
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: `lparam` is the Vec lent by `visible_programs` for the
+        // duration of EnumWindows, which calls us on its thread.
+        let windows = unsafe { &mut *(lparam.0 as *mut Vec<(isize, String)>) };
+        let window = hwnd.0 as isize;
+        // SAFETY: both accept any window handle.
+        let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+        let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+        if !visible || is_cloaked(window) || ex_style & WS_EX_TOOLWINDOW.0 != 0 {
+            return true.into();
+        }
+        let mut title = [0u16; 512];
+        // SAFETY: `title` is a valid buffer of its length.
+        let len = unsafe { GetWindowTextW(hwnd, &mut title) };
+        let len = usize::try_from(len).unwrap_or(0).min(title.len());
+        let title = String::from_utf16_lossy(&title[..len]).trim().to_string();
+        if !title.is_empty() {
+            windows.push((window, title));
+        }
+        true.into()
+    }
+
+    let mut windows: Vec<(isize, String)> = Vec::new();
+    // SAFETY: `visit` only uses `windows` during the call, on this thread.
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&raw mut windows as isize)) };
+    let processes = snapshot();
+    let own = std::process::id();
+    let mut seen = HashSet::new();
+    let mut programs: Vec<ProgramWindow> = windows
+        .into_iter()
+        .filter_map(|(window, title)| {
+            let pid = window_process_id(window)?;
+            if pid == own {
+                return None;
+            }
+            let exe = processes.iter().find(|p| p.pid == pid)?.exe.clone();
+            if !seen.insert(exe.to_lowercase()) {
+                return None;
+            }
+            Some(ProgramWindow {
+                pid,
+                exe,
+                path: process_path(pid),
+                title,
+            })
+        })
+        .collect();
+    programs.sort_by_key(|p| p.exe.to_lowercase());
+    programs
+}
+
 /// The counter read by [`GpuUsage`]: one instance per process and 3D
 /// engine. Added by its English name, which works on any Windows language.
 const GPU_3D_COUNTER: PCWSTR = w!(r"\GPU Engine(*engtype_3D)\Utilization Percentage");
@@ -332,5 +433,26 @@ mod tests {
         assert_eq!(monitor_rect_of_window(0), None);
         // No process has this id (ids are multiples of 4).
         assert_eq!(main_window_of(u32::MAX), None);
+    }
+
+    #[test]
+    fn the_path_of_this_process() {
+        let path = process_path(std::process::id()).unwrap();
+        assert_eq!(path, std::env::current_exe().unwrap());
+        assert_eq!(process_path(0), None);
+        assert_eq!(process_path(u32::MAX), None);
+    }
+
+    #[test]
+    #[ignore = "needs a desktop with windows"]
+    fn lists_this_desktop() {
+        let programs = visible_programs();
+        assert!(!programs.is_empty());
+        // Sorted: a duplicate would be next to its twin.
+        let mut exes: Vec<String> = programs.iter().map(|p| p.exe.to_lowercase()).collect();
+        exes.dedup();
+        assert_eq!(exes.len(), programs.len(), "{programs:#?}");
+        assert!(programs.iter().all(|p| p.pid != std::process::id()));
+        println!("{programs:#?}");
     }
 }

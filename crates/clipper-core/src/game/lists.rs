@@ -223,6 +223,15 @@ mod tests {
     }
 
     #[test]
+    fn an_excluded_exe_with_a_profile_is_not_a_game() {
+        // A false game (ShareX, 2026-12-14) got its profile at detection;
+        // excluding it is enough.
+        let lists = GameLists::new(&[profile("ShareX.exe", None)], &["sharex.exe".into()]);
+        assert!(!lists.is_known("ShareX.exe"));
+        assert!(lists.is_excluded("ShareX.exe"));
+    }
+
+    #[test]
     fn display_name_is_the_profile_then_the_built_in_then_the_file_name() {
         let profiles = [
             profile("starcitizen.exe", Some("SC")),
