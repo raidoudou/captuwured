@@ -635,6 +635,24 @@ describe('outside Tauri, the fake backend answers', () => {
     expect(configs.at(-1)?.share.public_ok).toEqual(['catbox.moe'])
     expect((await api.shareSettings()).uploaders).toEqual([])
     await expect(api.shareRemoveUploader('Zipline')).rejects.toMatch("n'est pas importé")
+
+    // Clearing: the failed and cancelled ones, then every share over; the
+    // open ones stay. `shares-cleared` only when something went.
+    const cleared: number[][] = []
+    const unlistenCleared = await api.onSharesCleared((ids) => cleared.push(ids))
+    await api.shareCancel(started.share_id!)
+    const before = await api.sharesList(500)
+    const isOver = (s: ShareItem) => !['pending', 'copying', 'uploading', 'linking', 'publishing'].includes(s.stage)
+    const dead = before.filter((s) => s.stage === 'failed' || s.stage === 'cancelled').map((s) => s.id)
+    expect(dead).toContain(started.share_id)
+    expect((await api.sharesClear('unavailable')).sort()).toEqual([...dead].sort())
+    const over = (await api.sharesList(500)).filter(isOver).map((s) => s.id)
+    const removed = await api.sharesClear('history')
+    expect(removed.sort()).toEqual([...over].sort())
+    expect((await api.sharesList(500)).every((s) => !isOver(s))).toBe(true)
+    expect(await api.sharesClear('history')).toEqual([])
+    unlistenCleared()
+    expect(cleared.map((ids) => [...ids].sort())).toEqual([dead.sort(), removed].filter((ids) => ids.length))
   })
 
   it('with the errors of the core', async () => {

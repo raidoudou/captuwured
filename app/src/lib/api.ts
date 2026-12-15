@@ -326,6 +326,11 @@ export const shareCancel = (shareId: number) => call<void>('share_cancel', { sha
 export const shareRetry = (shareId: number) => call<void>('share_retry', { shareId })
 /// The `limit` shares last changed (500 at most), most recent first.
 export const sharesList = (limit = 100) => call<ShareItem[]>('shares_list', { limit })
+/// « Effacer l'historique » (`history`: every share over; the open ones
+/// stay) or « Retirer les indisponibles » (`unavailable`: failed, cancelled,
+/// or whose file is gone). The ids removed; also sent as `onSharesCleared`
+/// when there are some.
+export const sharesClear = (which: 'history' | 'unavailable') => call<number[]>('shares_clear', { which })
 /// « Copier le lien » of the media `id`: put on the clipboard and returned.
 export const shareCopyLink = (id: number) => call<string>('share_copy_link', { id })
 /// The destinations of the share menu; with `id`, whether that media is
@@ -364,6 +369,9 @@ export const onLibrarySelect = (callback: (select: LibrarySelect) => void) =>
   on<LibrarySelect>('library-select', callback)
 /// A share changed (asked, progress, stage, done…).
 export const onShareChanged = (callback: (item: ShareItem) => void) => on<ShareItem>('share-changed', callback)
+/// Shares removed (`sharesClear`): their ids.
+export const onSharesCleared = (callback: (ids: number[]) => void) =>
+  on<{ ids: number[] }>('shares-cleared', ({ ids }) => callback(ids))
 
 export const onEngineStatus = (callback: (status: EngineStatus) => void) =>
   on<EngineStatus>('engine-status', callback)

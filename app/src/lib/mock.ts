@@ -779,6 +779,19 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   shares_list: (args): ShareItem[] =>
     [...shares].sort((a, b) => b.updated_ms - a.updated_ms).slice(0, Math.min(Number(args.limit ?? 100), 500)),
+  shares_clear: (args): number[] => {
+    // As the app, the files gone left aside (the fake library has none on
+    // disk): `history` every share over, `unavailable` the failed and
+    // cancelled ones; an open share always stays.
+    const which = args.which
+    if (which !== 'history' && which !== 'unavailable') throw `Effacement inconnu : ${String(which)}`
+    const gone = (s: ShareItem) =>
+      which === 'history' ? !OPEN_STAGES.includes(s.stage) : s.stage === 'failed' || s.stage === 'cancelled'
+    const ids = shares.filter(gone).map((s) => s.id)
+    for (let i = shares.length - 1; i >= 0; i--) if (gone(shares[i])) shares.splice(i, 1)
+    if (ids.length) emit('shares-cleared', { ids })
+    return ids
+  },
   share_copy_link: (args): string => {
     const item = mediaById(args.id)
     const done = shares.filter((s) => s.media_id === item.id && s.stage === 'done' && s.url)

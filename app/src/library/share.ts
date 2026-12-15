@@ -197,3 +197,20 @@ export function mergeShare(list: readonly ShareItem[], item: ShareItem, limit: n
 export function splitShares(list: readonly ShareItem[]): { open: ShareItem[]; recent: ShareItem[] } {
   return { open: list.filter((s) => isOpen(s.stage)), recent: list.filter((s) => !isOpen(s.stage)) }
 }
+
+/// What the buttons of the panel would remove from `list`: « Effacer
+/// l'historique » every share over (`history`), « Retirer les
+/// indisponibles » the failed and cancelled ones (`unavailable`; those whose
+/// file is gone are known to the core only).
+export function clearable(list: readonly ShareItem[]): { history: number; unavailable: number } {
+  return {
+    history: list.filter((s) => !isOpen(s.stage)).length,
+    unavailable: list.filter((s) => s.stage === 'failed' || s.stage === 'cancelled').length,
+  }
+}
+
+/// `list` without the shares `ids` (`shares_clear`, `shares-cleared`).
+export function removeShares(list: readonly ShareItem[], ids: readonly number[]): ShareItem[] {
+  const gone = new Set(ids)
+  return list.filter((s) => !gone.has(s.id))
+}

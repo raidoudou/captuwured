@@ -1,15 +1,17 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
 
-  import Icon, { type IconName } from '../lib/Icon.svelte'
+  import Icon from '../lib/Icon.svelte'
   import { thumbUrl } from '../lib/api'
   import { stem } from '../lib/format'
   import type { MediaItem, ShareItem } from '../lib/types'
-  import { isOpen, shareStatus, splitShares } from './share'
+  import { clearable, destinationIcon, isOpen, shareStatus, splitShares } from './share'
 
-  // The « Partages » panel (mockup 1 bis): over the grid, on the right. The
-  // shares in progress, then the recent ones, with their actions on hover
-  // (or focus): Annuler, Réessayer, Copier le lien, Afficher.
+  // The « Partages » panel: a flyout over the grid, on the right, drawn as
+  // the export panel of the editor. The shares in progress, then the recent
+  // ones, with their actions on hover (or focus): Annuler, Réessayer,
+  // Copier le lien, Afficher. At the foot, « Retirer les indisponibles »
+  // and « Effacer l'historique » (confirmed in place).
   let {
     shares,
     media,
@@ -17,6 +19,7 @@
     onretry,
     oncopy,
     onshow,
+    onclear,
     onclose,
   }: {
     /// Most recent first (`shares_list`, then `share-changed`).
@@ -28,16 +31,58 @@
     /// « Copier le lien », or for Discord « Copier à nouveau ».
     oncopy: (share: ShareItem) => void
     onshow: (share: ShareItem) => void
+    /// `shares_clear`: how many shares went; rejects with the reason.
+    onclear: (which: 'history' | 'unavailable') => Promise<number>
     onclose: () => void
   } = $props()
 
   let closeButton: HTMLButtonElement
+  let historyButton = $state<HTMLButtonElement>()
+  let cancelButton = $state<HTMLButtonElement>()
   let parts = $derived(splitShares(shares))
+  let counts = $derived(clearable(shares))
+  /// « Effacer l'historique » asked: the row of actions is its confirmation.
+  let confirming = $state(false)
+  let clearing = $state(false)
+  /// What the last action did (« N partages retirés. »).
+  let said = $state<string | null>(null)
+  let failure = $state<string | null>(null)
 
   onMount(() => closeButton.focus())
 
-  const destIcon = (destination: string): IconName =>
-    destination === 'fireshare' ? 'cloud' : destination === 'discord' ? 'copy' : 'share'
+  async function clear(which: 'history' | 'unavailable'): Promise<void> {
+    if (clearing) return
+    clearing = true
+    said = null
+    failure = null
+    try {
+      const n = await onclear(which)
+      said = n === 0 ? 'Aucun partage à retirer.' : n === 1 ? '1 partage retiré.' : `${n} partages retirés.`
+    } catch (e) {
+      failure = String(e)
+    } finally {
+      clearing = false
+      if (confirming) {
+        confirming = false
+        await tick()
+        closeButton.focus()
+      }
+    }
+  }
+
+  async function askHistory(): Promise<void> {
+    said = null
+    failure = null
+    confirming = true
+    await tick()
+    cancelButton?.focus()
+  }
+
+  async function keepHistory(): Promise<void> {
+    confirming = false
+    await tick()
+    historyButton?.focus()
+  }
 
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
@@ -57,30 +102,49 @@
     <div class="n" title={share.media_name}>{stem(share.media_name)}</div>
     <span class="act">
       {#if share.stage === 'done' && share.destination === 'discord'}
-        <button class="ib" title="Copier à nouveau" aria-label="Copier à nouveau" onclick={() => oncopy(share)}><Icon name="copy" /></button>
+        <button class="btn ghost ib" title="Copier à nouveau" aria-label="Copier à nouveau" onclick={() => oncopy(share)}
+          ><Icon name="copy" size={14} /></button
+        >
       {:else if share.stage === 'done' && share.url}
-        <button class="ib" title="Copier le lien" aria-label="Copier le lien" onclick={() => oncopy(share)}><Icon name="link" /></button>
+        <button class="btn ghost ib" title="Copier le lien" aria-label="Copier le lien" onclick={() => oncopy(share)}
+          ><Icon name="link" size={14} /></button
+        >
       {/if}
       {#if share.stage === 'failed' || share.stage === 'cancelled'}
-        <button class="ib" title="Réessayer" aria-label="Réessayer" onclick={() => onretry(share)}><Icon name="retry" /></button>
+        <button class="btn ghost ib" title="Réessayer" aria-label="Réessayer" onclick={() => onretry(share)}
+          ><Icon name="retry" size={14} /></button
+        >
       {:else if isOpen(share.stage) && share.next_try_ms !== null}
-        <button class="ib" title="Réessayer maintenant" aria-label="Réessayer maintenant" onclick={() => onretry(share)}
-          ><Icon name="retry" /></button
+        <button class="btn ghost ib" title="Réessayer maintenant" aria-label="Réessayer maintenant" onclick={() => onretry(share)}
+          ><Icon name="retry" size={14} /></button
         >
       {/if}
       {#if isOpen(share.stage)}
-        <button class="ib" title="Annuler" aria-label="Annuler" onclick={() => oncancel(share)}><Icon name="x" /></button>
+        <button class="btn ghost ib" title="Annuler" aria-label="Annuler" onclick={() => oncancel(share)}
+          ><Icon name="x" size={14} /></button
+        >
       {/if}
-      <button class="ib" title="Afficher dans la bibliothèque" aria-label="Afficher dans la bibliothèque" onclick={() => onshow(share)}
-        ><Icon name="lib" /></button
+      <button
+        class="btn ghost ib"
+        title="Afficher dans la bibliothèque"
+        aria-label="Afficher dans la bibliothèque"
+        onclick={() => onshow(share)}><Icon name="lib" size={14} /></button
       >
     </span>
     <div class="st" class:ok={status.tone === 'ok'} class:ko={status.tone === 'ko'}>
-      <span class="dest"><Icon name={destIcon(share.destination)} size={12} />{share.destination_label}</span>
+      <span class="dest"><Icon name={destinationIcon(share.destination)} size={12} />{share.destination_label}</span>
+      <span class="sep" aria-hidden="true">·</span>
       <span class="txt" title={status.text}>{status.text}</span>
     </div>
     {#if sending}
-      <div class="bar" role="progressbar" aria-label="Progression" aria-valuenow={Math.round(share.progress * 100)} aria-valuemin={0} aria-valuemax={100}>
+      <div
+        class="bar"
+        role="progressbar"
+        aria-label="Progression"
+        aria-valuenow={Math.round(share.progress * 100)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
         <i style:width="{Math.round(share.progress * 100)}%"></i>
       </div>
     {/if}
@@ -88,54 +152,91 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<aside class="panel shares-panel" aria-label="Partages" onkeydown={keydown}>
-  <div class="ph">
-    <div class="title display">Partages</div>
-    <button class="ib" bind:this={closeButton} title="Fermer (Échap)" aria-label="Fermer" onclick={onclose}><Icon name="x" /></button>
-  </div>
+<aside class="panel shares-panel" aria-labelledby="shares-t" onkeydown={keydown}>
+  <header>
+    <h2 id="shares-t" class="display">Partages</h2>
+    <button class="btn ghost x" bind:this={closeButton} title="Fermer (Échap)" aria-label="Fermer le panneau Partages" onclick={onclose}
+      ><Icon name="x" size={14} /></button
+    >
+  </header>
   <div class="pl">
     {#if parts.open.length}
-      <div class="ps">En cours</div>
+      <h3 class="grp">En cours</h3>
       {#each parts.open as share (share.id)}{@render line(share)}{/each}
     {/if}
     {#if parts.recent.length}
-      <div class="ps">Récents</div>
+      <h3 class="grp">Récents</h3>
       {#each parts.recent as share (share.id)}{@render line(share)}{/each}
     {/if}
     {#if !shares.length}
       <div class="empty">Aucun partage pour l'instant.</div>
     {/if}
   </div>
-  <div class="pf">Les envois reprennent tout seuls après une coupure ou un redémarrage.</div>
+  <footer>
+    <p class="note">Les envois reprennent tout seuls après une coupure ou un redémarrage.</p>
+    {#if confirming}
+      <div class="confirm" role="group" aria-labelledby="shares-confirm">
+        <p id="shares-confirm">Effacer l'historique des partages ? Les liens déjà en ligne restent valables.</p>
+        <div class="actions">
+          <button class="btn danger" disabled={clearing} onclick={() => void clear('history')}>Effacer</button>
+          <button class="btn" bind:this={cancelButton} disabled={clearing} onclick={() => void keepHistory()}>Annuler</button>
+        </div>
+      </div>
+    {:else}
+      <div class="actions">
+        <button class="btn" disabled={clearing || counts.history === 0} onclick={() => void clear('unavailable')}
+          >Retirer les indisponibles</button
+        >
+        <button
+          class="btn ghost danger-text"
+          bind:this={historyButton}
+          disabled={clearing || counts.history === 0}
+          onclick={() => void askHistory()}>Effacer l'historique</button
+        >
+      </div>
+    {/if}
+    <p class="said" role="status">{said ?? ''}</p>
+    {#if failure}
+      <p class="error" role="alert">{failure}</p>
+    {/if}
+  </footer>
 </aside>
 
 <style>
   .panel {
     position: fixed;
-    top: 48px;
-    right: 0;
-    bottom: 0;
+    top: 56px;
+    right: 8px;
+    bottom: 8px;
     z-index: 4;
     width: 372px;
-    max-width: 100%;
+    max-width: calc(100% - 16px);
     display: flex;
     flex-direction: column;
-    background: var(--card);
-    border-left: 1px solid var(--line-strong);
+    background: var(--menu);
+    color: var(--tx);
+    border: 1px solid var(--line);
+    border-radius: 8px;
     box-shadow: var(--shadow-menu);
+    font-size: 13px;
   }
 
-  .ph {
+  header {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 12px 10px 8px 16px;
+    justify-content: space-between;
+    padding: 14px 12px 6px 16px;
   }
 
-  .title {
-    flex: 1;
-    font-size: 15px;
-    font-weight: 600;
+  h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+
+  .x {
+    height: 26px;
+    padding: 0 6px;
+    color: var(--mut);
   }
 
   .pl {
@@ -144,11 +245,11 @@
     padding: 0 8px 8px;
   }
 
-  .ps {
-    font-size: 11.5px;
-    color: var(--dim);
+  .grp {
+    margin: 12px 8px 4px;
+    font-size: 13.5px;
     font-weight: 600;
-    margin: 10px 8px 4px;
+    color: var(--tx);
   }
 
   .it {
@@ -204,20 +305,14 @@
   .ib {
     width: 28px;
     height: 28px;
-    display: grid;
-    place-items: center;
-    border-radius: 5px;
+    padding: 0;
+    justify-content: center;
     color: var(--mut);
   }
 
   .ib:hover,
   .ib:focus-visible {
-    background: var(--hover);
     color: var(--tx);
-  }
-
-  .ib:focus-visible {
-    outline: 2px solid var(--acc);
   }
 
   .st {
@@ -229,11 +324,11 @@
     color: var(--mut);
   }
 
-  .st.ok {
+  .st.ok .txt {
     color: var(--ok);
   }
 
-  .st.ko {
+  .st.ko .txt {
     color: var(--danger);
   }
 
@@ -248,12 +343,11 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 0 6px;
-    height: 18px;
-    border-radius: 9px;
-    background: var(--sub);
-    font-size: 11px;
     color: var(--mut);
+  }
+
+  .sep {
+    color: var(--dim);
   }
 
   .bar {
@@ -273,14 +367,55 @@
   .empty {
     padding: 24px 8px;
     color: var(--mut);
-    font-size: 13px;
     text-align: center;
   }
 
-  .pf {
-    padding: 10px 16px;
+  footer {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 16px 12px;
     border-top: 1px solid var(--line);
+  }
+
+  footer p {
+    margin: 0;
+  }
+
+  .note {
     color: var(--dim);
     font-size: 12px;
+  }
+
+  .confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .danger-text {
+    color: var(--danger);
+  }
+
+  .said {
+    font-size: 12.5px;
+    color: var(--mut);
+  }
+
+  /* Kept in the page (a live region), without its gap while empty. */
+  .said:empty {
+    margin-top: -8px;
+  }
+
+  .error {
+    font-size: 12.5px;
+    color: var(--danger);
+    word-break: break-word;
   }
 </style>

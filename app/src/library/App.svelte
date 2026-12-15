@@ -24,6 +24,7 @@
     onMoveDone,
     onMoveProgress,
     onShareChanged,
+    onSharesCleared,
     openPage,
     settingsGet,
     shareAcceptPublic,
@@ -32,6 +33,7 @@
     shareDestinations,
     shareRetry,
     shareStart,
+    sharesClear,
     sharesList,
     type Unlisten,
   } from '../lib/api'
@@ -71,6 +73,7 @@
     isOpen,
     menuFor,
     mergeShare,
+    removeShares,
     requestShare,
     setupNotice,
     shareShortcut,
@@ -395,6 +398,7 @@
       onMoveProgress((progress) => (moving = progress)),
       onMoveDone(() => (moving = null)),
       onShareChanged((item) => (shares = mergeShare(shares, item, SHARES_SHOWN))),
+      onSharesCleared((ids) => (shares = removeShares(shares, ids))),
     ]
     // « Afficher dans la bibliothèque »: listened to before asking what was
     // sent before (a window created by it was not listening yet).
@@ -952,6 +956,11 @@
     oncancel={(s) => void attempt(() => shareCancel(s.id))}
     onretry={(s) => void attempt(() => shareRetry(s.id))}
     oncopy={(s) => void (s.destination === 'discord' ? startShare(s.media_id, 'discord') : copyLink(s.media_id))}
+    onclear={async (which) => {
+      const ids = await sharesClear(which)
+      shares = removeShares(shares, ids)
+      return ids.length
+    }}
     onshow={(s) => {
       panelOpen = false
       void showMedia(s.media_id)
