@@ -14,6 +14,8 @@
 //! written there.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -474,7 +476,7 @@ pub(crate) fn shares_clear_impl(
     events: &dyn Events,
     which: ShareClear,
 ) -> Result<Vec<i64>, String> {
-    let found = state
+    let (root, found) = state
         .with_library(|library| -> Result<_, LibraryError> {
             let mut found = Vec::new();
             for share in library.recent_shares(u32::MAX)? {
@@ -487,16 +489,18 @@ pub(crate) fn shares_clear_impl(
                     Err(e) => return Err(e),
                 }
             }
-            Ok(found)
+            Ok((library.root().to_path_buf(), found))
         })?
         .map_err(|e| titled(READ_FAILED, e))?;
     // The library released: the files are looked at without its lock.
+    let mut gone = GoneFiles::new(root);
     let chosen: Vec<_> = found
         .into_iter()
         .filter(|(share, path)| match which {
             ShareClear::History => true,
             ShareClear::Unavailable => {
-                matches!(share.stage, ShareStage::Failed | ShareStage::Cancelled) || !path.exists()
+                matches!(share.stage, ShareStage::Failed | ShareStage::Cancelled)
+                    || gone.is_gone(path)
             }
         })
         .map(|(share, _)| share)
@@ -529,6 +533,45 @@ pub(crate) fn shares_clear_impl(
         );
     }
     Ok(deleted)
+}
+
+/// Whether the files of media are gone, as the library rescan tells it: a
+/// file that cannot be reached is not gone. Under the library root while
+/// the root is not there (unplugged disk, share away), or on a drive or a
+/// share that cannot be reached now: nothing says the file is gone.
+struct GoneFiles {
+    root: PathBuf,
+    root_reached: bool,
+    /// Whether each drive or share (the first component of the paths)
+    /// cannot be reached, asked once: a share that is away answers slowly.
+    offline: HashMap<OsString, bool>,
+}
+
+impl GoneFiles {
+    fn new(root: PathBuf) -> Self {
+        let root_reached = root.is_dir();
+        Self {
+            root,
+            root_reached,
+            offline: HashMap::new(),
+        }
+    }
+
+    fn is_gone(&mut self, path: &Path) -> bool {
+        if path.exists() {
+            return false;
+        }
+        if !self.root_reached && path.starts_with(&self.root) {
+            return false;
+        }
+        let Some(volume) = path.components().next() else {
+            return true;
+        };
+        !*self
+            .offline
+            .entry(volume.as_os_str().to_owned())
+            .or_insert_with(|| clipper_library::volume_offline(path))
+    }
 }
 
 /// « Copier le lien »: the link of the media `id` (its last share done

@@ -972,6 +972,55 @@ fn unavailable_takes_failures_cancels_and_missing_files() {
 }
 
 #[test]
+fn unavailable_keeps_the_shares_of_a_library_out_of_reach() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let ids = shared(
+        &state,
+        temp.path(),
+        &["a.png", "b.png"],
+        &[
+            ("a.png", "fireshare", ShareStage::Done, None),
+            ("b.png", "sxcu:x", ShareStage::Done, None),
+            ("b.png", "sxcu:y", ShareStage::Failed, None),
+        ],
+    );
+    // The library folder away (an unplugged disk, a NAS off): its files
+    // are not gone, only out of reach.
+    std::fs::rename(temp.path().join("lib"), temp.path().join("away")).unwrap();
+
+    let cleared = shares_clear_impl(&state, &Recorder::default(), ShareClear::Unavailable).unwrap();
+
+    // Only the failure goes.
+    assert_eq!(cleared, [ids[2]]);
+    assert_eq!(left(&state), [ids[0], ids[1]]);
+}
+
+#[test]
+fn a_file_on_a_drive_out_of_reach_is_not_gone() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("lib");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut gone = GoneFiles::new(root.clone());
+    // In the library, the file deleted: gone; there: not gone.
+    assert!(gone.is_gone(&root.join(r"Jeu\a.png")));
+    write_png(&root.join(r"Jeu\b.png"));
+    assert!(!gone.is_gone(&root.join(r"Jeu\b.png")));
+    // Outside the library (an old folder), on a drive not mounted: not gone.
+    let unmounted = ('D'..='Z')
+        .map(|letter| PathBuf::from(format!(r"{letter}:\")))
+        .find(|drive| !drive.is_dir())
+        .expect("a drive letter not mounted");
+    assert!(!gone.is_gone(&unmounted.join(r"Clips\Jeu\a.png")));
+    assert!(!gone.is_gone(&unmounted.join(r"Clips\Jeu\b.png")));
+
+    // The library root away: what is under it is not gone.
+    let away =
+        GoneFiles::new(temp.path().join("absent")).is_gone(&temp.path().join(r"absent\Jeu\a.png"));
+    assert!(!away);
+}
+
+#[test]
 fn clearing_tells_the_ids() {
     let temp = tempfile::tempdir().unwrap();
     let state = state_in(temp.path());
