@@ -316,7 +316,7 @@ fn precise_cuts_are_frame_accurate() {
 
 /// The pictures of a copy follow the speed of each piece: dropped in a
 /// faster one, repeated in a slower one, one in every slot of the copy.
-/// (Only the pictures are checked here: the sound is sped up apart.)
+/// (The pitch of the sound is checked without pictures, in `export_fast.rs`.)
 #[test]
 #[ignore = "needs AMD GPU"]
 fn precise_speed_is_frame_accurate() {
@@ -385,6 +385,17 @@ fn precise_speed_is_frame_accurate() {
     let pictures = count_frames(&copy);
     assert!((179..=181).contains(&pictures), "{pictures} pictures");
     assert_eq!(decode_errors(&copy), "");
+    // The sound of each piece has its speed too: every track lasts as long
+    // as the pictures.
+    assert!(probe.streams.len() > 1);
+    for stream in &probe.streams[1..] {
+        assert!(
+            (stream.duration_s - 6.0).abs() <= 0.05,
+            "{} lasts {}",
+            stream.title,
+            stream.duration_s
+        );
+    }
 }
 
 #[test]
