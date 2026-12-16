@@ -2236,7 +2236,7 @@ impl ShareQueue {
         self.mark_media(env, share.media_id, UploadStatus::Done, Some(&url));
         let told = match env.clipboard_text(&url) {
             Ok(()) => format!("Lien copié : {url}"),
-            // Why is in the log ([`clipboard_refused`]).
+            // Why is in the log ([`ClipboardRefused::logged`]).
             Err(_) => {
                 tracing::warn!("share {id}: link not copied");
                 format!("Partage terminé : {url}")
