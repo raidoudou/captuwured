@@ -1647,6 +1647,7 @@ mod tests {
         look: Option<&crate::LookValues>,
         fades_ms: (u32, u32),
         duration_ms: u64,
+        fps: i32,
     ) -> String {
         let look = look.and_then(crate::look_filter);
         crate::filters::finished(
@@ -1656,6 +1657,7 @@ mod tests {
                 fade_in_ms: fades_ms.0,
                 fade_out_ms: fades_ms.1,
                 duration_ms,
+                fps: (fps, 1),
             },
         )
     }
@@ -1701,7 +1703,7 @@ mod tests {
                 for look in [None, Some(&brighter), Some(&sharper)] {
                     // 1 s at 30 pictures per second, fades of 250 ms.
                     let filter =
-                        finished_with(&video_filter(&format, 640, 360), look, (250, 250), 1000);
+                        finished_with(&video_filter(&format, 640, 360), look, (250, 250), 1000, 30);
                     let pictures = (0..30)
                         .map(|pts| {
                             let mut picture = flat(pixel, 640, 360, [grey, 128, 128], pts);
@@ -1718,9 +1720,7 @@ mod tests {
                         nv12_at(picture, x, y)
                     };
                     // Black at the very start, the picture from 250 ms to
-                    // 750 ms, nearly black at the last picture (the fade
-                    // starts on the first picture from 750 ms on: the last
-                    // one is two steps of 1/7.5 from black).
+                    // 700 ms, black at the last picture.
                     assert!(
                         near(middle(&out[0]), black),
                         "{case}: {:?}",
@@ -1728,25 +1728,82 @@ mod tests {
                     );
                     let half = middle(&out[4])[0];
                     assert!((60..=90).contains(&half), "{case}: {half} at 133 ms");
-                    for slot in [8, 15, 22] {
+                    for slot in [8, 15, 21] {
                         let got = middle(&out[slot]);
                         assert!(
                             near(got, [grey_out, 128, 128]),
                             "{case}: {got:?} at slot {slot}"
                         );
                     }
+                    let fading = middle(&out[25])[0];
+                    assert!((60..=90).contains(&fading), "{case}: {fading} at 833 ms");
                     let last = middle(&out[29]);
-                    assert!(last[0] < 48, "{case}: {last:?} at the end");
-                    assert!(
-                        last[1].abs_diff(128) <= 2 && last[2].abs_diff(128) <= 2,
-                        "{case}: {last:?}"
-                    );
+                    assert!(near(last, black), "{case}: {last:?} at the end");
                     for picture in &out {
                         assert_eq!(picture.format(), Pixel::NV12, "{case}");
                         assert_eq!(picture.color_range(), Range::MPEG, "{case}");
                     }
                 }
             }
+        }
+    }
+
+    /// The fades reach black: the first picture of a fade from black and the
+    /// last one of a fade to black are black, whatever the rate and the
+    /// length of the fade, and when the copy is shorter than its fades.
+    #[test]
+    fn a_fade_out_ends_black() {
+        let black = [16, 128, 128];
+        // (pictures per second, pictures of the copy, fade in ms)
+        for (fps, count, fade_ms) in [
+            (30, 30, 250),
+            (30, 45, 500),
+            (60, 60, 250),
+            (60, 90, 1000),
+            (15, 40, 2000),
+            (30, 91, 1000),
+            // Shorter than its fades.
+            (30, 12, 1000),
+            (30, 2, 250),
+        ] {
+            let duration_ms = (count * 1000 / fps) as u64;
+            let filter = finished_with(
+                &video_filter(&Format::Original { crop: None }, 640, 360),
+                None,
+                (fade_ms, fade_ms),
+                duration_ms,
+                fps,
+            );
+            let pictures: Vec<frame::Video> = (0..i64::from(count))
+                .map(|pts| flat(Pixel::YUV420P, 640, 360, [126, 128, 128], pts))
+                .collect();
+            let spec = graph_spec(&filter);
+            let mut graph = Filter::new(&pictures[0], Rational(fps, 1), &spec).unwrap();
+            let mut out = Vec::new();
+            let mut filtered = frame::Video::empty();
+            for mut picture in pictures {
+                graph.push(&mut picture).unwrap();
+                while graph.pull(&mut filtered).unwrap() {
+                    out.push(nv12_at(&filtered, 320, 180));
+                }
+            }
+            graph.finish().unwrap();
+            while graph.pull(&mut filtered).unwrap() {
+                out.push(nv12_at(&filtered, 320, 180));
+            }
+            let case = format!("{count} pictures at {fps}, {fade_ms} ms: {filter}");
+            assert_eq!(out.len(), count as usize, "{case}");
+            assert!(near(out[0], black), "{case}: starts with {:?}", out[0]);
+            let last = out[out.len() - 1];
+            assert!(near(last, black), "{case}: ends with {last:?}");
+            // The picture before the last is not black yet, unless the
+            // copy has two pictures only: the fade ends on the last one.
+            if count > 2 {
+                let before = out[out.len() - 2][0];
+                assert!(before > 16, "{case}: {before} before the end");
+            }
+            // Never brighter than the source.
+            assert!(out.iter().all(|sample| sample[0] <= 128), "{case}");
         }
     }
 
@@ -1766,7 +1823,7 @@ mod tests {
             size.1,
         );
         // 40 pictures at 15 a second, the last 500 ms fading to black.
-        let base = finished_with(&base, Some(&look), (0, 500), 2667);
+        let base = finished_with(&base, Some(&look), (0, 500), 2667, 15);
         let palette = gif_palette_of(&base, source, size);
         // Black and white: no red nor green in the palette, but greys.
         let line = palette.stride(0);
@@ -1811,7 +1868,7 @@ mod tests {
         assert_eq!(lights.len(), 40);
         // Red then green, in greys; black at the end.
         assert!(lights[10] > 50 && lights[25] > 50, "{lights:?}");
-        assert!(lights[39] < 30, "{lights:?}");
+        assert!(lights[39] < 8, "{lights:?}");
     }
 
     /// The trip into float RGB and back keeps the colours: a look that

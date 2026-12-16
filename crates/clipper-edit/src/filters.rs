@@ -110,6 +110,9 @@ pub struct Finish<'a> {
     pub fade_out_ms: u32,
     /// Length of the copy, in ms: where the fade to black ends.
     pub duration_ms: u64,
+    /// Frame rate of the copy, `(numerator, denominator)`: the fade to
+    /// black ends on its last picture.
+    pub fps: (i32, i32),
 }
 
 impl Finish<'_> {
@@ -136,13 +139,48 @@ impl Finish<'_> {
             chain.push(format!("fade=t=in:st=0:d={}", seconds(fade_in)));
         }
         if fade_out > 0 {
-            chain.push(format!(
-                "fade=t=out:st={}:d={}",
-                seconds(self.duration_ms - fade_out),
-                seconds(fade_out)
-            ));
+            chain.push(self.fade_out(fade_out));
         }
         (!chain.is_empty()).then(|| chain.join(","))
+    }
+}
+
+impl Finish<'_> {
+    /// The fade to black of `fade_ms`, which ends in black on the last
+    /// picture of the copy. `fade` counts in whole pictures: it starts on
+    /// the picture nearest to its start and lasts its length rounded to
+    /// pictures, the last of which is the first black one. Its start is
+    /// therefore the time of the picture that many pictures before the
+    /// last one of the copy (not the length of the copy less the fade: the
+    /// last picture would be a step or two short of black). A fade as long
+    /// as the copy or longer starts at once, and is as long as what
+    /// separates the first picture from the last.
+    fn fade_out(&self, fade_ms: u64) -> String {
+        let (num, den) = self.fps;
+        if num <= 0 || den <= 0 {
+            // No rate known: the fade ends with the copy.
+            return format!(
+                "fade=t=out:st={}:d={}",
+                number((self.duration_ms - fade_ms) as f64 / 1000.0),
+                number(fade_ms as f64 / 1000.0)
+            );
+        }
+        let (num, den) = (num as u128, den as u128 * 1000);
+        // Pictures of the copy and of the fade, both rounded as FFmpeg
+        // does (a half goes up), one at least.
+        let pictures = ((u128::from(self.duration_ms) * num + den / 2) / den).max(1);
+        let fading = ((u128::from(fade_ms) * num + den / 2) / den).max(1);
+        let fps = f64::from(self.fps.0) / f64::from(self.fps.1);
+        if fading + 1 > pictures {
+            let length = (pictures - 1).max(1) as f64 / fps;
+            return format!("fade=t=out:st=0:d={}", number(length));
+        }
+        let start = (pictures - 1 - fading) as f64 / fps;
+        format!(
+            "fade=t=out:st={}:d={}",
+            number(start),
+            number(fade_ms as f64 / 1000.0)
+        )
     }
 }
 
@@ -359,9 +397,12 @@ mod tests {
             fade_in_ms: 500,
             fade_out_ms: 1000,
             duration_ms: 13_000,
+            fps: (30, 1),
         };
+        // 390 pictures: the fade to black starts on the picture 359, 30
+        // pictures before the last one, which is black.
         let effects = format!(
-            "{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=in:st=0:d=0.5,fade=t=out:st=12:d=1"
+            "{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=in:st=0:d=0.5,fade=t=out:st=11.966667:d=1"
         );
         let vertical = video_filter(&Format::VerticalCrop { center_x: 0.5 }, 3440, 1440);
         assert_eq!(
@@ -417,9 +458,32 @@ mod tests {
             only(Finish {
                 fade_in_ms: 250,
                 duration_ms: 90_300,
+                fps: (60, 1),
                 ..Finish::default()
             }),
             format!("{FADE_INPUT},fade=t=in:st=0:d=0.25,setsar=1,format=nv12")
+        );
+        assert_eq!(
+            only(Finish {
+                fade_out_ms: 2000,
+                duration_ms: 90_300,
+                fps: (60, 1),
+                ..Finish::default()
+            }),
+            // 5418 pictures; from the picture 5297.
+            format!("{FADE_INPUT},fade=t=out:st=88.283333:d=2,setsar=1,format=nv12")
+        );
+        // A rate that is not a whole number; no rate known: the fade ends
+        // with the copy.
+        assert_eq!(
+            only(Finish {
+                fade_out_ms: 250,
+                duration_ms: 10_000,
+                fps: (30_000, 1_001),
+                ..Finish::default()
+            }),
+            // 300 pictures; 7 of fade, from the picture 292.
+            format!("{FADE_INPUT},fade=t=out:st=9.743067:d=0.25,setsar=1,format=nv12")
         );
         assert_eq!(
             only(Finish {
@@ -443,9 +507,13 @@ mod tests {
                 fade_in_ms: 1000,
                 fade_out_ms: 2000,
                 duration_ms: 600,
+                fps: (30, 1),
                 ..Finish::default()
             }),
-            format!("{FADE_INPUT},fade=t=in:st=0:d=0.6,fade=t=out:st=0:d=0.6,setsar=1,format=nv12")
+            // 18 pictures: 17 steps from the first to the last.
+            format!(
+                "{FADE_INPUT},fade=t=in:st=0:d=0.6,fade=t=out:st=0:d=0.566667,setsar=1,format=nv12"
+            )
         );
     }
 

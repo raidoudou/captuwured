@@ -326,6 +326,7 @@ pub fn plan_export(
         fade_in_ms: state.fade_in_ms,
         fade_out_ms: state.fade_out_ms,
         duration_ms,
+        fps,
     };
     let video_filter = if fast || !has_video {
         String::new()
@@ -1272,7 +1273,7 @@ mod tests {
         let plan4 = plan(&state, &info());
         assert_eq!(
             plan4.video_filter,
-            format!("{FADE_INPUT},fade=t=out:st=4:d=1,setsar=1,format=nv12")
+            format!("{FADE_INPUT},fade=t=out:st=3.983333:d=1,setsar=1,format=nv12")
         );
         let short = Preset {
             name: "Short".into(),
@@ -1294,9 +1295,10 @@ mod tests {
         state.fade_in_ms = 500;
         state.fade_out_ms = 1000;
         state.normalize = true;
-        // 35.6 s + 54.7 s kept: the fade to black starts at 89.3 s.
+        // 35.6 s + 54.7 s kept at 60 pictures per second: the fade to black
+        // ends on the last one, and starts 60 pictures before it.
         let effects = format!(
-            "{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=in:st=0:d=0.5,fade=t=out:st=89.3:d=1"
+            "{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=in:st=0:d=0.5,fade=t=out:st=89.283333:d=1"
         );
         let plan1 = plan(&state, &info());
         assert_eq!(plan1.look.as_deref(), Some("exposure=exposure=0.5"));
@@ -1367,7 +1369,7 @@ mod tests {
         assert!(!plan1.normalize);
         // The look is given to the pictures of the GIF, at its size.
         let effects =
-            format!("{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=out:st=18:d=2");
+            format!("{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=out:st=17.933333:d=2");
         assert_eq!(
             plan1.video_filter,
             format!("scale=1146:480:flags=lanczos,{effects},setsar=1,format=nv12")
