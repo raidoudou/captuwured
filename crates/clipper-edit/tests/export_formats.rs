@@ -236,11 +236,13 @@ fn webm_is_av1_and_opus() {
         assert!(stream.start_time_s.abs() <= 0.03, "{stream:?}");
     }
     // The tracks hold their sound, at their length: the tones of the clip,
-    // and the silence.
+    // and the silence. 4.4 s to the millisecond: the pre-skip of Opus is
+    // dropped at the start, and the silence that fills its last frame (up to
+    // 20 ms) at the end.
     for (track, wanted) in [(0, 0.5), (1, 0.5), (2, 0.0), (3, 0.5)] {
         let samples = decode_track(&copy, track);
         assert!(
-            (samples.len() as i64 - 211_200).abs() <= 2_400,
+            (samples.len() as i64 - 211_200).abs() <= 48,
             "track {track}: {} samples",
             samples.len()
         );

@@ -21,7 +21,7 @@ mod share;
 mod source;
 mod video;
 
-pub use audio::{mix_into, render_audio};
+pub use audio::{AudioPacket, mix_into, render_audio};
 pub use encode::AmfSoftEncoder;
 pub use export::export;
 pub use filters::{even, proxy_filter, video_filter};

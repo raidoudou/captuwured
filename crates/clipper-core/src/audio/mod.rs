@@ -1,6 +1,7 @@
 //! Audio: capture, timeline, mixing and AAC encoding of the audio tracks.
 
 pub mod aac;
+pub mod frames;
 pub mod mix;
 pub mod process;
 pub mod recorder;
@@ -8,6 +9,7 @@ pub mod timeline;
 pub mod wasapi;
 
 pub use aac::AacEncoder;
+pub use frames::split_frames;
 pub use mix::mix_into;
 pub use timeline::AudioTimeline;
 pub use wasapi::{AudioCapture, AudioChunk, AudioSource};

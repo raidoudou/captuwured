@@ -14,6 +14,7 @@ use ffmpeg_next::ffi;
 use ffmpeg_next::packet::Mut as _;
 use ffmpeg_next::{Packet, codec, frame};
 
+use super::frames::split_frames;
 use super::{CHANNELS, SAMPLE_RATE};
 use crate::CoreError;
 use crate::mux::StreamParams;
@@ -145,25 +146,13 @@ impl AacEncoder {
         }
         let mut out = Vec::new();
         let frame_len = self.frame_size * CHANNELS;
-        let mut input = interleaved;
-        // Complete the pending partial frame first.
-        if !self.pending.is_empty() {
-            let take = (frame_len - self.pending.len()).min(input.len());
-            self.pending.extend_from_slice(&input[..take]);
-            input = &input[take..];
-            if self.pending.len() < frame_len {
-                return Ok(out);
-            }
-            let pending = std::mem::take(&mut self.pending);
-            self.send(&pending, &mut out)?;
-            self.pending = pending;
-            self.pending.clear();
-        }
-        let mut chunks = input.chunks_exact(frame_len);
-        for chunk in &mut chunks {
-            self.send(chunk, &mut out)?;
-        }
-        self.pending.extend_from_slice(chunks.remainder());
+        // Taken out while the frames are sent: `send` borrows the encoder.
+        let mut pending = std::mem::take(&mut self.pending);
+        let sent = split_frames(&mut pending, interleaved, frame_len, |frame| {
+            self.send(frame, &mut out)
+        });
+        self.pending = pending;
+        sent?;
         Ok(out)
     }
 
@@ -405,6 +394,21 @@ mod tests {
         }
         let last = packets.last().unwrap();
         assert_eq!(last.pts + last.duration, START_US + 1_000_000);
+    }
+
+    /// The frames sent to the encoder are the same however the samples are
+    /// pushed: the packets are equal to the byte, with the count and the
+    /// times they always had (46.9 frames and the priming one).
+    #[test]
+    fn the_packets_are_the_same_to_the_byte_whatever_the_chunks() {
+        let (reference, _) = encode_one_second(SAMPLE_RATE as usize);
+        assert_eq!(reference.len(), 48);
+        // One frame before the start: 1024 samples, 21 333 µs.
+        assert_eq!(reference[0].pts, START_US - 21_333);
+        for chunk_samples in [1, 480, 1000, 1024, 1025, 3000] {
+            let (packets, _) = encode_one_second(chunk_samples);
+            assert!(packets == reference, "chunks of {chunk_samples}");
+        }
     }
 
     #[test]
