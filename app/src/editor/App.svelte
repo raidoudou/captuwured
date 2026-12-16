@@ -78,6 +78,7 @@
   import { aspectCrop, cropOrNull } from './frame'
   import FrameOverlay from './FrameOverlay.svelte'
   import { editorKey } from './keys'
+  import FadeSelect from './FadeSelect.svelte'
   import Lanes from './Lanes.svelte'
   import { cssPreview, isNeutral } from './look'
   import LookPanel from './LookPanel.svelte'
@@ -857,6 +858,11 @@
           {formatClock(outputMsIn(ranges, position, spans))} / {formatClock(total)}{#if cut}&nbsp;{t('editor.after_cuts')}{/if}
         </span>
         <span class="grow"></span>
+        {#if tracks.length === 0}
+          <!-- No sound section for a clip without sound: the fades (of the
+               picture too) are set here. -->
+          <FadeSelect edit={state} oncommit={(next) => commit(next)} />
+        {/if}
         {#if headFrom !== null}
           {@const from = headFrom}
           <span class="lbl-sm" aria-hidden="true">{t('editor.speed.label')}</span>
