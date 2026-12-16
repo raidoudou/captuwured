@@ -16,7 +16,11 @@ const LOG_FILES: usize = 7;
 /// `%LOCALAPPDATA%\Captuwured\logs`.
 fn log_dir() -> Option<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")?;
-    Some(PathBuf::from(local).join("Captuwured").join("logs"))
+    Some(
+        PathBuf::from(local)
+            .join(clipper_core::app_dirs::APP_DIR_NAME)
+            .join("logs"),
+    )
 }
 
 /// `YYYY-MM-DD HH:MM:SS.mmm`.

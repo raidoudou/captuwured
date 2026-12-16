@@ -179,7 +179,9 @@ fn remove_dir(dir: &Path) {
 /// `%LOCALAPPDATA%\Captuwured\editor`.
 pub fn default_editor_dir() -> Result<PathBuf, String> {
     let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
-    Ok(PathBuf::from(local).join("Captuwured").join("editor"))
+    Ok(PathBuf::from(local)
+        .join(clipper_core::app_dirs::APP_DIR_NAME)
+        .join("editor"))
 }
 
 /// When the app starts: the folders of the sessions of an app that did not

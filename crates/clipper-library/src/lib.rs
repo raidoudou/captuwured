@@ -87,7 +87,9 @@ pub fn default_thumbs_dir() -> Result<PathBuf, LibraryError> {
             "LOCALAPPDATA is not set",
         ))
     })?;
-    Ok(PathBuf::from(local).join("Captuwured").join("thumbs"))
+    Ok(PathBuf::from(local)
+        .join(clipper_core::app_dirs::APP_DIR_NAME)
+        .join("thumbs"))
 }
 
 #[cfg(test)]
@@ -95,11 +97,7 @@ mod tests {
     #[test]
     fn thumbnails_are_in_local_app_data() {
         let dir = super::default_thumbs_dir().unwrap();
-        assert!(
-            dir.ends_with(r"Captuwured\thumbs"),
-            "{}",
-            dir.display()
-        );
+        assert!(dir.ends_with(r"Captuwured\thumbs"), "{}", dir.display());
         let local = std::env::var_os("LOCALAPPDATA").unwrap();
         assert!(dir.starts_with(local));
     }

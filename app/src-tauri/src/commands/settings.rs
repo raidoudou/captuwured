@@ -206,7 +206,7 @@ pub(crate) const RESERVED_ROOT: &str = "Ce dossier est réservé à l'applicatio
 pub(crate) fn app_dirs(config_dir: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![config_dir.to_path_buf()];
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        dirs.push(PathBuf::from(local).join("Captuwured"));
+        dirs.push(PathBuf::from(local).join(clipper_core::app_dirs::APP_DIR_NAME));
     }
     dirs
 }
