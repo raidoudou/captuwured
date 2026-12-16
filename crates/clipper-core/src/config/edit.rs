@@ -30,8 +30,9 @@ const PROFILE_KEYS: &[&str] = &[
     "tracks",
     "mic",
     "voice",
-    // No longer a setting (the enlarged screenshot has its own hotkey):
-    // never in what is written, so an old file loses it at its next save.
+    // No longer settings (the enlarged screenshots have one hotkey per
+    // factor): never in what is written, so an old file loses them at its
+    // next save.
     "hotsampling",
     "hotsampling_factor",
     "upload_auto",
@@ -51,8 +52,13 @@ const CONFIG_KEYS: &[(Option<&str>, &[&str])] = &[
         &[
             "clip",
             "screenshot",
-            "hotsample_screenshot",
             "toggle_buffer",
+            "hotsample_x2",
+            "hotsample_x3",
+            "hotsample_x4",
+            // No longer a setting (one hotkey per factor now): dropped at
+            // the next save.
+            "hotsample_screenshot",
         ],
     ),
     (Some("screenshots"), &["clipboard"]),
@@ -452,12 +458,13 @@ mod tests {
         assert_eq!(
             text,
             "# mes réglages\nfeedback_sound = false\n\n[hotkeys]\nclip = \"Alt+F10\"\n\
-             screenshot = \"Alt+F1\"\nhotsample_screenshot = \"Alt+F2\"\n\
-             toggle_buffer = \"Alt+F9\"\n\n[screenshots]\n\
+             screenshot = \"Alt+F1\"\ntoggle_buffer = \"Alt+F9\"\n\
+             hotsample_x2 = \"Alt+F2\"\nhotsample_x3 = \"Alt+F3\"\n\
+             hotsample_x4 = \"Alt+F5\"\n\n[screenshots]\n\
              clipboard = false\n\n[detection]\nexclude = []\n\n[profile]\nauto_buffer = true\n\
              buffer_seconds = 120\nresolution = \"native\"\nfps = 60\nbitrate_mbps = \"auto\"\n\
              codec = \"hevc\"\ntracks = [\"mix\", \"game\", \"voice\", \"mic\", \"gvm\"]\n\
-             mic = true\nvoice = true\nhotsampling_factor = 2\n\n\
+             mic = true\nvoice = true\n\n\
              [share]\ndefault_destination = \"fireshare\"\ndiscord_limit_mib = 20\n\
              upload_limit_mbps = 5.0\npublic_ok = []\n\n\
              [ui]\ntheme = \"dark\"\nlanguage = \"system\"\n"
@@ -680,7 +687,9 @@ mod tests {
         };
         config.feedback_sound = false;
         config.hotkeys.toggle_buffer = "Ctrl+Shift+F9".into();
-        config.hotkeys.hotsample_screenshot = "Ctrl+Shift+F2".into();
+        config.hotkeys.hotsample_x3 = "Ctrl+Shift+F2".into();
+        // An enlarged screenshot hotkey left empty stays empty.
+        config.hotkeys.hotsample_x4 = String::new();
         config.screenshots.clipboard = true;
         config.detection.exclude = vec!["obs64.exe".into(), "Discord.exe".into()];
         config.profile.upload_auto = Some(true);
@@ -730,7 +739,10 @@ mod tests {
         // LF only (the checkout may give the model CRLF line ends).
         let text = read_config(&paths).replace("\r\n", "\n");
         assert_eq!(load_config(&paths).unwrap(), config);
-        assert!(text.contains("upload_limit_mbps = 5.1  # upload rate"), "{text}");
+        assert!(
+            text.contains("upload_limit_mbps = 5.1  # upload rate"),
+            "{text}"
+        );
         assert!(text.contains("discord_limit_mib = 500\n"), "{text}");
         assert!(text.contains("upload_when = \"after_game\"\n"), "{text}");
         // The comments of the model are all still there.
@@ -767,7 +779,7 @@ mod tests {
         let mut profile = find_profile(&profiles, "StarCitizen.exe").unwrap().clone();
         profile.overrides.codec = Some(Codec::H264);
         profile.overrides.fps = None;
-        profile.overrides.hotsampling_factor = Some(3);
+        profile.overrides.mic = Some(false);
         save_game_profile(&profile).unwrap();
 
         let text = fs::read_to_string(&file).unwrap();
@@ -817,8 +829,8 @@ mod tests {
     }
 
     #[test]
-    fn the_old_hotsampling_switch_goes_at_the_next_save() {
-        // A game file of before the enlarged screenshot hotkey.
+    fn the_old_hotsampling_keys_go_at_the_next_save() {
+        // A game file of before one hotkey per factor.
         let (_temp, paths) = temp_paths();
         let file = paths.profiles_dir().join("Game.toml");
         fs::create_dir_all(paths.profiles_dir()).unwrap();
@@ -827,29 +839,36 @@ mod tests {
         let (profiles, warnings) = load_game_profiles(&paths);
         assert!(warnings.is_empty(), "{warnings:?}");
         let mut profile = profiles[0].clone();
-        assert_eq!(profile.overrides.hotsampling_factor, Some(3));
         profile.overrides.fps = Some(60);
         save_game_profile(&profile).unwrap();
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
-            "exe = \"Game.exe\"\nhotsampling_factor = 3\nfps = 60\n"
+            "exe = \"Game.exe\"\nfps = 60\n"
         );
         assert_eq!(load_game_profiles(&paths).0, [profile]);
 
-        // And in config.toml.
-        let model = DEFAULT_CONFIG.replace("\r\n", "\n");
-        let old = model.replace(
-            "hotsampling_factor = 2",
-            "hotsampling = true\nhotsampling_factor = 2",
-        );
-        assert_ne!(old, model);
-        write_config(&paths, &old);
+        // And in config.toml: the old hotkey and the old factor.
+        let old = "[hotkeys]\nclip = \"Alt+F10\"\nscreenshot = \"Alt+F1\"\n\
+                   hotsample_screenshot = \"Ctrl+F7\" # enlarged\ntoggle_buffer = \"Alt+F9\"\n\n\
+                   [profile]\nfps = 60\nhotsampling = true\nhotsampling_factor = 3\nmic = true\n";
+        write_config(&paths, old);
         let config = load_config(&paths).unwrap();
-        assert_eq!(config, Config::default());
+        assert_eq!(config.hotkeys.hotsample_x2, "Alt+F2");
+        assert_eq!(config.hotkeys.hotsample_x3, "Ctrl+F7");
+        assert_eq!(config.hotkeys.hotsample_x4, "Alt+F5");
         save_config(&paths, &config).unwrap();
         let text = read_config(&paths);
-        assert!(!text.contains("hotsampling ="), "{text}");
-        assert!(text.contains("hotsampling_factor = 2"), "{text}");
+        assert!(
+            text.contains(
+                "[hotkeys]\nclip = \"Alt+F10\"\nscreenshot = \"Alt+F1\"\n\
+                 toggle_buffer = \"Alt+F9\"\nhotsample_x2 = \"Alt+F2\"\n\
+                 hotsample_x3 = \"Ctrl+F7\"\nhotsample_x4 = \"Alt+F5\"\n\n\
+                 [profile]\nfps = 60\nmic = true\n"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("hotsample_screenshot"), "{text}");
+        assert!(!text.contains("hotsampling"), "{text}");
         assert_eq!(load_config(&paths).unwrap(), config);
     }
 
@@ -890,12 +909,12 @@ mod tests {
         let (profiles, _) = load_game_profiles(&paths);
         let mut profile = profiles[0].clone();
         profile.overrides = ProfileOverrides {
-            hotsampling_factor: Some(9),
+            fps: Some(0),
             ..ProfileOverrides::default()
         };
         let error = save_game_profile(&profile).unwrap_err();
         assert!(
-            matches!(&error, CoreError::Config(m) if m.contains("hotsampling_factor")),
+            matches!(&error, CoreError::Config(m) if m.contains("fps")),
             "{error:?}"
         );
         assert_eq!(fs::read_to_string(&file).unwrap(), before);

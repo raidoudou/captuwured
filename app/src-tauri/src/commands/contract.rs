@@ -91,7 +91,6 @@ fn game_profile() -> GameProfile {
             resolution: Some(Resolution::Height(1440)),
             bitrate_mbps: Some(Bitrate::Mbps(80)),
             codec: Some(Codec::H264),
-            hotsampling_factor: Some(3),
             ..ProfileOverrides::default()
         },
         file: Path::new(SETTINGS).join(r"profiles\StarCitizen.toml"),
@@ -562,18 +561,24 @@ fn the_values_the_front_relies_on() {
         profile["tracks"],
         serde_json::json!(["mix", "game", "voice", "mic", "gvm"])
     );
-    // The enlarged screenshots have a hotkey of their own, the profiles a
-    // factor only.
+    // One enlarged screenshot hotkey per factor: no profile setting.
     assert!(profile.get("hotsampling").is_none(), "{profile}");
-    assert_eq!(profile["hotsampling_factor"], 2);
+    assert!(profile.get("hotsampling_factor").is_none(), "{profile}");
     assert_eq!(
         all["settings_view"]["config"]["hotkeys"],
         serde_json::json!({
             "clip": "Alt+F10",
             "screenshot": "Alt+F1",
-            "hotsample_screenshot": "Alt+F2",
-            "toggle_buffer": "Alt+F9"
+            "toggle_buffer": "Alt+F9",
+            "hotsample_x2": "Alt+F2",
+            "hotsample_x3": "Alt+F3",
+            "hotsample_x4": "Alt+F5"
         })
+    );
+    assert!(
+        all["profiles_view"]["profiles"][0]["overrides"]
+            .get("hotsampling_factor")
+            .is_none()
     );
     assert_eq!(all["settings_view"]["config"]["ui"]["theme"], "system");
     assert_eq!(all["settings_view"]["config"]["ui"]["language"], "system");

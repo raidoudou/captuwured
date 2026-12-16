@@ -1983,8 +1983,7 @@ mod tests {
         let hotkeys = HotkeyConfig {
             clip: "Alt+F10".into(),
             screenshot: "Alt+F10".into(),
-            hotsample_screenshot: "Alt+F2".into(),
-            toggle_buffer: "Alt+F9".into(),
+            ..HotkeyConfig::default()
         };
         let error = hotkeys_check_impl(&hotkeys).unwrap_err();
         assert!(
@@ -1992,19 +1991,30 @@ mod tests {
             "{error}"
         );
         assert_eq!(hotkeys_check_impl(&HotkeyConfig::default()), Ok(()));
-        // The enlarged screenshot hotkey is checked with the others.
+        // The enlarged screenshot hotkeys are checked with the others.
         let hotkeys = HotkeyConfig {
-            hotsample_screenshot: "Alt+F9".into(),
+            hotsample_x3: "Alt+F9".into(),
             ..HotkeyConfig::default()
         };
         let error = hotkeys_check_impl(&hotkeys).unwrap_err();
         assert!(
-            error.contains("hotsample_screenshot") && error.contains("toggle_buffer"),
+            error.contains("hotsample_x3") && error.contains("toggle_buffer"),
             "{error}"
         );
-        // Left empty: no hotkey, which only this one may be.
+        let hotkeys = HotkeyConfig {
+            hotsample_x4: "Alt+F2".into(),
+            ..HotkeyConfig::default()
+        };
+        let error = hotkeys_check_impl(&hotkeys).unwrap_err();
+        assert!(
+            error.contains("hotsample_x4") && error.contains("hotsample_x2"),
+            "{error}"
+        );
+        // Left empty: no hotkey, which only these three may be.
         let none = HotkeyConfig {
-            hotsample_screenshot: String::new(),
+            hotsample_x2: String::new(),
+            hotsample_x3: String::new(),
+            hotsample_x4: String::new(),
             ..HotkeyConfig::default()
         };
         assert_eq!(hotkeys_check_impl(&none), Ok(()));

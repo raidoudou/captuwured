@@ -3,7 +3,7 @@
 # holding only what differs from [profile]. Example:
 #   exe = "StarCitizen.exe"
 #   name = "Star Citizen"
-#   hotsampling_factor = 3
+#   fps = 30
 
 # Folder of the clips and screenshots (default: %USERPROFILE%\Videos\Captuwured).
 # library_dir = 'D:\Clips'
@@ -14,8 +14,12 @@ feedback_sound = true
 [hotkeys]
 clip = "Alt+F10"
 screenshot = "Alt+F1"
-hotsample_screenshot = "Alt+F2" # enlarged capture (hotsampling), windowed or borderless only
 toggle_buffer = "Alt+F9"
+# Enlarged screenshots (hotsampling), 2, 3 or 4 times the size of the screen,
+# windowed or borderless only. "" for no hotkey.
+hotsample_x2 = "Alt+F2"
+hotsample_x3 = "Alt+F3"
+hotsample_x4 = "Alt+F5"          # not Alt+F4, which closes windows
 
 [screenshots]
 # Also copy each screenshot to the clipboard.
@@ -36,7 +40,6 @@ codec = "hevc"           # hevc, h264, av1
 tracks = ["mix", "game", "voice", "mic", "gvm"]
 mic = true
 voice = true
-hotsampling_factor = 2   # 2 to 4, for the enlarged capture key (hotsample_screenshot)
 # Sharing (destination, settings: [share] section below):
 # upload_auto = false           # share each saved clip
 # upload_screenshots = false    # share each screenshot too

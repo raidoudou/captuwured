@@ -124,8 +124,8 @@ impl<'de> Deserialize<'de> for Bitrate {
 /// inherited.
 ///
 /// Read through [`OverridesFile`], which also takes the `hotsampling` switch
-/// of older files (enlarged screenshots now have their own hotkey) and drops
-/// it: it is never written again.
+/// and the `hotsampling_factor` of older files (enlarged screenshots now
+/// have one hotkey per factor) and drops them: they are never written again.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(from = "OverridesFile")]
 pub struct ProfileOverrides {
@@ -148,10 +148,6 @@ pub struct ProfileOverrides {
     pub mic: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice: Option<bool>,
-    /// How much larger than the screen the enlarged screenshot hotkey takes
-    /// the game (windowed or borderless only).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hotsampling_factor: Option<u32>,
     /// Share every saved clip automatically.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upload_auto: Option<bool>,
@@ -173,11 +169,13 @@ pub struct ProfileOverrides {
     pub share_strip_voice: Option<bool>,
 }
 
-/// [`ProfileOverrides`] as read: the same keys, and `hotsampling`, the
-/// switch of older files, which is ignored.
+/// [`ProfileOverrides`] as read: the same keys, and two of older files:
+/// `hotsampling`, a switch, ignored; `hotsampling_factor`, ignored in a game
+/// file, which in `[profile]` places the old enlarged screenshot hotkey
+/// ([`OverridesFile::into_parts`]).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct OverridesFile {
+pub(super) struct OverridesFile {
     auto_buffer: Option<bool>,
     buffer_seconds: Option<u32>,
     resolution: Option<Resolution>,
@@ -200,6 +198,13 @@ struct OverridesFile {
 
 impl From<OverridesFile> for ProfileOverrides {
     fn from(file: OverridesFile) -> Self {
+        file.into_parts().0
+    }
+}
+
+impl OverridesFile {
+    /// The overrides, and the `hotsampling_factor` of an older file.
+    pub(super) fn into_parts(self) -> (ProfileOverrides, Option<u32>) {
         // No `..` on either side: the compiler catches a field missing here
         // or in `ProfileOverrides`.
         let OverridesFile {
@@ -220,8 +225,8 @@ impl From<OverridesFile> for ProfileOverrides {
             upload_when,
             fireshare_public,
             share_strip_voice,
-        } = file;
-        ProfileOverrides {
+        } = self;
+        let overrides = ProfileOverrides {
             auto_buffer,
             buffer_seconds,
             resolution,
@@ -231,14 +236,14 @@ impl From<OverridesFile> for ProfileOverrides {
             tracks,
             mic,
             voice,
-            hotsampling_factor,
             upload_auto,
             upload_screenshots,
             share_destination,
             upload_when,
             fireshare_public,
             share_strip_voice,
-        }
+        };
+        (overrides, hotsampling_factor)
     }
 }
 
@@ -280,7 +285,7 @@ pub(crate) fn validate_destination(key: &str, destination: &str) -> Result<(), S
 
 impl ProfileOverrides {
     /// Checks the ranges: 1 to 3600 s of buffer, 1 to 240 fps, 1 to 1000
-    /// Mbit/s, a hotsampling factor of 2 to 4, an output height of at least
+    /// Mbit/s, an output height of at least
     /// [`MIN_OUTPUT_HEIGHT`]. The error names the key.
     pub fn validate(&self) -> Result<(), String> {
         fn in_range(key: &str, value: Option<u64>, min: u64, max: u64) -> Result<(), String> {
@@ -301,12 +306,6 @@ impl ProfileOverrides {
         if let Some(Bitrate::Mbps(mbps)) = self.bitrate_mbps {
             in_range("bitrate_mbps", Some(mbps), 1, 1000)?;
         }
-        in_range(
-            "hotsampling_factor",
-            self.hotsampling_factor.map(u64::from),
-            2,
-            4,
-        )?;
         if let Some(Resolution::Height(height)) = self.resolution
             && height < MIN_OUTPUT_HEIGHT
         {
@@ -333,7 +332,6 @@ pub struct Profile {
     pub tracks: Vec<Track>,
     pub mic: bool,
     pub voice: bool,
-    pub hotsampling_factor: u32,
     pub upload_auto: bool,
     pub upload_screenshots: bool,
     /// `None`: `[share] default_destination`.
@@ -357,7 +355,6 @@ impl Profile {
             tracks: Track::ALL.to_vec(),
             mic: true,
             voice: true,
-            hotsampling_factor: 2,
             upload_auto: false,
             upload_screenshots: false,
             share_destination: None,
@@ -369,7 +366,7 @@ impl Profile {
 
     /// Whether a recorder started with `other` would record the same way:
     /// same buffer length, video and audio settings. The other values
-    /// (`auto_buffer`, hotsampling factor, sharing) are not a recorder's.
+    /// (`auto_buffer`, sharing) are not a recorder's.
     pub fn same_recording(&self, other: &Profile) -> bool {
         // No `..`: a new field must be placed on one side or the other.
         let Profile {
@@ -382,7 +379,6 @@ impl Profile {
             tracks,
             mic,
             voice,
-            hotsampling_factor: _,
             upload_auto: _,
             upload_screenshots: _,
             share_destination: _,
@@ -413,7 +409,6 @@ impl Profile {
             tracks,
             mic,
             voice,
-            hotsampling_factor,
             upload_auto,
             upload_screenshots,
             share_destination,
@@ -447,9 +442,6 @@ impl Profile {
         }
         if let Some(v) = voice {
             self.voice = *v;
-        }
-        if let Some(v) = hotsampling_factor {
-            self.hotsampling_factor = *v;
         }
         if let Some(v) = upload_auto {
             self.upload_auto = *v;
@@ -514,7 +506,8 @@ pub fn resolve(default: &ProfileOverrides, game: Option<&ProfileOverrides>) -> P
 /// A game file as written: `exe`, `name` and the profile keys.
 /// `#[serde(flatten)]` cannot be combined with `deny_unknown_fields`, hence
 /// the repeated fields; [`GameFile::into_parts`] keeps them in step with
-/// [`OverridesFile`] (`hotsampling` included: read, then dropped).
+/// [`OverridesFile`] (`hotsampling` and `hotsampling_factor` included: read,
+/// then dropped).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GameFile {
@@ -856,7 +849,6 @@ mod tests {
                 tracks: Track::ALL.to_vec(),
                 mic: true,
                 voice: true,
-                hotsampling_factor: 2,
                 upload_auto: false,
                 upload_screenshots: false,
                 share_destination: None,
@@ -901,7 +893,7 @@ mod tests {
         let game = overrides(
             "auto_buffer = false\nbuffer_seconds = 30\nresolution = \"1440p\"\nfps = 144\n\
              bitrate_mbps = 80\ncodec = \"h264\"\ntracks = [\"gvm\", \"mix\"]\nmic = false\n\
-             voice = false\nhotsampling_factor = 4\nupload_auto = true\n\
+             voice = false\nupload_auto = true\n\
              upload_screenshots = true\nshare_destination = \"discord\"\nupload_when = \"now\"\n\
              fireshare_public = true\nshare_strip_voice = true\n",
         )
@@ -918,7 +910,6 @@ mod tests {
                 tracks: vec![Track::GameVoiceMic, Track::Mix],
                 mic: false,
                 voice: false,
-                hotsampling_factor: 4,
                 upload_auto: true,
                 upload_screenshots: true,
                 share_destination: Some("discord".into()),
@@ -930,27 +921,25 @@ mod tests {
     }
 
     #[test]
-    fn the_old_hotsampling_switch_is_read_and_ignored() {
-        // Before the enlarged screenshot hotkey, a profile switched them on.
+    fn the_old_hotsampling_keys_are_read_and_ignored() {
+        // Before one hotkey per factor, a profile switched them on and
+        // chose their factor.
         for text in [
             "hotsampling = true\nhotsampling_factor = 3\n",
             "hotsampling = false\nhotsampling_factor = 3\n",
+            "hotsampling_factor = 4\n",
+            // Out of range: no longer a setting, so no longer refused.
+            "hotsampling_factor = 9\n",
         ] {
             let read = overrides(text).unwrap();
-            assert_eq!(
-                read,
-                ProfileOverrides {
-                    hotsampling_factor: Some(3),
-                    ..ProfileOverrides::default()
-                },
-                "{text}"
-            );
+            assert_eq!(read, ProfileOverrides::default(), "{text}");
+            assert_eq!(read.validate(), Ok(()), "{text}");
             // Never written again.
             let written = toml::to_string(&read).unwrap();
-            assert!(!written.contains("hotsampling ="), "{written}");
-            assert!(written.contains("hotsampling_factor = 3"), "{written}");
+            assert!(!written.contains("hotsampling"), "{written}");
             let json = serde_json::to_value(&read).unwrap();
             assert!(json.get("hotsampling").is_none(), "{json}");
+            assert!(json.get("hotsampling_factor").is_none(), "{json}");
         }
         // Still a boolean: anything else is a mistake worth telling.
         assert!(overrides("hotsampling = 2").is_err());
@@ -966,7 +955,6 @@ mod tests {
         assert_eq!(
             profiles[0].overrides,
             ProfileOverrides {
-                hotsampling_factor: Some(4),
                 fps: Some(30),
                 ..ProfileOverrides::default()
             }
@@ -1181,8 +1169,6 @@ mod tests {
             "fps = 240",
             "bitrate_mbps = 1",
             "bitrate_mbps = 1000",
-            "hotsampling_factor = 2",
-            "hotsampling_factor = 4",
             "resolution = \"720p\"",
         ];
         for text in valid {
@@ -1195,8 +1181,6 @@ mod tests {
             ("fps = 241", "fps"),
             ("bitrate_mbps = 0", "bitrate_mbps"),
             ("bitrate_mbps = 1001", "bitrate_mbps"),
-            ("hotsampling_factor = 1", "hotsampling_factor"),
-            ("hotsampling_factor = 5", "hotsampling_factor"),
         ];
         for (text, key) in invalid {
             let error = overrides(text).unwrap().validate().unwrap_err();
@@ -1326,7 +1310,6 @@ mod tests {
         // What a running recorder does not use.
         let other = Profile {
             auto_buffer: false,
-            hotsampling_factor: 4,
             upload_auto: true,
             upload_screenshots: true,
             share_destination: Some("discord".into()),

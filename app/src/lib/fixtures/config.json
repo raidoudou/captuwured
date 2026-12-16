@@ -7,7 +7,9 @@
   "feedback_sound": true,
   "hotkeys": {
     "clip": "Ctrl+Shift+F10",
-    "hotsample_screenshot": "Alt+F2",
+    "hotsample_x2": "Alt+F2",
+    "hotsample_x3": "Alt+F3",
+    "hotsample_x4": "Alt+F5",
     "screenshot": "Alt+F1",
     "toggle_buffer": "Alt+F9"
   },
@@ -18,7 +20,6 @@
     "buffer_seconds": 120,
     "codec": "hevc",
     "fps": 60,
-    "hotsampling_factor": 2,
     "mic": true,
     "resolution": "native",
     "tracks": [

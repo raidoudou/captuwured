@@ -32,7 +32,7 @@ fn test_config(temp: &Path) -> (Config, ConfigPaths, PathBuf) {
     std::fs::write(
         paths.config_file(),
         format!(
-            "library_dir = '{}'\nfeedback_sound = false\n\n[hotkeys]\nclip = \"{CLIP}\"\nscreenshot = \"{SCREENSHOT}\"\ntoggle_buffer = \"{TOGGLE}\"\nhotsample_screenshot = \"{HOTSAMPLE}\"\n",
+            "library_dir = '{}'\nfeedback_sound = false\n\n[hotkeys]\nclip = \"{CLIP}\"\nscreenshot = \"{SCREENSHOT}\"\ntoggle_buffer = \"{TOGGLE}\"\nhotsample_x2 = \"{HOTSAMPLE}\"\nhotsample_x3 = \"\"\nhotsample_x4 = \"\"\n",
             library.display()
         ),
     )
