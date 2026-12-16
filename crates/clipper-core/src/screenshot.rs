@@ -57,43 +57,95 @@ pub fn encode_png(image: &BgraImage) -> Result<Vec<u8>, CoreError> {
     Ok(png)
 }
 
+/// Most pixels of a PNG file that [`decode_png`] reads: 16 384 × 16 384,
+/// 1 GiB once decoded. No screen comes near (an 8K one has 33 million).
+pub const MAX_PNG_PIXELS: u64 = 1 << 28;
+
+/// (width, height) of the PNG file whose bytes are `png`, read in its
+/// `IHDR` chunk (always the first); `None` when the bytes do not start as a
+/// PNG file does.
+pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+    if png.get(..8)? != SIGNATURE || png.get(12..16)? != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(png.get(16..20)?.try_into().ok()?);
+    let height = u32::from_be_bytes(png.get(20..24)?.try_into().ok()?);
+    Some((width, height))
+}
+
+/// Bytes of a `width` × `height` picture decoded as BGRA; `None` when it
+/// has more than [`MAX_PNG_PIXELS`] pixels: [`decode_png`] refuses it.
+pub fn bgra_len(width: u32, height: u32) -> Option<usize> {
+    let pixels = u64::from(width).checked_mul(u64::from(height))?;
+    if pixels > MAX_PNG_PIXELS {
+        return None;
+    }
+    usize::try_from(pixels.checked_mul(4)?).ok()
+}
+
 /// The picture of the PNG file whose bytes are `png`, 8 bits a channel:
 /// palettes, transparency keys and 16-bit channels are converted, greys are
 /// spread over the three colours, a picture without alpha is opaque.
+///
+/// A picture of more than [`MAX_PNG_PIXELS`] pixels is refused on what its
+/// header says, before any room is made for it: a file is not to be
+/// believed when it asks for gigabytes.
 pub fn decode_png(png: &[u8]) -> Result<BgraImage, CoreError> {
     let failed = |e: &dyn std::fmt::Display| CoreError::Screenshot(format!("PNG decoding: {e}"));
+    let too_large =
+        |width: u32, height: u32| failed(&format!("picture too large ({width}x{height})"));
+    // The header first, before the decoder makes anything of it.
+    if let Some((width, height)) = png_size(png)
+        && bgra_len(width, height).is_none()
+    {
+        return Err(too_large(width, height));
+    }
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
     // 8 bits a channel, palettes and transparency keys expanded.
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| failed(&e))?;
+    // The size the decoder read, were it not the one found above.
+    let (width, height) = reader.info().size();
+    let len = bgra_len(width, height).ok_or_else(|| too_large(width, height))?;
     let size = reader
         .output_buffer_size()
-        .ok_or_else(|| failed(&"picture too large"))?;
-    let mut pixels = vec![0; size];
+        .filter(|&size| size <= len)
+        .ok_or_else(|| too_large(width, height))?;
+    // No memory for it is an error like another, not the end of the process.
+    let no_memory = |_| failed(&format!("not enough memory for {width}x{height} pixels"));
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(size).map_err(no_memory)?;
+    pixels.resize(size, 0);
     let info = reader.next_frame(&mut pixels).map_err(|e| failed(&e))?;
     pixels.truncate(info.buffer_size());
-    let data: Vec<u8> = match info.color_type {
-        png::ColorType::Rgb => pixels
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|p| [p[2], p[1], p[0], 255])
-            .collect(),
-        png::ColorType::Rgba => pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| [p[2], p[1], p[0], p[3]])
-            .collect(),
-        png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => pixels
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .flat_map(|p| [p[0], p[0], p[0], p[1]])
-            .collect(),
+    let mut data: Vec<u8> = Vec::new();
+    data.try_reserve_exact(len).map_err(no_memory)?;
+    match info.color_type {
+        png::ColorType::Rgb => data.extend(
+            pixels
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .flat_map(|p| [p[2], p[1], p[0], 255]),
+        ),
+        png::ColorType::Rgba => data.extend(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| [p[2], p[1], p[0], p[3]]),
+        ),
+        png::ColorType::Grayscale => data.extend(pixels.iter().flat_map(|&g| [g, g, g, 255])),
+        png::ColorType::GrayscaleAlpha => data.extend(
+            pixels
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .flat_map(|p| [p[0], p[0], p[0], p[1]]),
+        ),
         other => return Err(failed(&format!("unsupported colour type {other:?}"))),
-    };
+    }
     Ok(BgraImage {
         width: info.width,
         height: info.height,
@@ -396,6 +448,72 @@ mod tests {
             decode_png(&png[..png.len() / 2]),
             Err(CoreError::Screenshot(_))
         ));
+    }
+
+    /// The start of a PNG file whose header claims `width` × `height`
+    /// pixels (8-bit RGBA): a valid header, checksum included, and the
+    /// start of the picture data, empty. A decoder believes the header and
+    /// gets as far as wanting the room for the pixels.
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+        let mut header = [8, 6, 0, 0, 0].to_vec();
+        header.splice(0..0, [width.to_be_bytes(), height.to_be_bytes()].concat());
+        for (kind, data) in [(b"IHDR", header), (b"IDAT", Vec::new())] {
+            bytes.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            let start = bytes.len();
+            bytes.extend_from_slice(kind);
+            bytes.extend_from_slice(&data);
+            // CRC-32 of the chunk type and data.
+            let mut crc = u32::MAX;
+            for &byte in &bytes[start..] {
+                crc ^= u32::from(byte);
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
+                }
+            }
+            bytes.extend_from_slice(&(!crc).to_be_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_png_claiming_a_huge_size_is_refused_before_anything_is_allocated() {
+        // 40 GB of pixels if the header were believed.
+        for (width, height) in [(100_000, 100_000), (u32::MAX, u32::MAX), (60_000, 60_000)] {
+            match decode_png(&png_header(width, height)) {
+                Err(CoreError::Screenshot(message)) => assert!(
+                    message.contains(&format!("picture too large ({width}x{height})")),
+                    "{message}"
+                ),
+                other => panic!("{width}x{height}: {other:?}"),
+            }
+        }
+        // A size that is allowed is still decoded: here the data is missing.
+        match decode_png(&png_header(64, 64)) {
+            Err(CoreError::Screenshot(message)) => {
+                assert!(!message.contains("too large"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_size_of_a_png_is_read_in_its_header_and_bounded() {
+        assert_eq!(png_size(&png_header(100_000, 7)), Some((100_000, 7)));
+        assert_eq!(png_size(&encode_png(&sample()).unwrap()), Some((3, 2)));
+        assert_eq!(png_size(b"not a PNG"), None);
+        assert_eq!(png_size(&png_header(3, 2)[..20]), None);
+
+        assert_eq!(bgra_len(3, 2), Some(24));
+        assert_eq!(bgra_len(0, 9), Some(0));
+        // The limit is a count of pixels, whatever the shape.
+        assert_eq!(bgra_len(16_384, 16_384), Some(1 << 30));
+        assert_eq!(bgra_len(65_500, 4_098), Some(65_500 * 4_098 * 4));
+        assert_eq!(bgra_len(16_385, 16_384), None);
+        assert_eq!(bgra_len(100_000, 100_000), None);
+        // No overflow, on any size a header can give.
+        assert_eq!(bgra_len(u32::MAX, u32::MAX), None);
+        assert_eq!(bgra_len(u32::MAX, 1), None);
     }
 
     #[test]
