@@ -214,3 +214,29 @@ export function removeShares(list: readonly ShareItem[], ids: readonly number[])
   const gone = new Set(ids)
   return list.filter((s) => !gone.has(s.id))
 }
+
+/// « Effacer l'historique » or « Retirer les indisponibles »: the shares
+/// cleared (`clear`), dropped from the list shown (`drop`), then the list
+/// read again (`reload`), so the shares beyond those shown come up. How
+/// many went; a clear that fails rejects with its reason, nothing read.
+export async function clearShares(
+  clear: () => Promise<number[]>,
+  drop: (ids: number[]) => void,
+  reload: () => Promise<void>,
+): Promise<number> {
+  const ids = await clear()
+  drop(ids)
+  await reload()
+  return ids.length
+}
+
+/// Where the focus goes once a clear of the panel is over: the first of
+/// `buttons` (the one used first) still in the page and enabled, else
+/// `heading`. The panel must keep the focus, or the library's shortcuts
+/// (Suppr, E, P) would act behind it.
+export function focusAfterClear<B extends { disabled: boolean; isConnected: boolean }, H>(
+  buttons: readonly (B | undefined)[],
+  heading: H,
+): B | H {
+  return buttons.find((b) => b && b.isConnected && !b.disabled) ?? heading
+}

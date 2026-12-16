@@ -4,7 +4,9 @@ import type { Config, ShareDestination, ShareItem, ShareStage, ShareStartResult 
 import {
   badgeFor,
   clearable,
+  clearShares,
   defaultDestination,
+  focusAfterClear,
   menuFor,
   mergeShare,
   removeShares,
@@ -384,5 +386,70 @@ describe('clearing the panel', () => {
   it('removes only the ids given, the order kept', () => {
     expect(removeShares(list, [3, 5, 99]).map((s) => s.id)).toEqual([1, 2, 4, 6])
     expect(removeShares(list, []).map((s) => s.id)).toEqual([1, 2, 3, 4, 5, 6])
+  })
+})
+
+describe('after a clear of the panel', () => {
+  it('reads the list again once the shares are cleared, so those beyond the first shown come up', async () => {
+    const steps: string[] = []
+    const n = await clearShares(
+      async () => {
+        steps.push('clear')
+        return [3, 5]
+      },
+      (ids) => steps.push(`drop ${ids.join(',')}`),
+      async () => {
+        steps.push('reload')
+      },
+    )
+    expect(n).toBe(2)
+    expect(steps).toEqual(['clear', 'drop 3,5', 'reload'])
+  })
+
+  it('reads the list again even when nothing went (another window may have cleared)', async () => {
+    const steps: string[] = []
+    const n = await clearShares(
+      async () => [],
+      () => steps.push('drop'),
+      async () => {
+        steps.push('reload')
+      },
+    )
+    expect(n).toBe(0)
+    expect(steps).toEqual(['drop', 'reload'])
+  })
+
+  it('does not read the list again when the clear failed, and says why', async () => {
+    let reloaded = false
+    const failing = clearShares(
+      async () => Promise.reject('Les partages n’ont pas pu être effacés'),
+      () => {},
+      async () => {
+        reloaded = true
+      },
+    )
+    await expect(failing).rejects.toBe('Les partages n’ont pas pu être effacés')
+    expect(reloaded).toBe(false)
+  })
+
+  const button = (name: string, disabled = false, isConnected = true) => ({ name, disabled, isConnected })
+  const heading = { name: 'heading' }
+
+  it('keeps the focus on the button used while it is still there and enabled', () => {
+    const used = button('unavailable')
+    expect(focusAfterClear([used, button('history')], heading)).toBe(used)
+  })
+
+  it('moves the focus to the button that stays when the one used went disabled', () => {
+    const stays = button('history')
+    expect(focusAfterClear([button('unavailable', true), stays], heading)).toBe(stays)
+    // « Effacer » confirmed: the confirmation is gone, « Effacer l'historique » is back.
+    const history = button('history')
+    expect(focusAfterClear([undefined, history, button('unavailable')], heading)).toBe(history)
+  })
+
+  it('falls back on the panel heading when no button is left to take it', () => {
+    expect(focusAfterClear([button('unavailable', true), button('history', true)], heading)).toBe(heading)
+    expect(focusAfterClear([button('history', false, false), undefined], heading)).toBe(heading)
   })
 })

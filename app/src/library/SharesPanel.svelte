@@ -5,7 +5,7 @@
   import { thumbUrl } from '../lib/api'
   import { stem } from '../lib/format'
   import type { MediaItem, ShareItem } from '../lib/types'
-  import { clearable, destinationIcon, isOpen, shareStatus, splitShares } from './share'
+  import { clearable, destinationIcon, focusAfterClear, isOpen, shareStatus, splitShares } from './share'
 
   // The « Partages » panel: a flyout over the grid, on the right, drawn as
   // the export panel of the editor. The shares in progress, then the recent
@@ -36,7 +36,10 @@
     onclose: () => void
   } = $props()
 
+  let panel: HTMLElement
+  let heading: HTMLHeadingElement
   let closeButton: HTMLButtonElement
+  let unavailableButton = $state<HTMLButtonElement>()
   let historyButton = $state<HTMLButtonElement>()
   let cancelButton = $state<HTMLButtonElement>()
   let parts = $derived(splitShares(shares))
@@ -50,9 +53,13 @@
 
   onMount(() => closeButton.focus())
 
-  /// `origin`: the button that started the action. The panel must keep the
-  /// focus, or the library's shortcuts (Suppr, E, P) would act behind it.
-  async function clear(which: 'history' | 'unavailable', origin?: HTMLButtonElement): Promise<void> {
+  /// `origin`: the button that started the action (« Retirer les
+  /// indisponibles », or « Effacer » of the confirmation). Once done (the
+  /// list read again), the focus stays in the panel: on that button while
+  /// it is still there and enabled, else on the button that stays, else on
+  /// the heading (`focusAfterClear`). The panel must keep the focus, or the
+  /// library's shortcuts (Suppr, E, P) would act behind it.
+  async function clear(which: 'history' | 'unavailable', origin: HTMLButtonElement): Promise<void> {
     if (clearing) return
     clearing = true
     said = null
@@ -64,14 +71,14 @@
       failure = String(e)
     } finally {
       clearing = false
-      if (confirming) {
-        confirming = false
-        await tick()
-        closeButton.focus()
-      } else if (origin) {
-        // « Retirer les indisponibles » goes disabled once nothing is left.
-        await tick()
-        if (origin.disabled || !origin.isConnected) closeButton.focus()
+      confirming = false
+      await tick()
+      // Moved elsewhere in the panel meanwhile: left there.
+      const active = document.activeElement
+      const elsewhere = active !== null && active !== origin && panel.contains(active)
+      if (panel.isConnected && !elsewhere) {
+        const buttons = which === 'history' ? [historyButton, unavailableButton] : [unavailableButton, historyButton]
+        focusAfterClear(buttons, heading).focus()
       }
     }
   }
@@ -158,9 +165,9 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<aside class="panel shares-panel" aria-labelledby="shares-t" onkeydown={keydown}>
+<aside class="panel shares-panel" aria-labelledby="shares-t" bind:this={panel} onkeydown={keydown}>
   <header>
-    <h2 id="shares-t" class="display">Partages</h2>
+    <h2 id="shares-t" class="display" tabindex="-1" bind:this={heading}>Partages</h2>
     <button class="btn ghost x" bind:this={closeButton} title="Fermer (Échap)" aria-label="Fermer le panneau Partages" onclick={onclose}
       ><Icon name="x" size={14} /></button
     >
@@ -184,7 +191,7 @@
       <div class="confirm" role="group" aria-labelledby="shares-confirm">
         <p id="shares-confirm">Effacer l'historique des partages ? Les liens déjà en ligne restent valables.</p>
         <div class="actions">
-          <button class="btn danger" disabled={clearing} onclick={() => void clear('history')}>Effacer</button>
+          <button class="btn danger" disabled={clearing} onclick={(e) => void clear('history', e.currentTarget)}>Effacer</button>
           <button class="btn" bind:this={cancelButton} disabled={clearing} onclick={() => void keepHistory()}>Annuler</button>
         </div>
       </div>
@@ -194,6 +201,7 @@
              drops the focus to <body> (the `clearing` guard refuses the click). -->
         <button
           class="btn"
+          bind:this={unavailableButton}
           disabled={counts.history === 0}
           aria-disabled={clearing}
           onclick={(e) => void clear('unavailable', e.currentTarget)}>Retirer les indisponibles</button
@@ -230,6 +238,7 @@
     border-radius: 8px;
     box-shadow: var(--shadow-menu);
     font-size: 13px;
+    overflow: hidden;
   }
 
   header {
@@ -244,14 +253,22 @@
     font-size: 16px;
   }
 
+  /* Focused by the code only (after a clear), as a landmark: no ring. */
+  h2:focus {
+    outline: none;
+  }
+
   .x {
     height: 26px;
     padding: 0 6px;
     color: var(--mut);
   }
 
+  /* On a very low window, the list and the foot share what is left, each
+     scrolling, instead of the foot spilling out of the panel. */
   .pl {
-    flex: 1;
+    flex: 1 1 64px;
+    min-height: 0;
     overflow: auto;
     padding: 0 8px 8px;
   }
@@ -382,6 +399,9 @@
   }
 
   footer {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 8px;

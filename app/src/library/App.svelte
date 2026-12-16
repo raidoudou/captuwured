@@ -68,6 +68,7 @@
   import SharesPanel from './SharesPanel.svelte'
   import {
     badgeFor,
+    clearShares,
     defaultDestination,
     destinationIcon,
     isOpen,
@@ -956,11 +957,12 @@
     oncancel={(s) => void attempt(() => shareCancel(s.id))}
     onretry={(s) => void attempt(() => shareRetry(s.id))}
     oncopy={(s) => void (s.destination === 'discord' ? startShare(s.media_id, 'discord') : copyLink(s.media_id))}
-    onclear={async (which) => {
-      const ids = await sharesClear(which)
-      shares = removeShares(shares, ids)
-      return ids.length
-    }}
+    onclear={(which) =>
+      clearShares(
+        () => sharesClear(which),
+        (ids) => (shares = removeShares(shares, ids)),
+        loadShares,
+      )}
     onshow={(s) => {
       panelOpen = false
       void showMedia(s.media_id)
