@@ -1,109 +1,137 @@
 # Captuwured
 
-Enregistreur de clips de jeu pour Windows, façon « replay buffer » : il capture l'écran ou la fenêtre du jeu via Windows.Graphics.Capture (aucune injection dans le jeu), encode en continu avec l'encodeur matériel AMD (AMF, HEVC par défaut), garde les dernières secondes en mémoire et écrit un clip MP4 dès qu'on appuie sur le raccourci (`Alt+F10` par défaut).
+English · [Français](README.fr.md)
 
-Licence : GPL-3.0-or-later (voir `LICENSE`). FFmpeg est utilisé en build LGPL partagé (DLL) ; voir « Licences ».
+Game clip recorder for Windows, "replay buffer" style: it captures the screen or the game window through
+Windows.Graphics.Capture (nothing is injected into the game), encodes continuously with the AMD hardware encoder (AMF,
+HEVC by default), keeps the last seconds in memory and writes an MP4 clip as soon as you press the shortcut (`Alt+F10`
+by default).
 
-## Installer
+Licence: GPL-3.0-or-later (see `LICENSE`). FFmpeg is used as a shared LGPL build (DLLs); see "Licences".
 
-Lancer `Captuwured_0.1.0_x64-setup.exe` (voir « Compiler l'installeur » pour le produire). L'installation se fait
-pour l'utilisateur courant, sans droits d'administrateur, dans `%LOCALAPPDATA%\Captuwured\`, avec un raccourci
-dans le menu Démarrer. Si WebView2 manque (Windows 11 l'a toujours), l'installeur télécharge son programme
-d'installation depuis Microsoft. Configuration : Windows 10 22H2 x64 ou Windows 11 x64, GPU AMD (encodeurs AMF).
+## Install
 
-L'app vit dans la zone de notification. L'option « Démarrer avec Windows » (réglages, Général) la lance à l'ouverture de
-session, sans fenêtre.
+Run `Captuwured_0.1.0_x64-setup.exe` (see "Build the installer" to produce it). It installs for the current user,
+without administrator rights, into `%LOCALAPPDATA%\Captuwured\`, with a Start menu shortcut. If WebView2 is missing
+(Windows 11 always has it), the installer downloads its setup program from Microsoft. Requirements: Windows 10 22H2 x64
+or Windows 11 x64, an AMD GPU (AMF encoders).
 
-Tout se passe dans **une seule fenêtre** : la colonne de gauche mène à la Bibliothèque et à ses vues (Tout, Clips,
-Screenshots, Jeux), à l'Éditeur et aux Réglages (dont les sections s'affichent sous l'entrée quand on y est). La
-bibliothèque garde sa liste, sa sélection et son défilement quand on change de page ; « Éditer » ouvre la page Éditeur,
-« Fermer » ramène à la bibliothèque. Quitter les Réglages avec des modifications non enregistrées demande confirmation.
-Un clic sur l'icône de la zone de notification remet la fenêtre telle qu'on l'a laissée ; la fermer la détruit (WebView2
-est libéré), l'app continue dans la zone de notification.
+The app lives in the notification area. The "Start with Windows" option (Settings, General) starts it at sign-in,
+without a window.
 
-Les clips et screenshots sont rangés par jeu (un dossier par jeu). « Attribuer à un jeu… » (menu d'un média, barre de
-sélection) déplace les médias choisis dans le dossier d'un autre jeu, existant ou nouveau : les noms par défaut
-(« Bureau 2026-12-14 10-00-00 ») prennent le nom du jeu, un nom changé par l'utilisateur est gardé ; un fichier ouvert
-ailleurs reste où il est et est signalé. La page **Jeux** montre une tuile par jeu, y compris
-les jeux qui n'ont qu'un profil : l'image choisie par l'utilisateur (« Changer l'image… », PNG, JPEG ou WebP de 10 Mo au
-plus), sinon la miniature du dernier clip, avec l'icône du .exe du jeu. « Ajouter un jeu… » crée le profil d'un .exe
-choisi. Un clic sur une tuile ouvre la **page du jeu** : son icône (ou ses initiales quand Windows refuse de la donner,
-jeu protégé par un anti-triche par exemple), son nom, ses chiffres, et deux onglets, **Médias** (ses clips et
-screenshots, avec les filtres de la bibliothèque) et **Profil** (ses réglages, enregistrés dans son fichier de profil).
-Quitter l'onglet Profil avec des modifications non enregistrées demande confirmation. « Afficher dans la bibliothèque »
-(menu d'une tuile) ouvre la bibliothèque filtrée sur le jeu.
+Everything happens in **a single window**: the left column leads to the Library and its views (All, Clips,
+Screenshots, Games), to the Editor and to Settings (whose sections show under the entry while you are there). The
+library keeps its list, its selection and its scroll position when you change pages; "Edit" opens the Editor page,
+"Close" goes back to the library. Leaving Settings with unsaved changes asks for confirmation. A click on the
+notification area icon brings the window back as you left it; closing it destroys it (WebView2 is released), and the
+app keeps running in the notification area.
 
-Désinstaller : Paramètres Windows → Applications → Captuwured. Les réglages, les profils et l'index de la
-bibliothèque restent, sauf si la case de suppression des données est cochée : seuls les fichiers de l'app sont alors
-supprimés (réglages, profils, index, miniatures, journaux), jamais les clips et screenshots. Les réglages refusent pour
-la bibliothèque un dossier situé dans `%APPDATA%\Captuwured` ou `%LOCALAPPDATA%\Captuwured`.
+Clips and screenshots are sorted by game (one folder per game). "Assign to a game…" (menu of a media item, selection
+bar) moves the chosen media into the folder of another game, existing or new: default names
+("Desktop 2026-12-14 10-00-00") take the name of the game, a name changed by the user is kept; a file open elsewhere
+stays where it is and is reported. The **Games** page shows one tile per game, including games that only have a
+profile: the image chosen by the user ("Change image…", PNG, JPEG or WebP of 10 MB at most), otherwise the thumbnail
+of the latest clip, with the icon of the game's .exe. "Add a game…" creates the profile of a chosen .exe. A click on a
+tile opens the **game page**: its icon (or its initials when Windows refuses to give it, for a game protected by an
+anti-cheat for example), its name, its numbers, and two tabs, **Media** (its clips and screenshots, with the library
+filters) and **Profile** (its settings, saved in its profile file). Leaving the Profile tab with unsaved changes asks
+for confirmation. "Show in library" (menu of a tile) opens the library filtered on the game.
 
-### Emplacement des fichiers
+Uninstall: Windows Settings → Apps → Captuwured. The settings, the profiles and the library index stay, unless the
+data removal box is ticked: then only the app's files are deleted (settings, profiles, index, thumbnails, logs), never
+the clips and screenshots. Settings refuse a library folder inside `%APPDATA%\Captuwured` or
+`%LOCALAPPDATA%\Captuwured`.
 
-| Quoi | Où |
+### Language
+
+The app is in English by default and in French as an option: windows, notifications, the notification area menu,
+dialogs and error messages. At first launch it follows Windows (French if the Windows display language is French,
+English otherwise); Settings › General › Language changes it ("System", English, Français, then the language packs),
+at once, without a restart.
+
+A **language pack** is a `<code>.json` file in `%APPDATA%\Captuwured\languages\`, read at start-up. Its name is a
+BCP 47 tag (`de.json`, `pt-BR.json`); it adds a language, or overrides keys of French (`fr.json`). English is the source
+and cannot be replaced (`en.json` is refused; a regional English is `en-GB.json`). The format is the one of the
+built-in catalogs, `app/locales/en.json` and `app/locales/fr.json`: a flat JSON object of dotted keys
+(`"tray.settings": "Settings…"`), plus `"_language"` (the language's own name, shown in the list) and `"_code"`.
+Parameters are written `{name}`; a text that depends on a number has a `.one` and a `.other` key. A key missing from a
+pack, or whose parameters are not the English ones, shows its English text; a broken pack (invalid JSON, over 4 MiB)
+is left out. Either way the log says why, and the app starts anyway. Known gap: the texts the Rust side writes (notifications, notification area menu) use English
+plural and number rules for packs other than French.
+
+### File locations
+
+| What | Where |
 |---|---|
-| Programme, DLL FFmpeg, licences | `%LOCALAPPDATA%\Captuwured\` (`licenses\`) |
-| Réglages | `%APPDATA%\Captuwured\config.toml` |
-| Profils par jeu | `%APPDATA%\Captuwured\profiles\<exe>.toml` |
-| Index de la bibliothèque (SQLite), réglages de l'éditeur par clip | `%APPDATA%\Captuwured\library.db` |
-| Préréglages d'export de l'utilisateur | `%APPDATA%\Captuwured\presets\*.toml` |
-| Images des jeux (page Jeux) | `%APPDATA%\Captuwured\covers\` |
-| Icônes des .exe des jeux (cache, reconstructible) | `%LOCALAPPDATA%\Captuwured\exe-icons\` |
-| Miniatures (cache, reconstructible) | `%LOCALAPPDATA%\Captuwured\thumbs\` |
-| Fichiers temporaires de l'éditeur | `%LOCALAPPDATA%\Captuwured\editor\` (vidés quand on quitte l'éditeur) |
-| Uploaders ShareX importés (sans leurs secrets) | `%APPDATA%\Captuwured\uploaders\<nom>.sxcu` |
-| Copies de partage (le temps de l'envoi) | `%LOCALAPPDATA%\Captuwured\shares\<id du partage>\` |
-| Jeton, mot de passe et clés des uploaders | Gestionnaire d'identification Windows, `Captuwured/<clé>` |
-| Journal de l'app (7 jours) | `%LOCALAPPDATA%\Captuwured\logs\` |
-| Clips et screenshots | `%USERPROFILE%\Videos\Captuwured\<Jeu>\` (modifiable dans les réglages) |
+| Program, FFmpeg DLLs, licences | `%LOCALAPPDATA%\Captuwured\` (`licenses\`) |
+| Settings | `%APPDATA%\Captuwured\config.toml` |
+| Per-game profiles | `%APPDATA%\Captuwured\profiles\<exe>.toml` |
+| Library index (SQLite), editor settings per clip | `%APPDATA%\Captuwured\library.db` |
+| User export presets | `%APPDATA%\Captuwured\presets\*.toml` |
+| Language packs | `%APPDATA%\Captuwured\languages\<code>.json` |
+| Game images (Games page) | `%APPDATA%\Captuwured\covers\` |
+| Icons of the games' .exe (cache, rebuildable) | `%LOCALAPPDATA%\Captuwured\exe-icons\` |
+| Thumbnails (cache, rebuildable) | `%LOCALAPPDATA%\Captuwured\thumbs\` |
+| Editor temporary files | `%LOCALAPPDATA%\Captuwured\editor\` (emptied when leaving the editor) |
+| Imported ShareX uploaders (without their secrets) | `%APPDATA%\Captuwured\uploaders\<name>.sxcu` |
+| Share copies (while uploading) | `%LOCALAPPDATA%\Captuwured\shares\<share id>\` |
+| Token, password and keys of the uploaders | Windows Credential Manager, `Captuwured/<key>` |
+| App log (7 days) | `%LOCALAPPDATA%\Captuwured\logs\` |
+| Clips and screenshots | `%USERPROFILE%\Videos\Captuwured\<Game>\` (can be changed in Settings) |
 
-## Compiler
+## Build
 
-Prérequis : Windows 10/11 x64, Rust stable (≥ 1.100), [scoop](https://scoop.sh), un GPU AMD pour les encodeurs AMF.
+Prerequisites: Windows 10/11 x64, stable Rust (≥ 1.100), [scoop](https://scoop.sh), an AMD GPU for the AMF encoders.
 
-Versions utilisées : FFmpeg **9.1** (build réduit du projet, `win64-lgpl-shared`, voir « FFmpeg épinglé ») avec la crate `ffmpeg-next` **9.1.0** (`ffmpeg-sys-next` 9.1.1), qui prend en charge FFmpeg 9.1.
+Versions used: FFmpeg **9.1** (the project's reduced build, `win64-lgpl-shared`, see "Pinned FFmpeg") with the
+`ffmpeg-next` crate **9.1.0** (`ffmpeg-sys-next` 9.1.1), which supports FFmpeg 9.1.
 
-Les tests ont aussi besoin des outils `ffmpeg` et `ffprobe` complets dans le `PATH` (les DLL du projet n'en
-contiennent pas) : `scoop install ffmpeg`.
+The tests also need the full `ffmpeg` and `ffprobe` tools on the `PATH` (the project's DLLs contain none):
+`scoop install ffmpeg`.
 
-1. Installer LLVM (libclang, nécessaire à bindgen pour `ffmpeg-sys-next`) :
+1. Install LLVM (libclang, needed by bindgen for `ffmpeg-sys-next`):
 
    ```powershell
    scoop install llvm
    ```
 
-2. Installer FFmpeg dans `third_party/ffmpeg/` (une seule fois ; `-Force` pour réinstaller). Tant que l'archive
-   n'est pas publiée, la compiler d'abord (Docker Desktop requis, quelques minutes) :
+2. Install FFmpeg into `third_party/ffmpeg/` (once; `-Force` to reinstall). Until the archive is published, build it
+   first (Docker Desktop required, a few minutes):
 
    ```powershell
    .\scripts\build-ffmpeg.ps1
    .\scripts\setup-ffmpeg.ps1 -Archive third_party\ffmpeg-build\dist\raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim.zip
    ```
 
-   Une fois l'archive publiée, `.\scripts\setup-ffmpeg.ps1` seul la télécharge. Dans les deux cas, le script vérifie
-   le SHA-256 épinglé (voir « FFmpeg épinglé ») avant d'extraire quoi que ce soit : en cas d'écart, il s'arrête et
-   `third_party/ffmpeg/` reste tel quel.
+   Once the archive is published, `.\scripts\setup-ffmpeg.ps1` alone downloads it. Either way, the script checks the
+   pinned SHA-256 (see "Pinned FFmpeg") before extracting anything: on a mismatch it stops and `third_party/ffmpeg/`
+   stays as it is.
 
-3. Dans chaque nouvelle session PowerShell, préparer l'environnement (définit `LIBCLANG_PATH` et ajoute `third_party\ffmpeg\bin` au `PATH` pour que les tests et binaires trouvent les DLL FFmpeg) :
+3. In every new PowerShell session, prepare the environment (sets `LIBCLANG_PATH` and adds `third_party\ffmpeg\bin` to
+   the `PATH` so that tests and binaries find the FFmpeg DLLs):
 
    ```powershell
    . .\scripts\dev-env.ps1
    ```
 
-4. Compiler et tester :
+4. Build and test:
 
    ```powershell
    cargo build
    cargo test
    ```
 
-`.cargo/config.toml` pointe `FFMPEG_DIR` vers `third_party/ffmpeg`, il n'y a rien d'autre à configurer.
+`.cargo/config.toml` points `FFMPEG_DIR` to `third_party/ffmpeg`; there is nothing else to configure.
 
-Les `build.rs` de `clipper-cli` et de l'app copient les DLL FFmpeg à côté de l'exécutable (`target\<profil>\`) : `target\debug\clipper-cli.exe` se lance donc directement, sans `dev-env.ps1`. Les tests (`cargo test`) ont, eux, besoin du `PATH` défini par `dev-env.ps1`.
+The `build.rs` of `clipper-cli` and of the app copy the FFmpeg DLLs next to the executable (`target\<profile>\`):
+`target\debug\clipper-cli.exe` therefore runs directly, without `dev-env.ps1`. The tests (`cargo test`), however, need
+the `PATH` set by `dev-env.ps1`.
 
-## Compiler l'app
+## Build the app
 
-L'app (Tauri 2 + Svelte) est dans `app/` : le front Vite dans `app/src/`, la crate Rust `captuwured` dans `app/src-tauri/`. Prérequis en plus de ceux ci-dessus : Node.js ≥ 22 avec npm (vérifiés par `dev-env.ps1`) et WebView2 (présent sous Windows 11). Le CLI Tauri n'est pas à installer : il vient des dépendances npm (`@tauri-apps/cli`).
+The app (Tauri 2 + Svelte) is in `app/`: the Vite front end in `app/src/`, the `captuwured` Rust crate in
+`app/src-tauri/`. Prerequisites on top of the ones above: Node.js ≥ 22 with npm (checked by `dev-env.ps1`) and WebView2
+(present on Windows 11). The Tauri CLI needs no installation: it comes from the npm dependencies (`@tauri-apps/cli`).
 
 ```powershell
 . .\scripts\dev-env.ps1
@@ -112,9 +140,15 @@ npm ci
 npm run tauri dev
 ```
 
-Autres commandes, depuis `app/` : `npm run dev` (front seul dans un navigateur, sur `http://localhost:1420`), `npm run check` (types, `svelte-check`), `npm test` (Vitest), `npm run build` (front dans `app/dist/`). `cargo build -p captuwured` compile l'exécutable de l'app depuis la racine.
+Other commands, from `app/`: `npm run dev` (front end alone in a browser, on `http://localhost:1420`), `npm run check`
+(types, `svelte-check`), `npm test` (Vitest), `npm run build` (front end into `app/dist/`). `cargo build -p captuwured`
+builds the app executable from the root.
 
-## Compiler l'installeur
+The interface texts are in `app/locales/en.json` (the source) and `app/locales/fr.json`; how to add one is described
+at the top of `app/src-tauri/src/i18n.rs`. A test fails if a French string literal is left in the code
+(`app/src-tauri/src/french_guard.rs`).
+
+## Build the installer
 
 ```powershell
 .\scripts\setup-ffmpeg.ps1
@@ -124,505 +158,499 @@ npm ci
 npm run tauri build
 ```
 
-`setup-ffmpeg.ps1` vient d'abord : il vérifie que `third_party\ffmpeg\` est bien le build épinglé (fichier `PIN`) et
-s'arrête sinon (`-Force` le remplace). La compilation le signale aussi par un avertissement cargo (« FFmpeg in … »)
-quand `PIN` manque ou ne correspond à aucun build épinglé : n'en livrer aucun installeur.
+`setup-ffmpeg.ps1` comes first: it checks that `third_party\ffmpeg\` is the pinned build (`PIN` file) and stops
+otherwise (`-Force` replaces it). The build also reports it with a cargo warning ("FFmpeg in …") when `PIN` is missing
+or matches no pinned build: ship no installer from it.
 
-Résultat : `target\release\bundle\nsis\Captuwured_0.1.0_x64-setup.exe` (installeur NSIS, français et anglais).
-Au premier build, le CLI Tauri télécharge NSIS et ses greffons depuis les dépôts officiels de Tauri
-(`github.com/tauri-apps/binary-releases`) dans `%LOCALAPPDATA%\tauri\NSIS`. L'installeur embarque l'exe, les DLL de
-`third_party\ffmpeg\bin` (à côté de l'exe) et `app\src-tauri\licenses\` (dans `licenses\`) ; la configuration est
-dans `app\src-tauri\tauri.conf.json` (section `bundle`) et `app\src-tauri\installer-hooks.nsh` (DLL FFmpeg d'une
-ancienne version retirées avant la copie ; fichiers de l'app supprimés à la désinstallation si demandé).
+Result: `target\release\bundle\nsis\Captuwured_0.1.0_x64-setup.exe` (NSIS installer, English and French). On the first
+build, the Tauri CLI downloads NSIS and its plug-ins from Tauri's official repositories
+(`github.com/tauri-apps/binary-releases`) into `%LOCALAPPDATA%\tauri\NSIS`. The installer carries the exe, the DLLs of
+`third_party\ffmpeg\bin` (next to the exe) and `app\src-tauri\licenses\` (into `licenses\`); the configuration is in
+`app\src-tauri\tauri.conf.json` (`bundle` section) and `app\src-tauri\installer-hooks.nsh` (FFmpeg DLLs of an older
+version removed before the copy; app files deleted on uninstall if asked).
 
-Après un changement de dépendances (crates Rust ou paquets npm inclus dans le front), régénérer la liste des licences
-tierces, puis la commiter :
+After a dependency change (Rust crates or npm packages bundled into the front end), regenerate the list of third-party
+licences, then commit it:
 
 ```powershell
 .\scripts\third-party-licenses.ps1
 ```
 
-Le logo (« Anneau tranché ») vient de `docs\design\logo\`. `python docs\design\logo\make.py` (avec Pillow) écrit ses
-fichiers et toutes les icônes de l'app : `app\src-tauri\icons\` (via `npm run tauri icon`), les petites tailles
-calées sur la grille de pixels (`icons\sized\`, `icon.ico`) et le favicon. Le logo est d'une seule couleur : noir
-en thème clair, blanc en thème sombre (`--logo` dans l'interface). Les icônes de la zone de notification et des
-fenêtres suivent le thème de la barre des tâches de Windows et changent en direct ; celle du `.exe` et de l'installeur
-(menu Démarrer, Explorateur) est fixée à la compilation : marque blanche sur une tuile sombre arrondie avec contour.
+The logo ("Anneau tranché", sliced ring) comes from `docs\design\logo\`. `python docs\design\logo\make.py` (with
+Pillow) writes its files and all the app icons: `app\src-tauri\icons\` (through `npm run tauri icon`), the small sizes
+fitted to the pixel grid (`icons\sized\`, `icon.ico`) and the favicon. The logo has a single colour: black in the light
+theme, white in the dark theme (`--logo` in the interface). The icons of the notification area and of the windows follow
+the Windows taskbar theme and change live; the one of the `.exe` and of the installer (Start menu, Explorer) is fixed
+at build time: a white mark on a dark rounded tile with an outline.
 
-## FFmpeg épinglé
+## Pinned FFmpeg
 
-Le projet compile son propre FFmpeg, **réduit** à ce que l'app utilise : encodeurs AMF et AAC, décodage H.264, HEVC
-et AV1 (dav1d), PNG (zlib), mux MP4 et quelques filtres pour l'éditeur (dont `avgblur`, sous licence MIT, pour le fond
-flou : `boxblur` exigerait une build GPL). Pour les autres formats d'export s'ajoutent les mux Matroska, WebM et GIF,
-l'encodeur Opus (libopus), l'encodeur GIF et ses filtres de palette, et l'encodeur WebP (libwebp) ; Opus et libwebp
-sont compilés en statique dans les DLL. Les DLL font environ 13 Mo, contre 160 Mo
-pour un build complet. La recette est dans `scripts\ffmpeg\` :
+The project builds its own FFmpeg, **reduced** to what the app uses: AMF and AAC encoders, H.264, HEVC and AV1 (dav1d)
+decoding, PNG (zlib), the MP4 muxer and a few filters for the editor (including `avgblur`, under the MIT licence, for
+the blurred background: `boxblur` would require a GPL build). For the other export formats come the Matroska, WebM and
+GIF muxers, the Opus encoder (libopus), the GIF encoder and its palette filters, and the WebP encoder (libwebp); Opus
+and libwebp are compiled statically into the DLLs. The DLLs weigh about 13 MB, against 160 MB for a full build. The
+recipe is in `scripts\ffmpeg\`:
 
-- `Dockerfile` : la chaîne de compilation (Ubuntu, MinGW-w64), dans un conteneur Linux ;
-- `build.sh` : la configuration exacte, avec la raison de chaque composant ;
-- `sources.txt` : les archives sources épinglées et leur SHA-256.
+- `Dockerfile`: the toolchain (Ubuntu, MinGW-w64), in a Linux container;
+- `build.sh`: the exact configuration, with the reason for each component;
+- `sources.txt`: the pinned source archives and their SHA-256.
 
-`scripts\build-ffmpeg.ps1` télécharge les sources dans `third_party\ffmpeg-build\sources\`, vérifie leurs empreintes,
-puis compile dans Docker. Il dépose deux fichiers dans `third_party\ffmpeg-build\dist\` :
+`scripts\build-ffmpeg.ps1` downloads the sources into `third_party\ffmpeg-build\sources\`, checks their checksums, then
+builds in Docker. It puts two files into `third_party\ffmpeg-build\dist\`:
 
-- l'archive à installer (`…-slim.zip`) ;
-- `…-slim-sources.tar`, qui contient les sources et la recette.
+- the archive to install (`…-slim.zip`);
+- `…-slim-sources.tar`, which contains the sources and the recipe.
 
-La compilation est reproductible : la même recette redonne la même archive, au bit près.
+The build is reproducible: the same recipe gives the same archive, bit for bit.
 
-`scripts\ffmpeg-pins.txt` épingle le SHA-256 de l'archive, et l'URL où elle est publiée (`-` tant qu'elle ne l'est
-pas). `scripts\setup-ffmpeg.ps1` installe l'archive, téléchargée depuis cette URL ou fournie avec `-Archive`, après
-avoir vérifié son empreinte. L'installation remplace `third_party\ffmpeg\` d'un bloc (un échec laisse l'ancienne en
-place) et y écrit `PIN`, le SHA-256 de l'archive. Sans `-Force`, un `third_party\ffmpeg\` dont le `PIN` correspond est
-gardé ; sinon le script s'arrête.
+`scripts\ffmpeg-pins.txt` pins the SHA-256 of the archive, and the URL where it is published (`-` until it is).
+`scripts\setup-ffmpeg.ps1` installs the archive, downloaded from that URL or given with `-Archive`, after checking its
+checksum. The installation replaces `third_party\ffmpeg\` in one go (a failure leaves the old one in place) and writes
+`PIN` into it, the SHA-256 of the archive. Without `-Force`, a `third_party\ffmpeg\` whose `PIN` matches is kept;
+otherwise the script stops.
 
-Pour changer la recette (un composant de plus, une autre version) :
+To change the recipe (one more component, another version):
 
-1. Modifier `scripts\ffmpeg\` : pour une nouvelle source, son nom, son SHA-256 et son URL dans `sources.txt`.
-2. `.\scripts\build-ffmpeg.ps1`, puis reporter le SHA-256 affiché dans `scripts\ffmpeg-pins.txt` et dans
+1. Edit `scripts\ffmpeg\`: for a new source, its name, its SHA-256 and its URL in `sources.txt`.
+2. `.\scripts\build-ffmpeg.ps1`, then copy the SHA-256 shown into `scripts\ffmpeg-pins.txt` and into
    `app\src-tauri\licenses\FFMPEG.md`.
-3. Faire de même pour les notices de licence : `licenses\` de l'archive vers `app\src-tauri\licenses\`, et
-   `LICENSE.txt` vers `FFmpeg-LGPL-2.1.txt`.
-4. `.\scripts\setup-ffmpeg.ps1 -Archive <archive> -Force`, puis `cargo test`, les tests ignorés (GPU) et un nouvel
-   installeur.
+3. Do the same for the licence notices: `licenses\` of the archive to `app\src-tauri\licenses\`, and `LICENSE.txt` to
+   `FFmpeg-LGPL-2.1.txt`.
+4. `.\scripts\setup-ffmpeg.ps1 -Archive <archive> -Force`, then `cargo test`, the ignored tests (GPU) and a new
+   installer.
 
-La version majeure de FFmpeg doit rester celle que prend en charge la crate `ffmpeg-next`.
+The FFmpeg major version must stay the one the `ffmpeg-next` crate supports.
 
-**À la publication**, la release GitHub joint l'archive (son URL va alors dans `ffmpeg-pins.txt`) et
-`…-slim-sources.tar` : c'est ainsi que les sources sont fournies, comme le demande la LGPL.
+**On release**, the GitHub release attaches the archive (its URL then goes into `ffmpeg-pins.txt`) and
+`…-slim-sources.tar`: that is how the sources are provided, as the LGPL requires.
 
 ## Licences
 
-- Captuwured : GPL-3.0-or-later (`LICENSE`).
-- FFmpeg : bibliothèques sous LGPL-2.1-or-later, compilées par le projet sans modification des sources, liées
-  dynamiquement et remplaçables par l'utilisateur. Elles contiennent dav1d (BSD-2-Clause), zlib (licence zlib), Opus et
-  libwebp (BSD-3-Clause) et les en-têtes AMD AMF (MIT), dont les notices sont jointes. Version exacte, sources et conditions :
+- Captuwured: GPL-3.0-or-later (`LICENSE`).
+- FFmpeg: libraries under LGPL-2.1-or-later, built by the project without modifying the sources, linked dynamically
+  and replaceable by the user. They contain dav1d (BSD-2-Clause), zlib (zlib licence), Opus and libwebp (BSD-3-Clause)
+  and the AMD AMF headers (MIT), whose notices are included. Exact version, sources and terms:
   `app\src-tauri\licenses\FFMPEG.md`.
-- Crates Rust et paquets npm inclus dans l'app : `app\src-tauri\licenses\THIRD-PARTY.txt`, généré par
+- Rust crates and npm packages bundled into the app: `app\src-tauri\licenses\THIRD-PARTY.txt`, generated by
   `scripts\third-party-licenses.ps1`.
 
-L'installeur copie ces fichiers dans `licenses\` du dossier d'installation.
+The installer copies these files into `licenses\` of the installation folder.
 
-## Utilisation (clipper-cli)
+## Usage (clipper-cli)
 
-`clipper-cli` est l'exécutable de test du moteur vidéo. Le compiler en release :
+`clipper-cli` is the test executable of the video engine. Build it in release:
 
 ```powershell
 cargo build --release -p clipper-cli
 ```
 
-Exemples :
+Examples:
 
 ```powershell
-# Lister les écrans (index, nom, taille, écran principal)
+# List the monitors (index, name, size, primary monitor)
 .\target\release\clipper-cli.exe --list-monitors
 
-# Enregistrer l'écran 1 (sans --monitor ni --window-title : l'écran principal)
+# Record monitor 1 (without --monitor or --window-title: the primary monitor)
 .\target\release\clipper-cli.exe --monitor 1
 
-# Enregistrer la première fenêtre visible dont le titre contient ce texte (titre exact préféré, casse ignorée)
+# Record the first visible window whose title contains this text (exact title preferred, case ignored)
 .\target\release\clipper-cli.exe --window-title "Helldivers"
 ```
 
-Options (toutes facultatives) :
+Options (all optional):
 
-| Option | Rôle | Défaut |
+| Option | Role | Default |
 |---|---|---|
-| `--seconds N` | durée du replay buffer, 1 à 3600 s | 120 |
-| `--fps N` | images par seconde, 1 à 240 | 60 |
-| `--codec hevc\|h264\|av1` | codec vidéo | `hevc` |
-| `--bitrate-mbps N` | débit en Mbps | proportionnel à la résolution et aux fps (~50 Mbps à 3440×1440@60) |
-| `--out DIR` | racine de la bibliothèque : les clips vont dans `DIR\<nom>\` | `%USERPROFILE%\Videos\Captuwured` |
-| `--clip-key KEYS` | raccourci de sauvegarde | `Alt+F10` |
+| `--seconds N` | replay buffer length, 1 to 3600 s | 120 |
+| `--fps N` | frames per second, 1 to 240 | 60 |
+| `--codec hevc\|h264\|av1` | video codec | `hevc` |
+| `--bitrate-mbps N` | bitrate in Mbps | proportional to resolution and fps (~50 Mbps at 3440×1440@60) |
+| `--out DIR` | library root: clips go into `DIR\<name>\` | `%USERPROFILE%\Videos\Captuwured` |
+| `--clip-key KEYS` | save shortcut | `Alt+F10` |
 
-`--monitor` et `--window-title` s'excluent. Pendant l'enregistrement, `Alt+F10` (ou la touche de `--clip-key`) écrit les
-dernières secondes dans `<racine>\<nom>\<nom> AAAA-MM-JJ HH-MM-SS.mp4`, où `<nom>` est `Bureau` pour un écran et le
-titre de la fenêtre pour `--window-title` (depuis le Plan 3 : avant, les clips allaient directement dans `--out` et
-commençaient par `Desktop`). `Ctrl+C` arrête proprement. Journal détaillé : variable `RUST_LOG`
-(ex. `$env:RUST_LOG = "info"`).
+`--monitor` and `--window-title` are mutually exclusive. While recording, `Alt+F10` (or the key of `--clip-key`) writes
+the last seconds to `<root>\<name>\<name> YYYY-MM-DD HH-MM-SS.mp4`, where `<name>` is `Desktop` for a monitor (or
+`Bureau`, when the library already has a folder by that name from an earlier version) and the window title for
+`--window-title` (since Plan 3: before, clips went straight into `--out`). `Ctrl+C` stops cleanly. Detailed log:
+`RUST_LOG` variable (e.g. `$env:RUST_LOG = "info"`).
 
-Ces options ne s'emploient que sans sous-commande ; les sous-commandes (`daemon`, `screenshot`, `games`, `detect`) sont
-décrites plus bas.
+These options only apply without a subcommand; the subcommands (`daemon`, `screenshot`, `games`, `detect`) are
+described below.
 
 ### Audio
 
-Chaque clip contient, après la vidéo, jusqu'à cinq pistes audio AAC 48 kHz stéréo, toujours dans cet ordre (une piste
-absente fait remonter les suivantes) :
+Each clip contains, after the video, up to five AAC 48 kHz stereo audio tracks, always in this order (a missing track
+moves the next ones up):
 
-| # | Piste | `--tracks` | Contenu |
+| # | Track | `--tracks` | Content |
 |---|---|---|---|
-| 1 | Mix | `mix` | tout ce que vous entendez (le système sauf Captuwured) + le micro ; seule piste lue par défaut |
-| 2 | Jeu | `game` | le processus du jeu et ses enfants |
-| 3 | Voix | `voice` | Discord (`Discord.exe`, `DiscordPTB.exe` ou `DiscordCanary.exe`, lancé avant l'enregistrement) |
-| 4 | Micro | `mic` | le micro par défaut de Windows (rouvert sur le nouveau micro par défaut s'il change) |
-| 5 | Jeu + Voix + Micro | `gvm` | jeu, voix et micro mélangés, sans les autres sons du PC (musique, notifications) |
+| 1 | Mix | `mix` | everything you hear (the system except Captuwured) + the mic; the only track played by default |
+| 2 | Game | `game` | the game process and its children |
+| 3 | Voice | `voice` | Discord (`Discord.exe`, `DiscordPTB.exe` or `DiscordCanary.exe`, started before recording) |
+| 4 | Mic | `mic` | the default Windows microphone (reopened on the new default mic if it changes) |
+| 5 | Game + Voice + Mic | `gvm` | game, voice and mic mixed, without the other PC sounds (music, notifications) |
 
-Les pistes se choisissent ainsi (par défaut : les cinq) :
+The track titles written in the file are the English ones above; clips recorded by earlier versions, with French
+titles (Jeu, Voix, Micro), are still read.
 
-| Option | Rôle |
+Tracks are chosen like this (default: all five):
+
+| Option | Role |
 |---|---|
-| `--tracks mix,game,voice,mic,gvm` | pistes à enregistrer, séparées par des virgules ; l'ordre donné n'a pas d'effet |
-| `--no-mic` | n'enregistre pas le micro : ni piste Micro, ni micro dans Mix et Jeu + Voix + Micro |
-| `--no-voice` | retire la piste Voix et Discord de Jeu + Voix + Micro (Discord reste dans Mix, qui contient tout ce que vous entendez) |
-| `--game-exe NOM.exe` | exécutable du jeu, pour les pistes Jeu et Jeu + Voix + Micro |
-| `--no-audio` | aucune piste audio (incompatible avec les options ci-dessus) |
+| `--tracks mix,game,voice,mic,gvm` | tracks to record, comma-separated; the order given has no effect |
+| `--no-mic` | does not record the mic: no Mic track, no mic in Mix and Game + Voice + Mic |
+| `--no-voice` | removes the Voice track and Discord from Game + Voice + Mic (Discord stays in Mix, which holds everything you hear) |
+| `--game-exe NAME.exe` | game executable, for the Game and Game + Voice + Mic tracks |
+| `--no-audio` | no audio track (incompatible with the options above) |
 
-Le processus du jeu vient de la fenêtre capturée avec `--window-title`, ou de `--game-exe` (prioritaire ; c'est la
-racine de l'arbre des processus de cet exécutable qui est suivie). Avec
-`--monitor` sans `--game-exe`, il n'y a pas de jeu connu : les pistes Jeu et Jeu + Voix + Micro sont absentes, avec un
-avertissement. Si l'exécutable de `--game-exe` n'est pas lancé, l'enregistrement démarre quand même, sans lui
-(avertissement). De même, sans Discord lancé au démarrage la piste Voix est absente, et sans micro la piste Micro.
+The game process comes from the window captured with `--window-title`, or from `--game-exe` (which wins; the root of
+the process tree of that executable is followed). With `--monitor` and no `--game-exe`, no game is known: the Game and
+Game + Voice + Mic tracks are missing, with a warning. If the `--game-exe` executable is not running, recording starts
+anyway, without it (warning). Likewise, without Discord running at start the Voice track is missing, and without a mic
+the Mic track.
 
-Au démarrage, `clipper-cli` affiche les pistes réellement enregistrées (`Audio tracks: …`), puis les avertissements
-(`Audio warning: …`) ; un problème audio en cours d'enregistrement (micro débranché, source perdue) est signalé de la
-même façon, et la vidéo continue toujours. L'audio exige Windows 10 2004 (build 19041) ou plus récent ; en dessous, la
-vidéo est enregistrée sans audio.
+At start, `clipper-cli` shows the tracks actually recorded (`Audio tracks: …`), then the warnings (`Audio warning: …`);
+an audio problem during recording (mic unplugged, source lost) is reported the same way, and the video always goes on.
+Audio requires Windows 10 2004 (build 19041) or later; below that, the video is recorded without audio.
 
-Pour écouter une piste séparée dans VLC : menu Audio → Piste audio.
+To listen to a separate track in VLC: Audio menu → Audio Track.
 
-Exemples :
+Examples:
 
 ```powershell
-# Écran 1, son du jeu suivi par son exécutable
+# Monitor 1, game sound followed by its executable
 .\target\release\clipper-cli.exe --monitor 1 --game-exe StarCitizen.exe
 
-# Fenêtre du jeu, seulement le mix et le micro
+# Game window, only the mix and the mic
 .\target\release\clipper-cli.exe --window-title "Helldivers" --tracks mix,mic
 ```
 
-## Daemon, screenshots et profils
+## Daemon, screenshots and profiles
 
-### Commandes
+### Commands
 
 ```powershell
-# Daemon : détecte le jeu au premier plan, démarre le buffer avec son profil, clips et screenshots aux raccourcis
+# Daemon: detects the game in the foreground, starts the buffer with its profile, clips and screenshots on the shortcuts
 .\target\release\clipper-cli.exe daemon
 
-# Un screenshot de l'écran sous la souris (ou --monitor N, ou --window-title "texte")
+# A screenshot of the monitor under the mouse (or --monitor N, or --window-title "text")
 .\target\release\clipper-cli.exe screenshot
-# Screenshot agrandi 2× d'une fenêtre (hotsampling, jeu fenêtré ou sans bordure), copié dans le presse-papier
+# A 2× enlarged screenshot of a window (hotsampling, windowed or borderless game), copied to the clipboard
 .\target\release\clipper-cli.exe screenshot --window-title "Star Citizen" --hotsample 2 --clipboard
 
-# Jeux intégrés, profils et exécutables exclus ; ajouter un profil
+# Built-in games, profiles and excluded executables; add a profile
 .\target\release\clipper-cli.exe games list
 .\target\release\clipper-cli.exe games add ARCRaiders.exe --name "ARC Raiders"
 
-# Ce que la détection voit au premier plan, chaque seconde (pour relever le nom d'exécutable d'un jeu)
+# What detection sees in the foreground, every second (to find out a game's executable name)
 .\target\release\clipper-cli.exe detect
 ```
 
-Toutes ces commandes acceptent `--config-dir DIR` pour lire les réglages ailleurs que dans
-`%APPDATA%\Captuwured` (tests). `daemon` et `detect` s'arrêtent avec `Ctrl+C`.
+All these commands accept `--config-dir DIR` to read the settings somewhere other than `%APPDATA%\Captuwured` (tests).
+`daemon` and `detect` stop with `Ctrl+C`.
 
-Au démarrage, `daemon` affiche le chemin de `config.toml`, le dossier des profils, la bibliothèque et les trois
-raccourcis, puis une ligne horodatée par événement : jeu lancé ou arrêté, buffer démarré (taille, fps, codec, débit,
-pistes) ou arrêté (et pourquoi), clip ou screenshot enregistré (chemin, temps), avertissements (dont
-« HDR non pris en charge en V1 ») et erreurs.
+At start, `daemon` shows the path of `config.toml`, the profiles folder, the library and the three shortcuts, then one
+timestamped line per event: game started or stopped, buffer started (size, fps, codec, bitrate, tracks) or stopped (and
+why), clip or screenshot saved (path, time), warnings (including the HDR one) and errors.
 
-`detect` attend environ 2 s avant sa première ligne (le temps de mesurer l'utilisation 3D d'une fenêtre inconnue), puis affiche
-chaque seconde : l'exécutable et le PID de la fenêtre au premier plan, si elle couvre son écran, le verdict (jeu connu,
-pas un jeu, candidat), l'utilisation 3D, la décision et le jeu courant.
+`detect` waits about 2 s before its first line (the time to measure the 3D usage of an unknown window), then shows every
+second: the executable and PID of the foreground window, whether it covers its monitor, the verdict (known game, not a
+game, candidate), the 3D usage, the decision and the current game.
 
-### Détection et buffer
+### Detection and buffer
 
-- Un exécutable connu (jeu intégré, voir `games list`, ou jeu avec un profil) est un jeu, même fenêtré.
-- Une autre fenêtre est un jeu si elle couvre tout son écran (plein écran ou sans bordure) et utilise le moteur 3D du
-  GPU. Navigateurs, Discord, lecteurs vidéo, explorateur… ne le sont jamais (liste intégrée, plus
-  `[detection] exclude` de `config.toml`). Un exécutable exclu n'est jamais un jeu, même s'il a un profil. Réglages,
-  Détection : « Jeux en cours… » liste les programmes qui ont une fenêtre ouverte (le jeu détecté en tête), un clic
-  exclut le sien ; « Choisir un .exe… » exclut un fichier choisi.
-- La détection n'ouvre aucun handle sur le processus du jeu, rien n'y est injecté. Une fois le jeu détecté, l'app lit
-  seulement le chemin de son .exe (droit de requête limité) pour en extraire l'icône ; si Windows le refuse, pas
-  d'icône.
-- Jeu détecté : un profil (`profiles\<exe>.toml`, qui hérite de tout) est créé s'il n'en a pas, nommé d'après le nom
-  de produit de son .exe (« STAR WARS Battlefront » plutôt que « starwarsbattlefront »), sinon d'après le titre de sa
-  fenêtre ; puis le buffer démarre avec le profil du jeu (`auto_buffer = true`). Jeu quitté : le buffer s'arrête, mais
-  reste sauvegardable 60 s (`Alt+F10`).
-- `Alt+F9` démarre ou arrête le buffer ; sans jeu, il enregistre l'écran sous la souris dans le dossier `Bureau`.
-- `Alt+F1` : en jeu, screenshot de la fenêtre du jeu, à la taille de l'écran ; hors jeu, de l'écran sous la souris.
-  PNG sans perte, curseur jamais dessiné.
-- `Alt+F2` : en jeu, capture agrandie (hotsampling) au facteur du profil (`hotsampling_factor`, 2 à 4) ; jeu en
-  fenêtre ou sans bordure seulement, sinon capture normale. Hors jeu, capture normale de l'écran sous la souris.
+- A known executable (built-in game, see `games list`, or a game with a profile) is a game, even windowed.
+- Another window is a game if it covers its whole monitor (fullscreen or borderless) and uses the GPU's 3D engine.
+  Browsers, Discord, video players, Explorer… never are (built-in list, plus `[detection] exclude` in `config.toml`).
+  An excluded executable is never a game, even if it has a profile. Settings, Detection: "Running games…" lists the
+  programs that have an open window (the detected game first), a click excludes its executable; "Choose a .exe…"
+  excludes a chosen file.
+- Detection opens no handle on the game process; nothing is injected into it. Once the game is detected, the app only
+  reads the path of its .exe (limited query right) to extract its icon; if Windows refuses, no icon.
+- Game detected: a profile (`profiles\<exe>.toml`, which inherits everything) is created if it has none, named after
+  the product name of its .exe ("STAR WARS Battlefront" rather than "starwarsbattlefront"), otherwise after its window
+  title; then the buffer starts with the game's profile (`auto_buffer = true`). Game closed: the buffer stops, but can
+  still be saved for 60 s (`Alt+F10`).
+- `Alt+F9` starts or stops the buffer; without a game, it records the monitor under the mouse into the `Desktop`
+  folder.
+- `Alt+F1`: in game, a screenshot of the game window, at the monitor's size; outside a game, of the monitor under the
+  mouse. Lossless PNG, cursor never drawn.
+- `Alt+F2`: in game, an enlarged capture (hotsampling) at the profile's factor (`hotsampling_factor`, 2 to 4); windowed
+  or borderless games only, otherwise a normal capture. Outside a game, a normal capture of the monitor under the
+  mouse.
 
-Fichiers : `%USERPROFILE%\Videos\Captuwured\<Jeu>\<Jeu> AAAA-MM-JJ HH-MM-SS.mp4|png` (` (2)`… si le nom est
-pris), `<Jeu>` = `Bureau` hors jeu. La racine se change avec `library_dir` dans `config.toml`.
+Files: `%USERPROFILE%\Videos\Captuwured\<Game>\<Game> YYYY-MM-DD HH-MM-SS.mp4|png` (` (2)`… if the name is taken),
+`<Game>` = `Desktop` outside a game (`Bureau` in a library that already has that folder from an earlier version). The
+root is changed with `library_dir` in `config.toml`.
 
-Le PNG reste l'original d'un screenshot. « Exporter en… » (menu d'un screenshot dans la bibliothèque) en écrit une
-copie **JPEG** (qualité ≈ 95 %) ou **WebP** (avec perte, qualité 90) à côté de lui, même nom, extension `.jpg` ou
-`.webp` (` (2)`… si le nom est pris). La copie n'entre pas dans la bibliothèque (seuls les `.mp4` et `.png` en sont) :
-la notification « Copie exportée : <nom> » propose « Ouvrir le dossier ».
+The PNG stays the original of a screenshot. "Export as…" (menu of a screenshot in the library) writes a **JPEG** copy
+(quality ≈ 95 %) or a **WebP** copy (lossy, quality 90) next to it, same name, extension `.jpg` or `.webp` (` (2)`… if
+the name is taken). The copy does not enter the library (only `.mp4` and `.png` files do): the notice
+"Copy exported: <name>" offers "Open folder".
 
-### Raccourcis
+### Shortcuts
 
-| Action | Défaut | Clé de `[hotkeys]` |
+| Action | Default | Key in `[hotkeys]` |
 |---|---|---|
-| Enregistrer un clip | `Alt+F10` | `clip` |
+| Save a clip | `Alt+F10` | `clip` |
 | Screenshot | `Alt+F1` | `screenshot` |
-| Capture agrandie (hotsampling) | `Alt+F2` | `hotsample_screenshot` |
-| Démarrer / arrêter le buffer | `Alt+F9` | `toggle_buffer` |
+| Enlarged capture (hotsampling) | `Alt+F2` | `hotsample_screenshot` |
+| Start / stop the buffer | `Alt+F9` | `toggle_buffer` |
 
-Si une combinaison est déjà prise par un autre programme, le daemon refuse de démarrer et le dit : en choisir une autre
-dans `config.toml`, par exemple `screenshot = "Ctrl+Alt+F1"` (modificateurs `Ctrl`, `Alt`, `Shift`, `Win`, touches
-`F1` à `F24`, lettres, chiffres).
+If a combination is already taken by another program, the daemon refuses to start and says so: choose another one in
+`config.toml`, for example `screenshot = "Ctrl+Alt+F1"` (modifiers `Ctrl`, `Alt`, `Shift`, `Win`, keys `F1` to `F24`,
+letters, digits).
 
-`hotsample_screenshot = ""` : pas de touche de capture agrandie (cette clé seulement peut rester vide). Un `config.toml`
-d'avant cette touche qui utilise déjà `Alt+F2` pour une autre action se lit sans erreur : la capture agrandie reste
-alors sans touche (avertissement dans le journal), à choisir dans Réglages › Raccourcis.
+`hotsample_screenshot = ""`: no enlarged capture key (only this key may stay empty). A `config.toml` from before this
+key that already uses `Alt+F2` for another action is read without error: the enlarged capture then has no key (warning
+in the log), to be chosen in Settings › Shortcuts.
 
-### Réglages et profils
+### Settings and profiles
 
-- `%APPDATA%\Captuwured\config.toml` : réglages généraux et profil par défaut `[profile]`. Écrit avec ses
-  commentaires au premier lancement. S'il est invalide, le daemon ne démarre pas et indique la ligne et la colonne.
-- `%APPDATA%\Captuwured\profiles\<exe>.toml` : un fichier par jeu, qui ne contient que ce qui change par rapport à
-  `[profile]`. Un profil invalide (clé mal écrite, valeur hors limites) est ignoré avec un avertissement qui nomme le
-  fichier et la clé. Un profil ajouté pendant que le daemon tourne est pris en compte dans la seconde.
+- `%APPDATA%\Captuwured\config.toml`: general settings and the default profile `[profile]`. Written with its comments
+  at first launch. If it is invalid, the daemon does not start and gives the line and the column.
+- `%APPDATA%\Captuwured\profiles\<exe>.toml`: one file per game, which only contains what differs from `[profile]`. An
+  invalid profile (misspelt key, value out of range) is ignored with a warning that names the file and the key. A
+  profile added while the daemon runs is taken into account within a second.
 
-Exemple, `profiles\StarCitizen.toml` :
+Example, `profiles\StarCitizen.toml`:
 
 ```toml
 exe = "StarCitizen.exe"
 name = "Star Citizen"
 fps = 120
 codec = "av1"
-resolution = "1440p"     # native, 720p, 900p, 1080p, 1440p, 2160p (jamais d'agrandissement)
-hotsampling_factor = 3   # 2 à 4, pour la touche de capture agrandie (Alt+F2)
+resolution = "1440p"     # native, 720p, 900p, 1080p, 1440p, 2160p (never upscaled)
+hotsampling_factor = 3   # 2 to 4, for the enlarged capture key (Alt+F2)
 ```
 
-Clés d'un profil : `auto_buffer`, `buffer_seconds`, `resolution`, `fps`, `bitrate_mbps` (`"auto"` ou un nombre),
-`codec`, `tracks`, `mic`, `voice`, `hotsampling_factor` (voir les commentaires de `config.toml`), et celles du partage
-(voir « Partage »). L'ancien interrupteur `hotsampling = true|false` est encore lu sans erreur, mais ignoré (la touche
-`Alt+F2` le remplace) et retiré à la prochaine sauvegarde du profil. `resolution = "900p"` se place entre 720p et
-1080p : l'image est réduite à 900 pixels de haut, format d'image gardé, et jamais agrandie (une source plus petite reste
-telle quelle).
+Profile keys: `auto_buffer`, `buffer_seconds`, `resolution`, `fps`, `bitrate_mbps` (`"auto"` or a number), `codec`,
+`tracks`, `mic`, `voice`, `hotsampling_factor` (see the comments of `config.toml`), and the sharing ones (see
+"Sharing"). The former switch `hotsampling = true|false` is still read without error, but ignored (the `Alt+F2` key
+replaces it) and removed the next time the profile is saved. `resolution = "900p"` sits between 720p and 1080p: the
+image is reduced to 900 pixels high, aspect ratio kept, and never enlarged (a smaller source stays as it is).
 
-## Éditeur
+## Editor
 
-L'éditeur coupe un clip, le rogne, en règle le son piste par piste et en exporte une copie. **L'original n'est jamais
-modifié** : ni réécrit, ni renommé, ni déplacé.
+The editor trims a clip, crops it, sets its sound track by track and exports a copy. **The original is never
+modified**: not rewritten, not renamed, not moved.
 
-### Ouvrir
+### Open
 
-« Éditer » dans la bibliothèque : menu d'une carte, barre d'outils de la sélection ou touche `E` sur un clip
-sélectionné. Seuls les clips s'éditent, pas les screenshots. Il n'y a qu'une fenêtre d'éditeur : « Éditer » sur un
-autre clip la réutilise. Elle est détruite à la fermeture, avec ses fichiers temporaires.
+"Edit" in the library: menu of a card, toolbar of the selection or the `E` key on a selected clip. Only clips can be
+edited, not screenshots. There is only one editor: "Edit" on another clip reuses it. It is destroyed when closed, with
+its temporary files.
 
-La vidéo est lue telle quelle par la fenêtre. Si WebView2 ne sait pas lire le HEVC (extension HEVC de Windows
-absente), l'app fabrique une copie d'aperçu H.264 (1280 px de large au plus), avec une progression ; elle ne sert qu'à
-l'aperçu, l'export part toujours de l'original. Chaque piste audio est lue à part, avec son volume, et calée sur
-l'image.
+The video is played as it is by the window. If WebView2 cannot play HEVC (Windows HEVC extension missing), the app
+makes an H.264 preview copy (1280 px wide at most), with a progress bar; it only serves the preview, the export always
+starts from the original. Each audio track is played separately, with its volume, and kept in sync with the picture.
 
-### Couper, rogner, régler le son
+### Cut, crop, set the sound
 
-- **Frise** : poignées de début et de fin ; « Couper ici » découpe à la tête de lecture ; un morceau peut être retiré
-  (hachuré) puis rétabli. La durée affichée est celle après coupes, et la lecture saute les passages retirés.
-- **Format** :
-  - **Original** : l'image telle quelle, ou rognée avec « Rogner… » (proportions libres, 16:9, 4:3 ou 1:1) ;
-  - **Vertical · rognage** : un cadre 9:16 sur toute la hauteur, qu'on déplace horizontalement, fixe sur tout le clip ;
-  - **Vertical · fond flou** : l'image entière, centrée, sur un fond fait de la même image agrandie et floutée.
-- **Son** :
-  - **Son d'origine** : le Mix tel quel, un volume et un bouton muet ;
-  - **Pistes séparées** : Jeu, Voix et Micro (celles présentes dans le clip), chacune avec son volume (0 à 200 %) et
-    son muet ; le son exporté est leur somme, sans les autres sons du PC. Toucher une piste passe dans ce mode.
-  - Tout s'entend en direct pendant la lecture. La piste Jeu + Voix + Micro n'est pas proposée.
+- **Timeline**: start and end handles; "Split here" splits at the playhead; a section can be removed (hatched) then
+  restored. The duration shown is the one after cuts, and playback skips the removed sections.
+- **Format**:
+  - **Original**: the picture as it is, or cropped with "Crop…" (free proportions, 16:9, 4:3 or 1:1);
+  - **Vertical · crop**: a 9:16 frame over the full height, moved horizontally, fixed over the whole clip;
+  - **Vertical · blurred background**: the whole picture, centred, on a background made of the same picture enlarged
+    and blurred.
+- **Sound**:
+  - **Original sound**: the Mix as it is, one volume and a mute button;
+  - **Separate tracks**: Game, Voice and Mic (those present in the clip), each with its volume (0 to 200 %) and its
+    mute; the exported sound is their sum, without the other PC sounds. Touching a track switches to this mode.
+  - Everything is heard live during playback. The Game + Voice + Mic track is not offered.
 
-Les réglages sont **enregistrés au fil de l'eau** dans `library.db`, liés au clip : ils survivent au renommage et au
-déplacement du fichier, et disparaissent avec lui. « Tout réinitialiser » revient au clip brut. Si le fichier a changé
-de durée, les coupes sont ramenées dans le clip, avec un avertissement.
+The settings are **saved as you go** in `library.db`, tied to the clip: they survive renaming and moving the file, and
+disappear with it. "Reset all" goes back to the raw clip. If the file's duration changed, the cuts are brought back
+inside the clip, with a warning.
 
-### Raccourcis
+### Shortcuts
 
-| Touche | Action |
+| Key | Action |
 |---|---|
-| `Espace` | lire / pause (partout sauf dans un champ de texte) |
-| `I` / `O` | début / fin à la tête de lecture |
-| `S` | couper ici |
-| `Suppr` | retirer ou rétablir le passage choisi |
-| `Ctrl+Z` | annuler |
-| `Ctrl+Y` ou `Ctrl+Maj+Z` | rétablir |
-| Flèches (`Maj` : grand pas) | déplacer la poignée ou le cadre qui a le focus |
+| `Space` | play / pause (everywhere except in a text field) |
+| `I` / `O` | start / end at the playhead |
+| `S` | split here |
+| `Del` | remove or restore the chosen section |
+| `Ctrl+Z` | undo |
+| `Ctrl+Y` or `Ctrl+Shift+Z` | redo |
+| Arrows (`Shift`: big step) | move the focused handle or frame |
 
-### Exporter
+### Export
 
-« Exporter… » ouvre le panneau : fichier, format, préréglage, qualité (**Rapide** ou **Précis**, pas de débit à
-régler) et nom du fichier.
+"Export…" opens the panel: file, format, preset, quality (**Fast** or **Precise**, no bitrate to set) and file name.
 
-**Fichier** (MP4 par défaut) :
+**File** (MP4 by default):
 
-| Fichier | Contenu | Rapide |
+| File | Content | Fast |
 |---|---|---|
-| MP4 | vidéo selon le format et le préréglage (voir ci-dessous), pistes AAC | oui, aux conditions ci-dessous |
-| MKV | comme le MP4, dans un conteneur Matroska | oui, aux mêmes conditions |
-| WebM (AV1) | vidéo AV1 (AMF), son Opus | non : toujours réencodé |
-| GIF animé | 480 px de haut au plus (largeur en proportion), 15 i/s au plus (un clip plus lent garde les siennes), sans son, une palette par image | non : toujours recalculé |
-| Audio seul (M4A) | les pistes audio de la copie, en AAC, sans image | non : toujours réencodé |
+| MP4 | video according to the format and the preset (see below), AAC tracks | yes, on the conditions below |
+| MKV | like MP4, in a Matroska container | yes, on the same conditions |
+| WebM (AV1) | AV1 video (AMF), Opus sound | no: always re-encoded |
+| Animated GIF | 480 px high at most (width in proportion), 15 fps at most (a slower clip keeps its own), no sound, one palette per frame | no: always re-rendered |
+| Audio only (M4A) | the audio tracks of the copy, in AAC, without picture | no: always re-encoded |
 
-Au-delà de 30 s, un GIF n'est pas refusé, mais le panneau prévient : « Un GIF de plus de 30 s est très lourd :
-préférez un clip plus court. ». Un clip sans aucune piste à exporter est refusé en audio seul : « Ce clip n'a pas de
-son. », et aucun fichier n'est écrit.
+Beyond 30 s, a GIF is not refused, but the panel warns: "A GIF over 30 s is very heavy: prefer a shorter clip.". A
+clip without any track to export is refused as audio only: "This clip has no sound.", and no file is written.
 
-- **Rapide** : l'image est copiée sans réencodage. Les coupes tombent sur les images clés (une par seconde dans les
-  clips de l'app) : un début de morceau recule à l'image clé précédente, on ne perd donc jamais ce qu'on voulait
-  garder. La frise montre les coupes ajustées et le panneau l'écart. Le son est toujours réencodé (AAC). Possible
-  seulement en format Original, sans rognage, et pour une vidéo sans B-frames (c'est le cas des clips de l'app).
-- **Précis** : l'image est réencodée par l'encodeur AMF, coupée à l'image près. En format Original : codec de
-  l'original (H.264 s'il est inconnu), débit de l'original ramené à la surface gardée (4 Mbit/s au moins).
-- **Original** garde en tête un Mix (d'origine, ou recalculé en Pistes séparées), puis Jeu, Voix et Micro avec leurs
-  volumes : la copie reste éditable.
-- **Vertical** (les deux) : toujours précis, H.264 1080×1920 (16 Mbit/s au-delà de 30 fps, 10 Mbit/s sinon), une
-  seule piste audio (le mix), MP4 faststart (lecture immédiate sur le web). Le fond flou coûte environ le temps réel
-  sur un clip 1440p à 60 fps.
+- **Fast**: the picture is copied without re-encoding. Cuts fall on keyframes (one per second in the app's clips): the
+  start of a section moves back to the previous keyframe, so nothing you wanted to keep is ever lost. The timeline
+  shows the adjusted cuts and the panel the gap. The sound is always re-encoded (AAC). Only possible in the Original
+  format, without crop, and for a video without B-frames (the case of the app's clips).
+- **Precise**: the picture is re-encoded by the AMF encoder, cut to the frame. In the Original format: the original's
+  codec (H.264 if unknown), the original's bitrate scaled to the area kept (4 Mbit/s at least).
+- **Original** keeps a Mix first (as recorded, or recomputed in Separate tracks), then Game, Voice and Mic with their
+  volumes: the copy stays editable.
+- **Vertical** (both): always precise, H.264 1080×1920 (16 Mbit/s above 30 fps, 10 Mbit/s otherwise), a single audio
+  track (the mix), MP4 faststart (instant playback on the web). The blurred background costs about real time on a
+  1440p 60 fps clip.
 
-La copie va dans le même dossier de jeu que l'original : `<nom de l'original> (édité).mp4` (Original) ou
-`<nom de l'original> (vertical).mp4`, avec ` (2)`, ` (3)`… si le nom est pris (l'extension est celle du fichier
-choisi : `.mkv`, `.webm`, `.gif`, `.m4a`). Elle est écrite via un `.part` puis renommée. Une copie MP4 apparaît aussitôt
-dans la bibliothèque, au même jeu et à la date de l'original ; les autres n'y entrent pas (seuls les `.mp4` et `.png`
-sont des médias). Un export annulé ou raté ne laisse aucun fichier.
+The copy goes into the same game folder as the original: `<original name> (edited).mp4` (Original; `(édité)` when the
+app is in French) or `<original name> (vertical).mp4`, with ` (2)`, ` (3)`… if the name is taken (the extension is the
+one of the chosen file: `.mkv`, `.webm`, `.gif`, `.m4a`). It is written through a `.part` file then renamed. An MP4
+copy appears in the library at once, in the same game and at the date of the original; the others do not enter it
+(only `.mp4` and `.png` files are media). A canceled or failed export leaves no file.
 
-L'export tourne en arrière-plan, en priorité minimale, et ne gêne pas le replay buffer : sur une RX 7900 XT, un export
-AMF et l'enregistrement tournent ensemble sans perte d'image (`docs/benchmarks/2026-12-plan-5.md`). Fermer l'éditeur ne
-l'arrête pas ; un toast « Copie exportée : <nom> » annonce la fin, et l'éditeur, s'il est ouvert, propose « Afficher
-dans la bibliothèque », puis « Partager » (voir « Partage ») ; pour une copie MKV, WebM, GIF ou M4A, « Ouvrir le
-dossier » à la place, sans « Partager ». Un seul export de l'éditeur à la fois ; il passe devant
-les copies de partage en attente, sans interrompre celle en cours.
+The export runs in the background, at the lowest priority, and does not disturb the replay buffer: on an RX 7900 XT,
+an AMF export and the recording run together without dropped frames (`docs/benchmarks/2026-12-plan-5.md`). Closing the
+editor does not stop it; a "Copy exported: <name>" toast announces the end, and the editor, if open, offers "Show in
+library", then "Share" (see "Sharing"); for an MKV, WebM, GIF or M4A copy, "Open folder" instead, without "Share".
+One editor export at a time; it goes ahead of the waiting share copies, without interrupting the one in progress.
 
-### Préréglages d'export
+### Export presets
 
-Le panneau « Exporter une copie » de l'éditeur propose, pour le format choisi, le préréglage intégré (« Original »,
-« Vertical · rognage », « Vertical · fond flou ») puis les vôtres : un fichier `.toml` par préréglage dans
-`%APPDATA%\Captuwured\presets\`. Le bouton « Importer… » du panneau y copie un fichier choisi, sans jamais en
-écraser un autre (` (2)`, ` (3)`… si le nom de fichier est pris). Un fichier invalide, ou dont le nom de préréglage
-est déjà pris (majuscules ignorées, intégrés compris), est refusé avec la raison à l'import, et ignoré (noté dans le
-journal) s'il est déposé à la main.
+The "Export a copy" panel of the editor offers, for the chosen format, the built-in preset ("Original",
+"Vertical · crop", "Vertical · blurred background") then yours: one `.toml` file per preset in
+`%APPDATA%\Captuwured\presets\`. The panel's "Import…" button copies a chosen file there, never overwriting another
+one (` (2)`, ` (3)`… if the file name is taken). An invalid file, or one whose preset name is already taken (case
+ignored, built-in ones included), is refused with the reason on import, and ignored (noted in the log) if dropped
+there by hand.
 
-Exemple, `presets\TikTok.toml` :
+Example, `presets\TikTok.toml`:
 
 ```toml
 name = "TikTok 60 s"
 format = "vertical_crop"   # original, vertical_crop, vertical_blur
-width = 1080               # formats verticaux seulement
+width = 1080               # vertical formats only
 height = 1920
 codec = "h264"             # same, h264, hevc
-video_bitrate_mbps = 12    # absent : débit calculé
-max_duration_s = 60        # absent : pas de limite (avertissement seulement)
+video_bitrate_mbps = 12    # absent: bitrate computed
+max_duration_s = 60        # absent: no limit (warning only)
 audio = "mix"              # mix, all
 ```
 
-Seuls `name` et `format` sont obligatoires ; une clé absente prend la valeur du préréglage intégré du format.
-`width` et `height` vont ensemble, sont paires, en 9:16, de 360×640 à 1080×1920. `video_bitrate_mbps` va de 1 à 200.
-Les formats verticaux n'ont que le Mix (`audio = "all"` est refusé). Au-delà de `max_duration_s`, l'export n'est pas
-bloqué : le panneau affiche « Plus long que 60 s : la plateforme refusera peut-être la copie. ». Un préréglage qui
-fixe le codec (autre que `same`), la taille ou le débit exporte toujours en mode Précis.
+Only `name` and `format` are required; a missing key takes the value of the format's built-in preset. `width` and
+`height` go together, are even, in 9:16, from 360×640 to 1080×1920. `video_bitrate_mbps` goes from 1 to 200. Vertical
+formats only have the Mix (`audio = "all"` is refused). Beyond `max_duration_s`, the export is not blocked: the panel
+shows "Longer than 60 s: the platform may refuse the copy.". A preset that sets the codec (other than `same`), the size
+or the bitrate always exports in Precise mode.
 
-## Partage
+## Sharing
 
-Un clip ou un screenshot se partage d'un geste vers trois destinations : **Fireshare** (votre serveur), **Copier pour
-Discord** et les **uploaders ShareX** (`.sxcu`), avec catbox.moe fourni. **L'original n'est jamais modifié** : ce qui
-part est une copie, ou le fichier lu tel quel.
+A clip or a screenshot is shared in one gesture to three destinations: **Fireshare** (your server), **Copy for
+Discord** and **ShareX uploaders** (`.sxcu`), with catbox.moe built in. **The original is never modified**: what
+leaves is a copy, or the file read as it is.
 
-### Partager
+### Share
 
-- Bibliothèque, menu d'une carte :
-  - « Partager » (touche `P` sur la sélection) : vers la destination par défaut du profil du jeu. Si elle n'est pas
-    configurée, les Réglages s'ouvrent (rien n'est partagé) ;
-  - « Partager vers… » : Fireshare (si configuré) en « Fireshare · publique » ou « Fireshare · privée », Copier pour
-    Discord, catbox.moe et vos uploaders ;
-  - « Copier le lien » quand le média est déjà partagé.
-- Éditeur : « Partager » dans le bandeau d'état une fois l'export fini. La copie exportée part telle que vous l'avez
-  réglée, sans nouvelle copie si elle est déjà en H.264 avec une piste au plus et 1080 de haut au plus.
-- Panneau « Partages » de la bibliothèque : partages en cours et récents, avec progression, « Annuler », « Réessayer »
-  et « Copier le lien ». Un envoi automatique retenu par « Après la partie » affiche « En attente de la fin de la
-  partie » ; une vidéo Fireshare rendue publique, « Partagé · publique ». Le panneau s'ouvre en volet flottant, comme
-  celui de l'export. En bas :
-  - « Retirer les indisponibles » retire de la liste les partages échoués, annulés et ceux dont le média n'existe
-    plus ;
-  - « Effacer l'historique » (confirmé dans le panneau) retire tous les partages terminés : les envois en cours
-    continuent et restent dans la liste, et les liens déjà en ligne restent valables.
+- Library, menu of a card:
+  - "Share" (`P` key on the selection): to the default destination of the game's profile. If it is not set up,
+    Settings open (nothing is shared);
+  - "Share to…": Fireshare (if set up) as "Fireshare · public" or "Fireshare · private", Copy for Discord, catbox.moe
+    and your uploaders;
+  - "Copy link" when the media is already shared.
+- Editor: "Share" in the status bar once the export is done. The exported copy leaves as you set it, without a new copy
+  if it is already H.264 with one track at most and 1080 high at most.
+- The library's "Shares" panel: shares in progress and recent ones, with progress, "Cancel", "Try again" and
+  "Copy link". An automatic upload held by "After the game" shows "Waiting for the game to end"; a Fireshare video made
+  public, "Shared · public". The panel opens as a floating pane, like the export one. At the bottom:
+  - "Remove unavailable" removes from the list the failed and canceled shares and those whose media no longer exists;
+  - "Clear history" (confirmed in the panel) removes all finished shares: uploads in progress go on and stay in the
+    list, and links already online stay valid.
 
-  Retirer un partage n'efface que sa ligne et, s'il en avait une, sa copie temporaire (seulement dans le dossier des
-  copies de partage) ; jamais le média lui-même.
-- Réussi : le lien est copié dans le presse-papier, avec la notification `Lien copié : <url>`, et la carte affiche
-  « Partagé ». Un média déjà partagé vers une destination n'est jamais renvoyé : le lien est recopié (pour Discord, la
-  copie est remise dans le presse-papier). Un partage échoué ou annulé se relance.
+  Removing a share only deletes its line and, if it had one, its temporary copy (only in the share copies folder);
+  never the media itself.
+- Success: the link is copied to the clipboard, with the notification `Link copied: <url>`, and the card shows
+  "Shared". A media item already shared to a destination is never sent again: the link is copied again (for Discord,
+  the copy is put back on the clipboard). A failed or canceled share can be started again.
 
-La copie envoyée (Fireshare, `.sxcu`) est un MP4 H.264 faststart : 1080 de haut au plus (format d'image gardé), 60 fps
-au plus, environ 12 Mbit/s en 1080p60 (4 Mbit/s au moins), une piste AAC. Le son est le Mix ; sans Mix, la piste
-« Jeu + Voix + Micro », sinon la piste Jeu, sinon pas de son. Elle est fabriquée dans la file des exports, en
-priorité minimale, puis supprimée une fois le partage fini. Un screenshot part en PNG tel quel.
+The copy sent (Fireshare, `.sxcu`) is an H.264 faststart MP4: 1080 high at most (aspect ratio kept), 60 fps at most,
+about 12 Mbit/s at 1080p60 (4 Mbit/s at least), one AAC track. The sound is the Mix; without a Mix, the
+"Game + Voice + Mic" track, otherwise the Game track, otherwise no sound. It is made in the export queue, at the lowest
+priority, then deleted once the share is done. A screenshot leaves as a PNG as it is.
 
-Un partage coupé (réseau, arrêt du PC) reprend tout seul, y compris au lancement suivant. Les erreurs passagères
-sont réessayées (30 s, 2 min, 10 min, puis toutes les 30 min, 8 essais au plus), les autres passent en échec avec la
-raison en français.
+An interrupted share (network, PC shut down) resumes on its own, including at the next launch. Transient errors are
+retried (30 s, 2 min, 10 min, then every 30 min, 8 attempts at most), the others fail with the reason, in the app's
+language.
 
 ### Fireshare
 
-Réglages → Partage : adresse du serveur, **jeton d'envoi** (créé dans Fireshare : Settings → Security → Upload
-Tokens), et, pour rendre les vidéos publiques, l'identifiant et le mot de passe du compte. « Tester » vérifie le jeton
-et le compte, et dit si le serveur accepte les images.
+Settings → Sharing: server address, **upload token** (created in Fireshare: Settings → Security → Upload Tokens),
+and, to make videos public, the account's user name and password. "Test" checks the token and the account, and says
+whether the server accepts images.
 
-- Le jeton et le mot de passe sont rangés dans le **Gestionnaire d'identification Windows**, jamais dans
-  `config.toml` ni dans le journal : `Captuwured/fireshare/token` et `Captuwured/fireshare/password`. La
-  fenêtre affiche seulement « enregistré ».
-- Une adresse en `http://` est acceptée avec un avertissement : le jeton et le mot de passe passent en clair. Le
-  `https` utilise les certificats de Windows : un serveur signé par votre propre autorité marche si elle est installée
-  dans Windows.
-- Au-delà de 64 Mio, l'envoi se fait par morceaux de 8 Mio et reprend au dernier morceau reçu.
-- Le lien n'est copié qu'une fois que Fireshare a la vidéo (interrogé pendant 10 min au plus).
-- Visibilité : **privée** par défaut (la vidéo est cachée des listes, le lien marche quand même sans compte), à
-  changer par profil (`fireshare_public`) ou au moment de partager (« Fireshare · publique » / « Fireshare · privée »
-  dans « Partager vers… »). En « publique », l'app ouvre une session avec le compte et rend la vidéo publique. Avec la
-  double authentification, elle reste privée et la notification le dit.
-- Un jeu inconnu de Fireshare est renvoyé sans le champ `game`. Un Fireshare trop ancien donne « Mettez Fireshare à
-  jour ». Un serveur sans dossier d'images refuse les screenshots (une seule notification).
+- The token and the password are stored in **Windows Credential Manager**, never in `config.toml` nor in the log:
+  `Captuwured/fireshare/token` and `Captuwured/fireshare/password`. The window only shows "Saved".
+- An `http://` address is accepted with a warning: the token and the password travel in clear text. `https` uses the
+  Windows certificates: a server signed by your own authority works if it is installed in Windows.
+- Above 64 MiB, the upload goes in 8 MiB chunks and resumes at the last chunk received.
+- The link is only copied once Fireshare has the video (polled for 10 min at most).
+- Visibility: **private** by default (the video is hidden from the lists, the link works anyway without an account),
+  to be changed per profile (`fireshare_public`) or when sharing ("Fireshare · public" / "Fireshare · private" in
+  "Share to…"). In "public", the app signs in with the account and makes the video public. With two-step
+  verification on, it stays private and the notification says so.
+- A game unknown to Fireshare is sent without the `game` field. A Fireshare too old gives "Update Fireshare". A server
+  without an image folder refuses screenshots (a single notification).
 
-### Copier pour Discord
+### Copy for Discord
 
-« Copier pour Discord » encode une copie qui tient sous la limite de Discord et la met dans le presse-papier comme
-fichier : la coller avec `Ctrl+V` dans un salon ou un message privé. Rien n'est envoyé sur le réseau.
+"Copy for Discord" encodes a copy that fits under Discord's limit and puts it on the clipboard as a file: paste it with
+`Ctrl+V` in a channel or a direct message. Nothing is sent over the network.
 
-- Limite : `discord_limit_mib`, par défaut **20 Mio** (limite gratuite, docs.discord.com, décembre 2026). Les
-  réglages proposent aussi 50 (Nitro Basic, boost niveau 2), 100 (boost niveau 3) et 500 Mio (Nitro).
-- La copie vise 95 % de la limite. Elle passe en 720p à 30 fps quand le débit manque pour du 1080p à 60 fps ; trop
-  longue même ainsi, elle est refusée avant tout encodage (« Trop long pour Discord, coupez-le dans l'éditeur ou
-  partagez vers Fireshare »). Si elle dépasse quand même, un second essai part à 85 % du débit.
-- Elle reste à côté de l'original, `<nom> (Discord).mp4` (` (2)`… si le nom est pris), et apparaît dans la
-  bibliothèque. Un screenshot est copié comme image (en JPEG seulement si le PNG dépasse la limite).
+- Limit: `discord_limit_mib`, **20 MiB** by default (free limit, docs.discord.com, December 2026). Settings also offer
+  50 (Nitro Basic, boost level 2), 100 (boost level 3) and 500 MiB (Nitro).
+- The copy aims at 95 % of the limit. It goes down to 720p at 30 fps when the bitrate is too low for 1080p at 60 fps;
+  too long even then, it is refused before any encoding ("Too long for Discord: cut it in the Editor or share to
+  Fireshare"). If it still goes over, a second attempt runs at 85 % of the bitrate.
+- It stays next to the original, `<name> (Discord).mp4` (` (2)`… if the name is taken), and appears in the library. A
+  screenshot is copied as an image (as JPEG only if the PNG is over the limit).
 
-### Uploaders ShareX (`.sxcu`) et catbox.moe
+### ShareX uploaders (`.sxcu`) and catbox.moe
 
-- **catbox.moe** est fourni : envoi anonyme, sans compte, fichiers de 200 Mo au plus.
-- « Importer un .sxcu… » (Réglages → Partage) montre d'abord le service, l'adresse et les champs envoyés. L'uploader
-  est gardé dans `%APPDATA%\Captuwured\uploaders\<nom>.sxcu` **sans ses secrets** : chaque valeur d'en-tête, et
-  chaque argument dont le nom contient `key`, `token`, `auth`, `secret`, `pass` ou `hash`, va dans le Gestionnaire
-  d'identification (`Captuwured/uploader/<nom>/<champ>`).
-- Sous-ensemble pris en charge : `POST` ou `PUT`, corps `MultipartFormData` ou `Binary`, `Headers`, `Arguments`,
-  `Parameters`, `URL` et `ErrorMessage` en `{response}` ou `{json:…}` (et `$json:…$`). Le reste (regex, XML, autres
-  corps…) est refusé à l'import avec la raison, comme un fichier de plus de 64 Kio, une adresse qui contient un
-  identifiant ou le nom `catbox.moe`.
-- **Fichier public** : avant le premier envoi vers un uploader, l'app prévient une fois que le fichier devient public
-  chez un hébergeur tiers (accord gardé dans `share.public_ok`). Un profil ne peut choisir cet uploader pour l'envoi
-  automatique qu'une fois l'avertissement accepté. Retirer un uploader, ou en importer un sous le même nom, efface son
-  accord : l'avertissement revient. Un import qui échoue laisse l'ancien uploader et ses secrets intacts.
+- **catbox.moe** is built in: anonymous upload, no account, files of 200 MB at most.
+- "Import a .sxcu…" (Settings → Sharing) first shows the service, the address and the fields sent. The uploader is
+  kept in `%APPDATA%\Captuwured\uploaders\<name>.sxcu` **without its secrets**: every header value, and every argument
+  whose name contains `key`, `token`, `auth`, `secret`, `pass` or `hash`, goes into Credential Manager
+  (`Captuwured/uploader/<name>/<field>`).
+- Supported subset: `POST` or `PUT`, `MultipartFormData` or `Binary` body, `Headers`, `Arguments`, `Parameters`, `URL`
+  and `ErrorMessage` as `{response}` or `{json:…}` (and `$json:…$`). The rest (regex, XML, other bodies…) is refused
+  on import with the reason, like a file over 64 KiB, an address that contains credentials or the name `catbox.moe`.
+- **Public file**: before the first upload to an uploader, the app warns once that the file becomes public at a third
+  party host (consent kept in `share.public_ok`). A profile can only choose that uploader for automatic upload once the
+  warning is accepted. Removing an uploader, or importing one under the same name, clears its consent: the warning
+  comes back. A failed import leaves the old uploader and its secrets untouched.
 
-### Réglages de profil et envoi automatique
+### Profile settings and automatic upload
 
-Section `[share]` de `config.toml` : `default_destination` (`fireshare`, `discord` ou `sxcu:<nom>`), `fireshare_url`,
-`fireshare_user`, `discord_limit_mib`, `upload_limit_mbps` (débit des envois en jeu, 5 Mo/s par défaut), `public_ok`.
+`[share]` section of `config.toml`: `default_destination` (`fireshare`, `discord` or `sxcu:<name>`), `fireshare_url`,
+`fireshare_user`, `discord_limit_mib`, `upload_limit_mbps` (upload rate in game, 5 MB/s by default), `public_ok`.
 
-Clés de profil (fenêtre Réglages, profil du jeu, groupe « Partage ») :
+Profile keys (Settings window, game profile, "Sharing" group):
 
-| Clé | Défaut | Effet |
+| Key | Default | Effect |
 |---|---|---|
-| `upload_auto` | `false` | partager chaque clip sauvegardé |
-| `upload_screenshots` | `false` | partager aussi chaque screenshot |
-| `share_destination` | celle de `[share]` | destination du profil |
-| `upload_when` | `limited` | pendant le jeu : `limited` (débit plafonné), `after_game` (envoi à la fin du jeu), `now` (plein débit) |
-| `fireshare_public` | `false` | vidéos Fireshare publiques |
-| `share_strip_voice` | `false` | copies sans voix ni micro : la piste Jeu seule ; sans piste Jeu, le partage est refusé |
+| `upload_auto` | `false` | share every saved clip |
+| `upload_screenshots` | `false` | also share every screenshot |
+| `share_destination` | the one of `[share]` | the profile's destination |
+| `upload_when` | `limited` | while playing: `limited` (capped rate), `after_game` (upload at the end of the game), `now` (full rate) |
+| `fireshare_public` | `false` | public Fireshare videos |
+| `share_strip_voice` | `false` | copies without voice or mic: the Game track alone; without a Game track, the share is refused |
 
-Le profil d'un média est celui du jeu en cours, sinon celui dont le nom correspond au dossier du média, sinon le
-profil par défaut. L'envoi automatique ne vaut que pour les clips et screenshots pris en jeu, jamais pour un rescan
-ou un export. `upload_when` ne s'applique qu'aux envois automatiques pendant qu'un jeu est détecté : hors jeu, et pour
-tout partage lancé à la main, l'envoi part à plein débit. `after_game` est celui du partage, au moment de la demande :
-l'envoi ne démarre qu'une fois le jeu quitté. Le débit d'un envoi qui part suit le profil du **jeu en cours**, à
-chaque changement de jeu : plafonné pour `limited`, et pour `after_game` (un envoi lancé n'est jamais mis en pause),
-plein débit pour `now`. « Retirer voix/micro » ne s'applique pas à un export de l'éditeur partagé depuis l'éditeur.
+The profile of a media item is the one of the game in progress, otherwise the one whose name matches the media's
+folder, otherwise the default profile. Automatic upload only applies to clips and screenshots taken in game, never to
+a rescan or an export. `upload_when` only applies to automatic uploads while a game is detected: outside a game, and
+for every share started by hand, the upload goes at full rate. `after_game` is the one of the share, at the time of the
+request: the upload only starts once the game is closed. The rate of an upload under way follows the profile of the
+**game in progress**, at every game change: capped for `limited`, and for `after_game` (an upload under way is never
+paused), full rate for `now`. "Remove my voice and mic" (`share_strip_voice`) does not apply to an editor export shared from the editor.
