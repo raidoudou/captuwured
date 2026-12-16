@@ -288,6 +288,7 @@
   "library.notice.open_settings": "Open settings",
   "library.notice.root_missing.text": "Drive unplugged, folder renamed or deleted? Nothing was removed from the list.",
   "library.notice.root_missing.title": "The library folder can't be found.",
+  "library.refresh": "Refresh",
   "library.open_folder": "Open library folder",
   "library.public.text": "Files sent to {name} are public: anyone with the link can see them, and they stay online. Captuwured can't delete them afterwards.",
   "library.public.title": "This file will be public on {name}",

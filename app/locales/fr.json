@@ -288,6 +288,7 @@
   "library.notice.open_settings": "Ouvrir les réglages",
   "library.notice.root_missing.text": "Disque débranché, dossier renommé ou supprimé ? Rien n'a été retiré de la liste.",
   "library.notice.root_missing.title": "Le dossier de la bibliothèque est introuvable.",
+  "library.refresh": "Actualiser",
   "library.open_folder": "Ouvrir le dossier de la bibliothèque",
   "library.public.text": "Les fichiers envoyés à {name} sont publics : toute personne qui a le lien peut les voir, et ils restent en ligne. Captuwured ne peut pas les supprimer ensuite.",
   "library.public.title": "Ce fichier sera public sur {name}",

@@ -282,6 +282,20 @@
     }
   }
 
+  /// « Refresh »: reads the folder again now (files added, renamed or
+  /// deleted by hand), then the list and the games.
+  let refreshing = $state(false)
+  async function refresh() {
+    if (refreshing) return
+    refreshing = true
+    try {
+      await rescan()
+      await Promise.all([load(), loadGames()])
+    } finally {
+      refreshing = false
+    }
+  }
+
   async function readSettings() {
     try {
       const view = await settingsGet()
@@ -832,6 +846,9 @@
       onclick={() => (panelOpen = !panelOpen)}
       ><Icon name="share" size={14} />{t('library.shares.button')}{#if openShares}<span class="count" aria-hidden="true">{openShares}</span>{/if}</button
     >
+    <button class="btn" disabled={refreshing} aria-busy={refreshing} onclick={() => void refresh()}
+      ><Icon name="retry" size={14} />{t('library.refresh')}</button
+    >
     <button class="btn" onclick={() => reveal(null)}><Icon name="folder" size={14} />{t('library.open_folder')}</button>
   </div>
   {/if}
@@ -1044,8 +1061,9 @@
 
   .ph {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 16px;
+    gap: 8px 16px;
     padding: 22px 32px 0;
   }
 
