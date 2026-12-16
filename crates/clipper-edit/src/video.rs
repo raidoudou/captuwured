@@ -293,7 +293,8 @@ fn decode_parts(
 /// The pictures of a clip of the rate of the copy get the slots 0, 1, 2…,
 /// across the cuts too: one is dropped only when it is a whole slot or more
 /// early. Of a clip of a higher rate, the slot `n` is the first picture that
-/// is not before `n/fps` by half a picture of the clip or more: of twice the
+/// is not before `n/fps` by half a picture of the clip (a quarter of a slot
+/// at least) or more: of twice the
 /// rate, every other picture is kept, from the first. A picture that would be
 /// a whole slot or more late (a hole in the source, pictures lost by the
 /// cuts) jumps to its slot: the pictures never drift from the sound by more
@@ -305,7 +306,8 @@ struct Pacer {
     /// Pictures per µs.
     rate: f64,
     /// How early, in slots, a picture has no slot: a whole one, or half a
-    /// picture of the clip when it has more pictures than the copy.
+    /// picture of the clip when it has more pictures than the copy (a
+    /// quarter of a slot at least).
     early: f64,
     /// The slots of the copy.
     slots: i64,
@@ -323,8 +325,11 @@ impl Pacer {
         // A clip of the rate of the copy, slower, or of an unknown rate: its
         // pictures are a slot apart, and only a whole slot is too early (a
         // picture that comes a little early is not dropped).
+        // A quarter of a slot at least: a clip of changing rate may say a
+        // rate far above the one its pictures come at, and one of them a
+        // little early must keep its slot.
         let early = if source_fps.is_finite() && source_fps > fps {
-            fps / source_fps / 2.0
+            (fps / source_fps / 2.0).max(0.25)
         } else {
             1.0
         };
@@ -497,6 +502,9 @@ impl Filter {
         palette: Option<&frame::Video>,
     ) -> Result<Filter, EditError> {
         clipper_core::init()?;
+        // This sets the log callback of FFmpeg for the whole process: any
+        // other callback set later must leave out the duped colours too
+        // (through `is_duped_colour`), or they come back.
         silence_duped_colours();
         let shape = Shape {
             format: first.format(),
@@ -957,6 +965,9 @@ fn gif_palette(
         if !filter.pull(&mut palette)? {
             return Err(nothing());
         }
+        // Given to the second pass at its very start, whatever time the
+        // first pass ended at.
+        palette.set_pts(Some(0));
         Ok(palette)
     })
 }
@@ -1694,17 +1705,13 @@ mod tests {
         assert_eq!(kept(10, 10, 4_400_000, 0), (0..44).collect::<Vec<i64>>());
         assert_eq!(kept(30, 30, 4_400_000, 0), (0..132).collect::<Vec<i64>>());
 
-        // Wherever the first picture is in its slot: never one too many, and
-        // the first picture is always kept. (One short is allowed: a first
-        // picture offset in its slot may leave the last slot without one.)
+        // Wherever the first picture is in its first slot (up to a picture of
+        // the clip late): the first picture is always kept, and every slot
+        // has one, no more.
         for first_us in (0..33_333).step_by(1_111) {
             let pictures = kept(30, 15, 4_400_000, first_us);
             assert_eq!(pictures[0], 0, "first picture at {first_us}");
-            assert!(
-                (65..=66).contains(&pictures.len()),
-                "{} pictures, the first at {first_us}",
-                pictures.len()
-            );
+            assert_eq!(pictures.len(), 66, "the first picture at {first_us}");
         }
 
         // The same across the cuts of the export tests: 48 pictures of 30 a
@@ -1745,6 +1752,21 @@ mod tests {
             .map(|at_us| pacer.slot(at_us))
             .collect();
         assert_eq!(slots, (0..8).map(Some).collect::<Vec<Option<i64>>>());
+    }
+
+    #[test]
+    fn a_clip_that_claims_too_high_a_rate_keeps_its_early_pictures() {
+        // A clip of changing rate that says 240 pictures a second, whose
+        // pictures come 30 a second: one 0.2 slot early still has its slot
+        // (no less than a quarter of a slot is early enough to drop one).
+        let mut pacer = Pacer::new(Rational(30, 1), (240, 1), 4_400_000);
+        let slots: Vec<Option<i64>> = (0..132i64)
+            .map(|picture| {
+                let early_us = if picture == 50 { 6_667 } else { 0 };
+                pacer.slot(picture * 1_000_000 / 30 - early_us)
+            })
+            .collect();
+        assert_eq!(slots, (0..132).map(Some).collect::<Vec<Option<i64>>>());
     }
 
     #[test]

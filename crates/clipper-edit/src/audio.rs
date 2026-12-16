@@ -56,9 +56,10 @@ pub struct AudioPacket {
     pub packet: EncodedPacket,
     /// Samples (per channel, at 48 kHz) the decoder gives at the end of the
     /// packet that are not sound of the copy: the silence an encoder that
-    /// only codes whole frames (Opus) fills its last frame with. 0 for every
-    /// packet but the last of an Opus track. The file says so
-    /// (`DiscardPadding` in a WebM) and players drop them.
+    /// only codes whole frames (Opus) fills its last frame with. Non-zero at
+    /// most on the last packet of an Opus track (0 there too when its sound
+    /// fills whole frames). The file says so (`DiscardPadding` in a
+    /// WebM) and players drop them.
     pub end_padding: u32,
 }
 
@@ -132,8 +133,9 @@ pub(crate) fn audio_streams(plan: &ExportPlan) -> Result<Vec<StreamParams>, Edit
 /// of `plan.audio`, its packets in `plan.audio_codec` (µs, at
 /// [`OutTrack::bitrate_bps`], with the padding at the end of an Opus track:
 /// [`AudioPacket::end_padding`]). The kept parts (`plan.segments_us`) follow
-/// each other without a gap, the first sample at time 0; where a track of the source has no sound, the
-/// copy is silent. `cancel` is checked at every packet read.
+/// each other without a gap, the first sample at time 0; where a track of
+/// the source has no sound, the copy is silent. `cancel` is checked at every
+/// packet read.
 pub fn render_audio(
     path: &Path,
     plan: &ExportPlan,

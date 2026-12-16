@@ -320,6 +320,9 @@ fn end_padding(packet: &Packet) -> u32 {
 /// Declares on `packet` that the last `samples` samples it decodes to are
 /// padding (`AV_PKT_DATA_SKIP_SAMPLES`): the Matroska muxer writes it as the
 /// `DiscardPadding` of the block, and players drop them. Nothing for 0.
+///
+/// Not tied to a container: the side data goes to whatever muxer writes
+/// the packet, and one that has no use for it leaves it out.
 pub(crate) fn set_end_padding(packet: &mut Packet, samples: u32) -> Result<(), EditError> {
     if samples == 0 {
         return Ok(());

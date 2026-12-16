@@ -73,12 +73,15 @@
       clearing = false
       confirming = false
       await tick()
-      // Moved elsewhere in the panel meanwhile: left there.
-      const active = document.activeElement
-      const elsewhere = active !== null && active !== origin && panel.contains(active)
-      if (panel.isConnected && !elsewhere) {
-        const buttons = which === 'history' ? [historyButton, unavailableButton] : [unavailableButton, historyButton]
-        focusAfterClear(buttons, heading).focus()
+      // The panel closed meanwhile: nothing to give the focus to. Moved
+      // elsewhere in the panel meanwhile: left there.
+      if (panel?.isConnected) {
+        const active = document.activeElement
+        const elsewhere = active !== null && active !== origin && panel.contains(active)
+        if (!elsewhere) {
+          const buttons = which === 'history' ? [historyButton, unavailableButton] : [unavailableButton, historyButton]
+          focusAfterClear(buttons, heading).focus()
+        }
       }
     }
   }

@@ -10,12 +10,16 @@
 ///
 /// `pending` must hold less than a frame, as this function leaves it. An
 /// error of `send` is returned at once; the frame it refused is lost.
+///
+/// `frame_len` must not be 0 (a bug of the caller: a debug build stops; a
+/// release build keeps every sample in `pending`, and sends nothing).
 pub fn split_frames<E>(
     pending: &mut Vec<f32>,
     input: &[f32],
     frame_len: usize,
     mut send: impl FnMut(&[f32]) -> Result<(), E>,
 ) -> Result<(), E> {
+    debug_assert!(frame_len > 0, "split_frames: a frame of 0 values");
     if frame_len == 0 {
         // No frame size: nothing can be cut.
         pending.extend_from_slice(input);

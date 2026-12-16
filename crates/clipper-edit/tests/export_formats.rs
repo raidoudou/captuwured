@@ -355,7 +355,9 @@ fn a_gif_is_15_fps_480p_without_sound() {
 
 /// Size of the GIF of `a_gif_is_15_fps_480p_without_sound` when each of its
 /// pictures had a palette of its own (`palettegen=stats_mode=single`,
-/// `paletteuse=new=1`), before the two passes, in bytes.
+/// `paletteuse=new=1`), before the two passes, in bytes. Measured on the
+/// development machine: the clip of the test is made by the `ffmpeg` of the
+/// `PATH`, so another build of it may give another size.
 const GIF_SIZE_WITH_A_PALETTE_PER_PICTURE: usize = 3_945_007;
 
 #[test]

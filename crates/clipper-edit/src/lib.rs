@@ -59,7 +59,9 @@ pub enum EditError {
     Invalid(String),
     /// A picture larger than its export format allows (`max` pixels a
     /// side), or with more pixels than are ever decoded.
-    #[error("a {width}x{height} picture is too large for this format ({max} pixels a side at most)")]
+    #[error(
+        "a {width}x{height} picture is too large: at most {max} pixels a side in this format, and a bounded number of pixels to decode"
+    )]
     TooLarge { width: u32, height: u32, max: u32 },
     #[error(transparent)]
     Core(#[from] clipper_core::CoreError),
