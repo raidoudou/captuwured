@@ -278,8 +278,13 @@ fn main() -> ExitCode {
         .init();
     // The folders of the app's former name take the new one, before any
     // settings file is read.
-    for done in clipper_core::app_dirs::migrate_legacy_dirs() {
+    let migrated = clipper_core::app_dirs::migrate_legacy_dirs();
+    for done in migrated.results() {
         eprintln!("app folder: {done}");
+    }
+    if let Some(message) = migration_error(&migrated, cli.config_dir_given()) {
+        eprintln!("error: {message}");
+        return ExitCode::FAILURE;
     }
     // Physical pixels everywhere (window sizes, detection, hotsampling),
     // before any window exists.
@@ -295,6 +300,36 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+impl Cli {
+    /// Whether the settings are read from a `--config-dir` given on the
+    /// command line rather than from `%APPDATA%`.
+    fn config_dir_given(&self) -> bool {
+        let config = match &self.command {
+            Some(Command::Daemon(args)) => &args.config,
+            Some(Command::Detect(args)) => &args.config,
+            Some(Command::Games {
+                command: GamesCommand::List { config } | GamesCommand::Add { config, .. },
+            }) => config,
+            Some(Command::Screenshot(_)) | None => return false,
+        };
+        config.config_dir.is_some()
+    }
+}
+
+/// Why the CLI must stop after the move of the old folders: the settings
+/// folder of the app's former name could not be taken over, and the
+/// settings would be read from (or written to) a new, empty one. Not when
+/// the settings come from a `--config-dir`.
+fn migration_error(
+    migrated: &clipper_core::app_dirs::LegacyMigration,
+    config_dir_given: bool,
+) -> Option<&'static str> {
+    (!config_dir_given && migrated.settings_left_behind()).then_some(
+        "the settings folder of Raidtech Clipper could not be moved to Captuwured \
+         (see above); close Raidtech Clipper and run this again, or pass --config-dir <DIR>",
+    )
 }
 
 fn run_command(command: Command) -> Result<ExitCode, String> {
@@ -1146,6 +1181,51 @@ mod tests {
 
     fn cli(argv: &[&str]) -> Result<Cli, clap::Error> {
         Cli::try_parse_from(std::iter::once("clipper-cli").chain(argv.iter().copied()))
+    }
+
+    #[test]
+    fn a_given_config_dir_is_recognized_for_each_command() {
+        for argv in [
+            &["daemon", "--config-dir", "D:\\cfg"][..],
+            &["detect", "--config-dir", "D:\\cfg"],
+            &["games", "list", "--config-dir", "D:\\cfg"],
+            &["games", "add", "a.exe", "--config-dir", "D:\\cfg"],
+        ] {
+            assert!(cli(argv).unwrap().config_dir_given(), "{argv:?}");
+        }
+        for argv in [
+            &["daemon"][..],
+            &["detect"],
+            &["games", "list"],
+            &["screenshot"],
+            &[],
+        ] {
+            assert!(!cli(argv).unwrap().config_dir_given(), "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn settings_not_taken_over_stop_the_cli() {
+        use clipper_core::app_dirs::{DirMigration, LegacyMigration};
+        let failed = DirMigration::Failed {
+            from: PathBuf::from(r"C:\x\Raidtech Clipper"),
+            to: PathBuf::from(r"C:\x\Captuwured"),
+            error: "in use".into(),
+        };
+        let roaming = LegacyMigration {
+            roaming: Some(failed.clone()),
+            local: None,
+        };
+        let message = migration_error(&roaming, false).expect("an error");
+        assert!(message.contains("close Raidtech Clipper"), "{message}");
+        assert_eq!(migration_error(&roaming, true), None, "--config-dir");
+
+        let local = LegacyMigration {
+            roaming: None,
+            local: Some(failed),
+        };
+        assert_eq!(migration_error(&local, false), None, "caches only");
+        assert_eq!(migration_error(&LegacyMigration::default(), false), None);
     }
 
     #[test]

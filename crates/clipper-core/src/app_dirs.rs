@@ -5,9 +5,12 @@
 //! The move is a rename of the whole folder, done only when the old one is
 //! there and the new one is not: nothing is ever merged, deleted or
 //! overwritten. When both are there, both stay as they are and the caller
-//! logs it.
+//! logs it. An old `%LOCALAPPDATA%` folder that holds the installed former
+//! version (its program and uninstaller) is not moved either: it goes with
+//! that version's uninstaller.
 
 use std::fmt;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// Name of the app's folders in `%APPDATA%` and `%LOCALAPPDATA%`.
@@ -16,6 +19,10 @@ pub const APP_DIR_NAME: &str = "Captuwured";
 /// Name of these folders before the app was renamed.
 pub const LEGACY_APP_DIR_NAME: &str = "Raidtech Clipper";
 
+/// Files at the top of an old folder that tell an installed former version
+/// is there: its uninstaller and its program.
+const INSTALLED_MARKERS: [&str; 2] = ["uninstall.exe", "raidtech-clipper.exe"];
+
 /// What [`migrate_dir`] did with the folders of one base folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DirMigration {
@@ -23,8 +30,12 @@ pub enum DirMigration {
     Moved { from: PathBuf, to: PathBuf },
     /// Both folders are there: neither was touched.
     BothExist { legacy: PathBuf, current: PathBuf },
-    /// The rename was refused (a file of the old folder in use…): the old
-    /// folder stays where it was.
+    /// The old folder holds the installed former version: not moved, it
+    /// is to be uninstalled.
+    Installed { legacy: PathBuf },
+    /// The rename was refused (a file of the old folder in use…), or the
+    /// folders could not even be looked at: the old folder stays where it
+    /// was.
     Failed {
         from: PathBuf,
         to: PathBuf,
@@ -44,6 +55,12 @@ impl fmt::Display for DirMigration {
                 legacy.display(),
                 current.display()
             ),
+            DirMigration::Installed { legacy } => write!(
+                f,
+                "{} holds the installed former version (Raidtech Clipper): not moved; \
+                 uninstall it from the Windows settings",
+                legacy.display()
+            ),
             DirMigration::Failed { from, to, error } => write!(
                 f,
                 "could not move {} to {}: {error}",
@@ -54,58 +71,111 @@ impl fmt::Display for DirMigration {
     }
 }
 
+/// What the one-time move did in each base folder: `None` where there was
+/// nothing to do (no old folder, or the variable is not set).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LegacyMigration {
+    /// `%APPDATA%`: settings, profiles, index, covers, uploaders.
+    pub roaming: Option<DirMigration>,
+    /// `%LOCALAPPDATA%`: caches, logs, share copies (and the program of an
+    /// installed version).
+    pub local: Option<DirMigration>,
+}
+
+impl LegacyMigration {
+    /// Both results, `%APPDATA%` first.
+    pub fn results(&self) -> impl Iterator<Item = &DirMigration> {
+        self.roaming.iter().chain(self.local.iter())
+    }
+
+    /// The `%APPDATA%` folder of the former name is still there and could
+    /// not be taken over: the settings it holds would be left behind for a
+    /// new, empty folder. Then nothing should be created in the new one.
+    pub fn settings_left_behind(&self) -> bool {
+        matches!(self.roaming, Some(DirMigration::Failed { .. }))
+    }
+}
+
 /// Whether something is at `path`, whatever it is (a link included, even
-/// one that leads nowhere). An error to look counts as « something »: then
-/// nothing is done.
-fn is_taken(path: &Path) -> bool {
-    !matches!(
-        std::fs::symlink_metadata(path),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound
-    )
+/// one that leads nowhere).
+fn exists(path: &Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the old folder `legacy` holds an installed former version.
+fn holds_program(legacy: &Path) -> std::io::Result<bool> {
+    for marker in INSTALLED_MARKERS {
+        if exists(&legacy.join(marker))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// In `base`: renames `Raidtech Clipper` to `Captuwured` when the first is
-/// there and the second is not. `None` when there was nothing to do (no old
-/// folder).
-pub fn migrate_dir(base: &Path) -> Option<DirMigration> {
+/// there and the second is not. `may_hold_program`: `base` is where the
+/// installer puts the program (`%LOCALAPPDATA%`); an old folder with an
+/// installed program in it is then left in place. `None` when there was
+/// nothing to do (no old folder).
+pub fn migrate_dir(base: &Path, may_hold_program: bool) -> Option<DirMigration> {
     let legacy = base.join(LEGACY_APP_DIR_NAME);
     let current = base.join(APP_DIR_NAME);
     match std::fs::symlink_metadata(&legacy) {
         Ok(meta) if meta.is_dir() || meta.file_type().is_symlink() => {}
         // No old folder (or a file of that name: not ours).
+        Err(e) if e.kind() != ErrorKind::NotFound => {
+            return Some(failed(legacy, current, &e));
+        }
         _ => return None,
     }
-    if is_taken(&current) {
-        return Some(DirMigration::BothExist { legacy, current });
+    if may_hold_program {
+        match holds_program(&legacy) {
+            Ok(true) => return Some(DirMigration::Installed { legacy }),
+            Ok(false) => {}
+            Err(e) => return Some(failed(legacy, current, &e)),
+        }
+    }
+    match exists(&current) {
+        Ok(true) => return Some(DirMigration::BothExist { legacy, current }),
+        Ok(false) => {}
+        Err(e) => return Some(failed(legacy, current, &e)),
     }
     Some(match std::fs::rename(&legacy, &current) {
         Ok(()) => DirMigration::Moved {
             from: legacy,
             to: current,
         },
-        Err(e) => DirMigration::Failed {
-            from: legacy,
-            to: current,
-            error: e.to_string(),
-        },
+        Err(e) => failed(legacy, current, &e),
     })
 }
 
-/// [`migrate_dir`] in each of `bases`, in order; what was done or found.
-pub fn migrate_dirs_in(bases: &[PathBuf]) -> Vec<DirMigration> {
-    bases.iter().filter_map(|base| migrate_dir(base)).collect()
+fn failed(from: PathBuf, to: PathBuf, error: &std::io::Error) -> DirMigration {
+    DirMigration::Failed {
+        from,
+        to,
+        error: error.to_string(),
+    }
+}
+
+/// [`migrate_dir`] in the `%APPDATA%` and `%LOCALAPPDATA%` folders given
+/// (`None`: not set, nothing done there).
+pub fn migrate_dirs(roaming: Option<&Path>, local: Option<&Path>) -> LegacyMigration {
+    LegacyMigration {
+        roaming: roaming.and_then(|base| migrate_dir(base, false)),
+        local: local.and_then(|base| migrate_dir(base, true)),
+    }
 }
 
 /// The one-time move of the app's folders in `%APPDATA%` and
-/// `%LOCALAPPDATA%` (those of the two variables that are set). Run before
-/// anything opens a file in them.
-pub fn migrate_legacy_dirs() -> Vec<DirMigration> {
-    let bases: Vec<PathBuf> = ["APPDATA", "LOCALAPPDATA"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-        .map(PathBuf::from)
-        .collect();
-    migrate_dirs_in(&bases)
+/// `%LOCALAPPDATA%`. Run before anything opens a file in them.
+pub fn migrate_legacy_dirs() -> LegacyMigration {
+    let roaming = std::env::var_os("APPDATA").map(PathBuf::from);
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    migrate_dirs(roaming.as_deref(), local.as_deref())
 }
 
 #[cfg(test)]
@@ -128,7 +198,7 @@ mod tests {
         write(&legacy.join("config.toml"), "fps = 60");
         write(&legacy.join("profiles").join("game.exe.toml"), "x");
 
-        let done = migrate_dir(base.path());
+        let done = migrate_dir(base.path(), false);
 
         let current = base.path().join("Captuwured");
         assert_eq!(
@@ -149,7 +219,7 @@ mod tests {
         let current = base.path().join("Captuwured");
         write(&current.join("config.toml"), "new");
 
-        assert_eq!(migrate_dir(base.path()), None);
+        assert_eq!(migrate_dir(base.path(), false), None);
         assert_eq!(read(&current.join("config.toml")), "new");
         assert!(!base.path().join("Raidtech Clipper").exists());
     }
@@ -164,7 +234,7 @@ mod tests {
         write(&current.join("config.toml"), "new");
 
         assert_eq!(
-            migrate_dir(base.path()),
+            migrate_dir(base.path(), false),
             Some(DirMigration::BothExist {
                 legacy: legacy.clone(),
                 current: current.clone()
@@ -184,7 +254,7 @@ mod tests {
         std::fs::create_dir(base.path().join("Captuwured")).unwrap();
 
         assert!(matches!(
-            migrate_dir(base.path()),
+            migrate_dir(base.path(), false),
             Some(DirMigration::BothExist { .. })
         ));
         assert_eq!(read(&legacy.join("config.toml")), "old");
@@ -198,7 +268,7 @@ mod tests {
         write(&base.path().join("Captuwured"), "a file");
 
         assert!(matches!(
-            migrate_dir(base.path()),
+            migrate_dir(base.path(), false),
             Some(DirMigration::BothExist { .. })
         ));
         assert_eq!(read(&legacy.join("config.toml")), "old");
@@ -208,7 +278,7 @@ mod tests {
     #[test]
     fn neither_folder_does_nothing() {
         let base = tempfile::tempdir().unwrap();
-        assert_eq!(migrate_dir(base.path()), None);
+        assert_eq!(migrate_dir(base.path(), true), None);
         assert_eq!(std::fs::read_dir(base.path()).unwrap().count(), 0);
     }
 
@@ -216,30 +286,92 @@ mod tests {
     fn a_file_with_the_old_name_is_not_ours() {
         let base = tempfile::tempdir().unwrap();
         write(&base.path().join("Raidtech Clipper"), "a file");
-        assert_eq!(migrate_dir(base.path()), None);
+        assert_eq!(migrate_dir(base.path(), false), None);
         assert!(!base.path().join("Captuwured").exists());
+    }
+
+    #[test]
+    fn an_installed_former_version_is_not_moved() {
+        for marker in ["uninstall.exe", "raidtech-clipper.exe"] {
+            let base = tempfile::tempdir().unwrap();
+            let legacy = base.path().join("Raidtech Clipper");
+            write(&legacy.join(marker), "MZ");
+            write(&legacy.join("logs").join("app.log"), "log");
+
+            assert_eq!(
+                migrate_dir(base.path(), true),
+                Some(DirMigration::Installed {
+                    legacy: legacy.clone()
+                }),
+                "{marker}"
+            );
+            assert_eq!(read(&legacy.join(marker)), "MZ");
+            assert_eq!(read(&legacy.join("logs").join("app.log")), "log");
+            assert!(!base.path().join("Captuwured").exists());
+        }
+    }
+
+    #[test]
+    fn an_installed_version_wins_over_both_folders() {
+        let base = tempfile::tempdir().unwrap();
+        write(
+            &base.path().join("Raidtech Clipper").join("uninstall.exe"),
+            "MZ",
+        );
+        std::fs::create_dir(base.path().join("Captuwured")).unwrap();
+        assert!(matches!(
+            migrate_dir(base.path(), true),
+            Some(DirMigration::Installed { .. })
+        ));
+    }
+
+    #[test]
+    fn a_program_deeper_down_does_not_count() {
+        let base = tempfile::tempdir().unwrap();
+        let legacy = base.path().join("Raidtech Clipper");
+        write(&legacy.join("shares").join("1").join("uninstall.exe"), "x");
+        assert!(matches!(
+            migrate_dir(base.path(), true),
+            Some(DirMigration::Moved { .. })
+        ));
+    }
+
+    #[test]
+    fn the_program_is_only_looked_for_where_it_is_installed() {
+        let base = tempfile::tempdir().unwrap();
+        write(
+            &base.path().join("Raidtech Clipper").join("uninstall.exe"),
+            "x",
+        );
+        assert!(matches!(
+            migrate_dir(base.path(), false),
+            Some(DirMigration::Moved { .. })
+        ));
     }
 
     #[test]
     fn each_base_folder_is_migrated_on_its_own() {
         let roaming = tempfile::tempdir().unwrap();
         let local = tempfile::tempdir().unwrap();
-        let nothing = tempfile::tempdir().unwrap();
         write(&roaming.path().join("Raidtech Clipper").join("a"), "r");
-        write(&local.path().join("Raidtech Clipper").join("b"), "l");
-        write(&local.path().join("Captuwured").join("c"), "n");
+        write(
+            &local.path().join("Raidtech Clipper").join("uninstall.exe"),
+            "l",
+        );
 
-        let done = migrate_dirs_in(&[
-            roaming.path().to_path_buf(),
-            nothing.path().to_path_buf(),
-            local.path().to_path_buf(),
-        ]);
+        let done = migrate_dirs(Some(roaming.path()), Some(local.path()));
 
-        assert_eq!(done.len(), 2, "{done:?}");
-        assert!(matches!(done[0], DirMigration::Moved { .. }));
-        assert!(matches!(done[1], DirMigration::BothExist { .. }));
+        assert!(matches!(done.roaming, Some(DirMigration::Moved { .. })));
+        assert!(matches!(done.local, Some(DirMigration::Installed { .. })));
+        assert_eq!(done.results().count(), 2);
+        assert!(!done.settings_left_behind());
         assert_eq!(read(&roaming.path().join("Captuwured").join("a")), "r");
-        assert_eq!(read(&local.path().join("Raidtech Clipper").join("b")), "l");
+        assert_eq!(
+            read(&local.path().join("Raidtech Clipper").join("uninstall.exe")),
+            "l"
+        );
+
+        assert_eq!(migrate_dirs(None, None), LegacyMigration::default());
     }
 
     #[test]
@@ -257,7 +389,7 @@ mod tests {
             .open(&file)
             .unwrap();
 
-        let done = migrate_dir(base.path());
+        let done = migrate_dir(base.path(), false);
 
         assert!(
             matches!(done, Some(DirMigration::Failed { .. })),
@@ -269,6 +401,26 @@ mod tests {
     }
 
     #[test]
+    fn settings_left_behind_only_for_a_failed_roaming_folder() {
+        let failed = DirMigration::Failed {
+            from: PathBuf::from(r"C:\a\Raidtech Clipper"),
+            to: PathBuf::from(r"C:\a\Captuwured"),
+            error: "in use".into(),
+        };
+        let both = DirMigration::BothExist {
+            legacy: PathBuf::from("a"),
+            current: PathBuf::from("b"),
+        };
+        let left = |roaming: Option<DirMigration>, local: Option<DirMigration>| {
+            LegacyMigration { roaming, local }.settings_left_behind()
+        };
+        assert!(left(Some(failed.clone()), None));
+        assert!(!left(None, Some(failed.clone())), "caches only");
+        assert!(!left(Some(both), Some(failed)));
+        assert!(!left(None, None));
+    }
+
+    #[test]
     fn what_was_done_reads_in_the_log() {
         let moved = DirMigration::Moved {
             from: PathBuf::from(r"C:\a\Raidtech Clipper"),
@@ -277,6 +429,13 @@ mod tests {
         assert_eq!(
             moved.to_string(),
             r"moved C:\a\Raidtech Clipper to C:\a\Captuwured"
+        );
+        let installed = DirMigration::Installed {
+            legacy: PathBuf::from(r"C:\l\Raidtech Clipper"),
+        };
+        assert!(
+            installed.to_string().contains("uninstall it"),
+            "{installed}"
         );
     }
 }

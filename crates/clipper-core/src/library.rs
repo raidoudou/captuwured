@@ -36,7 +36,9 @@ pub fn default_library_dir() -> Result<PathBuf, CoreError> {
 
 /// The default library in the `videos` folder: `Captuwured`, unless it is
 /// not there and the one of the app's former name, `Raidtech Clipper`, is.
-/// That one is kept, not moved: the index holds the files' full paths.
+/// That one is kept, not moved: the index holds the files' full paths. The
+/// fallback lasts only while `Captuwured` is missing: as soon as that folder
+/// exists (made by hand, say), the default library is it again.
 pub fn library_dir_in(videos: &Path) -> PathBuf {
     let current = videos.join(crate::app_dirs::APP_DIR_NAME);
     let legacy = videos.join(crate::app_dirs::LEGACY_APP_DIR_NAME);
