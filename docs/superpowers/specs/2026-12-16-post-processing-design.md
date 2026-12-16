@@ -36,5 +36,10 @@ Decided with the user on 2026-12-16. Basis for plan 13.
   font, `overlay`, `boxblur`, `scale` lanczos) means a rebuild of that
   FFmpeg, as plan 9 did. `drawtext` needs libfreetype: check it before
   planning.
+- Corrections found while planning (plan 13): `drawtext` needs freetype
+  **and** harfbuzz (C++), so overlays are drawn by the editor page and
+  composited with `overlay`; `eq` and `boxblur` are GPL-only, so the sliders
+  use `exposure`, `colorlevels`, `huesaturation`, `vibrance`,
+  `colortemperature`, `cas`, `vignette`, `noise`, and blurs use `avgblur`.
 - Looks are data (a named set of slider values), so users can save their
   own and the store can sell more later.
