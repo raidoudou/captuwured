@@ -20,6 +20,7 @@ use super::{
     CONFIG_CHANGED, Events, LIBRARY_MOVE_DONE, LIBRARY_MOVE_PROGRESS, blocking, send, titled,
 };
 use crate::host::notify;
+use crate::i18n::{self, LANGUAGE_CHANGED, LanguageView};
 use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, MoveGuard, library_root, lock};
 use crate::status::Toast;
 
@@ -381,8 +382,24 @@ pub(crate) fn settings_save_impl(
         host.start(&config);
     }
     *lock(&state.config) = Ok(config.clone());
+    follow_language(events, &config);
     send(events, CONFIG_CHANGED, &config);
     Ok((settings_view(state, autostart), relocation))
+}
+
+/// The language of the app follows `config` at once: when it changes, the
+/// windows get the new catalog ([`LANGUAGE_CHANGED`]); the commands then
+/// rebuild the tray menu (`republish`), and the toasts shown from now on
+/// are in that language.
+fn follow_language(events: &dyn Events, config: &Config) {
+    if i18n::apply(&config.ui.language) {
+        send(events, LANGUAGE_CHANGED, &i18n::view());
+    }
+}
+
+/// The language in use and its catalog (`language_get`).
+pub(crate) fn language_get_impl() -> LanguageView {
+    i18n::view()
 }
 
 /// `config.toml.bak-<YYYYMMDD-HHMMSS>` next to `file` (local time), with
@@ -438,6 +455,7 @@ pub(crate) fn settings_reset_impl(
             Ok(())
         }
     };
+    follow_language(events, &config);
     send(events, CONFIG_CHANGED, &config);
     applied.map_err(|e| {
         titled(
@@ -506,6 +524,7 @@ pub(crate) fn settings_reload_impl(
             Ok(())
         }
     };
+    follow_language(events, &config);
     send(events, CONFIG_CHANGED, &config);
     Reloaded {
         view: settings_view(state, host.autostart()),
@@ -928,6 +947,13 @@ pub async fn profile_delete(app: AppHandle, exe: String) -> Result<(), String> {
     .await
 }
 
+/// The language in use, its catalog and the languages to choose from: the
+/// front asks once at start, then follows `language-changed`.
+#[tauri::command]
+pub async fn language_get() -> Result<LanguageView, String> {
+    Ok(language_get_impl())
+}
+
 #[tauri::command]
 pub async fn hotkeys_check(hotkeys: HotkeyConfig) -> Result<(), String> {
     hotkeys_check_impl(&hotkeys)
@@ -1122,6 +1148,72 @@ mod tests {
         assert_eq!(
             events.payloads(CONFIG_CHANGED),
             [serde_json::to_value(&config).unwrap()]
+        );
+    }
+
+    #[test]
+    fn a_new_language_applies_at_once_and_is_announced() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        let host = FakeHost::running();
+        let events = Recorder::default();
+        let mut config = Config::default();
+        config.ui.language = "fr".into();
+        settings_save_impl(&state, &host, &events, config.clone(), false, false).unwrap();
+        assert_eq!(crate::i18n::language(), "fr");
+        assert_eq!(crate::i18n::tr("tray.quit", &[]), "Quitter");
+        assert_eq!(events.names(), [LANGUAGE_CHANGED, CONFIG_CHANGED]);
+        let view = &events.payloads(LANGUAGE_CHANGED)[0];
+        assert_eq!(view["code"], "fr");
+        assert_eq!(view["catalog"]["tray.quit"], "Quitter");
+        assert_eq!(view["fallback"]["tray.quit"], "Quit");
+
+        // Saved again without a change of language: no event for it.
+        let events = Recorder::default();
+        config.feedback_sound = false;
+        settings_save_impl(&state, &host, &events, config.clone(), false, false).unwrap();
+        assert_eq!(events.names(), [CONFIG_CHANGED]);
+
+        // Back to the language of Windows (en-US in the tests).
+        let events = Recorder::default();
+        config.ui.language = "system".into();
+        settings_save_impl(&state, &host, &events, config, false, false).unwrap();
+        assert_eq!(events.names(), [LANGUAGE_CHANGED, CONFIG_CHANGED]);
+        assert_eq!(crate::i18n::language(), "en");
+    }
+
+    #[test]
+    fn a_language_changed_by_hand_applies_on_reload_and_reset() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        let host = FakeHost::running();
+        fs::write(
+            state.paths.config_file(),
+            format!("{MINE}[ui]\nlanguage = \"fr\"\n"),
+        )
+        .unwrap();
+        let events = Recorder::default();
+        settings_reload_impl(&state, &host, &events);
+        assert_eq!(crate::i18n::language(), "fr");
+        assert_eq!(events.names(), [LANGUAGE_CHANGED, CONFIG_CHANGED]);
+
+        let events = Recorder::default();
+        settings_reset_impl(&state, &host, &events).unwrap();
+        assert_eq!(crate::i18n::language(), "en");
+        assert_eq!(events.names(), [LANGUAGE_CHANGED, CONFIG_CHANGED]);
+    }
+
+    #[test]
+    fn the_language_view_is_that_of_the_language_in_use() {
+        crate::i18n::set_language("fr");
+        let view = language_get_impl();
+        assert_eq!(view.code, "fr");
+        assert_eq!(
+            view.languages
+                .iter()
+                .map(|l| l.name.as_str())
+                .collect::<Vec<_>>(),
+            ["English", "Français"]
         );
     }
 

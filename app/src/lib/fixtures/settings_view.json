@@ -42,6 +42,7 @@
       "upload_limit_mbps": 5.0
     },
     "ui": {
+      "language": "system",
       "theme": "system"
     }
   },

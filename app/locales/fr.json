@@ -1,0 +1,22 @@
+{
+  "_language": "Français",
+  "_code": "fr",
+  "common.clip_count.one": "{count} clip",
+  "common.clip_count.other": "{count} clips",
+  "settings.general.language.title": "Langue",
+  "settings.general.language.description": "Fenêtres, notifications et menu de la zone de notification.",
+  "settings.general.language.system": "Système ({language})",
+  "settings.general.theme.title": "Thème",
+  "settings.general.theme.description": "Système suit le mode clair ou sombre des applications Windows.",
+  "settings.general.theme.system": "Système",
+  "settings.general.theme.light": "Clair",
+  "settings.general.theme.dark": "Sombre",
+  "tray.open_library": "Ouvrir la bibliothèque",
+  "tray.save_clip": "Enregistrer un clip ({hotkey})",
+  "tray.screenshot": "Screenshot ({hotkey})",
+  "tray.buffer_start": "Démarrer le buffer ({hotkey})",
+  "tray.buffer_stop": "Arrêter le buffer ({hotkey})",
+  "tray.restart_engine": "Redémarrer le moteur",
+  "tray.settings": "Réglages…",
+  "tray.quit": "Quitter"
+}

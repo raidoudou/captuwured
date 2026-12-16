@@ -32,6 +32,7 @@ use super::share::{ShareSettingsView, ShareStartResult, SxcuPreview, UploaderVie
 use crate::covers::Cover;
 use crate::exe_icons::ExeIcon;
 use crate::exports::{ExportEvent, ExportPhase};
+use crate::i18n::{LanguageChoice, LanguageView};
 use crate::shares::{ShareItem, ShareRequest};
 use crate::state::LibraryChange;
 use crate::status::{BufferStatus, EngineStatus};
@@ -347,6 +348,34 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
             }),
         ),
         ("config", json(custom)),
+        // Fixed texts, not the catalogs: they grow with every string.
+        (
+            "language_view",
+            json(LanguageView {
+                code: "fr".into(),
+                system: "fr".into(),
+                languages: vec![
+                    LanguageChoice {
+                        code: "en".into(),
+                        name: "English".into(),
+                    },
+                    LanguageChoice {
+                        code: "fr".into(),
+                        name: "Français".into(),
+                    },
+                ],
+                catalog: [
+                    ("tray.quit".to_string(), "Quitter".to_string()),
+                    ("common.clip_count.one".into(), "{count} clip".into()),
+                ]
+                .into(),
+                fallback: [
+                    ("tray.quit".to_string(), "Quit".to_string()),
+                    ("tray.settings".into(), "Settings…".into()),
+                ]
+                .into(),
+            }),
+        ),
         (
             "profiles_view",
             json(ProfilesView {
@@ -533,6 +562,7 @@ fn the_values_the_front_relies_on() {
         })
     );
     assert_eq!(all["settings_view"]["config"]["ui"]["theme"], "system");
+    assert_eq!(all["settings_view"]["config"]["ui"]["language"], "system");
     assert_eq!(all["media_item"]["kind"], "clip");
     // A tuple of Rust: an array of two in JSON.
     assert!(all["move_report"]["failed"][0][1].is_string());

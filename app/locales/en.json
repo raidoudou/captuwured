@@ -1,0 +1,22 @@
+{
+  "_language": "English",
+  "_code": "en",
+  "common.clip_count.one": "{count} clip",
+  "common.clip_count.other": "{count} clips",
+  "settings.general.language.title": "Language",
+  "settings.general.language.description": "Windows, notifications and the notification area menu.",
+  "settings.general.language.system": "System ({language})",
+  "settings.general.theme.title": "Theme",
+  "settings.general.theme.description": "System follows the light or dark mode of Windows apps.",
+  "settings.general.theme.system": "System",
+  "settings.general.theme.light": "Light",
+  "settings.general.theme.dark": "Dark",
+  "tray.open_library": "Open library",
+  "tray.save_clip": "Save clip ({hotkey})",
+  "tray.screenshot": "Screenshot ({hotkey})",
+  "tray.buffer_start": "Start buffer ({hotkey})",
+  "tray.buffer_stop": "Stop buffer ({hotkey})",
+  "tray.restart_engine": "Restart engine",
+  "tray.settings": "Settings…",
+  "tray.quit": "Quit"
+}

@@ -10,6 +10,7 @@ pub mod editor;
 pub mod exe_icons;
 pub mod exports;
 pub mod host;
+pub mod i18n;
 pub mod icons;
 pub mod logging;
 pub mod protocol;
@@ -122,6 +123,18 @@ fn setup(app: &AppHandle) -> Result<(), String> {
 
     let paths = ConfigPaths::default_dir().map_err(|e| format!("Dossier des réglages : {e}"))?;
     let config = load_config(&paths).map_err(|e| e.to_string());
+    // Before anything is shown: the language packs, then the language of
+    // the settings (that of Windows when they cannot be read).
+    i18n::init(&paths.dir.join(i18n::PACKS_DIR));
+    let language = config
+        .as_ref()
+        .map_or(clipper_core::config::LANGUAGE_SYSTEM, |c| c.ui.language.as_str());
+    i18n::apply(language);
+    tracing::info!(
+        "language {} (setting \"{language}\", Windows {:?})",
+        i18n::language(),
+        i18n::windows_ui_language()
+    );
     let root = library_root(config.as_ref().ok())
         .map_err(|e| format!("Dossier de la bibliothèque : {e}"))?;
     // Set by hand in config.toml (the settings window refuses it): the
@@ -331,6 +344,7 @@ pub fn run() {
             commands::settings::profile_save,
             commands::settings::profile_delete,
             commands::settings::hotkeys_check,
+            commands::settings::language_get,
             commands::engine::hotkeys_suspend,
             commands::engine::engine_request,
             commands::engine::engine_status,
