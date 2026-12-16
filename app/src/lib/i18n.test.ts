@@ -87,6 +87,22 @@ describe('i18n', () => {
     expect(languageOptions('de')).toHaveLength(4)
   })
 
+  it('never breaks on a language code Intl refuses', () => {
+    for (const code of ['de-ab1', 'de-x1', 'not a code', '']) {
+      setLanguage({ ...view('fr', fr), code })
+      expect(tn('common.clip_count', 2)).toBe('2 clips')
+      expect(formatNumber(1.5)).toBe('1.5')
+      expect(formatNumber(1.25, { maximumFractionDigits: 1 })).toBe('1.3')
+    }
+  })
+
+  it('knows a saved code whatever its case', () => {
+    setLanguage({ ...view('en', en), languages: [...LANGUAGES, { code: 'pt-BR', name: 'Português' }] })
+    expect(languageOptions('pt-br')).toHaveLength(4)
+    expect(languageOptions('FR')).toHaveLength(4)
+    expect(languageOptions('de')).toHaveLength(5)
+  })
+
   it('lists the languages, System first', () => {
     setLanguage(view('en', en, 'fr'))
     expect(language().system).toBe('fr')

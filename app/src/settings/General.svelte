@@ -58,7 +58,7 @@
   title={t('settings.general.language.title')}
   description={t('settings.general.language.description')}
 >
-  <Select id="language" class="theme" bind:value={form.language} options={languages} describedby="language-d language-e" />
+  <Select id="language" class="choice" bind:value={form.language} options={languages} describedby="language-d language-e" />
 </Row>
 
 <Row
@@ -67,7 +67,7 @@
   title={t('settings.general.theme.title')}
   description={t('settings.general.theme.description')}
 >
-  <Select id="theme" class="theme" bind:value={form.theme} options={themes} describedby="theme-d theme-e" />
+  <Select id="theme" class="choice" bind:value={form.theme} options={themes} describedby="theme-d theme-e" />
 </Row>
 
 <Row
@@ -114,7 +114,7 @@
 </Row>
 
 <style>
-  :global(.sel.theme) {
+  :global(.sel.choice) {
     min-width: 160px;
   }
 

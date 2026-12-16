@@ -38,7 +38,9 @@ const english: Record<string, string> = Object.fromEntries(
   Object.entries(en as Record<string, string>).filter(([key]) => !key.startsWith('_')),
 )
 
-const current = $state<{
+/// The language in use and its texts. Raw: replaced whole by `setLanguage`,
+/// never changed in place (the catalogs are large, nothing to proxy).
+let current = $state.raw<{
   code: string
   system: string
   languages: LanguageChoice[]
@@ -56,9 +58,19 @@ const current = $state<{
 const plurals = new Map<string, Intl.PluralRules>()
 const numbers = new Map<string, Intl.NumberFormat>()
 
-function pluralRules(code: string): Intl.PluralRules {
-  let rules = plurals.get(code)
-  if (!rules) plurals.set(code, (rules = new Intl.PluralRules(code)))
+/// `make` for the language in use, or for English when `Intl` refuses its
+/// code (a pack with an odd tag must never break a window).
+function intl<T>(make: (code: string) => T): T {
+  try {
+    return make(current.code)
+  } catch {
+    return make('en')
+  }
+}
+
+function pluralRules(): Intl.PluralRules {
+  let rules = plurals.get(current.code)
+  if (!rules) plurals.set(current.code, (rules = intl((code) => new Intl.PluralRules(code))))
   return rules
 }
 
@@ -85,7 +97,7 @@ export function t(key: string, params?: Params): string {
 /// The text of `key.<category>` for `n` (`.one`, `.other`…), `{count}`
 /// being `n` written as the language writes numbers.
 export function tn(key: string, n: number, params?: Params): string {
-  const chosen = `${key}.${pluralRules(current.code).select(n)}`
+  const chosen = `${key}.${pluralRules().select(n)}`
   const other = `${key}.other`
   const text =
     current.catalog[chosen] ??
@@ -103,9 +115,9 @@ export function tn(key: string, n: number, params?: Params): string {
 
 /// `value` as the language in use writes it (`1,234.5`, `1 234,5`).
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
-  if (options) return new Intl.NumberFormat(current.code, options).format(value)
+  if (options) return intl((code) => new Intl.NumberFormat(code, options)).format(value)
   let format = numbers.get(current.code)
-  if (!format) numbers.set(current.code, (format = new Intl.NumberFormat(current.code)))
+  if (!format) numbers.set(current.code, (format = intl((code) => new Intl.NumberFormat(code))))
   return format.format(value)
 }
 
@@ -117,24 +129,28 @@ export function language(): { code: string; system: string; languages: LanguageC
 
 /// The choices of the Language setting: « System (<its language>) », then
 /// each language by its own name; `saved`, the value of `config.toml`, is
-/// added as it is when no catalog has it (a pack removed). Reactive.
+/// added as it is when no catalog has it, whatever the case (a pack
+/// removed). Reactive.
 export function languageOptions(saved: string): { value: string; label: string }[] {
-  const nameOf = (code: string) => current.languages.find((l) => l.code === code)?.name ?? code
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+  const nameOf = (code: string) => current.languages.find((l) => same(l.code, code))?.name ?? code
   const options = [
     { value: 'system', label: t('settings.general.language.system', { language: nameOf(current.system) }) },
     ...current.languages.map((l) => ({ value: l.code, label: l.name })),
   ]
-  if (!options.some((o) => o.value === saved)) options.push({ value: saved, label: saved })
+  if (!options.some((o) => same(o.value, saved))) options.push({ value: saved, label: saved })
   return options
 }
 
 /// Takes the catalog the app sent. Also for the tests and the fake backend.
 export function setLanguage(view: LanguageView): void {
-  current.code = view.code
-  current.system = view.system
-  current.languages = view.languages
-  current.catalog = view.catalog
-  current.fallback = view.fallback
+  current = {
+    code: view.code,
+    system: view.system,
+    languages: view.languages,
+    catalog: view.catalog,
+    fallback: view.fallback,
+  }
   if (typeof document !== 'undefined') document.documentElement.lang = view.code
 }
 
@@ -144,7 +160,9 @@ export async function startLanguage(): Promise<void> {
   /// Set once `language-changed` came: the older answer of `languageGet`
   /// is dropped.
   let changed = false
-  void onLanguageChanged((view) => {
+  // Listening first: a change made while `languageGet` is on its way is
+  // not lost.
+  await onLanguageChanged((view) => {
     changed = true
     setLanguage(view)
   }).catch(() => undefined)
