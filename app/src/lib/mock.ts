@@ -62,7 +62,7 @@ import type {
 export const MOCK_MEDIA_COUNT = 5000
 
 const GAMES = ['Star Citizen', 'Elden Ring', 'Cyberpunk 2077', 'Helldivers 2', 'Bureau']
-const LIBRARY_DIR = 'C:\\Users\\Exemple\\Videos\\Raidtech Clipper'
+const LIBRARY_DIR = 'C:\\Users\\Exemple\\Videos\\Captuwured'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -188,7 +188,7 @@ profiles.profiles.push({
   exe: 'Hades.exe',
   name: null,
   overrides: {},
-  file: 'C:\\Users\\Exemple\\AppData\\Roaming\\Raidtech Clipper\\profiles\\Hades.toml',
+  file: 'C:\\Users\\Exemple\\AppData\\Roaming\\Captuwured\\profiles\\Hades.toml',
 })
 const status = clone(engineStatusFixture as EngineStatus)
 
@@ -601,7 +601,7 @@ const commands: Record<string, (args: Args) => unknown> = {
       exe,
       name: (args.name as string | null) || null,
       overrides: {},
-      file: `C:\\Users\\Exemple\\AppData\\Roaming\\Raidtech Clipper\\profiles\\${stem}.toml`,
+      file: `C:\\Users\\Exemple\\AppData\\Roaming\\Captuwured\\profiles\\${stem}.toml`,
     }
     profiles.profiles.push(profile)
     return profile
@@ -743,7 +743,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     return [
       {
         id: 1,
-        title: 'Raidtech Clipper : erreur',
+        title: 'Captuwured : erreur',
         body: 'recorder: device lost',
         error: true,
         item: null,
@@ -1146,7 +1146,7 @@ export const mockBackend: Backend = {
   },
   /// No dialog in a browser: always the same folder.
   async pickFolder(): Promise<string | null> {
-    return 'D:\\Vidéos\\Raidtech Clipper'
+    return 'D:\\Vidéos\\Captuwured'
   },
   /// No dialog in a browser: always the same game.
   async pickExe(): Promise<string | null> {

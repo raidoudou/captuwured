@@ -790,7 +790,7 @@ fn open_shares_round_trip_every_field() {
     share.chunks_confirmed = 7;
     share.chunk_key = Some("ffeeddccbbaa99887766554433221100".into());
     share.copy_path = Some(PathBuf::from(
-        r"C:\Users\x\AppData\Local\Raidtech Clipper\shares\2\a.mp4",
+        r"C:\Users\x\AppData\Local\Captuwured\shares\2\a.mp4",
     ));
     share.remote_id = Some("99aa06d3014798d86001c324468d497f".into());
     share.url = Some("https://clips.example/w/99aa".into());

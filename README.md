@@ -1,4 +1,4 @@
-# Raidtech Clipper
+# Captuwured
 
 Enregistreur de clips de jeu pour Windows, façon « replay buffer » : il capture l'écran ou la fenêtre du jeu via Windows.Graphics.Capture (aucune injection dans le jeu), encode en continu avec l'encodeur matériel AMD (AMF, HEVC par défaut), garde les dernières secondes en mémoire et écrit un clip MP4 dès qu'on appuie sur le raccourci (`Alt+F10` par défaut).
 
@@ -6,8 +6,8 @@ Licence : GPL-3.0-or-later (voir `LICENSE`). FFmpeg est utilisé en build LGPL p
 
 ## Installer
 
-Lancer `Raidtech Clipper_0.1.0_x64-setup.exe` (voir « Compiler l'installeur » pour le produire). L'installation se fait
-pour l'utilisateur courant, sans droits d'administrateur, dans `%LOCALAPPDATA%\Raidtech Clipper\`, avec un raccourci
+Lancer `Captuwured_0.1.0_x64-setup.exe` (voir « Compiler l'installeur » pour le produire). L'installation se fait
+pour l'utilisateur courant, sans droits d'administrateur, dans `%LOCALAPPDATA%\Captuwured\`, avec un raccourci
 dans le menu Démarrer. Si WebView2 manque (Windows 11 l'a toujours), l'installeur télécharge son programme
 d'installation depuis Microsoft. Configuration : Windows 10 22H2 x64 ou Windows 11 x64, GPU AMD (encodeurs AMF).
 
@@ -33,29 +33,29 @@ screenshots, avec les filtres de la bibliothèque) et **Profil** (ses réglages,
 Quitter l'onglet Profil avec des modifications non enregistrées demande confirmation. « Afficher dans la bibliothèque »
 (menu d'une tuile) ouvre la bibliothèque filtrée sur le jeu.
 
-Désinstaller : Paramètres Windows → Applications → Raidtech Clipper. Les réglages, les profils et l'index de la
+Désinstaller : Paramètres Windows → Applications → Captuwured. Les réglages, les profils et l'index de la
 bibliothèque restent, sauf si la case de suppression des données est cochée : seuls les fichiers de l'app sont alors
 supprimés (réglages, profils, index, miniatures, journaux), jamais les clips et screenshots. Les réglages refusent pour
-la bibliothèque un dossier situé dans `%APPDATA%\Raidtech Clipper` ou `%LOCALAPPDATA%\Raidtech Clipper`.
+la bibliothèque un dossier situé dans `%APPDATA%\Captuwured` ou `%LOCALAPPDATA%\Captuwured`.
 
 ### Emplacement des fichiers
 
 | Quoi | Où |
 |---|---|
-| Programme, DLL FFmpeg, licences | `%LOCALAPPDATA%\Raidtech Clipper\` (`licenses\`) |
-| Réglages | `%APPDATA%\Raidtech Clipper\config.toml` |
-| Profils par jeu | `%APPDATA%\Raidtech Clipper\profiles\<exe>.toml` |
-| Index de la bibliothèque (SQLite), réglages de l'éditeur par clip | `%APPDATA%\Raidtech Clipper\library.db` |
-| Préréglages d'export de l'utilisateur | `%APPDATA%\Raidtech Clipper\presets\*.toml` |
-| Images des jeux (page Jeux) | `%APPDATA%\Raidtech Clipper\covers\` |
-| Icônes des .exe des jeux (cache, reconstructible) | `%LOCALAPPDATA%\Raidtech Clipper\exe-icons\` |
-| Miniatures (cache, reconstructible) | `%LOCALAPPDATA%\Raidtech Clipper\thumbs\` |
-| Fichiers temporaires de l'éditeur | `%LOCALAPPDATA%\Raidtech Clipper\editor\` (vidés quand on quitte l'éditeur) |
-| Uploaders ShareX importés (sans leurs secrets) | `%APPDATA%\Raidtech Clipper\uploaders\<nom>.sxcu` |
-| Copies de partage (le temps de l'envoi) | `%LOCALAPPDATA%\Raidtech Clipper\shares\<id du partage>\` |
-| Jeton, mot de passe et clés des uploaders | Gestionnaire d'identification Windows, `Raidtech Clipper/<clé>` |
-| Journal de l'app (7 jours) | `%LOCALAPPDATA%\Raidtech Clipper\logs\` |
-| Clips et screenshots | `%USERPROFILE%\Videos\Raidtech Clipper\<Jeu>\` (modifiable dans les réglages) |
+| Programme, DLL FFmpeg, licences | `%LOCALAPPDATA%\Captuwured\` (`licenses\`) |
+| Réglages | `%APPDATA%\Captuwured\config.toml` |
+| Profils par jeu | `%APPDATA%\Captuwured\profiles\<exe>.toml` |
+| Index de la bibliothèque (SQLite), réglages de l'éditeur par clip | `%APPDATA%\Captuwured\library.db` |
+| Préréglages d'export de l'utilisateur | `%APPDATA%\Captuwured\presets\*.toml` |
+| Images des jeux (page Jeux) | `%APPDATA%\Captuwured\covers\` |
+| Icônes des .exe des jeux (cache, reconstructible) | `%LOCALAPPDATA%\Captuwured\exe-icons\` |
+| Miniatures (cache, reconstructible) | `%LOCALAPPDATA%\Captuwured\thumbs\` |
+| Fichiers temporaires de l'éditeur | `%LOCALAPPDATA%\Captuwured\editor\` (vidés quand on quitte l'éditeur) |
+| Uploaders ShareX importés (sans leurs secrets) | `%APPDATA%\Captuwured\uploaders\<nom>.sxcu` |
+| Copies de partage (le temps de l'envoi) | `%LOCALAPPDATA%\Captuwured\shares\<id du partage>\` |
+| Jeton, mot de passe et clés des uploaders | Gestionnaire d'identification Windows, `Captuwured/<clé>` |
+| Journal de l'app (7 jours) | `%LOCALAPPDATA%\Captuwured\logs\` |
+| Clips et screenshots | `%USERPROFILE%\Videos\Captuwured\<Jeu>\` (modifiable dans les réglages) |
 
 ## Compiler
 
@@ -103,7 +103,7 @@ Les `build.rs` de `clipper-cli` et de l'app copient les DLL FFmpeg à côté de 
 
 ## Compiler l'app
 
-L'app (Tauri 2 + Svelte) est dans `app/` : le front Vite dans `app/src/`, la crate Rust `raidtech-clipper` dans `app/src-tauri/`. Prérequis en plus de ceux ci-dessus : Node.js ≥ 22 avec npm (vérifiés par `dev-env.ps1`) et WebView2 (présent sous Windows 11). Le CLI Tauri n'est pas à installer : il vient des dépendances npm (`@tauri-apps/cli`).
+L'app (Tauri 2 + Svelte) est dans `app/` : le front Vite dans `app/src/`, la crate Rust `captuwured` dans `app/src-tauri/`. Prérequis en plus de ceux ci-dessus : Node.js ≥ 22 avec npm (vérifiés par `dev-env.ps1`) et WebView2 (présent sous Windows 11). Le CLI Tauri n'est pas à installer : il vient des dépendances npm (`@tauri-apps/cli`).
 
 ```powershell
 . .\scripts\dev-env.ps1
@@ -112,7 +112,7 @@ npm ci
 npm run tauri dev
 ```
 
-Autres commandes, depuis `app/` : `npm run dev` (front seul dans un navigateur, sur `http://localhost:1420`), `npm run check` (types, `svelte-check`), `npm test` (Vitest), `npm run build` (front dans `app/dist/`). `cargo build -p raidtech-clipper` compile l'exécutable de l'app depuis la racine.
+Autres commandes, depuis `app/` : `npm run dev` (front seul dans un navigateur, sur `http://localhost:1420`), `npm run check` (types, `svelte-check`), `npm test` (Vitest), `npm run build` (front dans `app/dist/`). `cargo build -p captuwured` compile l'exécutable de l'app depuis la racine.
 
 ## Compiler l'installeur
 
@@ -128,7 +128,7 @@ npm run tauri build
 s'arrête sinon (`-Force` le remplace). La compilation le signale aussi par un avertissement cargo (« FFmpeg in … »)
 quand `PIN` manque ou ne correspond à aucun build épinglé : n'en livrer aucun installeur.
 
-Résultat : `target\release\bundle\nsis\Raidtech Clipper_0.1.0_x64-setup.exe` (installeur NSIS, français et anglais).
+Résultat : `target\release\bundle\nsis\Captuwured_0.1.0_x64-setup.exe` (installeur NSIS, français et anglais).
 Au premier build, le CLI Tauri télécharge NSIS et ses greffons depuis les dépôts officiels de Tauri
 (`github.com/tauri-apps/binary-releases`) dans `%LOCALAPPDATA%\tauri\NSIS`. L'installeur embarque l'exe, les DLL de
 `third_party\ffmpeg\bin` (à côté de l'exe) et `app\src-tauri\licenses\` (dans `licenses\`) ; la configuration est
@@ -193,7 +193,7 @@ La version majeure de FFmpeg doit rester celle que prend en charge la crate `ffm
 
 ## Licences
 
-- Raidtech Clipper : GPL-3.0-or-later (`LICENSE`).
+- Captuwured : GPL-3.0-or-later (`LICENSE`).
 - FFmpeg : bibliothèques sous LGPL-2.1-or-later, compilées par le projet sans modification des sources, liées
   dynamiquement et remplaçables par l'utilisateur. Elles contiennent dav1d (BSD-2-Clause), zlib (licence zlib), Opus et
   libwebp (BSD-3-Clause) et les en-têtes AMD AMF (MIT), dont les notices sont jointes. Version exacte, sources et conditions :
@@ -232,7 +232,7 @@ Options (toutes facultatives) :
 | `--fps N` | images par seconde, 1 à 240 | 60 |
 | `--codec hevc\|h264\|av1` | codec vidéo | `hevc` |
 | `--bitrate-mbps N` | débit en Mbps | proportionnel à la résolution et aux fps (~50 Mbps à 3440×1440@60) |
-| `--out DIR` | racine de la bibliothèque : les clips vont dans `DIR\<nom>\` | `%USERPROFILE%\Videos\Raidtech Clipper` |
+| `--out DIR` | racine de la bibliothèque : les clips vont dans `DIR\<nom>\` | `%USERPROFILE%\Videos\Captuwured` |
 | `--clip-key KEYS` | raccourci de sauvegarde | `Alt+F10` |
 
 `--monitor` et `--window-title` s'excluent. Pendant l'enregistrement, `Alt+F10` (ou la touche de `--clip-key`) écrit les
@@ -251,7 +251,7 @@ absente fait remonter les suivantes) :
 
 | # | Piste | `--tracks` | Contenu |
 |---|---|---|---|
-| 1 | Mix | `mix` | tout ce que vous entendez (le système sauf Raidtech Clipper) + le micro ; seule piste lue par défaut |
+| 1 | Mix | `mix` | tout ce que vous entendez (le système sauf Captuwured) + le micro ; seule piste lue par défaut |
 | 2 | Jeu | `game` | le processus du jeu et ses enfants |
 | 3 | Voix | `voice` | Discord (`Discord.exe`, `DiscordPTB.exe` ou `DiscordCanary.exe`, lancé avant l'enregistrement) |
 | 4 | Micro | `mic` | le micro par défaut de Windows (rouvert sur le nouveau micro par défaut s'il change) |
@@ -312,7 +312,7 @@ Exemples :
 ```
 
 Toutes ces commandes acceptent `--config-dir DIR` pour lire les réglages ailleurs que dans
-`%APPDATA%\Raidtech Clipper` (tests). `daemon` et `detect` s'arrêtent avec `Ctrl+C`.
+`%APPDATA%\Captuwured` (tests). `daemon` et `detect` s'arrêtent avec `Ctrl+C`.
 
 Au démarrage, `daemon` affiche le chemin de `config.toml`, le dossier des profils, la bibliothèque et les trois
 raccourcis, puis une ligne horodatée par événement : jeu lancé ou arrêté, buffer démarré (taille, fps, codec, débit,
@@ -344,7 +344,7 @@ pas un jeu, candidat), l'utilisation 3D, la décision et le jeu courant.
 - `Alt+F2` : en jeu, capture agrandie (hotsampling) au facteur du profil (`hotsampling_factor`, 2 à 4) ; jeu en
   fenêtre ou sans bordure seulement, sinon capture normale. Hors jeu, capture normale de l'écran sous la souris.
 
-Fichiers : `%USERPROFILE%\Videos\Raidtech Clipper\<Jeu>\<Jeu> AAAA-MM-JJ HH-MM-SS.mp4|png` (` (2)`… si le nom est
+Fichiers : `%USERPROFILE%\Videos\Captuwured\<Jeu>\<Jeu> AAAA-MM-JJ HH-MM-SS.mp4|png` (` (2)`… si le nom est
 pris), `<Jeu>` = `Bureau` hors jeu. La racine se change avec `library_dir` dans `config.toml`.
 
 Le PNG reste l'original d'un screenshot. « Exporter en… » (menu d'un screenshot dans la bibliothèque) en écrit une
@@ -371,9 +371,9 @@ alors sans touche (avertissement dans le journal), à choisir dans Réglages ›
 
 ### Réglages et profils
 
-- `%APPDATA%\Raidtech Clipper\config.toml` : réglages généraux et profil par défaut `[profile]`. Écrit avec ses
+- `%APPDATA%\Captuwured\config.toml` : réglages généraux et profil par défaut `[profile]`. Écrit avec ses
   commentaires au premier lancement. S'il est invalide, le daemon ne démarre pas et indique la ligne et la colonne.
-- `%APPDATA%\Raidtech Clipper\profiles\<exe>.toml` : un fichier par jeu, qui ne contient que ce qui change par rapport à
+- `%APPDATA%\Captuwured\profiles\<exe>.toml` : un fichier par jeu, qui ne contient que ce qui change par rapport à
   `[profile]`. Un profil invalide (clé mal écrite, valeur hors limites) est ignoré avec un avertissement qui nomme le
   fichier et la clé. Un profil ajouté pendant que le daemon tourne est pris en compte dans la seconde.
 
@@ -489,7 +489,7 @@ les copies de partage en attente, sans interrompre celle en cours.
 
 Le panneau « Exporter une copie » de l'éditeur propose, pour le format choisi, le préréglage intégré (« Original »,
 « Vertical · rognage », « Vertical · fond flou ») puis les vôtres : un fichier `.toml` par préréglage dans
-`%APPDATA%\Raidtech Clipper\presets\`. Le bouton « Importer… » du panneau y copie un fichier choisi, sans jamais en
+`%APPDATA%\Captuwured\presets\`. Le bouton « Importer… » du panneau y copie un fichier choisi, sans jamais en
 écraser un autre (` (2)`, ` (3)`… si le nom de fichier est pris). Un fichier invalide, ou dont le nom de préréglage
 est déjà pris (majuscules ignorées, intégrés compris), est refusé avec la raison à l'import, et ignoré (noté dans le
 journal) s'il est déposé à la main.
@@ -560,7 +560,7 @@ Tokens), et, pour rendre les vidéos publiques, l'identifiant et le mot de passe
 et le compte, et dit si le serveur accepte les images.
 
 - Le jeton et le mot de passe sont rangés dans le **Gestionnaire d'identification Windows**, jamais dans
-  `config.toml` ni dans le journal : `Raidtech Clipper/fireshare/token` et `Raidtech Clipper/fireshare/password`. La
+  `config.toml` ni dans le journal : `Captuwured/fireshare/token` et `Captuwured/fireshare/password`. La
   fenêtre affiche seulement « enregistré ».
 - Une adresse en `http://` est acceptée avec un avertissement : le jeton et le mot de passe passent en clair. Le
   `https` utilise les certificats de Windows : un serveur signé par votre propre autorité marche si elle est installée
@@ -591,9 +591,9 @@ fichier : la coller avec `Ctrl+V` dans un salon ou un message privé. Rien n'est
 
 - **catbox.moe** est fourni : envoi anonyme, sans compte, fichiers de 200 Mo au plus.
 - « Importer un .sxcu… » (Réglages → Partage) montre d'abord le service, l'adresse et les champs envoyés. L'uploader
-  est gardé dans `%APPDATA%\Raidtech Clipper\uploaders\<nom>.sxcu` **sans ses secrets** : chaque valeur d'en-tête, et
+  est gardé dans `%APPDATA%\Captuwured\uploaders\<nom>.sxcu` **sans ses secrets** : chaque valeur d'en-tête, et
   chaque argument dont le nom contient `key`, `token`, `auth`, `secret`, `pass` ou `hash`, va dans le Gestionnaire
-  d'identification (`Raidtech Clipper/uploader/<nom>/<champ>`).
+  d'identification (`Captuwured/uploader/<nom>/<champ>`).
 - Sous-ensemble pris en charge : `POST` ou `PUT`, corps `MultipartFormData` ou `Binary`, `Headers`, `Arguments`,
   `Parameters`, `URL` et `ErrorMessage` en `{response}` ou `{json:…}` (et `$json:…$`). Le reste (regex, XML, autres
   corps…) est refusé à l'import avec la raison, comme un fichier de plus de 64 Kio, une adresse qui contient un

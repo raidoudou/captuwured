@@ -146,7 +146,7 @@ fn has_mix(info: &SourceInfo) -> bool {
     info.tracks.iter().any(|track| track.track == Track::Mix)
 }
 
-/// The user's presets: `%APPDATA%\Raidtech Clipper\presets`.
+/// The user's presets: `%APPDATA%\Captuwured\presets`.
 fn presets_dir(state: &AppState) -> std::path::PathBuf {
     state.paths.dir.join("presets")
 }

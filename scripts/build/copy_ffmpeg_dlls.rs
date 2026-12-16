@@ -1,4 +1,4 @@
-// Build helper shared by the build.rs of clipper-cli and of the app (raidtech-clipper),
+// Build helper shared by the build.rs of clipper-cli and of the app (captuwured),
 // pulled in with `include!`. Copies the FFmpeg DLLs next to the executable
 // (target/<profile>/) so the binary starts without extra PATH setup.
 

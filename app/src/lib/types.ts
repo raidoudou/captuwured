@@ -506,7 +506,7 @@ export interface EditorView {
   /// What to tell the user when the saved settings had to change.
   warning: string | null
   /// The built-in presets (one per format), then the user's own
-  /// (`%APPDATA%\Raidtech Clipper\presets\*.toml`) by name.
+  /// (`%APPDATA%\Captuwured\presets\*.toml`) by name.
   presets: Preset[]
 }
 

@@ -1,5 +1,5 @@
 //! The log of the app: the executable has no console, so `tracing` writes
-//! to `%LOCALAPPDATA%\Raidtech Clipper\logs\app.<date>.log`, one file per
+//! to `%LOCALAPPDATA%\Captuwured\logs\app.<date>.log`, one file per
 //! day, the last 7 kept. The lines carry the local time; the date of the
 //! file name is the UTC day (`tracing-appender` rotates on UTC).
 
@@ -13,10 +13,10 @@ use tracing_subscriber::fmt::time::FormatTime;
 /// Days of log kept.
 const LOG_FILES: usize = 7;
 
-/// `%LOCALAPPDATA%\Raidtech Clipper\logs`.
+/// `%LOCALAPPDATA%\Captuwured\logs`.
 fn log_dir() -> Option<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")?;
-    Some(PathBuf::from(local).join("Raidtech Clipper").join("logs"))
+    Some(PathBuf::from(local).join("Captuwured").join("logs"))
 }
 
 /// `YYYY-MM-DD HH:MM:SS.mmm`.
@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn the_log_is_in_local_app_data() {
         let dir = log_dir().unwrap();
-        assert!(dir.ends_with(r"Raidtech Clipper\logs"), "{}", dir.display());
+        assert!(dir.ends_with(r"Captuwured\logs"), "{}", dir.display());
         assert!(dir.starts_with(std::env::var_os("LOCALAPPDATA").unwrap()));
     }
 

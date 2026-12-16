@@ -1118,7 +1118,7 @@ mod tests {
             env.toasts(),
             [Toast::info("Copie exportée : Mon clip le meilleur.mp4")]
         );
-        assert_eq!(env.toasts()[0].title, "Raidtech Clipper");
+        assert_eq!(env.toasts()[0].title, "Captuwured");
         // The original is untouched.
         assert_eq!(
             std::fs::read(&clip.path).unwrap(),

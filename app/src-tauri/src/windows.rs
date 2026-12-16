@@ -48,7 +48,7 @@ pub(crate) struct WindowSpec {
 pub(crate) const MAIN: WindowSpec = WindowSpec {
     label: "main",
     page: "index.html",
-    title: "Raidtech Clipper",
+    title: "Captuwured",
     size: (1280.0, 820.0),
     min_size: (960.0, 600.0),
     decorations: false,
@@ -259,7 +259,7 @@ mod tests {
             WindowSpec {
                 label: "main",
                 page: "index.html",
-                title: "Raidtech Clipper",
+                title: "Captuwured",
                 size: (1280.0, 820.0),
                 min_size: (960.0, 600.0),
                 decorations: false,

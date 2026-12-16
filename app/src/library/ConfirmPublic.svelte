@@ -36,8 +36,8 @@
 <dialog bind:this={dialog} onclose={onclose} aria-labelledby="public-title" aria-describedby="public-text">
   <h2 id="public-title" class="display">{title ?? `Ce fichier sera public sur ${name}`}</h2>
   <p id="public-text">
-    Les fichiers envoyés à {name} sont publics : toute personne qui a le lien peut les voir, et ils restent en ligne. Raidtech
-    Clipper ne peut pas les supprimer ensuite.
+    Les fichiers envoyés à {name} sont publics : toute personne qui a le lien peut les voir, et ils restent en ligne.
+    Captuwured ne peut pas les supprimer ensuite.
   </p>
   {#if note}<p class="note">{note}</p>{/if}
   <div class="actions">

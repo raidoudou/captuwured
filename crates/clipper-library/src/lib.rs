@@ -1,4 +1,4 @@
-//! Raidtech Clipper media library: SQLite index of the clips and screenshots
+//! Captuwured media library: SQLite index of the clips and screenshots
 //! of `<root>\<game>\`, kept in line with the disk by a rescan, plus renaming
 //! and moving the library to another folder, the thumbnails ([`Thumbnailer`]) and
 //! the deletion to the recycle bin ([`move_to_recycle_bin`]). The index also
@@ -79,7 +79,7 @@ pub enum LibraryError {
     ShareExists(Box<Share>),
 }
 
-/// `%LOCALAPPDATA%\Raidtech Clipper\thumbs` (a cache: rebuilt when missing).
+/// `%LOCALAPPDATA%\Captuwured\thumbs` (a cache: rebuilt when missing).
 pub fn default_thumbs_dir() -> Result<PathBuf, LibraryError> {
     let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
         LibraryError::Io(std::io::Error::new(
@@ -87,7 +87,7 @@ pub fn default_thumbs_dir() -> Result<PathBuf, LibraryError> {
             "LOCALAPPDATA is not set",
         ))
     })?;
-    Ok(PathBuf::from(local).join("Raidtech Clipper").join("thumbs"))
+    Ok(PathBuf::from(local).join("Captuwured").join("thumbs"))
 }
 
 #[cfg(test)]
@@ -96,7 +96,7 @@ mod tests {
     fn thumbnails_are_in_local_app_data() {
         let dir = super::default_thumbs_dir().unwrap();
         assert!(
-            dir.ends_with(r"Raidtech Clipper\thumbs"),
+            dir.ends_with(r"Captuwured\thumbs"),
             "{}",
             dir.display()
         );

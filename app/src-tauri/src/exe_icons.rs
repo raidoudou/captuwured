@@ -1,6 +1,6 @@
 //! The icons of the games' executables, for the tiles, the game pages and
 //! the lists of programs: the icon of the .exe, 64 px, extracted on this
-//! machine and kept in `%LOCALAPPDATA%\Raidtech Clipper\exe-icons` as
+//! machine and kept in `%LOCALAPPDATA%\Captuwured\exe-icons` as
 //! `<key>.png`. The key is the executable's file name, case ignored, in
 //! hexadecimal. Served by the `thumb` protocol (`exe-icon/<key>-<mtime_ms>`).
 //!
@@ -44,7 +44,7 @@ pub fn icon_key(exe: &str) -> String {
         .collect()
 }
 
-/// `%LOCALAPPDATA%\Raidtech Clipper\exe-icons` (beside the editor's folder).
+/// `%LOCALAPPDATA%\Captuwured\exe-icons` (beside the editor's folder).
 pub fn icons_dir(state: &AppState) -> PathBuf {
     state.editor_dir.with_file_name("exe-icons")
 }

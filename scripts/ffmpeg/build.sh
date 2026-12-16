@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the slim FFmpeg of Raidtech Clipper: win64 shared DLLs under the LGPL v2.1 or
+# Builds the slim FFmpeg of Captuwured: win64 shared DLLs under the LGPL v2.1 or
 # later, with only what the app uses. Runs inside the image of scripts/ffmpeg/Dockerfile,
 # started by scripts/build-ffmpeg.ps1 with:
 #   /src     the archives of scripts/ffmpeg/sources.txt, already checked (read-only)

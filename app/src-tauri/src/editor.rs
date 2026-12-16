@@ -1,5 +1,5 @@
 //! The editing session: the clip the editor window shows, and its temporary
-//! files (`%LOCALAPPDATA%\Raidtech Clipper\editor\<token>\`), served to the
+//! files (`%LOCALAPPDATA%\Captuwured\editor\<token>\`), served to the
 //! window by the `edit` protocol ([`crate::edit_protocol`]).
 //!
 //! There is one session at most ([`EditorSlot`]): loading another clip, or
@@ -176,10 +176,10 @@ fn remove_dir(dir: &Path) {
     }
 }
 
-/// `%LOCALAPPDATA%\Raidtech Clipper\editor`.
+/// `%LOCALAPPDATA%\Captuwured\editor`.
 pub fn default_editor_dir() -> Result<PathBuf, String> {
     let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
-    Ok(PathBuf::from(local).join("Raidtech Clipper").join("editor"))
+    Ok(PathBuf::from(local).join("Captuwured").join("editor"))
 }
 
 /// When the app starts: the folders of the sessions of an app that did not

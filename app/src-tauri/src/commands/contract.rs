@@ -36,8 +36,8 @@ use crate::shares::{ShareItem, ShareRequest};
 use crate::state::LibraryChange;
 use crate::status::{BufferStatus, EngineStatus};
 
-const LIBRARY: &str = r"C:\Users\Exemple\Videos\Raidtech Clipper";
-const SETTINGS: &str = r"C:\Users\Exemple\AppData\Roaming\Raidtech Clipper";
+const LIBRARY: &str = r"C:\Users\Exemple\Videos\Captuwured";
+const SETTINGS: &str = r"C:\Users\Exemple\AppData\Roaming\Captuwured";
 
 fn library(path: &str) -> PathBuf {
     Path::new(LIBRARY).join(path)
@@ -504,7 +504,7 @@ fn the_fixtures_of_the_front_are_the_rust_types_serialized() {
     }
     assert!(
         stale.is_empty(),
-        "fixtures out of date: {stale:?} (UPDATE_FIXTURES=1 cargo test -p raidtech-clipper rewrites them)"
+        "fixtures out of date: {stale:?} (UPDATE_FIXTURES=1 cargo test -p captuwured rewrites them)"
     );
 }
 

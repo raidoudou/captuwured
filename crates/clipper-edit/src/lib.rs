@@ -1,4 +1,4 @@
-//! Raidtech Clipper editor engine: everything the clip editor needs that does
+//! Captuwured editor engine: everything the clip editor needs that does
 //! not depend on Tauri: the edit model ([`EditState`]), the built-in presets,
 //! the export plan ([`plan_export`]), the FFmpeg filters, the export encoder
 //! ([`AmfSoftEncoder`]), the analysis of a clip ([`analyze`],

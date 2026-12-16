@@ -60,7 +60,7 @@
   <header class="tb" data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
       <Logo size={26} />
-      <span class="title">Raidtech Clipper</span>
+      <span class="title">Captuwured</span>
     </div>
     <div class="center" data-tauri-drag-region>{@render top?.()}</div>
     <div class="end" data-tauri-drag-region><WindowControls /></div>

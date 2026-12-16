@@ -71,7 +71,7 @@ pub struct AppState {
     /// What the editor window works on: see [`crate::editor`].
     pub editor: Mutex<EditorSlot>,
     /// Where the editing sessions keep their temporary files, one folder
-    /// each (`%LOCALAPPDATA%\Raidtech Clipper\editor`).
+    /// each (`%LOCALAPPDATA%\Captuwured\editor`).
     pub editor_dir: PathBuf,
     /// The exports of the editor and the share copies that run or wait:
     /// see [`crate::exports`].

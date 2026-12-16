@@ -2366,7 +2366,7 @@ fn the_share_item_and_its_names() {
     assert!(
         default_shares_dir()
             .unwrap()
-            .ends_with(r"Raidtech Clipper\shares")
+            .ends_with(r"Captuwured\shares")
     );
 }
 

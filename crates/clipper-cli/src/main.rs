@@ -52,8 +52,8 @@ const DETECT_INTERVAL: Duration = Duration::from_secs(1);
 #[derive(Parser)]
 #[command(
     version,
-    about = "Raidtech Clipper: records the screen and saves the last seconds on a hotkey",
-    long_about = "Raidtech Clipper: records the screen and saves the last seconds on a hotkey.\n\n\
+    about = "Captuwured: records the screen and saves the last seconds on a hotkey",
+    long_about = "Captuwured: records the screen and saves the last seconds on a hotkey.\n\n\
                   Without a subcommand, records a monitor or a window with the options below \
                   (Alt+F10 saves a clip). The daemon subcommand detects games and records them \
                   with their profile.",
@@ -109,7 +109,7 @@ enum GamesCommand {
 /// Where the settings are read from.
 #[derive(clap::Args)]
 struct ConfigDirArg {
-    /// Settings folder (config.toml and profiles\) [default: %APPDATA%\Raidtech Clipper].
+    /// Settings folder (config.toml and profiles\) [default: %APPDATA%\Captuwured].
     #[arg(long, value_name = "DIR")]
     config_dir: Option<PathBuf>,
 }
@@ -184,7 +184,7 @@ struct RecordArgs {
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=1000))]
     bitrate_mbps: Option<u64>,
     /// Library root: clips go into <DIR>\<name>\, <name> being the window
-    /// title or Bureau for a monitor [default: %USERPROFILE%\Videos\Raidtech Clipper].
+    /// title or Bureau for a monitor [default: %USERPROFILE%\Videos\Captuwured].
     #[arg(long, value_name = "DIR")]
     out: Option<PathBuf>,
     /// Hotkey that saves a clip.
@@ -276,6 +276,11 @@ fn main() -> ExitCode {
         )
         .with_writer(std::io::stderr)
         .init();
+    // The folders of the app's former name take the new one, before any
+    // settings file is read.
+    for done in clipper_core::app_dirs::migrate_legacy_dirs() {
+        eprintln!("app folder: {done}");
+    }
     // Physical pixels everywhere (window sizes, detection, hotsampling),
     // before any window exists.
     init_dpi_awareness();
@@ -1198,7 +1203,7 @@ mod tests {
     #[test]
     fn games_add_creates_the_profile_in_the_config_dir() {
         let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path().join("Raidtech Clipper");
+        let dir = temp.path().join("Captuwured");
         let dir_arg = dir.to_str().unwrap();
         let parsed = cli(&[
             "games",

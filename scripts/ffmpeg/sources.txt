@@ -1,4 +1,4 @@
-# Sources of the slim FFmpeg of Raidtech Clipper, checked by scripts/build-ffmpeg.ps1 before
+# Sources of the slim FFmpeg of Captuwured, checked by scripts/build-ffmpeg.ps1 before
 # the build. A public release attaches these archives (and scripts/ffmpeg/) to the release.
 # file                                                     SHA-256                                                           URL
 ffmpeg-0cad0744d7b8346c4100412f72cf338f814862d9.tar.gz      d1f72aa47f67254791d5ce6920745e8eb2d27c4931511de2d35301ce5b7d65e9  https://github.com/FFmpeg/FFmpeg/archive/0cad0744d7b8346c4100412f72cf338f814862d9.tar.gz

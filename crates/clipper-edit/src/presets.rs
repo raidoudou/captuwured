@@ -1,5 +1,5 @@
 //! Export presets. The three built-in ones (one per format) always exist; the
-//! user's own come from `%APPDATA%\Raidtech Clipper\presets\*.toml`
+//! user's own come from `%APPDATA%\Captuwured\presets\*.toml`
 //! ([`load_presets`], [`import_preset`]).
 
 use std::io::Write;
@@ -220,7 +220,7 @@ fn read_preset_file(path: &Path) -> Result<String, String> {
 }
 
 /// The presets an export may use: the built-in ones, then the user's own
-/// (the `*.toml` of `dir`, `%APPDATA%\Raidtech Clipper\presets`) by name.
+/// (the `*.toml` of `dir`, `%APPDATA%\Captuwured\presets`) by name.
 /// A file larger than [`MAX_PRESET_BYTES`] is not read.
 /// A file that cannot be read, is not a valid preset, or gives a name
 /// already taken (case aside; files read in the order of their names) is
