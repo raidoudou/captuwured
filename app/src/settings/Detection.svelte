@@ -3,6 +3,7 @@
 
   import { pickExe } from '../lib/api'
   import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n.svelte'
   import { addExclusion } from '../lib/settingsForm'
   import RunningPrograms from './RunningPrograms.svelte'
 
@@ -37,10 +38,10 @@
 
   async function choose() {
     try {
-      const exe = await pickExe('Exécutable à exclure')
+      const exe = await pickExe(t('settings.detection.field'))
       if (exe !== null) include(exe)
     } catch (e) {
-      error = `L'exécutable n'a pas pu être choisi : ${String(e)}`
+      error = t('settings.detection.error.pick', { error: String(e) })
     }
   }
 
@@ -55,40 +56,42 @@
 
 <div class="card">
   <div class="head">
-    <span class="title" id="exclude-t">Exécutables exclus</span>
-    <span class="desc" id="exclude-d">Jamais pris pour un jeu (lanceurs, outils d'enregistrement…), en plus de la liste intégrée.</span>
+    <span class="title" id="exclude-t">{t('settings.detection.title')}</span>
+    <span class="desc" id="exclude-d">{t('settings.detection.description')}</span>
   </div>
   {#if exclude.length}
     <ul class="excluded" aria-labelledby="exclude-t">
       {#each exclude as exe, i (i)}
         <li>
           <span class="exe">{exe}</span>
-          <!-- An edit of the form, undone until « Enregistrer »: no confirmation. ui-craft-detect-ignore-next-line -->
-          <button class="btn ghost" aria-label="Retirer {exe}" onclick={() => remove(i)}><Icon name="x" size={14} />Retirer</button>
+          <!-- An edit of the form, undone until « Save »: no confirmation. ui-craft-detect-ignore-next-line -->
+          <button class="btn ghost" aria-label={t('settings.detection.remove_label', { exe })} onclick={() => remove(i)}><Icon name="x" size={14} />{t('settings.detection.remove')}</button>
         </li>
       {/each}
     </ul>
   {:else}
-    <p class="empty">Aucun exécutable exclu.</p>
+    <p class="empty">{t('settings.detection.empty')}</p>
   {/if}
   <form class="add" onsubmit={add}>
     <input
       bind:this={input}
       class="fld"
-      placeholder="exemple.exe"
-      aria-label="Exécutable à exclure"
+      placeholder={t('settings.detection.placeholder')}
+      aria-label={t('settings.detection.field')}
       aria-describedby="exclude-d exclude-e"
       aria-invalid={!!error}
       bind:value={typed}
       oninput={() => (error = null)}
     />
-    <button class="btn" type="submit" disabled={!typed.trim()}><Icon name="plus" size={14} />Ajouter</button>
+    <button class="btn" type="submit" disabled={!typed.trim()}
+      ><Icon name="plus" size={14} />{t('settings.detection.add')}</button
+    >
   </form>
   <div class="more">
     <button class="btn" bind:this={runningButton} aria-haspopup="dialog" onclick={() => (running = true)}
-      ><Icon name="game" size={14} />Jeux en cours…</button
+      ><Icon name="game" size={14} />{t('settings.detection.running')}</button
     >
-    <button class="btn" onclick={choose}><Icon name="folder" size={14} />Choisir un .exe…</button>
+    <button class="btn" onclick={choose}><Icon name="folder" size={14} />{t('settings.detection.choose')}</button>
   </div>
   <span class="err" id="exclude-e" aria-live="polite">{error ?? ''}</span>
 </div>

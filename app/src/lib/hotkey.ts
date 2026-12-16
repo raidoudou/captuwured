@@ -4,6 +4,8 @@
 // hotkey sees too: the top-row digits of an AZERTY keyboard are `1`…`0` as on
 // a QWERTY one, and `Num.` is the keypad's decimal key (NumLock on).
 
+import { t } from './i18n.svelte'
+
 /// What the picker needs of a `KeyboardEvent`.
 export type KeyInput = {
   code: string
@@ -81,9 +83,10 @@ const VK_ESCAPE = 0x1b
 const VK_F1 = 0x70
 const VK_F4 = 0x73
 
-const UNSUPPORTED = 'Touche non prise en charge (Tab, Échap ou touche inconnue)'
-const NEEDS_MODIFIER = 'Ajoutez Ctrl, Alt ou Win : seules F1 à F24 marchent seules (Maj ne suffit pas)'
-const ALT_F4 = 'Alt+F4 ferme les fenêtres'
+/// Why a key cannot be a hotkey, in the language in use.
+const UNSUPPORTED = () => t('settings.hotkeys.error.unsupported')
+const NEEDS_MODIFIER = () => t('settings.hotkeys.error.needs_modifier')
+const ALT_F4 = () => t('settings.hotkeys.error.alt_f4')
 
 /// Reserved and unassigned codes, the IME's `VK_PROCESSKEY` (0xE5, the
 /// keyCode 229 of a key typed into an IME) and `VK_PACKET` (0xE7): never a
@@ -157,13 +160,13 @@ const MODIFIER_CODES = new Set([
 ])
 
 /// The combination of a key press: `null` while only modifiers are down,
-/// the reason in French when it cannot be a hotkey.
+/// the reason (in the language in use) when it cannot be a hotkey.
 export function comboFromKey(e: KeyInput): { combo: string } | { error: string } | null {
   if (MODIFIER_CODES.has(e.code) || MODIFIER_VKS.has(e.keyCode)) return null
   const name = keyName(e.keyCode)
-  if (!name) return { error: UNSUPPORTED }
-  if (needsModifier(e.keyCode) && !e.ctrlKey && !e.altKey && !e.metaKey) return { error: NEEDS_MODIFIER }
-  if (e.keyCode === VK_F4 && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) return { error: ALT_F4 }
+  if (!name) return { error: UNSUPPORTED() }
+  if (needsModifier(e.keyCode) && !e.ctrlKey && !e.altKey && !e.metaKey) return { error: NEEDS_MODIFIER() }
+  if (e.keyCode === VK_F4 && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) return { error: ALT_F4() }
   const parts = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win', name]
   return { combo: parts.filter(Boolean).join('+') }
 }

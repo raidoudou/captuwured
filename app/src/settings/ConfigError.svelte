@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n.svelte'
 
   // `config.toml` cannot be read: no form (saving it would replace the
   // user's settings with the defaults), the reason with its line and
@@ -24,22 +25,20 @@
 
 <section class="state" aria-labelledby="config-error-t" aria-busy={busy}>
   <Icon name="warn" size={32} weight={1.2} />
-  <h2 class="display" id="config-error-t" tabindex="-1">config.toml n'est pas lisible</h2>
-  <p>
-    Les réglages ne peuvent être ni affichés ni enregistrés tant que le fichier contient cette erreur. Corrigez-la puis
-    cliquez sur Recharger, ou réinitialisez le fichier.
-  </p>
-  <pre aria-label="Erreur de config.toml">{error}</pre>
+  <h2 class="display" id="config-error-t" tabindex="-1">{t('settings.config_error.title')}</h2>
+  <p>{t('settings.config_error.text')}</p>
+  <pre aria-label={t('settings.config_error.label')}>{error}</pre>
   <span class="file">{configFile}</span>
   <div class="actions">
-    <button class="btn pri" disabled={busy} onclick={onopen}><Icon name="open" size={14} />Ouvrir le fichier</button>
-    <button class="btn" disabled={busy} onclick={onreload}>Recharger</button>
-    <button class="btn" disabled={busy} onclick={onreset} aria-describedby="config-reset-d">Réinitialiser</button>
+    <button class="btn pri" disabled={busy} onclick={onopen}
+      ><Icon name="open" size={14} />{t('settings.config_error.open')}</button
+    >
+    <button class="btn" disabled={busy} onclick={onreload}>{t('settings.notice.reload')}</button>
+    <button class="btn" disabled={busy} onclick={onreset} aria-describedby="config-reset-d"
+      >{t('settings.config_error.reset')}</button
+    >
   </div>
-  <p class="note" id="config-reset-d">
-    Réinitialiser met le fichier actuel de côté (config.toml.bak-AAAAMMJJ-HHMMSS, à côté de lui) et le remplace par les
-    valeurs par défaut.
-  </p>
+  <p class="note" id="config-reset-d">{t('settings.config_error.reset_note')}</p>
 </section>
 
 <style>

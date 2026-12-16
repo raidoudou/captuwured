@@ -73,14 +73,6 @@ export function formatResolution(width: number, height: number): string {
   return `${width}×${height}`
 }
 
-const NUMBER = new Intl.NumberFormat('fr-FR')
-
-/// `1 élément`, `5 000 éléments` (French rule: 0 and 1 are singular).
-/// Only the settings still use it (Task 3 of Plan 11 moves them to `tn`).
-export function formatCount(n: number, singular: string, plural: string): string {
-  return `${NUMBER.format(n)} ${n > 1 ? plural : singular}`
-}
-
 /// Length of the buffer: `2 min`, `45 s`, `1 min 30 s`.
 export function formatBufferLength(seconds: number): string {
   const minutes = Math.floor(seconds / 60)

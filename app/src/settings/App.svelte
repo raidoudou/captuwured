@@ -20,6 +20,7 @@
     shareSettings,
     type Unlisten,
   } from '../lib/api'
+  import { t } from '../lib/i18n.svelte'
   import { fromForm, isDirty, rebase, toForm, validate, type SettingsForm } from '../lib/settingsForm'
   import type {
     Config,
@@ -60,18 +61,59 @@
   /// Wait after the last change before asking the core for the estimate.
   const ESTIMATE_DELAY_MS = 250
 
+  /// Labels and notes are getters: they follow a change of language.
   const SECTIONS: { id: string; label: string; icon: IconName; note?: string }[] = [
-    { id: 'general', label: 'Général', icon: 'home' },
-    { id: 'hotkeys', label: 'Raccourcis', icon: 'kbd', note: 'Ils fonctionnent aussi en jeu, même en plein écran.' },
-    { id: 'recording', label: 'Enregistrement', icon: 'vid', note: 'Profil par défaut, hérité par tous les jeux.' },
+    {
+      id: 'general',
+      icon: 'home',
+      get label() {
+        return t('settings.section.general')
+      },
+    },
+    {
+      id: 'hotkeys',
+      icon: 'kbd',
+      get label() {
+        return t('settings.section.hotkeys')
+      },
+      get note() {
+        return t('settings.section.hotkeys.note')
+      },
+    },
+    {
+      id: 'recording',
+      icon: 'vid',
+      get label() {
+        return t('settings.section.recording')
+      },
+      get note() {
+        return t('settings.section.recording.note')
+      },
+    },
     {
       id: 'games',
-      label: 'Jeux et profils',
       icon: 'game',
-      note: 'Chaque jeu hérite du profil par défaut ; seul ce qui est modifié change.',
+      get label() {
+        return t('settings.section.games')
+      },
+      get note() {
+        return t('settings.section.games.note')
+      },
     },
-    { id: 'detection', label: 'Détection', icon: 'search' },
-    { id: 'sharing', label: 'Partage', icon: 'share' },
+    {
+      id: 'detection',
+      icon: 'search',
+      get label() {
+        return t('settings.section.detection')
+      },
+    },
+    {
+      id: 'sharing',
+      icon: 'share',
+      get label() {
+        return t('settings.section.sharing')
+      },
+    },
   ]
 
   // The settings as the core gives them, as saved (form), as edited.
@@ -250,7 +292,7 @@
     try {
       const next = await action()
       adopt(next)
-      if (next.error) actionError = 'config.toml contient toujours une erreur.'
+      if (next.error) actionError = t('settings.error.still_broken')
       else {
         await tick()
         title?.focus()
@@ -309,28 +351,28 @@
 
   let notices = $derived.by(() => {
     const list: Notice[] = []
-    if (loadError) list.push({ key: 'load', tone: 'danger', title: 'Les réglages ne sont pas disponibles.', detail: loadError })
+    if (loadError) list.push({ key: 'load', tone: 'danger', title: t('settings.notice.unavailable'), detail: loadError })
     if (view?.stale && !view.error)
       list.push({
         key: 'stale',
         tone: 'danger',
-        title: "config.toml a été modifié en dehors de l'application.",
-        text: "Rechargez-le pour reprendre ses réglages : rien ne peut être enregistré avant, et les modifications en cours ici seront perdues.",
+        title: t('settings.notice.stale.title'),
+        text: t('settings.notice.stale.text'),
         detail: view.config_file,
-        action: { label: 'Recharger', run: () => void recover(settingsReload) },
+        action: { label: t('settings.notice.reload'), run: () => void recover(settingsReload) },
       })
     if (saveError)
       list.push({
         key: 'save',
         tone: 'danger',
-        // A French title, then the engine's own words.
+        // The engine's own words, then what to do.
         text: saveError,
-        detail: 'Vos modifications sont toujours là : corrigez-les, puis enregistrez de nouveau.',
+        detail: t('settings.notice.save_detail'),
         dismiss: () => (saveError = null),
       })
     if (actionError) list.push({ key: 'action', tone: 'danger', text: actionError, dismiss: () => (actionError = null) })
     if (savedNotice && !changed)
-      list.push({ key: 'saved', tone: 'info', text: 'Réglages enregistrés.', dismiss: () => (savedNotice = false) })
+      list.push({ key: 'saved', tone: 'info', text: t('settings.notice.saved'), dismiss: () => (savedNotice = false) })
     return list
   })
 </script>
@@ -341,27 +383,34 @@
   <div class="ph">
     <h1 class="display" tabindex="-1" bind:this={title}>
       {#if form && saved && view && !view.error}
-        <span class="crumb">Réglages</span><span class="sep" aria-hidden="true"><Icon name="chevr" size={16} /></span
+        <span class="crumb">{t('settings.title')}</span><span class="sep" aria-hidden="true"
+          ><Icon name="chevr" size={16} /></span
         ><span>{current.label}</span>
       {:else}
-        Réglages
+        {t('settings.title')}
       {/if}
     </h1>
     {#if form}
       {#if errorSection}
         {#if errorSection !== active}
           <button class="state danger link" onclick={() => void goTo(errorSection!)}>
-            Corrigez les champs en rouge ({SECTIONS.find((s) => s.id === errorSection)?.label})
+            {t('settings.status.invalid_in', { section: SECTIONS.find((s) => s.id === errorSection)?.label ?? '' })}
           </button>
         {:else}
-          <span class="state danger">Corrigez les champs en rouge</span>
+          <span class="state danger">{t('settings.status.invalid')}</span>
         {/if}
       {:else if changed}
-        <span class="state">Modifications non enregistrées</span>
+        <span class="state">{t('settings.status.dirty')}</span>
       {/if}
-      <button class="btn ghost" disabled={!changed || saving} onclick={discard}>Annuler les modifications</button>
-      <button class="btn pri" disabled={!canSave} aria-busy={saving} onclick={save} title="Enregistrer (Ctrl+S)">
-        {saving ? 'Enregistrement…' : 'Enregistrer'}
+      <button class="btn ghost" disabled={!changed || saving} onclick={discard}>{t('settings.discard')}</button>
+      <button
+        class="btn pri"
+        disabled={!canSave}
+        aria-busy={saving}
+        onclick={save}
+        title={t('common.with_shortcut', { label: t('settings.save'), shortcut: 'Ctrl+S' })}
+      >
+        {saving ? t('settings.saving') : t('settings.save')}
       </button>
     {/if}
   </div>
@@ -384,7 +433,7 @@
   {:else if form && saved && view}
     <div class="scroll" bind:this={scroller}>
       <fieldset disabled={saving} aria-busy={saving}>
-        <legend class="visually-hidden">Réglages</legend>
+        <legend class="visually-hidden">{t('settings.title')}</legend>
         {#each [current] as section (section.id)}
           <section aria-label={section.label}>
             {#if section.note}<p class="lead">{section.note}</p>{/if}

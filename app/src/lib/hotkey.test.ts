@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { comboFromKey, normalizeCombo, pickerKey, sameCombo, type KeyInput } from './hotkey'
+import { speak } from './testLanguage'
 
 /// `code` → the virtual-key code Windows gives that key (QWERTY/AZERTY alike
 /// for the keys used here).
@@ -38,8 +39,8 @@ const key = (code: string, mods: Partial<Omit<KeyInput, 'code'>> = {}): KeyInput
   ...mods,
 })
 
-const UNSUPPORTED = 'Touche non prise en charge (Tab, Échap ou touche inconnue)'
-const NEEDS_MODIFIER = 'Ajoutez Ctrl, Alt ou Win : seules F1 à F24 marchent seules (Maj ne suffit pas)'
+const UNSUPPORTED = 'Key not supported (Tab, Esc or unknown key)'
+const NEEDS_MODIFIER = "Add Ctrl, Alt or Win: only F1 to F24 work alone (Shift isn't enough)"
 
 describe('comboFromKey', () => {
   it('reads a function key with Alt', () => {
@@ -85,7 +86,19 @@ describe('comboFromKey', () => {
   })
 
   it('refuses Alt+F4', () => {
-    expect(comboFromKey(key('F4', { altKey: true }))).toEqual({ error: 'Alt+F4 ferme les fenêtres' })
+    expect(comboFromKey(key('F4', { altKey: true }))).toEqual({ error: 'Alt+F4 closes windows' })
+  })
+
+  it('says why in the language in use', () => {
+    speak('fr')
+    try {
+      expect(comboFromKey(key('F4', { altKey: true }))).toEqual({ error: 'Alt+F4 ferme les fenêtres' })
+      expect(comboFromKey(key('KeyA'))).toEqual({
+        error: 'Ajoutez Ctrl, Alt ou Win : seules F1 à F24 marchent seules (Maj ne suffit pas)',
+      })
+    } finally {
+      speak('en')
+    }
   })
 
   it('refuses Tab, Escape and unknown keys', () => {

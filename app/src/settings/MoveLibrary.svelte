@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
   import { libraryList, libraryReveal } from '../lib/api'
-  import { formatCount } from '../lib/format'
+  import { formatNumber, t, tn } from '../lib/i18n.svelte'
   import type { MoveProgress, MoveReport } from '../lib/types'
 
   // The files of the library moving to the new folder, after « Enregistrer »
@@ -35,7 +35,7 @@
       const found = (await libraryList({ search: fileName(path) })).find(
         (item) => item.path.toLowerCase() === path.toLowerCase(),
       )
-      if (!found) throw "Ce fichier n'est plus dans la bibliothèque."
+      if (!found) throw t('settings.move.not_in_library')
       await libraryReveal(found.id)
     } catch (e) {
       revealError = String(e)
@@ -47,8 +47,12 @@
   {#if !report}
     <div class="head">
       <Icon name="folder" />
-      <h2 id="move-t">Déplacement de la bibliothèque</h2>
-      <span class="count">{#if progress}{progress.done} sur {progress.total}{:else}Préparation…{/if}</span>
+      <h2 id="move-t">{t('settings.move.title')}</h2>
+      <span class="count"
+        >{progress
+          ? t('settings.move.progress', { done: formatNumber(progress.done), total: formatNumber(progress.total) })
+          : t('settings.move.preparing')}</span
+      >
     </div>
     <div
       class="bar"
@@ -63,42 +67,46 @@
     {#if progress}
       <p class="current" title={progress.current}>{fileName(progress.current)}</p>
     {/if}
-    <p class="note">Vous pouvez continuer à utiliser l'application ; ne débranchez pas les disques.</p>
+    <p class="note">{t('settings.move.note')}</p>
   {:else}
     <div class="head" class:failed={report.failed.length > 0 || report.source_kept.length > 0}>
       <Icon name={report.failed.length || report.source_kept.length ? 'warn' : 'check'} />
       <h2 id="move-t">
-        {formatCount(report.moved.length, 'fichier déplacé', 'fichiers déplacés')}{#if report.failed.length}, {formatCount(
-            report.failed.length,
-            'resté',
-            'restés',
-          )} dans l'ancien dossier{/if}.
+        {tn('settings.move.moved', report.moved.length)}{report.failed.length
+          ? tn('settings.move.left', report.failed.length)
+          : ''}.
       </h2>
-      <button class="btn ghost close" aria-label="Fermer" onclick={onclose}><Icon name="x" size={14} /></button>
+      <button class="btn ghost close" aria-label={t('common.close')} onclick={onclose}><Icon name="x" size={14} /></button>
     </div>
     {#if report.failed.length}
-      <p class="sub">{from ? `Laissés dans l'ancien dossier (${from})` : "Laissés dans l'ancien dossier"}, ils restent dans la bibliothèque :</p>
+      <p class="sub">
+        {from ? t('settings.move.left_in', { folder: from }) : t('settings.move.left_in_unknown')}
+      </p>
       <ul>
         {#each report.failed as [path, reason] (path)}
-          <li><span class="name" title={path}>{fileName(path)}</span> : <span class="reason">{reason}</span></li>
+          <li>
+            <span class="name" title={path}>{fileName(path)}</span>{t('common.colon')}<span class="reason">{reason}</span>
+          </li>
         {/each}
       </ul>
     {/if}
     {#if report.source_kept.length}
-      <p class="sub">Copiés, mais l'original n'a pas pu être supprimé (le fichier est en double) :</p>
+      <p class="sub">{t('settings.move.kept')}</p>
       <ul>
         {#each report.source_kept as path (path)}<li><span class="name">{path}</span></li>{/each}
       </ul>
     {/if}
     {#if report.failed.length}
       <div class="actions">
-        <button class="btn" onclick={revealOld}><Icon name="folder" size={14} />Ouvrir l'ancien dossier</button>
+        <button class="btn" onclick={revealOld}><Icon name="folder" size={14} />{t('settings.move.open_old')}</button>
         <span class="err" aria-live="polite">{revealError ?? ''}</span>
       </div>
     {/if}
   {/if}
   <p class="visually-hidden" role="status">
-    {report ? `Déplacement terminé : ${formatCount(report.moved.length, 'fichier déplacé', 'fichiers déplacés')}.` : 'Déplacement de la bibliothèque en cours.'}
+    {report
+      ? t('settings.move.done', { moved: tn('settings.move.moved', report.moved.length) })
+      : t('settings.move.running')}
   </p>
 </section>
 

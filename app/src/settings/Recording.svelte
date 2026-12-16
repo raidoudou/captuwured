@@ -1,7 +1,8 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
   import { formatBufferLength, formatBytes } from '../lib/format'
-  import { FPS_CHOICES, RESOLUTIONS, estimateWarning, type SettingsForm } from '../lib/settingsForm'
+  import { t } from '../lib/i18n.svelte'
+  import { FPS_CHOICES, RESOLUTIONS, estimateWarning, trackTitle, type SettingsForm } from '../lib/settingsForm'
   import type { Codec } from '../lib/types'
   import Select from '../lib/Select.svelte'
   import Row from './Row.svelte'
@@ -35,16 +36,27 @@
   ])
   let warning = $derived(estimate === null ? null : estimateWarning(estimate))
   let estimateText = $derived(
-    estimate === null ? 'Le buffer est gardé en mémoire.' : `≈ ${formatBytes(estimate)} en mémoire avec ces réglages.`,
+    estimate === null
+      ? t('settings.recording.buffer.in_memory')
+      : t('settings.recording.buffer.estimate', { size: formatBytes(estimate) }),
   )
   let factors = [2, 3, 4].map((f) => ({ value: f, label: `×${f}` }))
 </script>
 
-<Row id="auto-buffer" icon="play" title="Démarrer le buffer automatiquement" description="Le buffer démarre dès qu'un jeu est détecté.">
+<Row
+  id="auto-buffer" icon="play"
+  title={t('settings.recording.auto_buffer.title')}
+  description={t('settings.recording.auto_buffer.description')}
+>
   <Toggle id="auto-buffer" bind:checked={form.auto_buffer} />
 </Row>
 
-<Row id="buffer-seconds" icon="timer" title="Durée du buffer" description={estimateText} error={errors.buffer_seconds}>
+<Row
+  id="buffer-seconds" icon="timer"
+  title={t('profile.field.buffer_seconds')}
+  description={estimateText}
+  error={errors.buffer_seconds}
+>
   {#if !errors.buffer_seconds && Number.isInteger(form.buffer_seconds)}
     <span class="note">{formatBufferLength(form.buffer_seconds)}</span>
   {/if}
@@ -67,18 +79,22 @@
   {/snippet}
 </Row>
 
-<Row id="resolution" icon="monitor" title="Résolution" description="La vidéo n'est jamais agrandie au-delà de l'écran.">
+<Row
+  id="resolution" icon="monitor"
+  title={t('profile.field.resolution')}
+  description={t('settings.recording.resolution.description')}
+>
   <Select id="resolution" bind:value={form.resolution} options={RESOLUTIONS} describedby="resolution-d" />
 </Row>
 
-<Row id="fps" icon="film" title="Images par seconde" error={errors.fps}>
+<Row id="fps" icon="film" title={t('profile.field.fps')} error={errors.fps}>
   <Segmented id="fps" bind:value={form.fps} options={fpsOptions} />
 </Row>
 
 <Row
   id="bitrate" icon="gauge"
-  title="Débit"
-  description={form.bitrateAuto ? "S'adapte à la résolution et aux images par seconde." : 'Débit fixe en Mbit/s.'}
+  title={t('profile.field.bitrate')}
+  description={form.bitrateAuto ? t('settings.recording.bitrate.auto') : t('settings.recording.bitrate.fixed')}
   error={errors.bitrate_mbps}
 >
   <input
@@ -88,7 +104,7 @@
     min="1"
     max="1000"
     step="1"
-    aria-label="Débit en Mbit/s"
+    aria-label={t('profile.bitrate_label')}
     disabled={form.bitrateAuto}
     bind:value={form.bitrateMbps}
     aria-invalid={!!errors.bitrate_mbps}
@@ -97,40 +113,40 @@
   <span class="unit">Mbit/s</span>
   <label class="auto">
     <input type="checkbox" role="switch" class="tg" id="bitrate" bind:checked={form.bitrateAuto} aria-describedby="bitrate-d" />
-    Auto
+    {t('profile.value.auto')}
   </label>
 </Row>
 
-<Row id="codec" icon="chip" title="Codec" description="HEVC donne des fichiers plus légers ; H.264 se lit partout.">
+<Row id="codec" icon="chip" title={t('profile.field.codec')} description={t('settings.recording.codec.description')}>
   <Segmented id="codec" bind:value={form.codec} options={codecs} />
 </Row>
 
 <div class="tracks" role="group" aria-labelledby="tracks-t" aria-describedby="tracks-d">
   <div class="tracks-head">
-    <span class="title" id="tracks-t">Pistes audio</span>
-    <span class="desc" id="tracks-d">Chaque piste est séparée dans le fichier MP4.</span>
+    <span class="title" id="tracks-t">{t('profile.field.tracks')}</span>
+    <span class="desc" id="tracks-d">{t('settings.recording.tracks.description')}</span>
   </div>
   {#each form.tracks as track, i (track.track)}
     <div class="trk">
-      <span class="no">Piste {i + 1}</span>
-      <label class="name" for="track-{track.track}">{track.title}</label>
+      <span class="no">{t('settings.recording.tracks.number', { number: i + 1 })}</span>
+      <label class="name" for="track-{track.track}">{trackTitle(track.track)}</label>
       <input type="checkbox" role="switch" class="tg" id="track-{track.track}" bind:checked={track.on} />
     </div>
   {/each}
 </div>
 
-<Row id="mic" icon="mic" title="Micro" description="Le micro par défaut de Windows.">
+<Row id="mic" icon="mic" title={t('profile.field.mic')} description={t('settings.recording.mic.description')}>
   <Toggle id="mic" bind:checked={form.mic} />
 </Row>
 
-<Row id="voice" icon="headset" title="Voix" description="Le son des logiciels de discussion (Discord…).">
+<Row id="voice" icon="headset" title={t('profile.field.voice')} description={t('settings.recording.voice.description')}>
   <Toggle id="voice" bind:checked={form.voice} />
 </Row>
 
 <Row
   id="hotsampling-factor" icon="cam"
-  title="Facteur de la capture agrandie"
-  description="Utilisé par la touche de capture agrandie. ×3 et ×4 peuvent faire planter certains jeux."
+  title={t('profile.field.hotsampling_factor')}
+  description={t('profile.field.hotsampling_factor.description')}
   error={errors.hotsampling_factor}
 >
   <Segmented id="hotsampling-factor" bind:value={form.hotsampling_factor} options={factors} />

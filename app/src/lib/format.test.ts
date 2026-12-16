@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   formatBufferLength,
   formatBytes,
-  formatCount,
   formatDuration,
   formatResolution,
   formatTakenAt,
@@ -103,18 +102,6 @@ describe('formatTakenAt', () => {
 describe('formatResolution', () => {
   it('writes width × height', () => {
     expect(formatResolution(3440, 1440)).toBe('3440×1440')
-  })
-})
-
-describe('formatCount', () => {
-  it('agrees the word with the number', () => {
-    expect(formatCount(0, 'élément', 'éléments')).toBe('0 élément')
-    expect(formatCount(1, 'élément', 'éléments')).toBe('1 élément')
-    expect(formatCount(2, 'élément', 'éléments')).toBe('2 éléments')
-  })
-
-  it('groups thousands with a narrow space', () => {
-    expect(formatCount(5000, 'élément', 'éléments')).toBe('5 000 éléments')
   })
 })
 

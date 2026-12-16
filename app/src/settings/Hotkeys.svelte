@@ -1,19 +1,20 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte'
   import type { HotkeyConfig } from '../lib/types'
   import HotkeyPicker from './HotkeyPicker.svelte'
 
-  // Raccourcis: the four hotkeys of the engine.
+  // Shortcuts: the four hotkeys of the engine.
   let { hotkeys = $bindable() }: { hotkeys: HotkeyConfig } = $props()
 
-  const NAMES: Record<keyof HotkeyConfig, string> = {
-    clip: 'Sauvegarder un clip',
-    screenshot: 'Screenshot',
-    hotsample_screenshot: 'Capture agrandie (hotsampling)',
-    toggle_buffer: 'Activer ou désactiver le buffer',
-  }
+  let names: Record<keyof HotkeyConfig, string> = $derived({
+    clip: t('settings.hotkeys.clip'),
+    screenshot: t('settings.hotkeys.screenshot'),
+    hotsample_screenshot: t('settings.hotkeys.hotsample_screenshot'),
+    toggle_buffer: t('settings.hotkeys.toggle_buffer'),
+  })
   const ORDER: (keyof HotkeyConfig)[] = ['clip', 'screenshot', 'hotsample_screenshot', 'toggle_buffer']
 </script>
 
 {#each ORDER as which (which)}
-  <HotkeyPicker bind:hotkeys {which} title={NAMES[which]} names={NAMES} />
+  <HotkeyPicker bind:hotkeys {which} title={names[which]} {names} />
 {/each}

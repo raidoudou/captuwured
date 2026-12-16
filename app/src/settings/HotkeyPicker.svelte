@@ -17,6 +17,7 @@
   import { hotkeysCheck } from '../lib/api'
   import { hotkeyKeys } from '../lib/format'
   import { pickerKey, sameCombo } from '../lib/hotkey'
+  import { t } from '../lib/i18n.svelte'
   import { hotkeyText } from '../lib/settingsForm'
   import type { HotkeyConfig } from '../lib/types'
 
@@ -88,7 +89,7 @@
 
   function take(combo: string) {
     hotkeys[which] = combo
-    announce = `${title} : ${combo}. Enregistrez pour l'appliquer.`
+    announce = t('settings.hotkeys.taken', { title, combo })
     void stop(true)
   }
 
@@ -138,7 +139,7 @@
     if (token !== capture) return
     checking = false
     if (refusal === null) take(combo)
-    else error = { title: 'Ce raccourci ne peut pas être utilisé.', detail: refusal }
+    else error = { title: t('settings.hotkeys.refused'), detail: refusal }
   }
 
   /// A modifier let go: shown no more (Alt alone must not reach the window).
@@ -153,7 +154,7 @@
     const { combo, other } = conflict
     hotkeys[other] = hotkeys[which]
     hotkeys[which] = combo
-    announce = `${title} : ${combo} ; ${names[other]} : ${hotkeys[other]}. Enregistrez pour l'appliquer.`
+    announce = t('settings.hotkeys.swapped', { title, combo, other: names[other], other_combo: hotkeys[other] })
     void stop(true)
   }
 
@@ -178,11 +179,8 @@
   <div class="picker" class:invalid={!!error || !!conflict} bind:this={box} onfocusout={focusout}>
     <div>
       <label class="title" for={id}>{title}</label>
-      <div class="desc">Actuel : {hotkeyText(hotkeys, which)}</div>
-      <div class="desc">
-        Pavé numérique : Verr. Num doit être activé ; Alt + chiffres du pavé peut se heurter aux codes Alt de
-        Windows.
-      </div>
+      <div class="desc">{t('settings.hotkeys.current', { combo: hotkeyText(hotkeys, which) })}</div>
+      <div class="desc">{t('settings.hotkeys.numpad')}</div>
     </div>
     <div class="capture-wrap">
       <input
@@ -191,35 +189,35 @@
         class="capture"
         readonly
         value={shown}
-        placeholder="Appuyez sur les touches…"
+        placeholder={t('settings.hotkeys.placeholder')}
         aria-describedby="{id}-hint {id}-msg"
         aria-invalid={!!error || !!conflict}
         onkeydown={keydown}
         onkeyup={keyup}
       />
-      <span class="hint" id="{id}-hint">Échap pour annuler</span>
+      <span class="hint" id="{id}-hint">{t('settings.hotkeys.escape')}</span>
     </div>
     <div class="msg" id="{id}-msg" role="alert">
       {#if conflict}
-        <Icon name="warn" size={15} />{conflict.combo} est déjà utilisé par « {names[conflict.other]} ».
+        <Icon name="warn" size={15} />{t('settings.hotkeys.conflict', { combo: conflict.combo, name: names[conflict.other] })}
       {:else if error}
         <Icon name="warn" size={15} /><span
           >{error.title}{#if error.detail}<span class="detail">{error.detail}</span>{/if}</span
         >
       {:else if checking}
-        Vérification…
+        {t('settings.hotkeys.checking')}
       {/if}
     </div>
     {#if conflict}
       <div class="actions">
         {#if hotkeys[which].trim()}
-          <button class="btn pri" onclick={swap}>Échanger</button>
-          <button class="btn" onclick={() => stop(true)}>Annuler</button>
-          <span class="note">{names[conflict.other]} prendra {hotkeys[which]}.</span>
+          <button class="btn pri" onclick={swap}>{t('settings.hotkeys.swap')}</button>
+          <button class="btn" onclick={() => stop(true)}>{t('common.cancel')}</button>
+          <span class="note">{t('settings.hotkeys.swap_note', { name: names[conflict.other], combo: hotkeys[which] })}</span>
         {:else}
           <!-- No combination to give the other hotkey in exchange. -->
-          <button class="btn" onclick={() => stop(true)}>Annuler</button>
-          <span class="note">Choisissez une autre combinaison.</span>
+          <button class="btn" onclick={() => stop(true)}>{t('common.cancel')}</button>
+          <span class="note">{t('settings.hotkeys.other')}</span>
         {/if}
       </div>
     {/if}
@@ -228,8 +226,10 @@
   <div class="row">
     <span class="lead"><Icon name={which === 'clip' ? 'clip' : which === 'toggle_buffer' ? 'vid' : 'cam'} /></span>
     <span class="title">{title}</span>
-    <span class="current">{#if hotkeys[which].trim()}{@render keys(hotkeys[which])}{:else}<span class="none">Aucun</span>{/if}</span>
-    <button class="btn ghost" bind:this={edit} aria-label="Modifier : {title}" onclick={start}>Modifier</button>
+    <span class="current">{#if hotkeys[which].trim()}{@render keys(hotkeys[which])}{:else}<span class="none">{t('settings.hotkeys.none')}</span>{/if}</span>
+    <button class="btn ghost" bind:this={edit} aria-label={t('settings.hotkeys.edit_label', { title })} onclick={start}
+      >{t('settings.hotkeys.edit')}</button
+    >
   </div>
 {/if}
 <div class="visually-hidden" aria-live="polite">{announce}</div>
