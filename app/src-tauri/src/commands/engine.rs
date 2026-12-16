@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager};
 
 use super::blocking;
 use crate::exe_icons::ExeIcon;
+use crate::i18n::tr;
 use crate::state::AppState;
 use crate::status::EngineStatus;
 use crate::windows::{self, Page};
@@ -64,7 +65,7 @@ pub async fn hotkeys_suspend(app: AppHandle, suspended: bool) -> Result<(), Stri
 #[tauri::command]
 pub async fn open_window(app: AppHandle, page: Page) -> Result<(), String> {
     blocking(app, move |app| {
-        windows::open(app, page).map_err(|e| super::titled("La fenêtre n'a pas pu être ouverte", e))
+        windows::open(app, page).map_err(|e| super::titled(&tr("error.window_not_opened", &[]), e))
     })
     .await
 }

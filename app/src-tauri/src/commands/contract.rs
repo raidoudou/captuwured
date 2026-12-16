@@ -479,6 +479,14 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
         ("editor_view", json(editor_view())),
         ("export_plan", json(export_plan())),
         ("presets", json(builtin_presets())),
+        // The error of a command that tells it by a code (`editor_load`).
+        (
+            "command_error",
+            json(super::CommandError::coded(
+                super::editor::EDITOR_OVERTAKEN,
+                crate::i18n::tr("error.editor.overtaken", &[]),
+            )),
+        ),
         // The shares.
         ("share_item", json(share_done())),
         ("share_event", json(share_uploading())),

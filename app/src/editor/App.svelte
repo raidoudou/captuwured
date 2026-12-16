@@ -6,6 +6,7 @@
     editorExportCancel,
     editorImportPreset,
     editorLeave,
+    EDITOR_OVERTAKEN,
     editorLoad,
     editorPauseBuffer,
     editorPending,
@@ -13,6 +14,8 @@
     editorReset,
     editorSave,
     editorShare,
+    errorCode,
+    errorText,
     libraryRevealPath,
     libraryShow,
     openPage,
@@ -77,11 +80,6 @@
   // key (a handle, a volume, the vertical frame) make one change, saved a
   // little after the last one; anything leaving the clip saves it first.
 
-  /// Answer of `editor_load` overtaken by another clip: not an error. The
-  /// text of the Rust app, matched as it is written there (French until
-  /// the app's errors are translated).
-  const OVERTAKEN = 'Un autre clip a été ouvert dans l’éditeur'
-  const OVERTAKEN_ASCII = "Un autre clip a été ouvert dans l'éditeur"
   /// Steps of the same key closer than this make one change.
   const MERGE_MS = 1000
   /// A series of steps is saved this long after the last one.
@@ -593,10 +591,9 @@
       if (loaded.state.start_ms > 0) player.seek(loaded.state.start_ms)
     } catch (e) {
       if (gone || wanted !== id) return
-      const message = String(e)
       // Another clip was asked meanwhile: its load is the one that counts.
-      if (message.includes(OVERTAKEN) || message.includes(OVERTAKEN_ASCII)) return
-      error = message
+      if (errorCode(e) === EDITOR_OVERTAKEN) return
+      error = errorText(e)
     } finally {
       if (wanted === id) loading = false
     }

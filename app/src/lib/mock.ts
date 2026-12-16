@@ -708,7 +708,13 @@ const commands: Record<string, (args: Args) => unknown> = {
     if (editorPending === (args.id as number | null)) editorPending = null
   },
   editor_load: async (args): Promise<EditorView> => {
-    const item = editedClip(args.id)
+    // As the app: a `CommandError`, with no code for a plain error.
+    let item: MediaItem
+    try {
+      item = editedClip(args.id)
+    } catch (message) {
+      throw { code: null, message: String(message) }
+    }
     await new Promise((resolve) => setTimeout(resolve, 300))
     return {
       ...clone(editorViewFixture as unknown as EditorView),

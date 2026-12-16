@@ -1,6 +1,7 @@
 //! What the app shows of the engine, computed from its [`EngineEvent`]s:
 //! the state sent to the windows (`engine-status`), the toasts and the
-//! tooltip of the notification-area icon. Pure logic, no Tauri.
+//! tooltip of the notification-area icon, in the language in use at the
+//! moment they are made. Pure logic, no Tauri.
 
 use std::path::{Path, PathBuf};
 
@@ -9,6 +10,8 @@ use clipper_core::engine::{EngineEvent, HOTKEYS_BACK, NO_BUFFER, SETTINGS_PENDIN
 use clipper_core::hotkey::HOTKEY_ALONE;
 use clipper_core::settings::Codec;
 use serde::Serialize;
+
+use crate::i18n::tr;
 
 /// Title of the toasts that are not about a saved file.
 const APP_TITLE: &str = "Captuwured";
@@ -141,12 +144,12 @@ impl Toast {
         }
     }
 
-    /// The toast of an error: the engine's message (English) under a French
-    /// title.
+    /// The toast of an error: the message (the app's, in the language in
+    /// use; or the engine's, in English) under the title of errors.
     pub fn error(message: impl Into<String>) -> Toast {
         Toast {
             error: true,
-            ..Toast::new("Captuwured : erreur", message)
+            ..Toast::new(&tr("toast.error_title", &[]), message)
         }
     }
 
@@ -179,8 +182,11 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
             let seconds = (info.duration_us as f64 / 1_000_000.0).round() as i64;
             Some(
                 Toast::new(
-                    "Clip enregistré",
-                    format!("{} · {seconds} s", file_name(&info.path)),
+                    &tr("toast.clip_saved", &[]),
+                    tr(
+                        "toast.clip_saved_text",
+                        &[("file", &file_name(&info.path)), ("seconds", &seconds)],
+                    ),
                 )
                 .with_media(&info.path),
             )
@@ -188,30 +194,29 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
         EngineEvent::ScreenshotSaved {
             info, clipboard, ..
         } => {
-            let mut body = file_name(&info.path);
-            if *clipboard {
-                body.push_str(" · copié dans le presse-papier");
-            }
-            Some(Toast::new("Screenshot enregistré", body).with_media(&info.path))
+            let file = file_name(&info.path);
+            let body = if *clipboard {
+                tr("toast.screenshot_copied", &[("file", &file)])
+            } else {
+                file
+            };
+            Some(Toast::new(&tr("toast.screenshot_saved", &[]), body).with_media(&info.path))
         }
         EngineEvent::Error(message) => Some(Toast::error(message.clone())),
         EngineEvent::Warning(message) if message.starts_with(HOTKEY_ALONE) => {
             let combo = &message[HOTKEY_ALONE.len()..];
             Some(Toast::new(
                 APP_TITLE,
-                format!(
-                    "Le raccourci « {combo} » n'a ni Ctrl, ni Alt, ni Win : sa touche ne sert plus \
-                     qu'à lui. Changez-le dans Réglages › Raccourcis."
-                ),
+                tr("toast.hotkey_alone", &[("combo", &combo)]),
             ))
         }
         EngineEvent::Warning(message) => {
             let body = match message.as_str() {
-                NO_BUFFER => "Aucun buffer en cours",
-                SHOT_BUSY => "Screenshot déjà en cours",
-                HDR_WARNING => "HDR non pris en charge en V1",
+                NO_BUFFER => tr("toast.no_buffer", &[]),
+                SHOT_BUSY => tr("toast.screenshot_busy", &[]),
+                HDR_WARNING => tr("toast.hdr_unsupported", &[]),
                 // Ends the error toast "the hotkeys are no longer registered".
-                HOTKEYS_BACK => "Les raccourcis sont de nouveau actifs",
+                HOTKEYS_BACK => tr("toast.hotkeys_back", &[]),
                 _ => return None,
             };
             Some(Toast::new(APP_TITLE, body))
@@ -236,13 +241,13 @@ pub fn media_path(event: &EngineEvent) -> Option<&Path> {
 /// Windows shows), cut between two characters.
 pub fn tray_tooltip(status: &EngineStatus) -> String {
     let text = match (&status.buffer, status.running, &status.error) {
-        (Some(buffer), true, _) => format!(
-            "{APP_TITLE} — buffer : {}, {} s",
-            buffer.target, buffer.seconds
+        (Some(buffer), true, _) => tr(
+            "tray.tooltip.buffer",
+            &[("target", &buffer.target), ("seconds", &buffer.seconds)],
         ),
-        (None, true, _) => format!("{APP_TITLE} — en attente d'un jeu"),
-        (_, false, Some(error)) => format!("{APP_TITLE} — moteur arrêté : {error}"),
-        (_, false, None) => format!("{APP_TITLE} — moteur arrêté"),
+        (None, true, _) => tr("tray.tooltip.waiting", &[]),
+        (_, false, Some(error)) => tr("tray.tooltip.stopped_because", &[("error", error)]),
+        (_, false, None) => tr("tray.tooltip.stopped", &[]),
     };
     let mut units = 0;
     text.chars()
@@ -317,11 +322,7 @@ mod tests {
         let event = clip_saved(path, 119_600_000);
         assert_eq!(
             toast_for(&event),
-            media_toast(
-                "Clip enregistré",
-                "Bureau 2026-12-13 10-00-00.mp4 · 120 s",
-                path
-            )
+            media_toast("Clip saved", "Bureau 2026-12-13 10-00-00.mp4 · 120 s", path)
         );
     }
 
@@ -330,12 +331,22 @@ mod tests {
         let path = r"C:\Videos\Captuwured\Bureau\Bureau 2026-12-13 10-00-00.png";
         assert_eq!(
             toast_for(&screenshot_saved(path, false)),
+            media_toast("Screenshot saved", "Bureau 2026-12-13 10-00-00.png", path)
+        );
+        assert_eq!(
+            toast_for(&screenshot_saved(path, true)),
             media_toast(
-                "Screenshot enregistré",
-                "Bureau 2026-12-13 10-00-00.png",
+                "Screenshot saved",
+                "Bureau 2026-12-13 10-00-00.png · copied to the clipboard",
                 path
             )
         );
+    }
+
+    #[test]
+    fn the_toasts_speak_the_language_in_use() {
+        crate::i18n::set_language("fr");
+        let path = r"C:\Videos\Captuwured\Bureau\Bureau 2026-12-13 10-00-00.png";
         assert_eq!(
             toast_for(&screenshot_saved(path, true)),
             media_toast(
@@ -344,14 +355,35 @@ mod tests {
                 path
             )
         );
+        assert_eq!(
+            toast_for(&clip_saved(r"C:\a\b.mp4", 2_000_000))
+                .unwrap()
+                .title,
+            "Clip enregistré"
+        );
+        assert_eq!(Toast::error("boom").title, "Captuwured : erreur");
+        assert_eq!(
+            toast_for(&EngineEvent::Warning(NO_BUFFER.into())),
+            toast("Captuwured", "Aucun buffer en cours")
+        );
+        let alone = toast_for(&EngineEvent::Warning(format!("{HOTKEY_ALONE}Shift+S"))).unwrap();
+        assert!(alone.body.contains("« Shift+S »"), "{}", alone.body);
+        assert!(
+            alone.body.contains("Réglages › Raccourcis"),
+            "{}",
+            alone.body
+        );
+        // Made after a switch back: English again.
+        crate::i18n::set_language("en");
+        assert_eq!(Toast::error("boom").title, "Captuwured: error");
     }
 
     #[test]
-    fn an_error_is_shown_as_is_under_a_french_title() {
+    fn an_error_is_shown_as_is_under_the_title_of_errors() {
         assert_eq!(
             toast_for(&EngineEvent::Error("recorder: device lost".into())),
             Some(Toast {
-                title: "Captuwured : erreur".into(),
+                title: "Captuwured: error".into(),
                 body: "recorder: device lost".into(),
                 error: true,
                 media: None,
@@ -362,17 +394,14 @@ mod tests {
     #[test]
     fn the_warnings_that_answer_a_key_press_are_toasts() {
         let warning = |m: &str| toast_for(&EngineEvent::Warning(m.into()));
-        assert_eq!(
-            warning(NO_BUFFER),
-            toast("Captuwured", "Aucun buffer en cours")
-        );
+        assert_eq!(warning(NO_BUFFER), toast("Captuwured", "No buffer running"));
         assert_eq!(
             warning(SHOT_BUSY),
-            toast("Captuwured", "Screenshot déjà en cours")
+            toast("Captuwured", "A screenshot is already being taken")
         );
         assert_eq!(
             warning(HDR_WARNING),
-            toast("Captuwured", "HDR non pris en charge en V1")
+            toast("Captuwured", "HDR isn't supported in V1")
         );
     }
 
@@ -381,7 +410,7 @@ mod tests {
         // The error that precedes it is an `Error`, hence a toast too.
         assert_eq!(
             toast_for(&EngineEvent::Warning(HOTKEYS_BACK.into())),
-            toast("Captuwured", "Les raccourcis sont de nouveau actifs")
+            toast("Captuwured", "Shortcuts work again")
         );
     }
 
@@ -389,8 +418,12 @@ mod tests {
     fn a_hotkey_without_ctrl_alt_or_win_asks_to_be_changed() {
         let toast = toast_for(&EngineEvent::Warning(format!("{HOTKEY_ALONE}Shift+S"))).unwrap();
         assert_eq!(toast.title, "Captuwured");
-        assert!(toast.body.contains("« Shift+S »"), "{}", toast.body);
-        assert!(toast.body.contains("Réglages"), "{}", toast.body);
+        assert!(toast.body.contains("“Shift+S”"), "{}", toast.body);
+        assert!(
+            toast.body.contains("Settings › Shortcuts"),
+            "{}",
+            toast.body
+        );
     }
 
     #[test]
@@ -547,13 +580,28 @@ mod tests {
     #[test]
     fn the_tooltip_tells_the_state() {
         let mut status = EngineStatus::default();
-        assert_eq!(tray_tooltip(&status), "Captuwured — moteur arrêté");
+        assert_eq!(tray_tooltip(&status), "Captuwured — engine stopped");
         status.error = Some("config.toml: line 3, column 7: invalid key".into());
         assert_eq!(
             tray_tooltip(&status),
-            "Captuwured — moteur arrêté : config.toml: line 3, column 7: invalid key"
+            "Captuwured — engine stopped: config.toml: line 3, column 7: invalid key"
         );
         status = EngineStatus {
+            running: true,
+            ..EngineStatus::default()
+        };
+        assert_eq!(tray_tooltip(&status), "Captuwured — waiting for a game");
+        status.apply(&buffer_started("Star Citizen"));
+        assert_eq!(
+            tray_tooltip(&status),
+            "Captuwured — buffer: Star Citizen, 120 s"
+        );
+    }
+
+    #[test]
+    fn the_tooltip_follows_the_language() {
+        crate::i18n::set_language("fr");
+        let mut status = EngineStatus {
             running: true,
             ..EngineStatus::default()
         };
@@ -562,6 +610,10 @@ mod tests {
         assert_eq!(
             tray_tooltip(&status),
             "Captuwured — buffer : Star Citizen, 120 s"
+        );
+        assert_eq!(
+            tray_tooltip(&EngineStatus::default()),
+            "Captuwured — moteur arrêté"
         );
     }
 
@@ -576,7 +628,7 @@ mod tests {
         assert_eq!(tooltip.encode_utf16().count(), 127);
         assert!(tooltip.chars().count() <= 127);
         assert!(tooltip.ends_with('é'), "{tooltip}");
-        assert!(tooltip.starts_with("Captuwured — buffer : é"));
+        assert!(tooltip.starts_with("Captuwured — buffer: é"));
     }
 
     #[test]
@@ -586,9 +638,9 @@ mod tests {
             running: true,
             ..EngineStatus::default()
         };
-        status.apply(&buffer_started(&"🎮".repeat(100)));
+        status.apply(&buffer_started(&format!("x{}", "🎮".repeat(100))));
         let tooltip = tray_tooltip(&status);
-        let prefix = "Captuwured — buffer : ".encode_utf16().count();
+        let prefix = "Captuwured — buffer: x".encode_utf16().count();
         assert_eq!(prefix % 2, 0, "the case this test is about");
         assert_eq!(tooltip.encode_utf16().count(), 126);
         assert!(tooltip.ends_with('🎮'));

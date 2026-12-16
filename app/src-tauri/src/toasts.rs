@@ -481,7 +481,7 @@ fn system_notify(app: &AppHandle, title: &str, body: &str) {
 /// wanted once built (another took its place meanwhile) is destroyed.
 fn create(app: &AppHandle, label: &str) {
     let built = WebviewWindowBuilder::new(app, label, WebviewUrl::App("toast.html".into()))
-        .title("Captuwured : notifications")
+        .title(crate::i18n::tr("toast.window_title", &[]))
         .inner_size(WIDTH, 100.0)
         .decorations(false)
         .transparent(true)
@@ -950,7 +950,7 @@ mod tests {
     fn a_media_card_gets_its_item_once_indexed() {
         let mut list = ToastList::default();
         let path = Path::new(r"X:\Captures\Game\clip.mp4");
-        let mut saved = Toast::info("Clip enregistré");
+        let mut saved = Toast::info("Clip saved");
         saved.media = Some(path.to_path_buf());
         list.push(toast("other"), Instant::now());
         let id = list.push(saved, Instant::now());
@@ -988,7 +988,7 @@ mod tests {
         assert_eq!(
             json,
             serde_json::json!([{
-                "id": 1, "title": "Captuwured : erreur", "body": "boom",
+                "id": 1, "title": "Captuwured: error", "body": "boom",
                 "error": true, "item": null, "media": false, "lifetime_ms": 10_000
             }])
         );

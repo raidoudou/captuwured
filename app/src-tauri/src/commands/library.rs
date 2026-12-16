@@ -22,6 +22,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use super::{Events, blocking, send, titled};
+use crate::i18n::tr;
 use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
 
 /// Sends files to the recycle bin ([`move_to_recycle_bin`], or a fake in
@@ -41,15 +42,24 @@ pub struct DeleteResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct KeptMedia {
     pub id: i64,
-    /// Why (from Windows, in English, or in French from the app).
+    /// Why (from Windows, in English, or from the app, in the language in
+    /// use).
     pub reason: String,
 }
 
-/// Reason given for an id that is not in the index.
-const NOT_IN_LIBRARY: &str = "ce média n'est plus dans la bibliothèque";
+/// Reason given for an id that is not in the index (after the name of the
+/// media).
+fn not_in_library() -> String {
+    tr("error.library.kept_gone", &[])
+}
+
+/// A media that is no longer indexed.
+fn media_gone() -> String {
+    tr("error.media_gone", &[])
+}
 
 fn read_failed(e: LibraryError) -> String {
-    titled("La bibliothèque n'a pas pu être lue", e)
+    titled(&tr("error.library.read", &[]), e)
 }
 
 pub(crate) fn library_list_impl(
@@ -199,13 +209,16 @@ pub(crate) fn library_rename_impl(
     state
         .with_library(|library| library.rename(id, name))?
         .map_err(|e| match e {
-            LibraryError::NameTaken(path) => format!(
-                "Ce nom est déjà pris : {}",
-                path.file_name().unwrap_or_default().to_string_lossy()
+            LibraryError::NameTaken(path) => tr(
+                "error.library.name_taken",
+                &[(
+                    "name",
+                    &path.file_name().unwrap_or_default().to_string_lossy(),
+                )],
             ),
-            LibraryError::InvalidName => "Ce nom n'est pas valide".into(),
-            LibraryError::NotFound(_) => "Ce média n'est plus dans la bibliothèque".into(),
-            other => titled("Le renommage a échoué", other),
+            LibraryError::InvalidName => tr("error.invalid_name", &[]),
+            LibraryError::NotFound(_) => media_gone(),
+            other => titled(&tr("error.library.rename", &[]), other),
         })
 }
 
@@ -226,7 +239,7 @@ pub(crate) fn library_delete_impl(
                 Ok(item) => found.push((id, item.path)),
                 Err(_) => result.kept.push(KeptMedia {
                     id,
-                    reason: NOT_IN_LIBRARY.into(),
+                    reason: not_in_library(),
                 }),
             }
         }
@@ -236,7 +249,7 @@ pub(crate) fn library_delete_impl(
         return Ok(result);
     }
     let paths: Vec<PathBuf> = found.iter().map(|(_, path)| path.clone()).collect();
-    let report = recycle(&paths).map_err(|e| titled("La suppression a échoué", e))?;
+    let report = recycle(&paths).map_err(|e| titled(&tr("error.library.delete", &[]), e))?;
     let id_of = |path: &PathBuf| found.iter().find(|(_, p)| p == path).map(|(id, _)| *id);
     // Only what is in the recycle bin leaves the index.
     result.deleted = report.recycled.iter().filter_map(id_of).collect();
@@ -279,8 +292,8 @@ pub(crate) fn library_assign_game_impl(
     let report = state
         .with_library(|library| library.assign_game(ids, game))?
         .map_err(|e| match e {
-            LibraryError::InvalidName => "Ce nom de jeu n'est pas valide".into(),
-            other => titled("Le déplacement a échoué", other),
+            LibraryError::InvalidName => tr("error.library.invalid_game", &[]),
+            other => titled(&tr("error.library.move", &[]), other),
         })?;
     let kept = report
         .kept
@@ -288,7 +301,7 @@ pub(crate) fn library_assign_game_impl(
         .map(|(id, reason)| KeptMedia {
             id,
             reason: if reason.starts_with("no media with id") {
-                NOT_IN_LIBRARY.into()
+                not_in_library()
             } else {
                 reason
             },
@@ -404,11 +417,11 @@ pub(crate) fn library_export_image_impl(
     let item = state
         .with_library(|library| library.get(id))?
         .map_err(|e| match e {
-            LibraryError::NotFound(_) => "Ce média n'est plus dans la bibliothèque".into(),
+            LibraryError::NotFound(_) => media_gone(),
             other => read_failed(other),
         })?;
     if item.kind != MediaKind::Screenshot {
-        return Err("Seuls les screenshots s'exportent en image.".into());
+        return Err(tr("error.library.only_screenshots", &[]));
     }
     match export_image(&item.path, format) {
         Ok(path) => Ok(path.to_string_lossy().into_owned()),
@@ -426,15 +439,11 @@ pub(crate) fn library_export_image_impl(
 /// kind of the error, never by its (English) text.
 fn export_image_error(error: EditError) -> String {
     match error {
-        EditError::Core(CoreError::PngTooLarge { .. }) => {
-            "Cette image est trop grande pour être ouverte.".into()
-        }
-        EditError::Core(CoreError::OutOfMemory { .. }) => {
-            "Pas assez de mémoire pour ouvrir cette image.".into()
-        }
-        EditError::Core(CoreError::Screenshot(_)) => "Ce fichier n'est pas un PNG lisible.".into(),
-        EditError::TooLarge { .. } => "Cette image est trop grande pour ce format.".into(),
-        other => titled("Impossible d'exporter cette image", other),
+        EditError::Core(CoreError::PngTooLarge { .. }) => tr("error.image.too_large_to_open", &[]),
+        EditError::Core(CoreError::OutOfMemory { .. }) => tr("error.image.no_memory_to_open", &[]),
+        EditError::Core(CoreError::Screenshot(_)) => tr("error.image.not_png", &[]),
+        EditError::TooLarge { .. } => tr("error.image.too_large_for_format", &[]),
+        other => titled(&tr("error.image.export", &[]), other),
     }
 }
 
@@ -442,14 +451,14 @@ fn export_image_error(error: EditError) -> String {
 /// otherwise (and when it does not exist): the Explorer is only opened on
 /// the files of the library.
 pub(crate) fn library_reveal_path_impl(state: &AppState, path: &str) -> Result<PathBuf, String> {
-    const REFUSED: &str = "Ce fichier n'est pas dans la bibliothèque.";
+    let refused = || tr("error.library.outside", &[]);
     let root = state.with_library(|library| library.root().to_path_buf())?;
-    let root = std::fs::canonicalize(root).map_err(|_| REFUSED.to_string())?;
-    let file = std::fs::canonicalize(path).map_err(|_| REFUSED.to_string())?;
+    let root = std::fs::canonicalize(root).map_err(|_| refused())?;
+    let file = std::fs::canonicalize(path).map_err(|_| refused())?;
     if file != root && file.starts_with(&root) {
         Ok(file)
     } else {
-        Err(REFUSED.into())
+        Err(refused())
     }
 }
 
@@ -485,7 +494,7 @@ fn explorer(argument: String) -> Result<(), String> {
         .raw_arg(argument)
         .spawn()
         .map(drop)
-        .map_err(|e| titled("L'Explorateur n'a pas pu être ouvert", e))
+        .map_err(|e| titled(&tr("error.explorer", &[]), e))
 }
 
 #[tauri::command]
@@ -599,7 +608,7 @@ pub async fn library_open(app: AppHandle, id: i64) -> Result<(), String> {
             .map_err(read_failed)?;
         app.opener()
             .open_path(item.path.to_string_lossy(), None::<&str>)
-            .map_err(|e| titled("Le fichier n'a pas pu être ouvert", e))
+            .map_err(|e| titled(&tr("error.file_not_opened", &[]), e))
     })
     .await
 }
@@ -626,7 +635,7 @@ pub(crate) fn library_show_impl(
     state
         .with_library(|library| library.get(id))?
         .map_err(|e| match e {
-            LibraryError::NotFound(_) => "Ce média n'est plus dans la bibliothèque".into(),
+            LibraryError::NotFound(_) => media_gone(),
             other => read_failed(other),
         })?;
     *lock(&state.library_select) = Some(id);
@@ -656,7 +665,7 @@ pub async fn library_pending_select(app: AppHandle) -> Result<Option<i64>, Strin
 pub async fn library_show(app: AppHandle, id: i64) -> Result<(), String> {
     blocking(app, move |app| {
         crate::windows::open(app, crate::windows::Page::Library)
-            .map_err(|e| titled("La fenêtre n'a pas pu être ouverte", e))?;
+            .map_err(|e| titled(&tr("error.window_not_opened", &[]), e))?;
         library_show_impl(&app.state::<AppState>(), app, id)
     })
     .await
@@ -874,7 +883,7 @@ mod tests {
             result.kept,
             [KeptMedia {
                 id: 999,
-                reason: NOT_IN_LIBRARY.into()
+                reason: not_in_library()
             }]
         );
         assert_eq!(events.names(), [LIBRARY_CHANGED]);
@@ -947,7 +956,7 @@ mod tests {
         let a = indexed(&state).remove(0);
         let events = Recorder::default();
         let error = library_assign_game_impl(&state, &events, &[a.id], " ").unwrap_err();
-        assert_eq!(error, "Ce nom de jeu n'est pas valide");
+        assert_eq!(error, "This game name isn't valid");
         assert!(events.names().is_empty());
     }
 
@@ -1008,7 +1017,7 @@ mod tests {
             result.kept,
             [KeptMedia {
                 id: 999,
-                reason: NOT_IN_LIBRARY.into()
+                reason: not_in_library()
             }]
         );
         assert_eq!(*given.borrow(), [a.path]);
@@ -1025,7 +1034,7 @@ mod tests {
             Err(LibraryError::Recycle("CoInitializeEx failed".into()))
         };
         let error = library_delete_impl(&state, &[a.id], &refuse).unwrap_err();
-        assert!(error.starts_with("La suppression a échoué : "), "{error}");
+        assert!(error.starts_with("Deleting failed: "), "{error}");
         assert!(error.contains("CoInitializeEx"), "{error}");
         assert_eq!(indexed(&state), [a]);
     }
@@ -1115,9 +1124,14 @@ mod tests {
         assert_eq!(renamed.name, "Victoire.png");
         assert!(renamed.path.is_file());
         let taken = library_rename_impl(&state, a.id, "b").unwrap_err();
-        assert!(taken.starts_with("Ce nom est déjà pris"), "{taken}");
+        assert_eq!(taken, "This name is already taken: b.png");
         let invalid = library_rename_impl(&state, a.id, "??").unwrap_err();
-        assert_eq!(invalid, "Ce nom n'est pas valide");
+        assert_eq!(invalid, "This name isn't valid");
+        let gone = library_rename_impl(&state, 999, "x").unwrap_err();
+        assert_eq!(gone, "This media is no longer in the library");
+        crate::i18n::set_language("fr");
+        let taken = library_rename_impl(&state, a.id, "b").unwrap_err();
+        assert_eq!(taken, "Ce nom est déjà pris : b.png");
         let gone = library_rename_impl(&state, 999, "x").unwrap_err();
         assert_eq!(gone, "Ce média n'est plus dans la bibliothèque");
     }
@@ -1125,12 +1139,10 @@ mod tests {
     #[test]
     fn without_an_index_the_commands_say_why() {
         let temp = tempfile::tempdir().unwrap();
-        let state = AppState::for_tests(
-            temp.path(),
-            Err("La bibliothèque n'a pas pu être ouverte : x".into()),
-        );
+        let state =
+            AppState::for_tests(temp.path(), Err("The library couldn't be opened: x".into()));
         let error = library_list_impl(&state, &LibraryQuery::default()).unwrap_err();
-        assert_eq!(error, "La bibliothèque n'a pas pu être ouverte : x");
+        assert_eq!(error, "The library couldn't be opened: x");
         let events = Recorder::default();
         assert!(library_rescan_impl(&state, &events).is_err());
     }
@@ -1151,7 +1163,7 @@ mod tests {
         assert_eq!(LIBRARY_SELECT, "library-select");
         assert_eq!(
             library_show_impl(&state, &events, 999).unwrap_err(),
-            "Ce média n'est plus dans la bibliothèque"
+            "This media is no longer in the library"
         );
         assert_eq!(events.payloads(LIBRARY_SELECT).len(), 1);
 
@@ -1186,7 +1198,7 @@ mod tests {
         assert_eq!(PathBuf::from(&webp), root.join("Jeu").join("shot.webp"));
         assert_eq!(
             library_export_image_impl(&state, 999, ImageFormat::Jpeg).unwrap_err(),
-            "Ce média n'est plus dans la bibliothèque"
+            "This media is no longer in the library"
         );
     }
 
@@ -1203,7 +1215,7 @@ mod tests {
 
         assert_eq!(
             library_export_image_impl(&state, clip.id, ImageFormat::Jpeg).unwrap_err(),
-            "Seuls les screenshots s'exportent en image."
+            "Only screenshots can be exported as an image."
         );
         let mut names: Vec<_> = fs::read_dir(&game)
             .unwrap()
@@ -1214,7 +1226,7 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_png_says_so_in_french() {
+    fn a_broken_png_says_so() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("lib");
         write_png(&root.join("Jeu").join("shot.png"));
@@ -1223,14 +1235,11 @@ mod tests {
         fs::write(&shot.path, b"not a PNG").unwrap();
         assert_eq!(
             library_export_image_impl(&state, shot.id, ImageFormat::Webp).unwrap_err(),
-            "Ce fichier n'est pas un PNG lisible."
+            "This file isn't a readable PNG."
         );
         fs::remove_file(&shot.path).unwrap();
         let gone = library_export_image_impl(&state, shot.id, ImageFormat::Webp).unwrap_err();
-        assert!(
-            gone.starts_with("Impossible d'exporter cette image : "),
-            "{gone}"
-        );
+        assert!(gone.starts_with("Couldn't export this image: "), "{gone}");
     }
 
     #[test]
@@ -1241,15 +1250,20 @@ mod tests {
                 width: 70_000,
                 height: 70_000
             }),
-            "Cette image est trop grande pour être ouverte."
+            "This image is too large to open."
         );
         assert_eq!(
             core(CoreError::OutOfMemory {
                 width: 15_000,
                 height: 15_000
             }),
-            "Pas assez de mémoire pour ouvrir cette image."
+            "Not enough memory to open this image."
         );
+        assert_eq!(
+            core(CoreError::Screenshot("PNG decoding: bad chunk".into())),
+            "This file isn't a readable PNG."
+        );
+        crate::i18n::set_language("fr");
         assert_eq!(
             core(CoreError::Screenshot("PNG decoding: bad chunk".into())),
             "Ce fichier n'est pas un PNG lisible."
@@ -1257,13 +1271,13 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_too_large_says_so_in_french() {
+    fn a_picture_too_large_says_so() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("lib");
         write_png(&root.join("Jeu").join("shot.png"));
         let state = state_with_library(temp.path(), &root);
         let shot = indexed(&state).remove(0);
-        let too_large = "Cette image est trop grande pour ce format.";
+        let too_large = "This image is too large for this format.";
 
         // Readable, but wider than a WebP may be (16 383 pixels).
         let wide = clipper_core::screenshot::BgraImage {
@@ -1323,7 +1337,7 @@ mod tests {
         fs::write(&outside, b"x").unwrap();
         let inside = root.join("Jeu").join("shot.jpg");
         fs::write(&inside, b"x").unwrap();
-        const REFUSED: &str = "Ce fichier n'est pas dans la bibliothèque.";
+        const REFUSED: &str = "This file isn't in the library.";
 
         assert_eq!(
             library_reveal_path_impl(&state, &outside.to_string_lossy()).unwrap_err(),

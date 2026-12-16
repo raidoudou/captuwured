@@ -591,7 +591,7 @@ fn a_share_goes_through_every_stage_and_copies_the_link() {
         ["pending", "copying", "uploading", "linking", "done"]
     );
     wait_until("the toast", || !app.toasts().is_empty());
-    assert_eq!(app.toasts(), [Toast::info(format!("Lien copié : {url}"))]);
+    assert_eq!(app.toasts(), [Toast::info(format!("Link copied: {url}"))]);
     assert_eq!(app.clipboard(), [Clip::Text(url.clone())]);
     assert_eq!(
         app.transport.calls(),
@@ -628,8 +628,16 @@ fn fireshare_public_failure_still_copies_the_link_and_says_why() {
     lock(&app.config).profile.fireshare_public = Some(true);
     start(&app);
     let cases = [
-        ("a.mp4", Some(PublicError::Mfa), Some(MFA)),
-        ("b.mp4", Some(PublicError::BadLogin), Some(BAD_LOGIN)),
+        (
+            "a.mp4",
+            Some(PublicError::Mfa),
+            Some("two-step verification is on"),
+        ),
+        (
+            "b.mp4",
+            Some(PublicError::BadLogin),
+            Some("username or password refused"),
+        ),
         (
             "c.mp4",
             Some(PublicError::Other(permanent(
@@ -653,16 +661,16 @@ fn fireshare_public_failure_still_copies_the_link_and_says_why() {
                 assert_eq!(
                     toast,
                     Toast::info(format!(
-                        "Lien copié : {url} — la vidéo est restée privée ({reason})"
+                        "Link copied: {url} — the video stayed private ({reason})"
                     ))
                 );
                 assert_eq!(
                     done.note,
-                    Some(format!("la vidéo est restée privée ({reason})"))
+                    Some(format!("the video stayed private ({reason})"))
                 );
             }
             None => {
-                assert_eq!(toast, Toast::info(format!("Lien copié : {url}")));
+                assert_eq!(toast, Toast::info(format!("Link copied: {url}")));
                 assert_eq!(done.note, None);
             }
         }
@@ -685,8 +693,11 @@ fn fireshare_public_failure_still_copies_the_link_and_says_why() {
             Some(&format!("public {remote} as admin"))
         );
     }
-    assert_eq!(MFA, "double authentification activée");
-    assert_eq!(BAD_LOGIN, "identifiant ou mot de passe refusé");
+    crate::i18n::set_language("fr");
+    assert_eq!(mfa(), "double authentification activée");
+    assert_eq!(bad_login(), "identifiant ou mot de passe refusé");
+    assert_eq!(tr("toast.link_copied", &[("url", &"u")]), "Lien copié : u");
+    crate::i18n::set_language("en");
     assert_eq!(app.toasts().len(), 4, "one toast a share");
 
     // Without a password: nothing is asked, the link works all the same.
@@ -718,7 +729,7 @@ fn discord_copy_is_indexed_put_on_the_clipboard_and_reused() {
     wait_until("the toast", || !app.toasts().is_empty());
     assert_eq!(
         app.toasts(),
-        [Toast::info("Prêt — collez-le dans Discord (Ctrl+V)")]
+        [Toast::info("Ready — paste it in Discord (Ctrl+V)")]
     );
     assert_eq!(app.clipboard(), [Clip::Files(vec![copy.clone()])]);
     // Indexed, dated as its original; nothing was sent, no link.
@@ -769,11 +780,11 @@ fn discord_copy_is_indexed_put_on_the_clipboard_and_reused() {
     // Its detail in French, in the Mo of the setting.
     assert_eq!(
         failed.error.as_deref(),
-        Some("La copie dépasse la limite de Discord (2,0 Mo, 1 Mo au plus)"),
+        Some("The copy is over Discord's limit (2.0 MB, 1 MB at most)"),
     );
     wait_until("the toast", || {
         app.toasts().last().map(|toast| toast.body.clone())
-            == Some("Le partage de c.mp4 a échoué : La copie dépasse la limite de Discord".into())
+            == Some("Sharing c.mp4 failed: The copy is over Discord's limit".into())
     });
     assert!(!media.path.with_file_name("c (Discord).mp4").exists());
     assert_eq!(app.clipboard().len(), clips);
@@ -824,7 +835,7 @@ fn a_refused_clipboard_is_told_without_an_empty_detail() {
     let refuse_logged = || {
         *lock(&app.clipboard_refusal) = Some(ClipboardRefused { detail: None });
     };
-    const WITH_DETAIL: &str = "Le presse-papier n'est pas disponible : accès refusé";
+    const WITH_DETAIL: &str = "The clipboard isn't available: accès refusé";
 
     // A link that could not be copied (`finish`): the share is done all the same.
     refuse_logged();
@@ -834,16 +845,16 @@ fn a_refused_clipboard_is_told_without_an_empty_detail() {
     wait_until("the toast", || !app.toasts().is_empty());
     assert_eq!(
         app.toasts().pop().unwrap(),
-        Toast::info(format!("Partage terminé : {url}"))
+        Toast::info(format!("Share done: {url}"))
     );
     // Asked again (`again`), « Copier le lien »: the title alone, no separator.
     let again = app
         .queue()
         .request(&**app, media.id, None, true, false, None);
-    assert_eq!(again, Err(CLIPBOARD_FAILED.to_owned()));
+    assert_eq!(again, Err(clipboard_failed()));
     assert_eq!(
         share_copy_link_impl(&**app, media.id),
-        Err(CLIPBOARD_FAILED.to_owned())
+        Err(clipboard_failed())
     );
     // With a detail: after its separator.
     refuse(Some("accès refusé"));
@@ -865,34 +876,37 @@ fn a_refused_clipboard_is_told_without_an_empty_detail() {
     let again = app
         .queue()
         .request(&**app, shot.id, Some("discord"), true, false, None);
-    assert_eq!(again, Err(CLIPBOARD_FAILED.to_owned()));
+    assert_eq!(again, Err(clipboard_failed()));
 
     // Discord, the copy made (`discord_done`): the share fails, said with
     // its title alone, or with its detail in brackets.
     let id = app.ask("b.mp4", Some("discord"), true);
     let failed = wait_stage(&app, id, ShareStage::Failed);
-    assert_eq!(failed.error.as_deref(), Some(CLIPBOARD_FAILED));
+    assert_eq!(failed.error, Some(clipboard_failed()));
     wait_until("the toast", || {
         app.toasts().last().map(|toast| toast.body.clone())
-            == Some(format!("Le partage de b.mp4 a échoué : {CLIPBOARD_FAILED}"))
+            == Some(format!("Sharing b.mp4 failed: {}", clipboard_failed()))
     });
     refuse(Some("accès refusé"));
     let id = app.ask("c.mp4", Some("discord"), true);
     let failed = wait_stage(&app, id, ShareStage::Failed);
     assert_eq!(
         failed.error.as_deref(),
-        Some("Le presse-papier n'est pas disponible (accès refusé)")
+        Some("The clipboard isn't available (accès refusé)")
     );
 }
 
 #[test]
-fn megabytes_are_told_in_french() {
+fn megabytes_are_told_in_the_language_in_use() {
+    assert_eq!(megabytes(2 * MIB, MIB), "2.0 MB, 1 MB at most");
+    // One decimal, rounded; the limit in whole MB.
+    assert_eq!(megabytes(MIB * 126 / 100, 8 * MIB), "1.3 MB, 8 MB at most");
+    assert_eq!(megabytes(MIB * 104 / 100, 8 * MIB), "1.0 MB, 8 MB at most");
+    assert_eq!(megabytes(10 * MIB + 1, 10 * MIB), "10.0 MB, 10 MB at most");
+    assert_eq!(megabytes(0, 25 * MIB), "0.0 MB, 25 MB at most");
+    crate::i18n::set_language("fr");
     assert_eq!(megabytes(2 * MIB, MIB), "2,0 Mo, 1 Mo au plus");
-    // One decimal, rounded; the limit in whole Mo.
     assert_eq!(megabytes(MIB * 126 / 100, 8 * MIB), "1,3 Mo, 8 Mo au plus");
-    assert_eq!(megabytes(MIB * 104 / 100, 8 * MIB), "1,0 Mo, 8 Mo au plus");
-    assert_eq!(megabytes(10 * MIB + 1, 10 * MIB), "10,0 Mo, 10 Mo au plus");
-    assert_eq!(megabytes(0, 25 * MIB), "0,0 Mo, 25 Mo au plus");
 }
 
 #[test]
@@ -948,12 +962,12 @@ fn a_second_request_for_a_done_share_returns_the_link() {
             .request(&**app, media_id, Some(destination), true, false, None)
             .unwrap_err()
     };
-    assert_eq!(request(9999, "fireshare"), MEDIA_GONE);
+    assert_eq!(request(9999, "fireshare"), media_gone());
     assert!(request(media.id, "youtube").contains("youtube"));
     assert!(request(media.id, "sxcu:../x").contains("sxcu:../x"));
     assert_eq!(
         request(media.id, "sxcu:nulle-part"),
-        "L'uploader nulle-part n'est pas configuré"
+        "The uploader nulle-part isn't set up"
     );
 }
 
@@ -968,12 +982,12 @@ fn fireshare_must_be_configured() {
     };
     lock(&app.secrets).remove(FIRESHARE_TOKEN);
     // Asked there: refused with why.
-    assert_eq!(ask(Some("fireshare")), Err(FIRESHARE_UNSET.into()));
+    assert_eq!(ask(Some("fireshare")), Err(fireshare_unset()));
     // « Partager », the default destination: its settings are to be opened.
     assert_eq!(ask(None), Ok(ShareRequest::NeedsSetup("Fireshare".into())));
     lock(&app.secrets).insert(FIRESHARE_TOKEN.into(), TOKEN.into());
     lock(&app.config).share.fireshare_url = None;
-    assert_eq!(ask(Some("fireshare")), Err(FIRESHARE_UNSET.into()));
+    assert_eq!(ask(Some("fireshare")), Err(fireshare_unset()));
     assert_eq!(ask(None), Ok(ShareRequest::NeedsSetup("Fireshare".into())));
     // An uploader of the profile whose secret is missing: the same.
     let uploaders = app.state.paths.dir.join("uploaders");
@@ -1043,7 +1057,7 @@ fn transient_errors_back_off_then_fail_after_8_attempts() {
     assert_eq!(
         app.toasts(),
         [Toast::error(
-            "Le partage de a.mp4 a échoué : Le serveur ne répond pas"
+            "Sharing a.mp4 failed: Le serveur ne répond pas"
         )]
     );
     assert_eq!(app.media("a.mp4").upload_status, UploadStatus::Failed);
@@ -1071,7 +1085,7 @@ fn a_permanent_error_fails_at_once_and_a_wait_can_be_skipped() {
     wait_until("the toast", || !app.toasts().is_empty());
     assert_eq!(
         app.toasts(),
-        [Toast::error("Le partage de a.mp4 a échoué : Jeton refusé")]
+        [Toast::error("Sharing a.mp4 failed: Jeton refusé")]
     );
     assert_eq!(app.count("upload"), 1);
 
@@ -1264,13 +1278,13 @@ fn a_share_whose_source_vanished_fails_cleanly() {
     // The detail in French too, from the kind of the error.
     assert_eq!(
         error,
-        "Le fichier d'origine est introuvable (fichier introuvable)"
+        "The original file can't be found (fichier introuvable)"
     );
     wait_until("the toast", || !app.toasts().is_empty());
     assert_eq!(
         app.toasts(),
         [Toast::error(
-            "Le partage de a.mp4 a échoué : Le fichier d'origine est introuvable"
+            "Sharing a.mp4 failed: The original file can't be found"
         )]
     );
     assert!(!app.cache(id).exists(), "the copy in the cache is deleted");
@@ -1288,7 +1302,7 @@ fn a_share_whose_source_vanished_fails_cleanly() {
     // The English reason of the export stays in the log.
     assert_eq!(
         failed.error.as_deref(),
-        Some("Le fichier d'origine est introuvable")
+        Some("The original file can't be found")
     );
     assert!(!app.cache(second).exists());
     assert_eq!(app.count("upload c.mp4"), 0);
@@ -1306,7 +1320,7 @@ fn a_share_whose_source_vanished_fails_cleanly() {
     std::fs::remove_file(app.media("shot.png").path).unwrap();
     app.transport.hold.store(false, Ordering::SeqCst);
     let failed = wait_stage(&app, shot, ShareStage::Failed);
-    assert_eq!(failed.error.as_deref(), Some(SOURCE_GONE));
+    assert_eq!(failed.error, Some(source_gone()));
     wait_stage(&app, held, ShareStage::Done);
 }
 
@@ -1363,7 +1377,7 @@ fn a_share_deleted_with_its_media_is_dropped() {
         .collect();
     assert_eq!(told, Vec::<Value>::new());
     assert_eq!(app.toasts().len(), 1, "{:?}", app.toasts());
-    assert!(app.toasts()[0].body.starts_with("Lien copié : "));
+    assert!(app.toasts()[0].body.starts_with("Link copied: "));
     assert_eq!(app.clipboard().len(), 1);
     assert_eq!(app.count("upload b.mp4"), 0);
     assert_eq!(app.count("link"), 1);
@@ -1722,7 +1736,7 @@ fn strip_voice_refusal_fails_with_the_message() {
         wait_until("the toast", || app.toasts().len() > toasts);
         assert_eq!(
             app.toasts().pop().unwrap(),
-            Toast::error(format!("Le partage de mix.mp4 a échoué : {message}"))
+            Toast::error(format!("Sharing mix.mp4 failed: {message}"))
         );
     }
     // Refused before anything is encoded or sent.
@@ -2063,7 +2077,8 @@ fn a_saved_media_is_shared_on_its_own_when_its_profile_asks() {
     assert_eq!(
         app.toasts(),
         [Toast::error(format!(
-            "Envoi automatique impossible : {FIRESHARE_UNSET}"
+            "Automatic upload failed: {}",
+            fireshare_unset()
         ))]
     );
 }
@@ -2129,7 +2144,7 @@ fn a_discord_share_found_uploading_fails() {
     let failed = wait_stage(&app, id, ShareStage::Failed);
     assert_eq!(
         failed.error.as_deref(),
-        Some("Les réglages de ce partage sont illisibles")
+        Some("This share's settings can't be read")
     );
     assert!(app.transport.calls().is_empty());
     assert_eq!(app.toasts().len(), 1, "told once, not in a loop");
@@ -2229,7 +2244,7 @@ fn cancel_stops_a_share_and_retry_starts_it_again() {
     // Cancelling again, or a share that does not exist: nothing.
     app.queue().cancel(id);
     app.queue().cancel(9999);
-    assert_eq!(app.queue().retry(9999), Err(SHARE_GONE.into()));
+    assert_eq!(app.queue().retry(9999), Err(share_gone()));
 
     // Started again, then cancelled while it is sent.
     app.transport.hold.store(true, Ordering::SeqCst);
@@ -2252,7 +2267,7 @@ fn cancel_stops_a_share_and_retry_starts_it_again() {
     assert_ne!(again, id);
     wait_stage(&app, again, ShareStage::Done);
     // The old one cannot start any more: the media is shared there.
-    assert_eq!(app.queue().retry(id), Err(ALREADY_SHARED.into()));
+    assert_eq!(app.queue().retry(id), Err(already_shared()));
     assert_eq!(app.share(id).stage, ShareStage::Cancelled);
     // Cancelling never tells anything.
     assert_eq!(app.toasts().len(), 1);
@@ -2460,7 +2475,7 @@ fn the_share_item_and_its_names() {
     // Before the start: recorded, nothing else; no way to cancel.
     app.queue().cancel(id);
     assert_eq!(app.share(id).stage, ShareStage::Pending);
-    assert_eq!(app.queue().retry(id), Err(NOT_STARTED.into()));
+    assert_eq!(app.queue().retry(id), Err(not_started()));
     assert!(
         default_shares_dir()
             .unwrap()
@@ -2492,7 +2507,7 @@ fn a_png_is_decoded_for_the_clipboard_and_made_a_jpeg() {
     );
     assert_eq!(
         decode_png(&jpeg).unwrap_err(),
-        "Ce fichier n'est pas un PNG lisible."
+        "This file isn't a readable PNG."
     );
 
     // A file whose header claims 100 000 x 100 000 pixels is refused, not
@@ -2504,11 +2519,11 @@ fn a_png_is_decoded_for_the_clipboard_and_made_a_jpeg() {
     huge.extend_from_slice(&100_000u32.to_be_bytes());
     huge.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
     std::fs::write(&png, huge).unwrap();
-    // Told in French, like the export of a screenshot does.
+    // Told like the export of a screenshot does.
     let refused = decode_png(&png).unwrap_err();
-    assert_eq!(refused, "Cette image est trop grande.");
+    assert_eq!(refused, "This image is too large.");
     assert_eq!(
         png_to_jpeg(&png, &jpeg).unwrap_err(),
-        "Cette image est trop grande."
+        "This image is too large."
     );
 }

@@ -10,8 +10,9 @@ use clipper_core::engine::EngineAction;
 use clipper_core::library::clean_name;
 use clipper_core::settings::{Codec, Track};
 use clipper_edit::{
-    Container, EditError, EditState, ExportPlan, Preset, SourceInfo, SourceStamp, analyze, export,
-    extract_track, filmstrip, import_preset, load_presets, make_proxy, plan_export, waveform,
+    Container, EditError, EditState, ExportPlan, FormatKind, Preset, SourceInfo, SourceStamp,
+    analyze, builtin_presets, export, extract_track, filmstrip, import_preset, load_presets,
+    make_proxy, plan_export, waveform,
 };
 use clipper_library::{LibraryError, MediaItem, MediaKind};
 use serde::Serialize;
@@ -19,11 +20,12 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use windows::Win32::System::Threading::{THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_LOWEST};
 
-use super::{Events, blocking, send, titled};
+use super::{CommandError, Events, blocking, send, titled};
 use crate::editor::{
     self, EDITOR_LOAD, EDITOR_PROXY_PROGRESS, EditFile, EditorLoad, EditorSession, ProxyProgress,
 };
 use crate::exports::{self, BufferWatch, ExportEnv, ExportJob, Exporter, Priority};
+use crate::i18n::{self, tr};
 use crate::state::{AppState, lock};
 use crate::windows::{self as app_windows, MAIN, Page};
 
@@ -37,15 +39,97 @@ const FILMSTRIP_HEIGHT: u32 = 72;
 /// Least progress of the proxy between two events.
 const PROXY_PROGRESS_STEP: f32 = 0.01;
 
-const NOT_IN_LIBRARY: &str = "Ce média n'est plus dans la bibliothèque";
-const ONLY_CLIPS: &str = "Seuls les clips s'éditent";
-const NOT_OPEN: &str = "Ce clip n'est pas ouvert dans l'éditeur";
-const ANOTHER_CLIP: &str = "Un autre clip a été ouvert dans l'éditeur";
-const EDITOR_CLOSED: &str = "L'éditeur a été fermé";
-const PROXY_CANCELLED: &str = "La copie d'aperçu a été annulée";
-pub(crate) const INVALID_NAME: &str = "Ce nom n'est pas valide";
-const SETTINGS_RESET: &str =
-    "Les réglages enregistrés ne conviennent plus à ce clip : ils ont été réinitialisés.";
+/// The `code` of the error of an `editor_load` overtaken by « Éditer » on
+/// another clip: the window ignores it.
+pub(crate) const EDITOR_OVERTAKEN: &str = "editor_overtaken";
+
+fn not_in_library() -> String {
+    tr("error.media_gone", &[])
+}
+
+fn only_clips() -> String {
+    tr("error.editor.only_clips", &[])
+}
+
+fn not_open() -> String {
+    tr("error.editor.not_open", &[])
+}
+
+/// The load of a clip overtaken by « Éditer » on another clip
+/// ([`EDITOR_OVERTAKEN`]).
+fn overtaken_error() -> CommandError {
+    CommandError::coded(EDITOR_OVERTAKEN, tr("error.editor.overtaken", &[]))
+}
+
+fn editor_closed() -> String {
+    tr("error.editor.closed", &[])
+}
+
+fn proxy_cancelled() -> String {
+    tr("error.editor.proxy_canceled", &[])
+}
+
+pub(crate) fn invalid_name() -> String {
+    tr("error.invalid_name", &[])
+}
+
+/// The key of the name of the built-in preset of `kind`.
+fn builtin_preset_key(kind: FormatKind) -> &'static str {
+    match kind {
+        FormatKind::Original => "preset.original",
+        FormatKind::VerticalCrop => "preset.vertical_crop",
+        FormatKind::VerticalBlur => "preset.vertical_blur",
+    }
+}
+
+/// `name` as the window shows it: a built-in preset in the language in
+/// use, any other as it is. `clipper_edit` gives the built-in presets
+/// fixed names, which an edit keeps (`EditState::preset`).
+pub(crate) fn preset_shown(name: &str) -> String {
+    builtin_presets()
+        .into_iter()
+        .find(|builtin| builtin.name == name)
+        .map_or_else(
+            || name.to_owned(),
+            |builtin| tr(builtin_preset_key(builtin.format), &[]),
+        )
+}
+
+/// `name`, sent back by a window, as `clipper_edit` names it: a built-in
+/// preset under its name in any language becomes its own name. The user's
+/// presets cannot take a built-in name (`import_preset` refuses it), but
+/// one named as a built-in preset in another language is taken for it.
+pub(crate) fn preset_known(name: &str) -> String {
+    builtin_presets()
+        .into_iter()
+        .find(|builtin| {
+            builtin.name == name
+                || i18n::every_text(builtin_preset_key(builtin.format))
+                    .iter()
+                    .any(|shown| shown == name)
+        })
+        .map_or_else(|| name.to_owned(), |builtin| builtin.name)
+}
+
+/// `presets` as the window shows them ([`preset_shown`]).
+fn presets_shown(mut presets: Vec<Preset>) -> Vec<Preset> {
+    for preset in &mut presets {
+        preset.name = preset_shown(&preset.name);
+    }
+    presets
+}
+
+/// `edit` as the window shows it: its preset by [`preset_shown`].
+fn edit_shown(mut edit: EditState) -> EditState {
+    edit.preset = edit.preset.as_deref().map(preset_shown);
+    edit
+}
+
+/// `edit` sent by a window, its preset as `clipper_edit` names it.
+fn edit_known(mut edit: EditState) -> EditState {
+    edit.preset = edit.preset.as_deref().map(preset_known);
+    edit
+}
 
 /// What `editor_load` answers: the clip, what the window plays and shows of
 /// it, and its edit settings.
@@ -86,13 +170,13 @@ pub struct TrackView {
 }
 
 fn open_failed(e: impl std::fmt::Display) -> String {
-    titled("Le clip n'a pas pu être ouvert", e)
+    titled(&tr("error.editor.open_failed", &[]), e)
 }
 
 fn library_error(e: LibraryError) -> String {
     match e {
-        LibraryError::NotFound(_) => NOT_IN_LIBRARY.into(),
-        other => titled("La bibliothèque n'a pas pu être lue", other),
+        LibraryError::NotFound(_) => not_in_library(),
+        other => titled(&tr("error.library.read", &[]), other),
     }
 }
 
@@ -102,7 +186,7 @@ fn clip(state: &AppState, id: i64) -> Result<MediaItem, String> {
         .with_library(|library| library.get(id))?
         .map_err(library_error)?;
     if item.kind != MediaKind::Clip {
-        return Err(ONLY_CLIPS.into());
+        return Err(only_clips());
     }
     Ok(item)
 }
@@ -114,15 +198,15 @@ fn session_of(state: &AppState, id: i64) -> Result<(std::path::PathBuf, SourceIn
         .as_ref()
         .filter(|session| session.media_id == id)
         .map(|session| (session.source.clone(), session.info.clone()))
-        .ok_or_else(|| NOT_OPEN.into())
+        .ok_or_else(not_open)
 }
 
 /// `edit`, sent by the window for the clip `id`, made on the clip as the
 /// session loaded it: its `source` is the session's, whatever the window
-/// sent.
+/// sent; its preset named as `clipper_edit` names it ([`preset_known`]).
 fn of_session(state: &AppState, id: i64, mut edit: EditState) -> Result<EditState, String> {
     edit.source = session_stamp(state, id)?;
-    Ok(edit)
+    Ok(edit_known(edit))
 }
 
 /// The clip as the session of the media `id` loaded it.
@@ -132,7 +216,7 @@ fn session_stamp(state: &AppState, id: i64) -> Result<SourceStamp, String> {
         .as_ref()
         .filter(|session| session.media_id == id)
         .map(|session| session.stamp)
-        .ok_or_else(|| NOT_OPEN.into())
+        .ok_or_else(not_open)
 }
 
 /// Whether the editor was asked to show another clip than `id` since.
@@ -209,11 +293,13 @@ pub(crate) fn editor_leave_impl(state: &AppState, id: Option<i64>) {
 /// is closed (its folder deleted), then the clip is analysed, its tracks
 /// are extracted and drawn, its filmstrip is made, on a thread below normal
 /// priority. Blocks (a few hundred milliseconds): not for the UI thread.
-pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, String> {
+/// A load overtaken by « Éditer » on another clip fails with the code
+/// [`EDITOR_OVERTAKEN`].
+pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, CommandError> {
     // A load overtaken by « Éditer » on another clip: what the window shows
     // (or is about to load) stays.
     if overtaken(state, id) {
-        return Err(ANOTHER_CLIP.into());
+        return Err(overtaken_error());
     }
     // Whatever comes next, the editor no longer shows the previous clip.
     editor::close_session(state);
@@ -221,7 +307,7 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
     let saved = state
         .with_library(|library| library.edit(id))?
         .map_err(library_error)?;
-    let presets = presets(state);
+    let presets = presets_shown(presets(state));
     let token = editor::new_token();
     let dir = state.editor_dir.join(&token);
     let built = std::fs::create_dir_all(&dir)
@@ -235,13 +321,14 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
             // The thread itself failed (not started, panicked): in English.
             .map_err(open_failed)?
         });
-    let (session, view) = match built {
+    let (session, mut view) = match built {
         Ok(built) => built,
         Err(message) => {
             let _ = std::fs::remove_dir_all(&dir);
-            return Err(message);
+            return Err(message.into());
         }
     };
+    view.state = edit_shown(view.state);
     let replaced = {
         let mut slot = lock(&state.editor);
         // Not a new generation: a window destroyed while this clip loaded
@@ -250,10 +337,10 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
             Some(pending) if pending == id => Ok(slot.session.replace(session)),
             // « Éditer » on another clip while this one loaded: the window
             // shows that one.
-            Some(_) => Err((session, ANOTHER_CLIP)),
+            Some(_) => Err((session, overtaken_error())),
             // The page left, or the window is gone, while the clip loaded: nobody
             // would close this session.
-            None => Err((session, EDITOR_CLOSED)),
+            None => Err((session, CommandError::from(editor_closed()))),
         }
     };
     match replaced {
@@ -266,7 +353,7 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
         }
         Err((session, why)) => {
             session.close();
-            Err(why.into())
+            Err(why)
         }
     }
 }
@@ -331,13 +418,13 @@ fn build(
                 Ok(state) => (state, warning),
                 Err(e) => {
                     tracing::warn!("edit settings of media {} reset: {e}", item.id);
-                    (fresh(), Some(SETTINGS_RESET.to_string()))
+                    (fresh(), Some(tr("error.editor.settings_reset", &[])))
                 }
             }
         }
         Some(Err(e)) => {
             tracing::warn!("edit settings of media {} unreadable: {e}", item.id);
-            (fresh(), Some(SETTINGS_RESET.to_string()))
+            (fresh(), Some(tr("error.editor.settings_reset", &[])))
         }
     };
 
@@ -366,7 +453,7 @@ pub(crate) fn editor_save_impl(state: &AppState, id: i64, edit: EditState) -> Re
     clip(state, id)?;
     let edit = edit.validate().map_err(|e| e.to_string())?;
     let json = serde_json::to_string(&edit)
-        .map_err(|e| titled("Les réglages n'ont pas été enregistrés", e))?;
+        .map_err(|e| titled(&tr("error.settings.not_saved", &[]), e))?;
     state
         .with_library(|library| library.set_edit(id, Some(&json)))?
         .map_err(library_error)
@@ -380,7 +467,7 @@ pub(crate) fn editor_reset_impl(state: &AppState, id: i64) -> Result<EditState, 
     state
         .with_library(|library| library.set_edit(id, None))?
         .map_err(library_error)?;
-    Ok(EditState::new(stamp, has_mix(&info)))
+    Ok(edit_shown(EditState::new(stamp, has_mix(&info))))
 }
 
 /// What an export of `edit` with the preset named `preset` would write,
@@ -396,10 +483,11 @@ pub(crate) fn editor_plan_impl(
     // Its name now: the clip may have been renamed since it was loaded.
     let item = clip(state, id)?;
     // Read again: a preset file may have been added or changed since.
+    let wanted = preset_known(preset);
     let preset = presets(state)
         .into_iter()
-        .find(|known| known.name == preset)
-        .ok_or_else(|| format!("Préréglage inconnu : {preset}"))?;
+        .find(|known| known.name == wanted)
+        .ok_or_else(|| tr("error.editor.unknown_preset", &[("name", &preset)]))?;
     let stem = item
         .path
         .file_stem()
@@ -448,14 +536,14 @@ pub(crate) fn editor_export_impl(
 ) -> Result<String, String> {
     let state = env.app_state();
     let mut plan = editor_plan_impl(state, id, edit, preset)?;
-    let asked = clean_name(name).ok_or(INVALID_NAME)?;
+    let asked = clean_name(name).ok_or_else(invalid_name)?;
     let (_, info) = session_of(state, id)?;
     // Where it is now: it may have been renamed since it was loaded.
     let item = clip(state, id)?;
     let out_dir = item
         .path
         .parent()
-        .ok_or_else(|| titled("L'export a échoué", "the clip has no folder"))?
+        .ok_or_else(|| titled(&tr("error.export.failed", &[]), "the clip has no folder"))?
         .to_path_buf();
     // Numbered now rather than by the writer: the window and the log tell
     // the name of the file written.
@@ -493,9 +581,9 @@ pub(crate) fn editor_import_preset_impl(
 ) -> Result<Vec<Preset>, String> {
     if let Some(file) = picked {
         import_preset(&presets_dir(state), file)
-            .map_err(|e| titled("Le préréglage n'a pas été importé", e))?;
+            .map_err(|e| titled(&tr("error.editor.preset_not_imported", &[]), e))?;
     }
-    Ok(presets(state))
+    Ok(presets_shown(presets(state)))
 }
 
 /// Makes a preview proxy ([`make_proxy`], or a fake in the tests).
@@ -531,12 +619,12 @@ pub(crate) fn editor_proxy_impl(
                 session.proxy_cancel.clone(),
             )
         })
-        .ok_or(NOT_OPEN)?;
+        .ok_or_else(not_open)?;
     // One proxy at a time; the session does not delete its folder
     // meanwhile.
     let _working = editor::proxy_work();
     if cancel.load(Ordering::SeqCst) {
-        return Err(PROXY_CANCELLED.into());
+        return Err(proxy_cancelled());
     }
     // Asked twice (the first request was still encoding): made once.
     if out.is_file() {
@@ -545,7 +633,7 @@ pub(crate) fn editor_proxy_impl(
     if !state.exports.wait_for_amf(buffer, &cancel, || {
         tracing::info!("preview proxy waits for the buffer to stop")
     }) {
-        return Err(PROXY_CANCELLED.into());
+        return Err(proxy_cancelled());
     }
     let made = std::thread::scope(|scope| {
         let (sender, progress) = mpsc::channel::<f32>();
@@ -578,8 +666,8 @@ pub(crate) fn editor_proxy_impl(
     });
     match made {
         Ok(()) => Ok(url),
-        Err(EditError::Cancelled) => Err(PROXY_CANCELLED.into()),
-        Err(e) => Err(titled("La copie d'aperçu a échoué", e)),
+        Err(EditError::Cancelled) => Err(proxy_cancelled()),
+        Err(e) => Err(titled(&tr("error.editor.proxy_failed", &[]), e)),
     }
 }
 
@@ -591,7 +679,7 @@ pub async fn editor_open(app: AppHandle, id: i64) -> Result<(), String> {
     blocking(app, move |app| {
         editor_open_impl(&app.state::<AppState>(), id)?;
         app_windows::open(app, Page::Editor)
-            .map_err(|e| titled("La fenêtre n'a pas pu être ouverte", e))?;
+            .map_err(|e| titled(&tr("error.window_not_opened", &[]), e))?;
         send(app, EDITOR_LOAD, &EditorLoad { id });
         Ok(())
     })
@@ -617,7 +705,7 @@ pub async fn editor_leave(app: AppHandle, id: Option<i64>) -> Result<(), String>
 /// A page that left, or a window closed, while the clip loaded: the load
 /// finds nothing pending and is not installed ([`editor_load_impl`]).
 #[tauri::command]
-pub async fn editor_load(app: AppHandle, id: i64) -> Result<EditorView, String> {
+pub async fn editor_load(app: AppHandle, id: i64) -> Result<EditorView, CommandError> {
     blocking(app, move |app| {
         editor_load_impl(&app.state::<AppState>(), id)
     })
@@ -661,15 +749,15 @@ pub async fn editor_import_preset(app: AppHandle) -> Result<Vec<Preset>, String>
         let mut dialog = app
             .dialog()
             .file()
-            .set_title("Importer un préréglage d'export")
-            .add_filter("Préréglages d'export", &["toml"]);
+            .set_title(tr("preset.import.title", &[]))
+            .add_filter(tr("preset.import.filter", &[]), &["toml"]);
         if let Some(window) = app.get_webview_window(MAIN.label) {
             dialog = dialog.set_parent(&window);
         }
         let picked = match dialog.blocking_pick_file() {
             Some(file) => Some(
                 file.into_path()
-                    .map_err(|e| titled("Le préréglage n'a pas été importé", e))?,
+                    .map_err(|e| titled(&tr("error.editor.preset_not_imported", &[]), e))?,
             ),
             None => None,
         };
@@ -841,7 +929,7 @@ pub(crate) mod tests {
     /// then its load, as the window does.
     fn load(state: &AppState, id: i64) -> Result<EditorView, String> {
         let _ = editor_open_impl(state, id);
-        editor_load_impl(state, id)
+        editor_load_impl(state, id).map_err(|e| e.message)
     }
 
     fn session_dir(state: &AppState) -> PathBuf {
@@ -869,7 +957,16 @@ pub(crate) mod tests {
             view.duration_ms
         );
         assert_eq!(view.warning, None);
-        assert_eq!(view.presets, builtin_presets());
+        assert_eq!(view.presets, presets_shown(builtin_presets()));
+        let names: Vec<&str> = view.presets.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Original",
+                "Vertical · crop",
+                "Vertical · blurred background"
+            ]
+        );
 
         // The raw clip.
         let fresh = &view.state;
@@ -950,7 +1047,7 @@ pub(crate) mod tests {
         // to the clips.
         assert_eq!(
             editor_reset_impl(&state, clips[0].id).unwrap_err(),
-            NOT_OPEN
+            not_open()
         );
         for clip in &clips {
             assert_eq!(
@@ -963,7 +1060,8 @@ pub(crate) mod tests {
         // indexed when « Éditer » was clicked, and is gone since).
         lock(&state.editor).pending = Some(999);
         let gone = editor_load_impl(&state, 999).unwrap_err();
-        assert_eq!(gone, "Ce média n'est plus dans la bibliothèque");
+        assert_eq!(gone.message, "This media is no longer in the library");
+        assert_eq!(gone.code, None);
         assert!(lock(&state.editor).session.is_none());
         assert!(!second_dir.exists());
         let left = std::fs::read_dir(&state.editor_dir).unwrap().count();
@@ -976,7 +1074,7 @@ pub(crate) mod tests {
         let (state, clips, shot) = library(temp.path(), &["a.mp4"]);
         assert_eq!(
             load(&state, shot.id).unwrap_err(),
-            "Seuls les clips s'éditent"
+            "Only clips can be edited"
         );
         assert!(lock(&state.editor).session.is_none());
         assert!(!state.editor_dir.exists() || state.editor_dir.read_dir().unwrap().count() == 0);
@@ -986,11 +1084,16 @@ pub(crate) mod tests {
         assert_eq!(editor_pending_impl(&state), Some(clips[0].id));
         assert_eq!(
             editor_open_impl(&state, shot.id).unwrap_err(),
-            "Seuls les clips s'éditent"
+            "Only clips can be edited"
         );
         assert_eq!(
             editor_open_impl(&state, 999).unwrap_err(),
-            "Ce média n'est plus dans la bibliothèque"
+            "This media is no longer in the library"
+        );
+        crate::i18n::set_language("fr");
+        assert_eq!(
+            editor_open_impl(&state, shot.id).unwrap_err(),
+            "Seuls les clips s'éditent"
         );
         assert_eq!(editor_pending_impl(&state), Some(clips[0].id));
     }
@@ -1003,7 +1106,7 @@ pub(crate) mod tests {
         std::fs::write(&clips[0].path, b"not an mp4").unwrap();
         let error = load(&state, clips[0].id).unwrap_err();
         assert!(
-            error.starts_with("Le clip n'a pas pu être ouvert : "),
+            error.starts_with("The clip couldn't be opened: "),
             "{error}"
         );
         assert!(lock(&state.editor).session.is_none());
@@ -1026,11 +1129,35 @@ pub(crate) mod tests {
         edit.audio.game.gain = 1.5;
         edit.audio.mic.muted = true;
         edit.quality = Quality::Precise;
-        edit.preset = Some("Vertical · rognage".into());
+        // The window names the built-in presets in its language; the edit
+        // keeps the name `clipper_edit` gives them.
+        edit.preset = Some("Vertical · crop".into());
         editor_save_impl(&state, id, edit.clone()).unwrap();
+        let kept: EditState = serde_json::from_str(
+            &state
+                .with_library(|library| library.edit(id))
+                .unwrap()
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            kept.preset.as_deref(),
+            Some(
+                clipper_edit::builtin_preset(clipper_edit::FormatKind::VerticalCrop)
+                    .name
+                    .as_str()
+            )
+        );
 
         let again = load(&state, id).unwrap();
         assert_eq!(again.state, edit);
+        // In French, the same preset under its French name.
+        crate::i18n::set_language("fr");
+        let french = load(&state, id).unwrap();
+        assert_eq!(french.state.preset.as_deref(), Some("Vertical · rognage"));
+        assert_eq!(french.presets[2].name, "Vertical · fond flou");
+        crate::i18n::set_language("en");
         assert_eq!(again.warning, None);
 
         // « Tout réinitialiser »: the raw clip, now and at the next load.
@@ -1038,7 +1165,7 @@ pub(crate) mod tests {
         assert_eq!(reset, view.state);
         assert_eq!(load(&state, id).unwrap().state, view.state);
 
-        assert_eq!(editor_save_impl(&state, 999, edit).unwrap_err(), NOT_OPEN);
+        assert_eq!(editor_save_impl(&state, 999, edit).unwrap_err(), not_open());
     }
 
     #[test]
@@ -1148,7 +1275,10 @@ pub(crate) mod tests {
         save_raw(&nothing);
         let reset = load(&state, id).unwrap();
         assert_eq!(reset.state, view.state);
-        assert_eq!(reset.warning.as_deref(), Some(SETTINGS_RESET));
+        assert_eq!(
+            reset.warning.as_deref(),
+            Some("The saved settings no longer fit this clip: they were reset.")
+        );
 
         // Not the JSON of an edit.
         state
@@ -1157,7 +1287,10 @@ pub(crate) mod tests {
             .unwrap();
         let unreadable = load(&state, id).unwrap();
         assert_eq!(unreadable.state, view.state);
-        assert_eq!(unreadable.warning.as_deref(), Some(SETTINGS_RESET));
+        assert_eq!(
+            unreadable.warning.as_deref(),
+            Some("The saved settings no longer fit this clip: they were reset.")
+        );
     }
 
     #[test]
@@ -1183,20 +1316,24 @@ pub(crate) mod tests {
         assert_eq!(titles, ["Mix", "Jeu", "Micro"]);
 
         edit.format = Format::VerticalBlur;
-        let vertical = editor_plan_impl(&state, id, &edit, "Vertical · fond flou").unwrap();
+        let vertical =
+            editor_plan_impl(&state, id, &edit, "Vertical · blurred background").unwrap();
         assert_eq!((vertical.width, vertical.height), (1080, 1920));
         assert_eq!(vertical.file_stem, "a (vertical)");
+        // Under its name in another language (a window not yet switched).
+        let french = editor_plan_impl(&state, id, &edit, "Vertical · fond flou").unwrap();
+        assert_eq!(french, vertical);
 
         assert_eq!(
-            editor_plan_impl(&state, id, &edit, "Inconnu").unwrap_err(),
-            "Préréglage inconnu : Inconnu"
+            editor_plan_impl(&state, id, &edit, "Unknown").unwrap_err(),
+            "Unknown preset: Unknown"
         );
         // A preset of another format.
         let wrong = editor_plan_impl(&state, id, &edit, "Original").unwrap_err();
         assert!(wrong.contains("Original"), "{wrong}");
         assert_eq!(
             editor_plan_impl(&state, id + 100, &edit, "Original").unwrap_err(),
-            NOT_OPEN
+            not_open()
         );
     }
 
@@ -1224,8 +1361,8 @@ pub(crate) mod tests {
             names(editor_import_preset_impl(&state, None).unwrap()),
             [
                 "Original",
-                "Vertical · rognage",
-                "Vertical · fond flou",
+                "Vertical · crop",
+                "Vertical · blurred background",
                 "Archive"
             ]
         );
@@ -1235,8 +1372,8 @@ pub(crate) mod tests {
             names(imported),
             [
                 "Original",
-                "Vertical · rognage",
-                "Vertical · fond flou",
+                "Vertical · crop",
+                "Vertical · blurred background",
                 "Archive",
                 "TikTok 60 s"
             ]
@@ -1252,7 +1389,7 @@ pub(crate) mod tests {
         // Twice: its name is taken.
         assert_eq!(
             editor_import_preset_impl(&state, Some(&picked.join("tiktok.toml"))).unwrap_err(),
-            "Le préréglage n'a pas été importé : le nom « TikTok 60 s » est déjà pris"
+            "The preset wasn't imported: le nom « TikTok 60 s » est déjà pris"
         );
 
         // The editor offers them, and the plan uses them.
@@ -1305,7 +1442,7 @@ pub(crate) mod tests {
         let events = Recorder::default();
         assert_eq!(
             editor_proxy_impl(&state, &events, &NO_BUFFER, id, &quick_proxy).unwrap_err(),
-            NOT_OPEN
+            not_open()
         );
         load(&state, id).unwrap();
         let token = session_dir(&state)
@@ -1340,7 +1477,7 @@ pub(crate) mod tests {
             &|_, _, _, _, _| Err(EditError::Ffmpeg("no h264_amf encoder".into()));
         assert_eq!(
             editor_proxy_impl(&state, &events, &NO_BUFFER, id, failing).unwrap_err(),
-            "La copie d'aperçu a échoué : FFmpeg error: no h264_amf encoder"
+            "The preview copy failed: FFmpeg error: no h264_amf encoder"
         );
     }
 
@@ -1382,7 +1519,7 @@ pub(crate) mod tests {
                 .spawn(|| editor_proxy_impl(&state, &Recorder::default(), &buffer, id, &watch));
             std::thread::sleep(Duration::from_millis(30));
             editor::window_closed(&state);
-            assert_eq!(proxy.join().unwrap().unwrap_err(), PROXY_CANCELLED);
+            assert_eq!(proxy.join().unwrap().unwrap_err(), proxy_cancelled());
         });
         assert!(!made.load(Ordering::SeqCst));
     }
@@ -1434,7 +1571,7 @@ pub(crate) mod tests {
             // The window is destroyed.
             editor::window_closed(&state);
             assert!(cancel.load(Ordering::SeqCst));
-            assert_eq!(proxy.join().unwrap().unwrap_err(), PROXY_CANCELLED);
+            assert_eq!(proxy.join().unwrap().unwrap_err(), proxy_cancelled());
         });
         assert!(!dir.exists(), "the folder of the session");
         assert!(lock(&state.editor).session.is_none());
@@ -1442,7 +1579,7 @@ pub(crate) mod tests {
         let events = Recorder::default();
         assert_eq!(
             editor_proxy_impl(&state, &events, &NO_BUFFER, id, &quick_proxy).unwrap_err(),
-            NOT_OPEN
+            not_open()
         );
     }
 
@@ -1452,10 +1589,9 @@ pub(crate) mod tests {
         let (state, clips, _) = library(temp.path(), &["a.mp4", "b.mp4"]);
         // « Éditer » on b while a was about to load.
         editor_open_impl(&state, clips[1].id).unwrap();
-        assert_eq!(
-            editor_load_impl(&state, clips[0].id).unwrap_err(),
-            ANOTHER_CLIP
-        );
+        let overtaken = editor_load_impl(&state, clips[0].id).unwrap_err();
+        assert_eq!(overtaken.code, Some(EDITOR_OVERTAKEN));
+        assert_eq!(overtaken.message, "Another clip was opened in the Editor");
         assert!(lock(&state.editor).session.is_none());
         assert!(
             !state.editor_dir.exists() || state.editor_dir.read_dir().unwrap().count() == 0,
@@ -1468,7 +1604,7 @@ pub(crate) mod tests {
         // A load of a, late, once b is shown: b stays.
         assert_eq!(
             editor_load_impl(&state, clips[0].id).unwrap_err(),
-            ANOTHER_CLIP
+            overtaken_error()
         );
         assert_eq!(session_dir(&state), dir);
         assert!(dir.is_dir());
@@ -1526,7 +1662,10 @@ pub(crate) mod tests {
         // A load ending once the page left is not installed.
         editor_open_impl(&state, a).unwrap();
         editor_leave_impl(&state, Some(a));
-        assert_eq!(editor_load_impl(&state, a).unwrap_err(), EDITOR_CLOSED);
+        assert_eq!(
+            editor_load_impl(&state, a).unwrap_err(),
+            CommandError::from(editor_closed())
+        );
         // An empty editor left: nothing to do.
         editor_leave_impl(&state, None);
         assert_eq!(editor_pending_impl(&state), None);
@@ -1552,7 +1691,7 @@ pub(crate) mod tests {
         });
         // Whichever ran first, nothing stays open.
         if let Err(why) = &loaded {
-            assert_eq!(why, EDITOR_CLOSED);
+            assert_eq!(why.message, editor_closed());
         }
         // A load that won the race was closed by the closing thread (same
         // generation); one that lost was not installed.
@@ -1575,7 +1714,10 @@ pub(crate) mod tests {
         assert!(!dir.exists());
 
         // A load that ends once the window is gone is not installed.
-        assert_eq!(editor_load_impl(&state, id).unwrap_err(), EDITOR_CLOSED);
+        assert_eq!(
+            editor_load_impl(&state, id).unwrap_err().message,
+            editor_closed()
+        );
         assert!(lock(&state.editor).session.is_none());
         assert_eq!(state.editor_dir.read_dir().unwrap().count(), 0);
     }
@@ -1594,7 +1736,7 @@ pub(crate) mod tests {
         for id in [clips[1].id, shot.id, 999] {
             assert_eq!(
                 editor_save_impl(&state, id, view.state.clone()).unwrap_err(),
-                NOT_OPEN,
+                not_open(),
                 "{id}"
             );
             if id != 999 {

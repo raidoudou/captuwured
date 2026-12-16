@@ -353,6 +353,20 @@ impl Catalogs {
             .collect()
     }
 
+    /// The text of `key` (without parameters filled) in every language that
+    /// has it, English first, each once.
+    pub fn every_text(&self, key: &str) -> Vec<String> {
+        let mut texts: Vec<String> = Vec::new();
+        for language in &self.languages {
+            if let Some(text) = language.entries.get(key)
+                && !texts.contains(text)
+            {
+                texts.push(text.clone());
+            }
+        }
+        texts
+    }
+
     /// The texts of `code` (English when there is no such catalog).
     pub fn translator(&self, code: &str) -> Translator {
         let english = &self.languages[0];
@@ -649,6 +663,13 @@ pub fn tr_count(key: &str, n: u64, params: &Params) -> String {
     current().count(key, n, params)
 }
 
+/// The text of `key` in every language the app has, English first: to
+/// recognise a text written earlier, maybe in another language (a note
+/// kept in a share, a preset name sent back by a window).
+pub fn every_text(key: &str) -> Vec<String> {
+    catalogs().every_text(key)
+}
+
 /// `value` with `decimals` digits, as the language in use writes it.
 pub fn number(value: f64, decimals: usize) -> String {
     current().number(value, decimals)
@@ -744,6 +765,18 @@ mod tests {
     fn catalog_json(code: &str) -> serde_json::Map<String, Value> {
         let text = BUILTIN.iter().find(|(c, _)| *c == code).unwrap().1;
         serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn every_text_gives_a_key_in_each_language_english_first() {
+        let catalogs = Catalogs::builtin();
+        assert_eq!(
+            catalogs.every_text("share.stayed_private"),
+            ["the video stayed private", "la vidéo est restée privée"]
+        );
+        // The same text in two languages: once.
+        assert_eq!(catalogs.every_text("preset.original"), ["Original"]);
+        assert!(catalogs.every_text("no.such.key").is_empty());
     }
 
     #[test]

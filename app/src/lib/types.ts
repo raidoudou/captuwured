@@ -507,6 +507,15 @@ export interface TrackView {
   waveform: number[]
 }
 
+/// `CommandError`: the error of a command that says what happened by a code
+/// (`editor_load`), with its text in the language in use. Other commands
+/// fail with the text alone.
+export interface CommandError {
+  /// `null`: a plain error, to show.
+  code: string | null
+  message: string
+}
+
 /// `EditorView` of `editor_load`. The URLs (`edit` protocol) are those of
 /// this load only: another `editor_load` makes them answer 404.
 export interface EditorView {

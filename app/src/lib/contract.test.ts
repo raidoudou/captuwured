@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 
 import * as api from './api'
 import assignResult from './fixtures/assign_result.json'
+import commandError from './fixtures/command_error.json'
 import config from './fixtures/config.json'
 import deleteResult from './fixtures/delete_result.json'
 import editState from './fixtures/edit-state.json'
@@ -35,6 +36,7 @@ import { MOCK_MEDIA_COUNT } from './mock'
 import type {
   AssignResult,
   AudioCodec,
+  CommandError,
   AudioMode,
   Codec,
   Config,
@@ -93,6 +95,7 @@ type Loose<T> = T extends string
 // fixture fails `npm run check`.
 const fixtures = {
   assignResult: assignResult satisfies Loose<AssignResult>,
+  commandError: commandError satisfies Loose<CommandError>,
   config: config satisfies Loose<Config>,
   deleteResult: deleteResult satisfies Loose<DeleteResult>,
   // Written by the tests of `clipper-edit`, not by `commands::contract`.
@@ -493,6 +496,15 @@ describe('fixtures of the editor', () => {
     expect(fixtures.presets.map((p) => p.name)).toEqual(['Original', 'Vertical · rognage', 'Vertical · fond flou'])
   })
 
+  it('a load overtaken by another clip, told by its code', () => {
+    expectKeys<CommandError>(fixtures.commandError, { code: true, message: true })
+    expect(api.errorCode(fixtures.commandError)).toBe(api.EDITOR_OVERTAKEN)
+    expect(api.errorText(fixtures.commandError)).toBe('Another clip was opened in the Editor')
+    // A plain error: its text, no code.
+    expect(api.errorCode('boom')).toBeNull()
+    expect(api.errorText('boom')).toBe('boom')
+  })
+
   it('the plan of an export', () => {
     const plan = fixtures.exportPlan
     expectKeys<ExportPlan>(plan, {
@@ -565,8 +577,11 @@ describe('outside Tauri, the fake backend answers', () => {
     const items = await api.libraryList()
     const clip = items.find((i) => i.kind === 'clip')!
     const shot = items.find((i) => i.kind === 'screenshot')!
-    await expect(api.editorLoad(shot.id)).rejects.toBe('Only clips can be edited')
-    await expect(api.editorLoad(-1)).rejects.toBe('This media is no longer in the library')
+    await expect(api.editorLoad(shot.id)).rejects.toEqual({ code: null, message: 'Only clips can be edited' })
+    await expect(api.editorLoad(-1)).rejects.toEqual({
+      code: null,
+      message: 'This media is no longer in the library',
+    })
 
     const view = await api.editorLoad(clip.id)
     expect(view.item).toEqual(clip)

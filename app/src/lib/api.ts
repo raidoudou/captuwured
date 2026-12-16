@@ -17,6 +17,7 @@ import { t } from './i18n.svelte'
 import type {
   AppNavigate,
   AssignResult,
+  CommandError,
   Config,
   Cover,
   DeleteResult,
@@ -159,6 +160,25 @@ function backend(): Promise<Backend> {
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return (await backend()).invoke<T>(command, args)
+}
+
+/// Code of an `editor_load` overtaken by « Éditer » on another clip: not an
+/// error, the load of that clip is the one that counts.
+export const EDITOR_OVERTAKEN = 'editor_overtaken'
+
+function isCommandError(e: unknown): e is CommandError {
+  return typeof e === 'object' && e !== null && 'message' in e && 'code' in e
+}
+
+/// The code of the error `e` of a command: `null` when it has none (a
+/// plain message).
+export function errorCode(e: unknown): string | null {
+  return isCommandError(e) ? e.code : null
+}
+
+/// The text of the error `e` of a command, to show.
+export function errorText(e: unknown): string {
+  return isCommandError(e) ? e.message : String(e)
 }
 
 async function on<T>(event: string, callback: (payload: T) => void): Promise<Unlisten> {

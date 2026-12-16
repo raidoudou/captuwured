@@ -47,6 +47,7 @@ use windows::Win32::System::Threading::{THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_
 
 use crate::commands::{Events, send};
 use crate::host::{EngineHost, notify};
+use crate::i18n::tr;
 use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
 use crate::status::Toast;
 
@@ -66,10 +67,20 @@ pub const POLL: Duration = Duration::from_secs(1);
 /// Least progress between two [`ExportPhase::Running`] events.
 const PROGRESS_STEP: f32 = 0.01;
 
-pub(crate) const BUSY: &str = "Un export est déjà en cours";
+/// Why a second export of the editor is refused while one runs or waits.
+pub(crate) fn busy() -> String {
+    tr("export.busy", &[])
+}
 
 /// Why a job is refused once the queue is stopped ([`ExportJobs::stop`]).
-pub(crate) const CLOSED: &str = "L'application se ferme";
+pub(crate) fn closed() -> String {
+    tr("export.closing", &[])
+}
+
+/// What the user is told of the export of `name` that failed for `detail`.
+fn failed(name: &str, detail: &dyn std::fmt::Display) -> String {
+    tr("export.failed", &[("name", &name), ("detail", detail)])
+}
 
 /// Where an export is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -426,8 +437,14 @@ impl ExportJobs {
         }
     }
 
+    /// Whether the queue is closed because the app exits ([`stop`](Self::stop)):
+    /// every job asked is refused.
+    pub(crate) fn is_closed(&self) -> bool {
+        lock(&self.queue).closed
+    }
+
     /// The app exits: the queue is closed (every job asked from now on is
-    /// refused, [`CLOSED`]), every job is cancelled
+    /// refused, [`closed`]), every job is cancelled
     /// ([`ExportJobs::cancel_all`]; the `.part` of the export that runs is
     /// deleted) and the export that runs is waited for, `timeout` at most.
     /// `false`: it was still running (the process ends anyway).
@@ -503,7 +520,7 @@ impl Drop for Finish<'_> {
         crate::editor::set_priority(THREAD_PRIORITY_NORMAL);
         self.free();
         let detail = "the export stopped unexpectedly";
-        let message = format!("L'export de {} a échoué : {detail}", self.name);
+        let message = failed(&self.name, &detail);
         tracing::error!("{message}");
         if let Some(on_end) = self.on_end.take() {
             tell_end(on_end, JobEnd::Failed(detail.into()));
@@ -530,7 +547,7 @@ impl Drop for Finish<'_> {
 /// Puts `job` in the queue of the exports and returns at once; it runs on
 /// the export thread when its turn comes ([`Priority`]). Refused, its
 /// `on_end` never called: a second export of the editor while one runs or
-/// waits ([`BUSY`]), a queue stopped because the app exits ([`CLOSED`]), or
+/// waits ([`busy`]), a queue stopped because the app exits ([`closed`]), or
 /// no thread to run it.
 ///
 /// An export of the editor tells where it is with [`EDITOR_EXPORT`]:
@@ -544,10 +561,10 @@ pub(crate) fn enqueue(
     let editor = job.priority == Priority::Editor;
     let mut queue = lock(&jobs.queue);
     if queue.closed {
-        return Err(CLOSED.into());
+        return Err(closed());
     }
     if editor && queue.has_editor() {
-        return Err(BUSY.into());
+        return Err(busy());
     }
     if !queue.worker {
         let worker_env = Arc::clone(&env);
@@ -555,7 +572,7 @@ pub(crate) fn enqueue(
             .name("clipper-app-export".into())
             // It waits for the queue, held here, before anything else.
             .spawn(move || work(&*worker_env))
-            .map_err(|e| crate::commands::titled("L'export n'a pas pu démarrer", e))?;
+            .map_err(|e| crate::commands::titled(&tr("export.not_started", &[]), e))?;
         queue.worker = true;
         *lock(&jobs.thread) = Some(thread);
     }
@@ -672,7 +689,6 @@ fn run(
         );
     };
     let name = format!("{}.mp4", job.plan.file_stem);
-    let failed = |detail: &dyn std::fmt::Display| format!("L'export de {name} a échoué : {detail}");
 
     let encodes = job.plan.quality == Quality::Precise;
     let ready = if encodes {
@@ -734,15 +750,18 @@ fn run(
             if job.index {
                 last.copy_id = index(env, &path, job.created);
             }
-            let toast = Toast::info(format!(
-                "Copie exportée : {}",
-                path.file_name().unwrap_or_default().to_string_lossy()
+            let toast = Toast::info(tr(
+                "toast.export_done",
+                &[(
+                    "file",
+                    &path.file_name().unwrap_or_default().to_string_lossy(),
+                )],
             ));
             last.path = Some(path.clone());
             (JobEnd::Done(path), Some(toast))
         }
         Outcome::Failed(detail) => {
-            let message = failed(&detail);
+            let message = failed(&name, &detail);
             tracing::warn!("{message}");
             last.phase = ExportPhase::Failed;
             last.error = Some(message.clone());
@@ -819,7 +838,7 @@ mod tests {
     use super::*;
     use crate::commands::editor::tests::{FakeBuffer, master};
     use crate::commands::editor::{
-        INVALID_NAME, editor_export_impl, editor_load_impl, editor_open_impl, editor_plan_impl,
+        editor_export_impl, editor_load_impl, editor_open_impl, editor_plan_impl, invalid_name,
     };
     use crate::commands::testing::{Recorder, indexed, state_with_library};
 
@@ -1023,8 +1042,8 @@ mod tests {
         assert!(env.state.exports.busy());
 
         let second = export_with(&env, quick, clip.id, &edit, "autre").unwrap_err();
-        assert_eq!(second, "Un export est déjà en cours");
-        assert_eq!(second, BUSY);
+        assert_eq!(second, "An export is already running");
+        assert_eq!(second, busy());
 
         // Its thread: named, at the lowest priority.
         let (name, priority) = lock(&gate.thread).clone().unwrap();
@@ -1116,7 +1135,7 @@ mod tests {
         );
         assert_eq!(
             env.toasts(),
-            [Toast::info("Copie exportée : Mon clip le meilleur.mp4")]
+            [Toast::info("Copy exported: Mon clip le meilleur.mp4")]
         );
         assert_eq!(env.toasts()[0].title, "Captuwured");
         // The original is untouched.
@@ -1145,7 +1164,7 @@ mod tests {
             env.exports().last().unwrap()["path"],
             serde_json::json!(copy)
         );
-        assert_eq!(env.toasts(), [Toast::info("Copie exportée : a (3).mp4")]);
+        assert_eq!(env.toasts(), [Toast::info("Copy exported: a (3).mp4")]);
         // Free: as asked (cleaned).
         assert_eq!(export_with(&env, quick, clip.id, &edit, "b ").unwrap(), "b");
         env.state.exports.join();
@@ -1158,11 +1177,11 @@ mod tests {
         for name in ["", "  ", "??", " . "] {
             assert_eq!(
                 export_with(&env, quick, clip.id, &edit, name).unwrap_err(),
-                INVALID_NAME,
+                invalid_name(),
                 "{name:?}"
             );
         }
-        assert_eq!(INVALID_NAME, "Ce nom n'est pas valide");
+        assert_eq!(invalid_name(), "This name isn't valid");
         assert!(!env.state.exports.busy());
         assert!(env.phases().is_empty());
     }
@@ -1179,7 +1198,7 @@ mod tests {
         let last = env.exports().pop().unwrap();
         let error = last["error"].as_str().unwrap();
         assert!(
-            error.starts_with("L'export de a (édité).mp4 a échoué : "),
+            error.starts_with("Exporting a (édité).mp4 failed: "),
             "{error}"
         );
         assert!(last["path"].is_null() && last["copy_id"].is_null());
@@ -1242,10 +1261,7 @@ mod tests {
 
         assert_eq!(env.phases().last().unwrap(), "done");
         assert!(clip.path.with_file_name("a (édité).mp4").is_file());
-        assert_eq!(
-            env.toasts(),
-            [Toast::info("Copie exportée : a (édité).mp4")]
-        );
+        assert_eq!(env.toasts(), [Toast::info("Copy exported: a (édité).mp4")]);
     }
 
     #[test]
@@ -1265,7 +1281,7 @@ mod tests {
         assert_eq!(last["phase"], "failed");
         assert_eq!(
             last["error"],
-            "L'export de a (édité).mp4 a échoué : the export panicked: boom"
+            "Exporting a (édité).mp4 failed: the export panicked: boom"
         );
         assert_eq!(env.toasts().len(), 1);
         assert!(!env.state.exports.busy());
@@ -1504,7 +1520,7 @@ mod tests {
         // refused, as while one runs.
         export_with(&env, quick, clip.id, &edit, "a (édité)").unwrap();
         let second = export_with(&env, never, clip.id, &edit, "autre").unwrap_err();
-        assert_eq!(second, BUSY);
+        assert_eq!(second, busy());
         assert_eq!(env.phases(), ["waiting"]);
         // A copy is never refused.
         let job = copy_job(&env, &clip, &edit, "copie 2", Priority::AutoShare, &told);
@@ -1792,16 +1808,36 @@ mod tests {
         // A copy asked while the app exits: refused, its end never told.
         let job = copy_job(&env, &clip, &edit, "tard", Priority::AutoShare, &told);
         let env_dyn: Arc<dyn ExportEnv> = Arc::clone(&env) as Arc<dyn ExportEnv>;
-        assert_eq!(enqueue(env_dyn, Arc::new(never), job).unwrap_err(), CLOSED);
-        assert_eq!(CLOSED, "L'application se ferme");
+        assert_eq!(
+            enqueue(env_dyn, Arc::new(never), job).unwrap_err(),
+            closed()
+        );
+        assert_eq!(closed(), "The app is closing");
+        assert!(env.state.exports.is_closed());
         // An export of the editor too.
         assert_eq!(
             export_with(&env, never, clip.id, &edit, "x").unwrap_err(),
-            CLOSED
+            closed()
         );
         assert!(ends.try_recv().is_err());
         assert!(!env.state.exports.busy());
         assert!(env.phases().is_empty());
+    }
+
+    #[test]
+    fn the_export_messages_follow_the_language() {
+        crate::i18n::set_language("fr");
+        assert_eq!(busy(), "Un export est déjà en cours");
+        assert_eq!(closed(), "L'application se ferme");
+        assert_eq!(
+            failed("a.mp4", &"disk full"),
+            "L'export de a.mp4 a échoué : disk full"
+        );
+        crate::i18n::set_language("en");
+        assert_eq!(
+            failed("a.mp4", &"disk full"),
+            "Exporting a.mp4 failed: disk full"
+        );
     }
 
     #[test]
@@ -1825,7 +1861,7 @@ mod tests {
             ended: false,
         });
         assert!(!env.state.exports.busy());
-        let message = "L'export de a (édité).mp4 a échoué : the export stopped unexpectedly";
+        let message = "Exporting a (édité).mp4 failed: the export stopped unexpectedly";
         assert_eq!(
             env.exports(),
             [
@@ -1842,7 +1878,7 @@ mod tests {
         let (env, clip, mut edit) = setup(temp.path(), AMF_SHARED);
         assert_eq!(
             export_with(&env, quick, clip.id + 100, &edit, "x").unwrap_err(),
-            "Ce clip n'est pas ouvert dans l'éditeur"
+            "This clip isn't open in the Editor"
         );
         // A preset of another format: the plan says why.
         edit.format = Format::VerticalBlur;

@@ -27,8 +27,9 @@ use clipper_upload::{Http, UploadError, redact};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use super::settings::{CONFIG_STALE, CONFIG_UNREADABLE};
+use super::settings::{config_stale, config_unreadable};
 use super::{CONFIG_CHANGED, Events, blocking, send, titled};
+use crate::i18n::tr;
 use crate::shares::{
     self, Destination, FIRESHARE_PASSWORD, FIRESHARE_TOKEN, ShareEnv, ShareItem, ShareRequest,
 };
@@ -40,16 +41,36 @@ const MAX_LIST: u32 = 500;
 /// How long the connection test waits for the server to answer.
 const TEST_TIMEOUT: Duration = Duration::from_secs(15);
 
-const NO_LINK: &str = "Ce média n'a pas encore de lien";
-const READ_FAILED: &str = "Les partages n'ont pas pu être lus";
-const NOT_CLEARED: &str = "Les partages n'ont pas pu être effacés";
-const NOT_SAVED: &str = "Le réglage de partage n'a pas été enregistré";
-const NOT_IMPORTED: &str = "L'uploader n'a pas été importé";
-const NOT_REMOVED: &str = "L'uploader n'a pas été retiré";
-const NOT_READ: &str = "Le fichier .sxcu n'est pas utilisable";
-const SXCU_TOO_BIG: &str = "Fichier .sxcu trop gros (plus de 64 Kio)";
-const NO_FIRESHARE_URL: &str = "Renseignez l'adresse du serveur Fireshare";
-const NO_FIRESHARE_TOKEN: &str = "Aucun jeton Fireshare enregistré";
+fn no_link() -> String {
+    tr("error.share.no_link", &[])
+}
+fn read_failed() -> String {
+    tr("error.share.read", &[])
+}
+fn not_cleared() -> String {
+    tr("error.share.not_cleared", &[])
+}
+fn not_saved() -> String {
+    tr("error.share.not_saved", &[])
+}
+fn not_imported() -> String {
+    tr("error.share.not_imported", &[])
+}
+fn not_removed() -> String {
+    tr("error.share.not_removed", &[])
+}
+fn not_read() -> String {
+    tr("error.share.sxcu_unusable", &[])
+}
+fn sxcu_too_big() -> String {
+    tr("error.share.sxcu_too_big", &[])
+}
+fn no_fireshare_url() -> String {
+    tr("error.share.no_fireshare_url", &[])
+}
+fn no_fireshare_token() -> String {
+    tr("error.share.no_fireshare_token", &[])
+}
 
 /// What `share_start` (and `editor_share`) did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -293,7 +314,7 @@ fn is_builtin(name: &str) -> bool {
 fn check_uploader_name(name: &str) -> Result<(), String> {
     match Destination::parse(&format!("sxcu:{name}")) {
         Some(Destination::Sxcu(_)) => Ok(()),
-        _ => Err(format!("Nom d'uploader invalide : {name}")),
+        _ => Err(tr("error.share.invalid_uploader_name", &[("name", &name)])),
     }
 }
 
@@ -304,12 +325,12 @@ fn uploader_file(state: &AppState, name: &str) -> PathBuf {
 
 /// Reads the `.sxcu` file `file`: its size first (never more than
 /// [`sxcu::MAX_SXCU_BYTES`] read into memory), then its content. The
-/// error, in French, holds no secret.
+/// error holds no secret.
 fn read_sxcu(file: &Path) -> Result<Uploader, String> {
-    let unreadable = |e: std::io::Error| titled("Le fichier .sxcu n'a pas pu être lu", e);
+    let unreadable = |e: std::io::Error| titled(&tr("error.share.sxcu_unreadable", &[]), e);
     let size = std::fs::metadata(file).map_err(unreadable)?.len();
     if size > sxcu::MAX_SXCU_BYTES as u64 {
-        return Err(SXCU_TOO_BIG.into());
+        return Err(sxcu_too_big());
     }
     let text = std::fs::read_to_string(file).map_err(unreadable)?;
     sxcu::parse_sxcu(&text)
@@ -400,9 +421,7 @@ fn saved_uploader(state: &AppState, name: &str) -> Option<Uploader> {
 }
 
 fn config_of(state: &AppState) -> Result<Config, String> {
-    lock(&state.config)
-        .clone()
-        .map_err(|_| CONFIG_UNREADABLE.to_owned())
+    lock(&state.config).clone().map_err(|_| config_unreadable())
 }
 
 /// « Partager » of the library: the media `id` to `destination` (`None`:
@@ -447,7 +466,7 @@ pub(crate) fn shares_list_impl(state: &AppState, limit: u32) -> Result<Vec<Share
             }
             Ok(found)
         })?
-        .map_err(|e| titled(READ_FAILED, e))?;
+        .map_err(|e| titled(&read_failed(), e))?;
     // The library released: the queue says which wait for the game.
     Ok(found
         .iter()
@@ -490,7 +509,7 @@ pub(crate) fn shares_clear_impl(
             }
             Ok((library.root().to_path_buf(), found))
         })?
-        .map_err(|e| titled(READ_FAILED, e))?;
+        .map_err(|e| titled(&read_failed(), e))?;
     // The library released: the files are looked at without its lock.
     let mut gone = GoneFiles::new(root);
     let chosen: Vec<_> = found
@@ -519,7 +538,7 @@ pub(crate) fn shares_clear_impl(
                 .filter(|id| matches!(library.share(*id), Err(LibraryError::NotFound(_))))
                 .collect::<Vec<i64>>())
         })?
-        .map_err(|e| titled(NOT_CLEARED, e))?;
+        .map_err(|e| titled(&not_cleared(), e))?;
     for share in chosen.iter().filter(|share| deleted.contains(&share.id)) {
         state.shares.forget_copy_of(share);
     }
@@ -641,11 +660,11 @@ pub(crate) fn share_copy_link_impl(env: &dyn ShareEnv, id: i64) -> Result<String
         })?;
     let url = match found {
         Ok(Some(url)) => url,
-        Ok(None) => return Err(NO_LINK.into()),
+        Ok(None) => return Err(no_link()),
         Err(LibraryError::NotFound(_)) => {
-            return Err("Ce média n'est plus dans la bibliothèque".into());
+            return Err(tr("error.media_gone", &[]));
         }
-        Err(e) => return Err(titled(READ_FAILED, e)),
+        Err(e) => return Err(titled(&read_failed(), e)),
     };
     env.clipboard_text(&url).map_err(|e| e.message())?;
     Ok(url)
@@ -663,7 +682,7 @@ pub(crate) fn share_destinations_impl(
     let done: Vec<String> = match id {
         Some(id) => state
             .with_library(|library| library.shares_of(id))?
-            .map_err(|e| titled(READ_FAILED, e))?
+            .map_err(|e| titled(&read_failed(), e))?
             .into_iter()
             .filter(|share| share.stage == ShareStage::Done)
             .map(|share| share.destination)
@@ -741,13 +760,13 @@ pub(crate) fn share_set_secret_impl(
             .unwrap_or(false),
     };
     if !known {
-        return Err(format!("Secret inconnu : {key}"));
+        return Err(tr("error.share.unknown_secret", &[("key", &key)]));
     }
     match value.filter(|value| !value.is_empty()) {
         Some(value) => secrets.set(key, value),
         None => secrets.delete(key),
     }
-    .map_err(|e| titled(NOT_SAVED, e))
+    .map_err(|e| titled(&not_saved(), e))
 }
 
 /// The connection test of the settings: the token (`GET
@@ -771,10 +790,10 @@ pub(crate) fn share_test_fireshare_impl(
 
     let token_check = match (&url, &token) {
         (None, _) => TokenCheck::Error {
-            message: NO_FIRESHARE_URL.into(),
+            message: no_fireshare_url(),
         },
         (Some(_), None) => TokenCheck::Error {
-            message: NO_FIRESHARE_TOKEN.into(),
+            message: no_fireshare_token(),
         },
         (Some(url), Some(token)) => match probe.check(url, token) {
             Ok(info) => {
@@ -828,21 +847,21 @@ pub(crate) fn share_import_sxcu_impl(
     secrets: &dyn SecretStore,
     path: &Path,
 ) -> Result<UploaderView, String> {
-    let uploader = read_sxcu(path).map_err(|e| titled(NOT_IMPORTED, e))?;
+    let uploader = read_sxcu(path).map_err(|e| titled(&not_imported(), e))?;
     let name = uploader.name.clone();
     if is_builtin(&name) {
-        return Err(format!(
-            "{NOT_IMPORTED} : {name} est déjà fourni par l'application \
-             (changez le champ Name du fichier .sxcu pour l'importer sous un autre nom)"
+        return Err(titled(
+            &not_imported(),
+            tr("error.share.builtin_import", &[("name", &name)]),
         ));
     }
-    check_uploader_name(&name).map_err(|e| titled(NOT_IMPORTED, e))?;
+    check_uploader_name(&name).map_err(|e| titled(&not_imported(), e))?;
     let (public, values) = sxcu::split_secrets(&uploader);
     let file = uploader_file(state, &name);
     let old_fields = saved_uploader(state, &name)
         .map(|old| secret_fields(&old))
         .unwrap_or_default();
-    forget_public_ok(state, events, &name).map_err(|e| titled(NOT_IMPORTED, e))?;
+    forget_public_ok(state, events, &name).map_err(|e| titled(&not_imported(), e))?;
 
     // The new secrets, each with the value it replaces: put back if the
     // import does not go through.
@@ -852,7 +871,7 @@ pub(crate) fn share_import_sxcu_impl(
         let before = secrets.get(&key);
         if let Err(e) = secrets.set(&key, value) {
             put_back(secrets, &replaced);
-            return Err(titled(NOT_IMPORTED, e));
+            return Err(titled(&not_imported(), e));
         }
         replaced.push((key, before));
     }
@@ -865,7 +884,7 @@ pub(crate) fn share_import_sxcu_impl(
     if let Err(e) = written {
         let _ = std::fs::remove_file(&partial);
         put_back(secrets, &replaced);
-        return Err(titled(NOT_IMPORTED, e));
+        return Err(titled(&not_imported(), e));
     }
     // The secrets of the old one that the new one has not.
     for field in old_fields
@@ -888,11 +907,11 @@ pub(crate) fn share_preview_sxcu_impl(
     state: &AppState,
     path: &Path,
 ) -> Result<SxcuPreview, String> {
-    let uploader = read_sxcu(path).map_err(|e| titled(NOT_READ, e))?;
+    let uploader = read_sxcu(path).map_err(|e| titled(&not_read(), e))?;
     let name = uploader.name.clone();
     let builtin = is_builtin(&name);
     if !builtin {
-        check_uploader_name(&name).map_err(|e| titled(NOT_IMPORTED, e))?;
+        check_uploader_name(&name).map_err(|e| titled(&not_imported(), e))?;
     }
     let (public, _values) = sxcu::split_secrets(&uploader);
     Ok(SxcuPreview {
@@ -928,7 +947,7 @@ fn put_back(secrets: &dyn SecretStore, replaced: &[(String, Option<String>)]) {
 /// ignores it in its file name): an uploader removed or replaced is a new
 /// host, asked again. Written as [`share_accept_public_impl`] writes:
 /// under `saving`, never over a `config.toml` changed by hand
-/// (`CONFIG_STALE`), then `config-changed`. Nothing to forget: nothing
+/// (`config_stale`), then `config-changed`. Nothing to forget: nothing
 /// written.
 fn forget_public_ok(state: &AppState, events: &dyn Events, name: &str) -> Result<(), String> {
     let _saving = lock(&state.saving);
@@ -938,10 +957,10 @@ fn forget_public_ok(state: &AppState, events: &dyn Events, name: &str) -> Result
         return Ok(());
     }
     if load_config(&state.paths).ok().as_ref() != Some(&config) {
-        return Err(CONFIG_STALE.into());
+        return Err(config_stale());
     }
     config.share.public_ok.retain(|known| !accepted(known));
-    save_config(&state.paths, &config).map_err(|e| titled(NOT_SAVED, e))?;
+    save_config(&state.paths, &config).map_err(|e| titled(&not_saved(), e))?;
     *lock(&state.config) = Ok(config.clone());
     send(events, CONFIG_CHANGED, &config);
     tracing::info!("public warning of {name} forgotten");
@@ -958,19 +977,24 @@ pub(crate) fn share_remove_uploader_impl(
     name: &str,
 ) -> Result<(), String> {
     if is_builtin(name) {
-        return Err(format!(
-            "{NOT_REMOVED} : {name} est fourni par l'application"
+        return Err(titled(
+            &not_removed(),
+            tr("error.share.builtin_remove", &[("name", &name)]),
         ));
     }
-    let uploader = saved_uploader(state, name)
-        .ok_or_else(|| format!("{NOT_REMOVED} : {name} n'est pas importé"))?;
-    forget_public_ok(state, events, name).map_err(|e| titled(NOT_REMOVED, e))?;
+    let uploader = saved_uploader(state, name).ok_or_else(|| {
+        titled(
+            &not_removed(),
+            tr("error.share.not_an_import", &[("name", &name)]),
+        )
+    })?;
+    forget_public_ok(state, events, name).map_err(|e| titled(&not_removed(), e))?;
     for field in secret_fields(&uploader) {
         secrets
             .delete(&uploader_key(name, &field))
-            .map_err(|e| titled(NOT_REMOVED, e))?;
+            .map_err(|e| titled(&not_removed(), e))?;
     }
-    std::fs::remove_file(uploader_file(state, name)).map_err(|e| titled(NOT_REMOVED, e))?;
+    std::fs::remove_file(uploader_file(state, name)).map_err(|e| titled(&not_removed(), e))?;
     tracing::info!("uploader {name} removed");
     Ok(())
 }
@@ -984,7 +1008,7 @@ pub(crate) fn share_accept_public_impl(
     name: &str,
 ) -> Result<(), String> {
     if !is_builtin(name) && saved_uploader(state, name).is_none() {
-        return Err(format!("L'uploader {name} n'est pas configuré"));
+        return Err(tr("error.share.not_configured", &[("name", &name)]));
     }
     let name = if is_builtin(name) {
         sxcu::catbox().name
@@ -997,10 +1021,10 @@ pub(crate) fn share_accept_public_impl(
         return Ok(());
     }
     if load_config(&state.paths).ok().as_ref() != Some(&config) {
-        return Err(CONFIG_STALE.into());
+        return Err(config_stale());
     }
     config.share.public_ok.push(name);
-    save_config(&state.paths, &config).map_err(|e| titled(NOT_SAVED, e))?;
+    save_config(&state.paths, &config).map_err(|e| titled(&not_saved(), e))?;
     *lock(&state.config) = Ok(config.clone());
     send(events, CONFIG_CHANGED, &config);
     Ok(())

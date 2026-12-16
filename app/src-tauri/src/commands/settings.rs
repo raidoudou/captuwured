@@ -20,7 +20,7 @@ use super::{
     CONFIG_CHANGED, Events, LIBRARY_MOVE_DONE, LIBRARY_MOVE_PROGRESS, blocking, send, titled,
 };
 use crate::host::notify;
-use crate::i18n::{self, LANGUAGE_CHANGED, LanguageView};
+use crate::i18n::{self, LANGUAGE_CHANGED, LanguageView, tr};
 use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, MoveGuard, library_root, lock};
 use crate::status::Toast;
 
@@ -75,11 +75,13 @@ pub(crate) struct Relocation {
 }
 
 /// Refusal of a change of folder while the library moves.
-pub(crate) const MOVE_IN_PROGRESS: &str = "Un déplacement de la bibliothèque est en cours";
+pub(crate) fn move_in_progress() -> String {
+    tr("error.settings.move_in_progress", &[])
+}
 
 impl Relocation {
     pub(crate) fn begin(state: &AppState, root: PathBuf, move_files: bool) -> Result<Self, String> {
-        let guard = state.begin_move().ok_or(MOVE_IN_PROGRESS)?;
+        let guard = state.begin_move().ok_or_else(move_in_progress)?;
         Ok(Relocation {
             root,
             move_files,
@@ -89,32 +91,43 @@ impl Relocation {
 }
 
 /// Title of a save refused before anything was written.
-const NOT_SAVED: &str = "Les réglages n'ont pas été enregistrés";
+fn not_saved() -> String {
+    tr("error.settings.not_saved", &[])
+}
 
 /// Title of settings the engine refused (hotkey taken by another
 /// program…): nothing was written.
-const NOT_APPLIED: &str = "Les réglages n'ont pas été appliqués";
+fn not_applied() -> String {
+    tr("error.settings.not_applied", &[])
+}
 
 /// Refusal of a save while `config.toml` no longer holds the settings in
 /// use: writing the form would silently undo what was changed by hand.
-pub(crate) const CONFIG_STALE: &str =
-    "config.toml a été modifié en dehors de l'application : cliquez sur Recharger";
+pub(crate) fn config_stale() -> String {
+    tr("error.settings.stale", &[])
+}
 
 /// Title, in the settings window, of a `config.toml` read again whose
 /// library folder cannot be followed.
-const RELOADED_LIBRARY_STAYS: &str =
-    "config.toml a été relu, mais la bibliothèque ne suit pas son dossier";
+fn reloaded_library_stays() -> String {
+    tr("error.settings.reloaded_library_stays", &[])
+}
 
 /// Title of a library folder that cannot be told when `config.toml` is
 /// read again (no folder of videos on this account…).
-const RELOADED_NO_FOLDER: &str = "Dossier de la bibliothèque introuvable";
+fn reloaded_no_folder() -> String {
+    tr("error.settings.no_library_folder", &[])
+}
 
 /// The same after « Redémarrer le moteur » of the notification area.
-const RESTARTED_LIBRARY_STAYS: &str =
-    "Le moteur a pris config.toml, mais la bibliothèque ne suit pas son dossier";
+fn restarted_library_stays() -> String {
+    tr("error.settings.restarted_library_stays", &[])
+}
 
 /// Title of a failed change of « Démarrer avec Windows ».
-const AUTOSTART_FAILED: &str = "« Démarrer avec Windows » n'a pas pu être changé";
+fn autostart_failed() -> String {
+    tr("error.settings.autostart", &[])
+}
 
 /// Whether `config.toml` no longer holds `in_use`, the settings of the
 /// state: changed outside the app since they were read or written, or not
@@ -158,15 +171,15 @@ fn check(config: &Config, old: &Config) -> Result<(), String> {
     config
         .profile
         .validate()
-        .map_err(|e| titled(NOT_SAVED, format!("[profile] {e}")))?;
-    config.hotkeys().map_err(|e| titled(NOT_SAVED, e))?;
+        .map_err(|e| titled(&not_saved(), format!("[profile] {e}")))?;
+    config.hotkeys().map_err(|e| titled(&not_saved(), e))?;
     let kept = old.hotkeys_alone();
     if let Some(alone) = config
         .hotkeys_alone()
         .into_iter()
         .find(|text| !kept.contains(text))
     {
-        return Err(titled(NOT_SAVED, hotkey_alone_refusal(&alone)));
+        return Err(titled(&not_saved(), hotkey_alone_refusal(&alone)));
     }
     Ok(())
 }
@@ -174,10 +187,7 @@ fn check(config: &Config, old: &Config) -> Result<(), String> {
 /// Why a new hotkey without Ctrl, Alt or Win is refused (the picker says
 /// the same, `app/src/lib/hotkey.ts`).
 fn hotkey_alone_refusal(combo: &str) -> String {
-    format!(
-        "Le raccourci « {combo} » : ajoutez Ctrl, Alt ou Win, seules F1 à F24 marchent seules \
-         (Maj ne suffit pas)."
-    )
+    tr("error.settings.hotkey_alone", &[("combo", &combo)])
 }
 
 /// Whether two folders are the same, whatever the case of their letters
@@ -193,11 +203,14 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 
 /// Refusal of a save while `config.toml` cannot be read: writing the form
 /// over it would replace every setting the user had there.
-pub(crate) const CONFIG_UNREADABLE: &str =
-    "config.toml n'est pas lisible : réinitialisez-le ou ouvrez le fichier";
+pub(crate) fn config_unreadable() -> String {
+    tr("error.settings.unreadable", &[])
+}
 
 /// Refusal of a library folder inside the app's own folders.
-pub(crate) const RESERVED_ROOT: &str = "Ce dossier est réservé à l'application : choisissez un autre emplacement pour la bibliothèque.";
+pub(crate) fn reserved_root() -> String {
+    tr("error.settings.reserved_folder", &[])
+}
 
 /// The app's own folders: `%APPDATA%\Captuwured` (settings, profiles,
 /// `uploaders`, index) and `%LOCALAPPDATA%\Captuwured` (program,
@@ -273,7 +286,7 @@ fn current_root(state: &AppState) -> Result<PathBuf, clipper_core::CoreError> {
 /// The library folder of `new` when the library is not there
 /// ([`current_root`]), marked as moving (refused while it already moves).
 /// Not created yet: see [`create_root`]. A folder inside the app's own
-/// folders is refused ([`RESERVED_ROOT`]), even when it is the one in use.
+/// folders is refused ([`reserved_root`]), even when it is the one in use.
 /// A folder that cannot be told is an error under `title`.
 ///
 /// The caller holds `saving`: moves only begin under it.
@@ -285,7 +298,7 @@ fn relocation_for(
 ) -> Result<Option<Relocation>, String> {
     let root = library_root(Some(new)).map_err(|e| titled(title, e))?;
     if is_reserved(&root, &app_dirs(&state.paths.dir)) {
-        return Err(RESERVED_ROOT.into());
+        return Err(reserved_root());
     }
     let old = current_root(state).map_err(|e| titled(title, e))?;
     if same_dir(&old, &root) {
@@ -301,9 +314,9 @@ fn create_root(relocation: Option<&Relocation>) -> Result<(), String> {
         return Ok(());
     };
     std::fs::create_dir_all(&relocation.root).map_err(|e| {
-        format!(
-            "Impossible de créer le dossier {} : {e}",
-            relocation.root.display()
+        tr(
+            "error.settings.folder_not_created",
+            &[("folder", &relocation.root.display()), ("detail", &e)],
         )
     })
 }
@@ -311,9 +324,9 @@ fn create_root(relocation: Option<&Relocation>) -> Result<(), String> {
 /// Saves the settings of the form. In this order, so that `config.toml`
 /// never holds settings the engine refused (it would not start next time):
 ///
-/// 1. refused while `config.toml` cannot be read ([`CONFIG_UNREADABLE`]),
+/// 1. refused while `config.toml` cannot be read ([`config_unreadable`]),
 ///    and when it no longer holds the settings in use, changed by hand
-///    since ([`CONFIG_STALE`]): the form was filled from the settings in
+///    since ([`config_stale`]): the form was filled from the settings in
 ///    use, and writing it would silently undo the change;
 /// 2. checked as `config.toml` is read: an error names the key;
 /// 3. a change of library folder is refused while the library moves;
@@ -341,15 +354,15 @@ pub(crate) fn settings_save_impl(
     // never held across a call to the engine.
     let old = match lock(&state.config).clone() {
         Ok(old) => old,
-        Err(_) => return Err(CONFIG_UNREADABLE.into()),
+        Err(_) => return Err(config_unreadable()),
     };
     if load_config(&state.paths).ok().as_ref() != Some(&old) {
-        return Err(CONFIG_STALE.into());
+        return Err(config_stale());
     }
     check(&config, &old)?;
-    let relocation = relocation_for(state, &config, move_files, NOT_SAVED)?;
+    let relocation = relocation_for(state, &config, move_files, &not_saved())?;
     let running = match host.apply_running(&config) {
-        Some(Err(refusal)) => return Err(titled(NOT_APPLIED, refusal)),
+        Some(Err(refusal)) => return Err(titled(&not_applied(), refusal)),
         Some(Ok(())) => true,
         None => false,
     };
@@ -367,16 +380,16 @@ pub(crate) fn settings_save_impl(
         && let Err(e) = host.set_autostart(autostart)
     {
         undo_apply();
-        return Err(titled(AUTOSTART_FAILED, e));
+        return Err(titled(&autostart_failed(), e));
     }
     if let Err(e) = save_config(&state.paths, &config) {
         undo_apply();
         if autostart != autostart_was
             && let Err(e) = host.set_autostart(autostart_was)
         {
-            tracing::warn!("« Démarrer avec Windows » not set back to {autostart_was}: {e}");
+            tracing::warn!("start with Windows not set back to {autostart_was}: {e}");
         }
-        return Err(titled(NOT_SAVED, e));
+        return Err(titled(&not_saved(), e));
     }
     if !running {
         host.start(&config);
@@ -431,16 +444,16 @@ pub(crate) fn settings_reset_impl(
     host: &dyn SettingsHost,
     events: &dyn Events,
 ) -> Result<(SettingsView, Option<Relocation>), String> {
-    const NOT_RESET: &str = "Les réglages n'ont pas été réinitialisés";
+    let not_reset = tr("error.settings.not_reset", &[]);
     let _saving = lock(&state.saving);
-    let relocation = relocation_for(state, &Config::default(), false, NOT_RESET)?;
+    let relocation = relocation_for(state, &Config::default(), false, &not_reset)?;
     create_root(relocation.as_ref())?;
     let file = state.paths.config_file();
     if file.exists() {
-        std::fs::rename(&file, backup_name(&file)).map_err(|e| titled(NOT_RESET, e))?;
+        std::fs::rename(&file, backup_name(&file)).map_err(|e| titled(&not_reset, e))?;
     }
     // A missing file is written from the model.
-    let config = load_config(&state.paths).map_err(|e| titled(NOT_RESET, e))?;
+    let config = load_config(&state.paths).map_err(|e| titled(&not_reset, e))?;
     // Unlike a save, the state takes the defaults before the engine is
     // asked: the file already holds them (the old one is only a backup
     // now), and the state follows the file. Should the engine refuse them
@@ -457,12 +470,7 @@ pub(crate) fn settings_reset_impl(
     };
     follow_language(events, &config);
     send(events, CONFIG_CHANGED, &config);
-    applied.map_err(|e| {
-        titled(
-            "Réglages réinitialisés, mais le moteur ne les a pas pris",
-            e,
-        )
-    })?;
+    applied.map_err(|e| titled(&tr("error.settings.reset_not_taken", &[]), e))?;
     Ok((settings_view(state, host.autostart()), relocation))
 }
 
@@ -500,7 +508,7 @@ pub(crate) fn settings_reload_impl(
     // library is in is that of the settings in use. A relocation whose
     // folder cannot be created is given up (the library no longer moves).
     let old_root = current_root(state).ok();
-    let followed = relocation_for(state, &config, false, RELOADED_NO_FOLDER)
+    let followed = relocation_for(state, &config, false, &reloaded_no_folder())
         .and_then(|relocation| create_root(relocation.as_ref()).map(|()| relocation));
     let (relocation, library_problem) = match followed {
         Ok(relocation) => (relocation, None),
@@ -533,7 +541,7 @@ pub(crate) fn settings_reload_impl(
         relocation,
         refused: applied
             .err()
-            .map(|e| titled("config.toml a été relu, mais le moteur ne l'a pas pris", e)),
+            .map(|e| titled(&tr("error.settings.reloaded_not_taken", &[]), e)),
         library_problem,
     }
 }
@@ -545,7 +553,7 @@ pub(crate) struct Reloaded {
     pub view: SettingsView,
     /// The library goes to the folder of the file read.
     pub relocation: Option<Relocation>,
-    /// The engine kept its settings (a hotkey taken…): French message.
+    /// The engine kept its settings (a hotkey taken…): why, to show.
     pub refused: Option<String>,
     /// The library could not follow the folder of the file read (a folder
     /// of the app, a folder that cannot be created, a move in progress):
@@ -573,7 +581,7 @@ pub(crate) fn reload_and_restart(app: &AppHandle) {
         notify(app, Toast::error(refused));
     }
     if let Some(problem) = reloaded.library_problem {
-        let problem = titled(RESTARTED_LIBRARY_STAYS, problem);
+        let problem = titled(&restarted_library_stays(), problem);
         tracing::error!("engine restart: {problem}");
         notify(app, Toast::error(problem));
     }
@@ -589,7 +597,7 @@ pub(crate) fn reload_answer(
 ) -> Result<SettingsView, String> {
     let problems: Vec<String> = refused
         .into_iter()
-        .chain(library_problem.map(|problem| titled(RELOADED_LIBRARY_STAYS, problem)))
+        .chain(library_problem.map(|problem| titled(&reloaded_library_stays(), problem)))
         .collect();
     if problems.is_empty() {
         Ok(view)
@@ -625,7 +633,7 @@ pub(crate) fn relocate_impl(
                 send(events, LIBRARY_MOVE_PROGRESS, &progress);
             }),
             Err(e) => {
-                problem = Some(titled("Les fichiers n'ont pas été déplacés", e));
+                problem = Some(titled(&tr("error.settings.files_not_moved", &[]), e));
                 MoveReport::default()
             }
         };
@@ -687,16 +695,16 @@ pub(crate) fn profile_add_impl(
     exe: &str,
     name: Option<&str>,
 ) -> Result<GameProfile, String> {
-    const NOT_CREATED: &str = "Le profil n'a pas été créé";
+    let not_created = tr("error.profile.not_created", &[]);
     let name = name.map(str::trim).filter(|name| !name.is_empty());
-    let file = add_game_profile(paths, exe, name).map_err(|e| titled(NOT_CREATED, e))?;
+    let file = add_game_profile(paths, exe, name).map_err(|e| titled(&not_created, e))?;
     let (profiles, _) = load_game_profiles(paths);
     profiles
         .into_iter()
         .find(|profile| profile.file == file)
         .ok_or_else(|| {
             titled(
-                NOT_CREATED,
+                &not_created,
                 format!("{} cannot be read back", file.display()),
             )
         })
@@ -708,7 +716,7 @@ fn profile_of(paths: &ConfigPaths, exe: &str) -> Result<GameProfile, String> {
     let (profiles, _) = load_game_profiles(paths);
     find_profile(&profiles, exe)
         .cloned()
-        .ok_or_else(|| format!("Aucun profil pour {exe}"))
+        .ok_or_else(|| tr("error.profile.none", &[("exe", &exe)]))
 }
 
 /// Writes `profile` (name, overrides) to the file of its `exe`; the `file`
@@ -723,7 +731,7 @@ pub(crate) fn profile_save_impl(
         file: existing.file,
         ..profile
     };
-    save_game_profile(&profile).map_err(|e| titled("Le profil n'a pas été enregistré", e))?;
+    save_game_profile(&profile).map_err(|e| titled(&tr("error.profile.not_saved", &[]), e))?;
     profile_of(paths, &profile.exe)
 }
 
@@ -734,12 +742,12 @@ pub(crate) fn profile_delete_impl(
     exe: &str,
     recycle: Recycle<'_>,
 ) -> Result<(), String> {
-    const NOT_DELETED: &str = "Le profil n'a pas été supprimé";
+    let not_deleted = tr("error.profile.not_deleted", &[]);
     let profile = profile_of(paths, exe)?;
     let report =
-        recycle(std::slice::from_ref(&profile.file)).map_err(|e| titled(NOT_DELETED, e))?;
+        recycle(std::slice::from_ref(&profile.file)).map_err(|e| titled(&not_deleted, e))?;
     match report.kept.into_iter().next() {
-        Some((_, reason)) => Err(titled(NOT_DELETED, reason)),
+        Some((_, reason)) => Err(titled(&not_deleted, reason)),
         None => Ok(()),
     }
 }
@@ -882,7 +890,7 @@ pub async fn open_config_file(app: AppHandle) -> Result<(), String> {
         app.opener()
             .open_path(file.clone(), None::<&str>)
             .or_else(|_| app.opener().open_path(file, Some("notepad.exe")))
-            .map_err(|e| titled("config.toml n'a pas pu être ouvert", e))
+            .map_err(|e| titled(&tr("error.settings.config_not_opened", &[]), e))
     })
     .await
 }
@@ -1084,8 +1092,8 @@ mod tests {
         for alone in ["PageUp", "Shift+S"] {
             let error = settings_save_impl(&state, &host, &events, with_clip(alone), false, false)
                 .unwrap_err();
-            assert!(error.contains(&format!("« {alone} »")), "{error}");
-            assert!(error.contains("Ctrl, Alt ou Win"), "{error}");
+            assert!(error.contains(&format!("“{alone}”")), "{error}");
+            assert!(error.contains("Ctrl, Alt or Win"), "{error}");
         }
         assert_eq!(config_text(&state), MINE);
         assert!(host.log().is_empty(), "nothing applied: {:?}", host.log());
@@ -1111,7 +1119,7 @@ mod tests {
         let error = settings_save_impl(&state, &host, &events, with_clip("Ctrl+K"), true, false)
             .unwrap_err();
         assert!(
-            error.starts_with("Les réglages n'ont pas été appliqués : "),
+            error.starts_with("The settings weren't applied: "),
             "{error}"
         );
         assert!(error.contains("already registered"), "{error}");
@@ -1244,7 +1252,7 @@ mod tests {
             let events = Recorder::default();
             let error = settings_save_impl(&state, &host, &events, Config::default(), true, false)
                 .unwrap_err();
-            assert_eq!(error, CONFIG_UNREADABLE);
+            assert_eq!(error, config_unreadable());
             assert_eq!(fs::read(state.paths.config_file()).unwrap(), before);
             assert!(host.log().is_empty(), "{:?}", host.log());
             assert!(events.names().is_empty());
@@ -1273,7 +1281,7 @@ mod tests {
             };
             let error =
                 settings_save_impl(&state, &host, &events, config, false, false).unwrap_err();
-            assert_eq!(error, RESERVED_ROOT, "{}", root.display());
+            assert_eq!(error, reserved_root(), "{}", root.display());
             assert_eq!(config_text(&state), MINE);
             assert!(host.log().is_empty(), "nothing applied: {:?}", host.log());
             if root.ends_with("Clips") {
@@ -1298,7 +1306,7 @@ mod tests {
             ..Config::default()
         };
         let error = settings_save_impl(&state, &host, &events, config, false, false).unwrap_err();
-        assert_eq!(error, RESERVED_ROOT, "{}", root.display());
+        assert_eq!(error, reserved_root(), "{}", root.display());
         assert!(host.log().is_empty(), "{:?}", host.log());
         assert_eq!(config_text(&state), MINE);
     }
@@ -1342,7 +1350,7 @@ mod tests {
         let old_root = current_root(&state).unwrap();
         let reloaded = settings_reload_impl(&state, &host, &events);
         // The library does not go there…
-        assert_eq!(reloaded.library_problem.as_deref(), Some(RESERVED_ROOT));
+        assert_eq!(reloaded.library_problem, Some(reserved_root()));
         assert!(reloaded.relocation.is_none());
         assert!(!inside.exists());
         assert!(!state.is_moving());
@@ -1364,7 +1372,8 @@ mod tests {
         assert_eq!(
             answer.unwrap_err(),
             format!(
-                "config.toml a été relu, mais la bibliothèque ne suit pas son dossier : {RESERVED_ROOT}"
+                "config.toml was read again, but the library doesn't follow its folder: {}",
+                reserved_root()
             )
         );
     }
@@ -1392,7 +1401,7 @@ mod tests {
         let reloaded = settings_reload_impl(&state, &host, &events);
         let problem = reloaded.library_problem.clone().unwrap();
         assert!(
-            problem.starts_with("Impossible de créer le dossier "),
+            problem.starts_with("Couldn't create the folder "),
             "{problem}"
         );
         assert!(reloaded.relocation.is_none());
@@ -1407,7 +1416,7 @@ mod tests {
         assert_eq!(
             answer.unwrap_err(),
             format!(
-                "{refused} — config.toml a été relu, mais la bibliothèque ne suit pas son dossier : {problem}"
+                "{refused} — config.toml was read again, but the library doesn't follow its folder: {problem}"
             )
         );
     }
@@ -1443,7 +1452,7 @@ mod tests {
                     .unwrap_err();
             assert_eq!(
                 error,
-                "config.toml a été modifié en dehors de l'application : cliquez sur Recharger"
+                "config.toml was changed outside the app: click Reload"
             );
             assert_eq!(config_text(&state), by_hand);
             assert!(host.log().is_empty(), "nothing applied: {:?}", host.log());
@@ -1584,7 +1593,7 @@ mod tests {
         assert!(none.is_none());
         let error =
             settings_save_impl(&state, &host, &events, in_folder(&a), false, false).unwrap_err();
-        assert_eq!(error, MOVE_IN_PROGRESS);
+        assert_eq!(error, move_in_progress());
         drop(relocation);
     }
 
@@ -1633,7 +1642,7 @@ mod tests {
         };
         let before = config_text(&state);
         let error = settings_save_impl(&state, &host, &events, other, false, false).unwrap_err();
-        assert_eq!(error, MOVE_IN_PROGRESS);
+        assert_eq!(error, move_in_progress());
         assert_eq!(config_text(&state), before);
         // Other settings meanwhile: saved.
         let mut same_folder = config;
@@ -1659,10 +1668,7 @@ mod tests {
         let host = FakeHost::running();
         let events = Recorder::default();
         let error = settings_save_impl(&state, &host, &events, config, false, false).unwrap_err();
-        assert!(
-            error.starts_with("Impossible de créer le dossier "),
-            "{error}"
-        );
+        assert!(error.starts_with("Couldn't create the folder "), "{error}");
         assert_eq!(config_text(&state), MINE);
         // Created only once the engine took the settings, which it then
         // gets back.
@@ -1797,7 +1803,7 @@ mod tests {
         let reloaded = settings_reload_impl(&state, &host, &events);
         let error = reloaded.refused.unwrap();
         assert!(
-            error.starts_with("config.toml a été relu, mais le moteur ne l'a pas pris : "),
+            error.starts_with("config.toml was read again, but the engine didn't take it: "),
             "{error}"
         );
         // The state follows the file, as after a reset, and so does the
@@ -1845,10 +1851,7 @@ mod tests {
         let events = Recorder::default();
         let error = settings_save_impl(&state, &host, &events, with_clip("Ctrl+K"), true, false)
             .unwrap_err();
-        assert!(
-            error.starts_with("Les réglages n'ont pas été enregistrés : "),
-            "{error}"
-        );
+        assert!(error.starts_with("The settings weren't saved: "), "{error}");
         assert_eq!(
             host.log(),
             [
@@ -2028,10 +2031,7 @@ mod tests {
         assert_eq!(profile.name.as_deref(), Some("Star Citizen"));
         assert!(profile.file.is_file());
         let again = profile_add_impl(&paths, "starcitizen.exe", None).unwrap_err();
-        assert!(
-            again.starts_with("Le profil n'a pas été créé : "),
-            "{again}"
-        );
+        assert!(again.starts_with("The profile wasn't created: "), "{again}");
         let view = profiles_list_impl(&paths);
         assert_eq!(view.profiles, [profile]);
         assert!(view.warnings.is_empty());
@@ -2065,7 +2065,7 @@ mod tests {
             ..saved.clone()
         };
         let error = profile_save_impl(&paths, unknown).unwrap_err();
-        assert_eq!(error, "Aucun profil pour Other.exe");
+        assert_eq!(error, "No profile for Other.exe");
         let invalid = GameProfile {
             overrides: ProfileOverrides {
                 fps: Some(0),
@@ -2107,7 +2107,16 @@ mod tests {
         };
         profile_add_impl(&paths, "Game.exe", None).unwrap();
         let error = profile_delete_impl(&paths, "Game.exe", &keep).unwrap_err();
-        assert_eq!(error, "Le profil n'a pas été supprimé : access denied");
+        assert_eq!(error, "The profile wasn't deleted: access denied");
+        crate::i18n::set_language("fr");
+        assert_eq!(
+            titled(&tr("error.profile.not_deleted", &[]), "access denied"),
+            "Le profil n'a pas été supprimé : access denied"
+        );
+        assert_eq!(
+            config_stale(),
+            "config.toml a été modifié en dehors de l'application : cliquez sur Recharger"
+        );
         let error = profile_delete_impl(&paths, "None.exe", &keep).unwrap_err();
         assert_eq!(error, "Aucun profil pour None.exe");
     }

@@ -267,7 +267,7 @@ fn a_preview_refused_says_why_without_a_secret() {
 
     let big = file(temp.path(), "big.sxcu", &" ".repeat(64 * 1024 + 1));
     let error = share_preview_sxcu_impl(&state, &big).unwrap_err();
-    assert!(error.contains("trop gros"), "{error}");
+    assert!(error.contains("too big"), "{error}");
 
     let broken = file(
         temp.path(),
@@ -275,7 +275,7 @@ fn a_preview_refused_says_why_without_a_secret() {
         r#"{"Name": "X", "Headers": {"Authorization": "SECRET-value"}, "RequestURL": 12}"#,
     );
     let error = share_preview_sxcu_impl(&state, &broken).unwrap_err();
-    assert!(error.starts_with(NOT_READ), "{error}");
+    assert!(error.starts_with(&not_read()), "{error}");
     assert_no_secret(&error);
 
     let dots = file(
@@ -284,11 +284,11 @@ fn a_preview_refused_says_why_without_a_secret() {
         &ZIPLINE.replace("\"Zipline\"", "\"a..b\""),
     );
     let error = share_preview_sxcu_impl(&state, &dots).unwrap_err();
-    assert!(error.contains("Nom d'uploader invalide"), "{error}");
+    assert!(error.contains("Invalid uploader name"), "{error}");
     assert_no_secret(&error);
 
     let missing = share_preview_sxcu_impl(&state, &temp.path().join("none.sxcu")).unwrap_err();
-    assert!(missing.starts_with(NOT_READ), "{missing}");
+    assert!(missing.starts_with(&not_read()), "{missing}");
 }
 
 #[test]
@@ -322,7 +322,7 @@ fn a_big_sxcu_or_one_named_catbox_is_refused() {
     // Over 64 KiB: refused on its size, whatever it holds.
     let big = file(temp.path(), "big.sxcu", &" ".repeat(64 * 1024 + 1));
     let error = share_import_sxcu_impl(&state, &Recorder::default(), &secrets, &big).unwrap_err();
-    assert!(error.contains("trop gros"), "{error}");
+    assert!(error.contains("too big"), "{error}");
 
     // catbox.moe is built in: an imported one would take its place.
     for name in ["catbox.moe", "Catbox.MOE"] {
@@ -330,7 +330,7 @@ fn a_big_sxcu_or_one_named_catbox_is_refused() {
         let path = file(temp.path(), "catbox.sxcu", &text);
         let error =
             share_import_sxcu_impl(&state, &Recorder::default(), &secrets, &path).unwrap_err();
-        assert!(error.contains("déjà fourni par l'application"), "{error}");
+        assert!(error.contains("is already built into the app"), "{error}");
     }
     // A name that is not one of a destination.
     let path = file(
@@ -339,7 +339,7 @@ fn a_big_sxcu_or_one_named_catbox_is_refused() {
         &ZIPLINE.replace("\"Zipline\"", "\"a..b\""),
     );
     let error = share_import_sxcu_impl(&state, &Recorder::default(), &secrets, &path).unwrap_err();
-    assert!(error.contains("Nom d'uploader invalide"), "{error}");
+    assert!(error.contains("Invalid uploader name"), "{error}");
 
     // Nothing was kept, and no error holds a secret.
     assert!(secrets.keys().is_empty());
@@ -351,7 +351,13 @@ fn a_big_sxcu_or_one_named_catbox_is_refused() {
         &temp.path().join("none.sxcu"),
     )
     .unwrap_err();
-    assert!(missing.starts_with(NOT_IMPORTED), "{missing}");
+    assert!(missing.starts_with(&not_imported()), "{missing}");
+    assert_eq!(
+        share_remove_uploader_impl(&state, &Recorder::default(), &secrets, "catbox.moe")
+            .unwrap_err(),
+        "The uploader wasn't removed: catbox.moe is built into the app"
+    );
+    crate::i18n::set_language("fr");
     assert_eq!(
         share_remove_uploader_impl(&state, &Recorder::default(), &secrets, "catbox.moe")
             .unwrap_err(),
@@ -378,10 +384,7 @@ fn an_uploader_removed_takes_its_secrets_with_it() {
     );
     let error =
         share_remove_uploader_impl(&state, &Recorder::default(), &secrets, "Zipline").unwrap_err();
-    assert_eq!(
-        error,
-        "L'uploader n'a pas été retiré : Zipline n'est pas importé"
-    );
+    assert_eq!(error, "The uploader wasn't removed: Zipline isn't imported");
 }
 
 /// `name` is in `[share] public_ok`, as saved and as held.
@@ -413,7 +416,7 @@ fn an_uploader_removed_forgets_its_public_warning() {
     by_hand.share.discord_limit_mib = 50;
     save_config(&state.paths, &by_hand).unwrap();
     let error = share_remove_uploader_impl(&state, &events, &secrets, "Zipline").unwrap_err();
-    assert!(error.ends_with(CONFIG_STALE), "{error}");
+    assert!(error.ends_with(&config_stale()), "{error}");
     assert!(uploader_file(&state, "Zipline").is_file());
     assert_eq!(secrets.keys().len(), 2);
     *lock(&state.config) = Ok(load_config(&state.paths).unwrap());
@@ -485,7 +488,7 @@ fn an_import_that_fails_leaves_the_old_uploader_as_it_was() {
     );
     secrets.fail_on(Some("uploader/Zipline/apikey"));
     let error = share_import_sxcu_impl(&state, &events, &secrets, &new).unwrap_err();
-    assert!(error.starts_with(NOT_IMPORTED), "{error}");
+    assert!(error.starts_with(&not_imported()), "{error}");
     assert_no_secret(&error);
     // The first one written is put back; the file is the old one.
     assert_eq!(
@@ -552,7 +555,7 @@ fn only_known_secret_keys_can_be_set() {
         "",
     ] {
         let error = set(key, Some("x-SECRET-value")).unwrap_err();
-        assert_eq!(error, format!("Secret inconnu : {key}"));
+        assert_eq!(error, format!("Unknown secret: {key}"));
         assert!(!error.contains("SECRET-value"), "{error}");
     }
     assert_eq!(
@@ -660,7 +663,7 @@ fn accepting_the_public_warning_is_saved_once() {
     let events = Recorder::default();
 
     let error = share_accept_public_impl(&state, &events, "Nope").unwrap_err();
-    assert_eq!(error, "L'uploader Nope n'est pas configuré");
+    assert_eq!(error, "The uploader Nope isn't set up");
     share_accept_public_impl(&state, &events, "catbox.moe").unwrap();
     share_accept_public_impl(&state, &events, "catbox.moe").unwrap();
 
@@ -681,7 +684,7 @@ fn accepting_the_public_warning_is_saved_once() {
     let secrets = FakeSecrets::default();
     import_zipline(&state, &secrets, temp.path());
     let error = share_accept_public_impl(&state, &events, "Zipline").unwrap_err();
-    assert_eq!(error, CONFIG_STALE);
+    assert_eq!(error, config_stale());
 }
 
 #[test]
@@ -701,7 +704,7 @@ fn the_connection_test_checks_the_token_then_the_account() {
         test(&probe),
         FireshareTest {
             token: TokenCheck::Error {
-                message: NO_FIRESHARE_TOKEN.into()
+                message: no_fireshare_token()
             },
             login: LoginCheck::Skipped,
             message: None,
