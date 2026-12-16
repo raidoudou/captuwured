@@ -76,7 +76,8 @@ pub enum EditError {
 #[cfg(test)]
 mod tests {
     /// The project's slim FFmpeg must contain every filter the editor uses
-    /// (preview proxy, precise export, blurred-background vertical layout, GIF palette).
+    /// (preview proxy, precise export, blurred-background vertical layout, GIF palette,
+    /// and the post-processing: looks, fades, loudness, speed).
     #[test]
     fn the_ffmpeg_build_has_the_editor_filters() {
         clipper_core::init().unwrap();
@@ -96,6 +97,17 @@ mod tests {
             "fps",
             "palettegen",
             "paletteuse",
+            "exposure",
+            "colorlevels",
+            "huesaturation",
+            "vibrance",
+            "colortemperature",
+            "cas",
+            "vignette",
+            "noise",
+            "fade",
+            "ebur128",
+            "atempo",
         ]
         .into_iter()
         .filter(|name| ffmpeg_next::filter::find(name).is_none())

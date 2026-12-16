@@ -10,8 +10,11 @@ the editor, and the few filters of the editor (trim, crop, scaling, sound volume
 vertical format: `split`, `avgblur`, `overlay`, `setsar`). The blur uses `avgblur` (MIT licence, applied twice) and not
 `boxblur`, which requires a GPL build. On top of that come the other export formats: the Matroska (MKV), WebM and GIF
 containers next to MP4, the Opus audio encoder (libopus) for WebM, the GIF encoder and its filters (`fps`,
-`palettegen`, `paletteuse`), and the WebP encoder (libwebp) for screenshots. The complete recipe is in the
-`scripts/ffmpeg/` folder of the Captuwured sources: `Dockerfile`, `build.sh`, and `sources.txt`, which gives the
+`palettegen`, `paletteuse`), and the WebP encoder (libwebp) for screenshots. The post-processing of the editor adds
+eleven filters, all under the LGPL and without any external library: the looks (`exposure`, `colorlevels`,
+`huesaturation`, `vibrance`, `colortemperature`, `cas`, `vignette`, `noise`), `fade`, `ebur128` (loudness measure) and
+`atempo` (speed without a change of pitch). The `eq` filter, which requires a GPL build, is not used. The complete
+recipe is in the `scripts/ffmpeg/` folder of the Captuwured sources: `Dockerfile`, `build.sh`, and `sources.txt`, which gives the
 archives and their checksums. The build is reproducible: the same recipe gives bit-for-bit identical files.
 
 ## Licences
@@ -63,7 +66,7 @@ The LGPL supplements the GNU GPL; the text of GPL v3, the licence of Captuwured,
 | libwebp | 1.5.0 |
 | AMF headers | v1.5.3 |
 | Build archive | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim.zip` |
-| SHA-256 of the archive | `eb2534eb26692bb3893bc841e8a60752eaaa3fe6bdc1fe54684f04227cbff6a3` |
+| SHA-256 of the archive | `bb314eca28fe4e504e17a48e1ca719d2ce9d834f91feea39c6686c1b380421da` |
 
 The exact `configure` line and the checksum of each source are in the `BUILDINFO.txt` file of the archive.
 
