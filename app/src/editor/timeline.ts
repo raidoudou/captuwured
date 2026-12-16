@@ -18,12 +18,37 @@ export function xToMs(x: number, width: number, duration: number): number {
   return Math.round(Math.min(duration, Math.max(0, (x / width) * duration)))
 }
 
-/// Where `sourceMs` falls in the copy: what is kept before it.
-export function outputMsIn(ranges: Ranges, sourceMs: number): number {
+/// A part of the clip played at another speed than 1 (a piece, in source
+/// ms).
+export interface SpeedSpan {
+  from: number
+  to: number
+  speed: number
+}
+
+/// The speed at `ms` (1 outside every span).
+export function speedAtIn(spans: readonly SpeedSpan[], ms: number): number {
+  return spans.find((s) => ms >= s.from && ms < s.to)?.speed ?? 1
+}
+
+/// How long `[from, to]` of the source lasts in the copy, at the speeds of
+/// `spans`.
+function playedMs(from: number, to: number, spans: readonly SpeedSpan[]): number {
+  let out = to - from
+  for (const s of spans) {
+    const overlap = Math.min(to, s.to) - Math.max(from, s.from)
+    if (overlap > 0) out += overlap / s.speed - overlap
+  }
+  return out
+}
+
+/// Where `sourceMs` falls in the copy: what is kept before it, at the speed
+/// of each piece.
+export function outputMsIn(ranges: Ranges, sourceMs: number, spans: readonly SpeedSpan[] = []): number {
   let out = 0
   for (const [from, to] of ranges) {
-    if (sourceMs >= to) out += to - from
-    else if (sourceMs > from) out += sourceMs - from
+    if (sourceMs >= to) out += playedMs(from, to, spans)
+    else if (sourceMs > from) out += playedMs(from, sourceMs, spans)
   }
   return out
 }
@@ -38,9 +63,9 @@ export function nextKeptIn(ranges: Ranges, ms: number): number | null {
   return null
 }
 
-/// Length of the copy.
-export function totalMs(ranges: Ranges): number {
-  return ranges.reduce((sum, [from, to]) => sum + (to - from), 0)
+/// Length of the copy, at the speed of each piece.
+export function totalMs(ranges: Ranges, spans: readonly SpeedSpan[] = []): number {
+  return ranges.reduce((sum, [from, to]) => sum + playedMs(from, to, spans), 0)
 }
 
 export const outputMs = (s: EditState, sourceMs: number) => outputMsIn(keptRanges(s), sourceMs)

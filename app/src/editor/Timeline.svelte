@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from '../lib/i18n.svelte'
   import type { EditState } from '../lib/types'
-  import { pieceAt, pieces } from './edit'
+  import { pieceAt, pieces, speedOf, speedText } from './edit'
   import { formatClock, gaps, msToX, rulerTicks, xToMs, type Ranges } from './timeline'
 
   // The timeline (mockup B): the ruler, the filmstrip, the start and end
@@ -158,15 +158,17 @@
       <div class="zone {zone.kind}" style:left={pct(zone.from)} style:width={pct(zone.to - zone.from)}></div>
     {/each}
     {#each list as piece, i (piece.from)}
+      {@const speed = speedOf(edit, piece.from)}
+      {@const name = piece.removed
+        ? t('editor.timeline.piece_removed', { from: formatClock(piece.from), to: formatClock(piece.to) })
+        : t('editor.timeline.piece', { from: formatClock(piece.from), to: formatClock(piece.to) })}
       <button
         class="piece"
         class:on={selected === i}
         style:left={pct(piece.from)}
         style:width={pct(piece.to - piece.from)}
         aria-pressed={selected === i}
-        aria-label={piece.removed
-          ? t('editor.timeline.piece_removed', { from: formatClock(piece.from), to: formatClock(piece.to) })
-          : t('editor.timeline.piece', { from: formatClock(piece.from), to: formatClock(piece.to) })}
+        aria-label={speed === 1 ? name : t('editor.timeline.piece_speed', { piece: name, speed: speedText(speed) })}
         onpointerdown={(e) => e.button === 0 && grab(e, 'head')}
         onclick={(e) => {
           // A pointer already selected it (`grab`); the keyboard comes here.
@@ -175,7 +177,9 @@
             onseek(piece.from)
           }
         }}
-      ></button>
+      >
+        {#if speed !== 1 && !piece.removed}<span class="speed" aria-hidden="true">{speedText(speed)}</span>{/if}
+      </button>
     {/each}
     <div
       class="handle start"
@@ -287,6 +291,21 @@
   .piece:hover,
   .piece:focus-visible {
     background: var(--hover);
+  }
+
+  /* The speed of a piece played faster or slower, at its top left. */
+  .speed {
+    position: absolute;
+    left: 4px;
+    top: 3px;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--scrim);
+    color: var(--on-scrim);
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 600;
+    pointer-events: none;
   }
 
   .piece.on {

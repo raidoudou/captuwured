@@ -13,14 +13,21 @@ import {
   keptRanges,
   pieceAt,
   pieces,
+  outputLength,
   setAudioMode,
   setEnd,
+  setFades,
   setFormat,
   setGain,
+  setLook,
   setMuted,
+  setNormalize,
   setPreset,
   setQuality,
+  setSpeed,
   setStart,
+  speedOf,
+  speedSpans,
   splitAt,
   toggleRemoved,
 } from './edit'
@@ -178,6 +185,92 @@ describe('sound', () => {
     expect(effectiveGains(s.audio, ['mix', 'game', 'voice'])).toEqual({ mix: 0, game: 1.5, voice: 0 })
     const back = setGain(setAudioMode(s, 'original'), 'mix', 0.8)
     expect(effectiveGains(back.audio, ['mix', 'game', 'voice'])).toEqual({ mix: 0.8, game: 0, voice: 0 })
+  })
+})
+
+describe('speed', () => {
+  /// The raw clip split at 60 s.
+  const halves = () => splitAt(raw(), 60_000)
+
+  it('setSpeed stores a piece start and drops speed 1', () => {
+    const s = setSpeed(halves(), 60_000, 2)
+    expect(s.speeds).toEqual([{ start_ms: 60_000, speed: 2 }])
+    expect(speedOf(s, 60_000)).toBe(2)
+    expect(speedOf(s, 0)).toBe(1)
+    const both = setSpeed(s, 0, 0.5)
+    expect(both.speeds).toEqual([
+      { start_ms: 0, speed: 0.5 },
+      { start_ms: 60_000, speed: 2 },
+    ])
+    expect(setSpeed(both, 60_000, 1).speeds).toEqual([{ start_ms: 0, speed: 0.5 }])
+    // The same speed, a speed not offered, a start that is no piece's: nothing.
+    expect(setSpeed(s, 60_000, 2)).toBe(s)
+    expect(setSpeed(s, 60_000, 5)).toBe(s)
+    expect(setSpeed(s, 30_000, 2)).toBe(s)
+  })
+
+  it('the timeline length follows speeds', () => {
+    const s = setSpeed(halves(), 60_000, 2)
+    expect(speedSpans(s)).toEqual([{ from: 60_000, to: 120_000, speed: 2 }])
+    expect(outputLength(s)).toBe(60_000 + 30_000)
+    expect(outputLength(setSpeed(s, 0, 0.25))).toBe(240_000 + 30_000)
+    // A removed piece counts for nothing, whatever its speed.
+    expect(outputLength(toggleRemoved(s, 1))).toBe(60_000)
+  })
+
+  it('a split inside a piece gives both halves its speed', () => {
+    const s = splitAt(setSpeed(halves(), 60_000, 2), 90_000)
+    expect(s.speeds).toEqual([
+      { start_ms: 60_000, speed: 2 },
+      { start_ms: 90_000, speed: 2 },
+    ])
+  })
+
+  it('moving the start keeps the speed of the first piece on the new start', () => {
+    const s = setSpeed(halves(), 0, 0.5)
+    expect(setStart(s, 10_000).speeds).toEqual([{ start_ms: 10_000, speed: 0.5 }])
+    // Into the second piece: its speed is the first piece's now.
+    const second = setSpeed(s, 60_000, 3)
+    expect(setStart(second, 70_000).speeds).toEqual([{ start_ms: 70_000, speed: 3 }])
+    // Earlier than the start: the first piece grows, its speed with it.
+    const later = setStart(s, 10_000)
+    expect(setStart(later, 2_000).speeds).toEqual([{ start_ms: 2_000, speed: 0.5 }])
+  })
+
+  it('the speed of a piece gone with the end goes too', () => {
+    const s = setSpeed(halves(), 60_000, 2)
+    expect(setEnd(s, 50_000).speeds).toEqual([])
+    // Every speed left starts a piece of the clip.
+    for (const next of [setEnd(s, 50_000), setStart(s, 65_000), splitAt(s, 30_000), toggleRemoved(s, 0)]) {
+      const starts = pieces(next).map((p) => p.from)
+      for (const { start_ms } of next.speeds) expect(starts).toContain(start_ms)
+    }
+  })
+})
+
+describe('look and sound settings', () => {
+  it('setLook keeps the values and the name, the same state when nothing changes', () => {
+    const s = raw()
+    const values = { ...s.look, contrast: 0.2 }
+    const next = setLook(s, values, 'Mine')
+    expect(next.look).toEqual(values)
+    expect(next.look_name).toBe('Mine')
+    expect(setLook(next, { ...values }, 'Mine')).toBe(next)
+  })
+
+  it('setFades sets both fades to one of the five values', () => {
+    const s = setFades(raw(), 500)
+    expect([s.fade_in_ms, s.fade_out_ms]).toEqual([500, 500])
+    expect(setFades(s, 500)).toBe(s)
+    expect(setFades(s, 300)).toBe(s)
+    expect(setFades(s, 0).fade_out_ms).toBe(0)
+  })
+
+  it('setNormalize turns the normalisation on and off', () => {
+    const s = setNormalize(raw(), true)
+    expect(s.normalize).toBe(true)
+    expect(setNormalize(s, true)).toBe(s)
+    expect(setNormalize(s, false).normalize).toBe(false)
   })
 })
 

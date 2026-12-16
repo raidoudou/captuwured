@@ -2,7 +2,19 @@ import { describe, expect, it } from 'vitest'
 
 import keptRangesCases from '../lib/fixtures/kept-ranges.json'
 import type { EditState } from '../lib/types'
-import { formatClock, msToX, nextKept, outputMs, planRanges, rulerTicks, xToMs } from './timeline'
+import { keptRanges } from './edit'
+import {
+  formatClock,
+  msToX,
+  nextKept,
+  outputMs,
+  outputMsIn,
+  planRanges,
+  rulerTicks,
+  speedAtIn,
+  totalMs,
+  xToMs,
+} from './timeline'
 
 /// The state of the mockup: start at 12 s, 48 s to 65 s removed, 2 min.
 const mockup = (keptRangesCases as unknown as { state: EditState }[])[0].state
@@ -36,6 +48,16 @@ describe('after the cuts', () => {
     expect(nextKept(mockup, 5_000)).toBe(12_000)
     expect(nextKept(mockup, 20_000)).toBe(20_000)
     expect(nextKept(mockup, 120_000)).toBeNull()
+  })
+
+  it('counts the time of the copy at the speed of each piece', () => {
+    const spans = [{ from: 65_000, to: 120_000, speed: 2 }]
+    expect(outputMsIn(keptRanges(mockup), 70_000, spans)).toBe(36_000 + 2_500)
+    expect(totalMs(keptRanges(mockup), spans)).toBe(36_000 + 27_500)
+    expect(totalMs(keptRanges(mockup))).toBe(91_000)
+    expect(speedAtIn(spans, 70_000)).toBe(2)
+    expect(speedAtIn(spans, 20_000)).toBe(1)
+    expect(speedAtIn(spans, 120_000)).toBe(1)
   })
 
   it('the plan of the core is read in ms', () => {

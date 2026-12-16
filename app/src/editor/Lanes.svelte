@@ -1,8 +1,19 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
   import { formatNumber, t } from '../lib/i18n.svelte'
+  import Select from '../lib/Select.svelte'
   import type { AudioMode, EditState, TrackView } from '../lib/types'
-  import { activeMode, SEPARATE_TRACKS, setAudioMode, setGain, setMuted, type GainTrack } from './edit'
+  import {
+    activeMode,
+    FADES,
+    SEPARATE_TRACKS,
+    setAudioMode,
+    setFades,
+    setGain,
+    setMuted,
+    setNormalize,
+    type GainTrack,
+  } from './edit'
   import { type Ranges } from './timeline'
 
   // The sound (mockup B): « Son d'origine | Pistes séparées », then one line
@@ -43,6 +54,15 @@
     { value: 'original', label: t('editor.sound.original') },
     { value: 'separate', label: t('editor.sound.separate') },
   ])
+  /// « Fondu entrée / sortie »: none, then the lengths in seconds.
+  let fades = $derived(
+    FADES.map((ms) => ({
+      value: ms,
+      label: ms === 0 ? t('editor.fade.none') : t('editor.seconds', { value: formatNumber(ms / 1000) }),
+    })),
+  )
+  /// One choice for both fades (an edit with two lengths shows the first).
+  let fade = $derived(edit.fade_in_ms || edit.fade_out_ms)
   /// `63 %` as the language writes a percent.
   const percentText = (percent: number) => formatNumber(percent / 100, { style: 'percent' })
 
@@ -152,6 +172,27 @@
       {#if mode === 'separate' && hasMix}
         <span class="note">{t('editor.sound.separate_note')}</span>
       {/if}
+      <span class="grow"></span>
+      <span class="opt" id="fade-t">{t('editor.fade.label')}</span>
+      <Select
+        class="sm"
+        labelledby="fade-t"
+        value={fade}
+        options={fades}
+        onchange={(ms) => oncommit(setFades(edit, ms))}
+      />
+      <label class="opt norm">
+        {t('editor.sound.normalize')}
+        <input
+          type="checkbox"
+          role="switch"
+          class="tg"
+          checked={edit.normalize}
+          aria-describedby="norm-d"
+          onchange={(e) => oncommit(setNormalize(edit, e.currentTarget.checked))}
+        />
+      </label>
+      <span class="visually-hidden" id="norm-d">{t('editor.sound.normalize_note')}</span>
     </div>
   </div>
 
@@ -266,6 +307,29 @@
   .note {
     font-size: 12px;
     color: var(--dim);
+  }
+
+  .grow {
+    flex: 1;
+  }
+
+  .opt {
+    font-size: 12.5px;
+    color: var(--mut);
+    white-space: nowrap;
+  }
+
+  .norm {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: 6px;
+    cursor: pointer;
+  }
+
+  .modes :global(.sel.sm) {
+    height: 28px;
+    font-size: 12.5px;
   }
 
   .lane .side {

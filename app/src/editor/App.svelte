@@ -18,6 +18,10 @@
     errorText,
     libraryRevealPath,
     libraryShow,
+    lookDelete,
+    lookImport,
+    looksList,
+    lookSave,
     openPage,
     onEditorExport,
     onEditorLoad,
@@ -32,6 +36,7 @@
   import Icon from '../lib/Icon.svelte'
   import { t } from '../lib/i18n.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
+  import Select from '../lib/Select.svelte'
   import type {
     EditFormat,
     EditorView,
@@ -39,6 +44,8 @@
     ExportEvent,
     ExportPlan,
     FormatKind,
+    LookValues,
+    LookView,
     Preset,
     Rect,
     ShareItem,
@@ -52,9 +59,15 @@
     setEnd,
     setFormat,
     setGain,
+    setLook,
     setPreset,
     setQuality,
+    setSpeed,
     setStart,
+    speedOf,
+    SPEEDS,
+    speedSpans,
+    speedText,
     splitAt,
     toggleRemoved,
     type GainTrack,
@@ -66,6 +79,8 @@
   import FrameOverlay from './FrameOverlay.svelte'
   import { editorKey } from './keys'
   import Lanes from './Lanes.svelte'
+  import { cssPreview, isNeutral } from './look'
+  import LookPanel from './LookPanel.svelte'
   import { leaving } from './leaving'
   import { Player } from './player'
   import Preview from './Preview.svelte'
@@ -140,6 +155,12 @@
   let sharing = $state(false)
   let confirming = $state<{ name: string; answer: (yes: boolean) => void } | null>(null)
 
+  /// The look panel shown, the looks to choose (built-in first), and the
+  /// values of a slider being moved (the preview follows before the change).
+  let lookOpen = $state(false)
+  let looks = $state.raw<LookView[]>([])
+  let liveLook = $state.raw<LookValues | null>(null)
+
   /// The tracks the player plays (never « Jeu + Voix + Micro »).
   let tracks = $derived(view?.tracks.filter((t) => t.track !== 'gvm') ?? [])
   let present = $derived(tracks.map((t) => t.track))
@@ -151,13 +172,28 @@
   let fastPlan = $derived(edit?.quality === 'fast' && cutPlan?.quality === 'fast' ? cutPlan : null)
   let ranges = $derived(fastPlan ? planRanges(fastPlan.segments_us) : edit ? keptRanges(edit) : [])
   let busy = $derived(exportEvent?.phase === 'waiting' || exportEvent?.phase === 'running')
-  let total = $derived(totalMs(ranges))
+  /// The pieces played faster or slower: the length of the copy follows.
+  let spans = $derived(edit ? speedSpans(edit) : [])
+  let total = $derived(totalMs(ranges, spans))
   let cut = $derived(!!view && total !== view.duration_ms)
+  /// The look as the preview shows it, and whether it changes anything.
+  let shownLook = $derived(liveLook ?? edit?.look ?? null)
+  let lookCss = $derived(shownLook ? cssPreview(shownLook) : undefined)
+  let looked = $derived(!!shownLook && !isNeutral(shownLook))
+  /// The piece under the playhead (its speed is set in the play bar).
+  let headFrom = $derived.by(() => {
+    const i = edit ? pieceAt(edit, position) : null
+    return edit && i !== null ? pieces(edit)[i].from : null
+  })
+  let speeds = $derived(SPEEDS.map((value) => ({ value, label: speedText(value) })))
   let selected = $derived.by(() => {
     const i = edit && selectedFrom !== null ? pieces(edit).findIndex((p) => p.from === selectedFrom) : -1
     return i >= 0 ? i : null
   })
   let piece = $derived(edit && selected !== null ? pieces(edit)[selected] : null)
+  /// « Retirer ce passage » or « Rétablir ce passage » (Annuler brings it
+  /// back either way).
+  let pieceAction = $derived(piece?.removed ? t('editor.piece.restore') : t('editor.piece.remove'))
   let notices = $derived.by(() => {
     const list: Notice[] = []
     if (error && view) {
@@ -188,6 +224,10 @@
 
   $effect(() => {
     player?.setRanges(ranges)
+  })
+
+  $effect(() => {
+    player?.setSpeeds(spans)
   })
 
   $effect(() => {
@@ -391,6 +431,37 @@
     commit(setFormat(edit, { kind: 'original', crop }))
   }
 
+  // Looks.
+
+  /// The looks read again (on opening the panel, after a change of them).
+  async function readLooks(): Promise<void> {
+    try {
+      looks = (await looksList()).looks
+    } catch (e) {
+      actionError = refusal(t('editor.look.error.list'), e)
+    }
+  }
+
+  /// « Enregistrer comme look… »: the sliders as they are, under `name`,
+  /// then chosen. Rejects with the reason (shown by the panel).
+  async function saveLook(name: string): Promise<void> {
+    if (!edit) return
+    const values = edit.look
+    const saved = await lookSave(name, values)
+    await readLooks()
+    if (edit && JSON.stringify(edit.look) === JSON.stringify(values)) commit(setLook(edit, values, saved.name))
+  }
+
+  /// « Importer… »: a `.toml` look added to the list (cancelled: nothing).
+  async function importLook(): Promise<void> {
+    if (await lookImport()) await readLooks()
+  }
+
+  async function deleteLook(name: string): Promise<void> {
+    await lookDelete(name)
+    await readLooks()
+  }
+
   // Tout réinitialiser, Fermer.
 
   async function resetAll(): Promise<void> {
@@ -585,6 +656,7 @@
       refused = null
       draft = null
       exportOpen = false
+      liveLook = null
       memory = { crop: null, center: 0.5 }
       remember(loaded.state.format)
       position = loaded.state.start_ms
@@ -680,6 +752,11 @@
         onreset={() => void resetAll()}
         onclose={close}
         onexport={toggleExport}
+        {lookOpen}
+        onlook={() => {
+          lookOpen = !lookOpen
+          if (lookOpen) void readLooks()
+        }}
       />
 
       {#if exportOpen}
@@ -726,23 +803,43 @@
 
       {#if notices.length > 0}<div class="notices"><Notices {notices} /></div>{/if}
 
-      {#key view}
-        <Preview view={shown} {player} format={state.format}>
-          {#snippet overlay({ width, height, video })}
-            <FrameOverlay
-              {width}
-              {height}
-              {video}
-              format={state.format}
-              source={{ width: shown.width, height: shown.height }}
-              {draft}
-              {ratio}
-              oncenter={moveFrame}
-              ondraft={(crop) => (draft = crop)}
-            />
-          {/snippet}
-        </Preview>
-      {/key}
+      <div class="view">
+        <div class="picture">
+          {#key view}
+            <Preview view={shown} {player} format={state.format} look={lookCss}>
+              {#snippet overlay({ width, height, video })}
+                <FrameOverlay
+                  {width}
+                  {height}
+                  {video}
+                  format={state.format}
+                  source={{ width: shown.width, height: shown.height }}
+                  {draft}
+                  {ratio}
+                  oncenter={moveFrame}
+                  ondraft={(crop) => (draft = crop)}
+                />
+              {/snippet}
+            </Preview>
+          {/key}
+          {#if looked}<p class="approx">{t('editor.look.note')}</p>{/if}
+        </div>
+        {#if lookOpen}
+          <LookPanel
+            values={state.look}
+            lookName={state.look_name}
+            {looks}
+            onchange={(values, name, merge) => {
+              liveLook = null
+              if (edit) commit(setLook(edit, values, name), merge)
+            }}
+            onlive={(values) => (liveLook = values)}
+            onsave={saveLook}
+            onimport={importLook}
+            ondelete={deleteLook}
+          />
+        {/if}
+      </div>
 
       <div class="ctrl">
         <button
@@ -757,9 +854,20 @@
           <Icon name={playing ? 'pause' : 'play'} size={14} />
         </button>
         <span class="tc">
-          {formatClock(outputMsIn(ranges, position))} / {formatClock(total)}{#if cut}&nbsp;{t('editor.after_cuts')}{/if}
+          {formatClock(outputMsIn(ranges, position, spans))} / {formatClock(total)}{#if cut}&nbsp;{t('editor.after_cuts')}{/if}
         </span>
         <span class="grow"></span>
+        {#if headFrom !== null}
+          {@const from = headFrom}
+          <span class="lbl-sm" aria-hidden="true">{t('editor.speed.label')}</span>
+          <Select
+            class="sm"
+            label={t('editor.speed.aria', { from: formatClock(from) })}
+            value={speedOf(state, from)}
+            options={speeds}
+            onchange={(speed) => edit && commit(setSpeed(edit, from, speed))}
+          />
+        {/if}
         {#if piece && selected !== null}
           {@const index = selected}
           <button
@@ -768,7 +876,7 @@
             title={t('common.key.delete')}
             onclick={() => toggle(index)}
           >
-            {piece.removed ? t('editor.piece.restore') : t('editor.piece.remove')}
+            {pieceAction}
           </button>
         {/if}
         <button class="btn sm" title="S" onclick={() => edit && commit(splitAt(edit, position))}>
@@ -898,6 +1006,38 @@
     flex-direction: column;
     gap: 6px;
     margin-bottom: 10px;
+  }
+
+  /* The image, and the look panel at its side (as in Photos). */
+  .view {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 10px;
+  }
+
+  .picture {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .approx {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  .lbl-sm {
+    font-size: 12.5px;
+    color: var(--mut);
+  }
+
+  .ctrl :global(.sel.sm) {
+    height: 28px;
+    font-size: 12.5px;
   }
 
   .ctrl {

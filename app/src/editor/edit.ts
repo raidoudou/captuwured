@@ -8,8 +8,19 @@
 // value is not a number…) gives back the very state it was given: callers
 // compare with `===` to know nothing changed.
 
-import { t } from '../lib/i18n.svelte'
-import type { AudioEdit, AudioMode, EditFormat, EditState, Quality, Track, TrackGain } from '../lib/types'
+import { formatNumber, t } from '../lib/i18n.svelte'
+import type {
+  AudioEdit,
+  AudioMode,
+  EditFormat,
+  EditState,
+  LookValues,
+  PieceSpeed,
+  Quality,
+  Track,
+  TrackGain,
+} from '../lib/types'
+import { totalMs, type SpeedSpan } from './timeline'
 
 /// What must stay of a clip, as `MIN_KEPT_MS` of the core.
 export const MIN_KEPT_MS = 100
@@ -60,13 +71,25 @@ export function keptMs(s: EditState): number {
   return keptRanges(s).reduce((sum, [from, to]) => sum + (to - from), 0)
 }
 
-/// The points kept inside the clip, the removed pieces that still start on
-/// `start_ms` or a point (as `tidy_cuts` of the core).
+/// The points kept inside the clip, the removed pieces and the speeds that
+/// still start on `start_ms` or a point (as `tidy_cuts` and `fit` of the
+/// core: the core refuses a speed on no piece's start).
 function tidy(s: EditState): EditState {
   const splits_ms = points(s)
   const starts = new Set([s.start_ms, ...splits_ms])
   const removed_ms = [...new Set(s.removed_ms.filter((r) => starts.has(r)))].sort((a, b) => a - b)
-  return { ...s, splits_ms, removed_ms }
+  const seen = new Set<number>()
+  const speeds = (s.speeds ?? [])
+    .filter((p) => starts.has(p.start_ms) && p.speed !== 1 && !seen.has(p.start_ms) && seen.add(p.start_ms))
+    .sort((a, b) => a.start_ms - b.start_ms)
+  return { ...s, splits_ms, removed_ms, speeds }
+}
+
+/// The speeds with the one of the piece starting at `from` set to `speed`
+/// (gone at 1), as `tidy` sorts them.
+function withSpeed(speeds: readonly PieceSpeed[], from: number, speed: number): PieceSpeed[] {
+  const rest = speeds.filter((p) => p.start_ms !== from)
+  return speed === 1 ? rest : [...rest, { start_ms: from, speed }]
 }
 
 /// `next` when it keeps enough of the clip, else `s` (refused).
@@ -92,16 +115,21 @@ export function setStart(s: EditState, ms: number): EditState {
   if (!Number.isFinite(ms)) return s
   const start = Math.min(Math.max(0, whole(ms)), s.end_ms - MIN_KEPT_MS)
   if (start === s.start_ms || start < 0) return s
-  let firstRemoved: boolean
-  if (start < s.start_ms) {
-    firstRemoved = s.removed_ms.includes(s.start_ms)
-  } else {
+  // The piece the new first piece comes from: its state and speed follow.
+  let from = s.start_ms
+  if (start > s.start_ms) {
     const i = pieceAt(s, start)
-    firstRemoved = i !== null && pieces(s)[i].removed
+    from = i !== null ? pieces(s)[i].from : s.start_ms
   }
+  const firstRemoved = s.removed_ms.includes(from)
   const removed = s.removed_ms.filter((r) => r !== s.start_ms)
   if (firstRemoved) removed.push(start)
-  return enough(s, tidy({ ...s, start_ms: start, removed_ms: removed }))
+  const speeds = withSpeed(
+    (s.speeds ?? []).filter((p) => p.start_ms !== s.start_ms),
+    start,
+    speedOf(s, from),
+  )
+  return enough(s, tidy({ ...s, start_ms: start, removed_ms: removed, speeds }))
 }
 
 /// « Fin ici »: the clip ends at `ms`.
@@ -119,8 +147,11 @@ export function splitAt(s: EditState, ms: number): EditState {
   const at = whole(ms)
   if (at <= s.start_ms || at >= s.end_ms || s.splits_ms.includes(at)) return s
   const i = pieceAt(s, at)
-  const removed = i !== null && pieces(s)[i].removed ? [...s.removed_ms, at] : s.removed_ms
-  return tidy({ ...s, splits_ms: [...s.splits_ms, at], removed_ms: removed })
+  const piece = i !== null ? pieces(s)[i] : null
+  const removed = piece?.removed ? [...s.removed_ms, at] : s.removed_ms
+  // Both halves keep the speed of the piece.
+  const speeds = piece ? withSpeed(s.speeds ?? [], at, speedOf(s, piece.from)) : s.speeds
+  return tidy({ ...s, splits_ms: [...s.splits_ms, at], removed_ms: removed, speeds })
 }
 
 /// « Retirer ce passage » / « Rétablir ce passage ». Refused when less than
@@ -168,6 +199,60 @@ export function setPreset(s: EditState, preset: string | null): EditState {
 
 export function setQuality(s: EditState, quality: Quality): EditState {
   return s.quality === quality ? s : { ...s, quality }
+}
+
+/// The speeds a piece can be played at (1: as recorded).
+export const SPEEDS: readonly number[] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]
+
+/// The lengths of a fade, in ms (0: none).
+export const FADES: readonly number[] = [0, 250, 500, 1000, 2000]
+
+/// `×0.25`, `×1.5` as the language writes the number.
+export function speedText(speed: number): string {
+  return t('editor.speed.value', { value: formatNumber(speed) })
+}
+
+/// The speed of the piece starting at `from`.
+export function speedOf(s: EditState, from: number): number {
+  return (s.speeds ?? []).find((p) => p.start_ms === from)?.speed ?? 1
+}
+
+/// The piece starting at `from` played at `speed` (one of `SPEEDS`; 1 is
+/// not kept). A start that is no piece's, or another speed, changes nothing.
+export function setSpeed(s: EditState, from: number, speed: number): EditState {
+  if (!SPEEDS.includes(speed) || speedOf(s, from) === speed) return s
+  if (!pieces(s).some((p) => p.from === from)) return s
+  return tidy({ ...s, speeds: withSpeed(s.speeds ?? [], from, speed) })
+}
+
+/// The pieces played at another speed than 1, in source ms.
+export function speedSpans(s: EditState): SpeedSpan[] {
+  return pieces(s).flatMap(({ from, to }) => {
+    const speed = speedOf(s, from)
+    return speed === 1 ? [] : [{ from, to, speed }]
+  })
+}
+
+/// Length of the copy, in ms: what is kept, at the speed of each piece.
+export function outputLength(s: EditState): number {
+  return totalMs(keptRanges(s), speedSpans(s))
+}
+
+/// The look: its sliders, and the name of the look they come from (`null`:
+/// none). The same values and name give the same state.
+export function setLook(s: EditState, look: LookValues, look_name: string | null): EditState {
+  if (s.look_name === look_name && JSON.stringify(s.look) === JSON.stringify(look)) return s
+  return { ...s, look: { ...look }, look_name }
+}
+
+/// « Fondu entrée / sortie »: both fades to `ms`, one of `FADES`.
+export function setFades(s: EditState, ms: number): EditState {
+  if (!FADES.includes(ms) || (s.fade_in_ms === ms && s.fade_out_ms === ms)) return s
+  return { ...s, fade_in_ms: ms, fade_out_ms: ms }
+}
+
+export function setNormalize(s: EditState, normalize: boolean): EditState {
+  return s.normalize === normalize ? s : { ...s, normalize }
 }
 
 /// The mode actually heard with the tracks the clip has: no Jeu, Voix nor

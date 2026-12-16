@@ -19,6 +19,7 @@
     canUndo,
     canRedo,
     exportOpen,
+    lookOpen,
     onformat,
     oncrop,
     onratio,
@@ -30,6 +31,7 @@
     onreset,
     onclose,
     onexport,
+    onlook,
   }: {
     kind: FormatKind
     /// The size of the clip (for « Original 21:9 »).
@@ -40,6 +42,8 @@
     canUndo: boolean
     canRedo: boolean
     exportOpen: boolean
+    /// The look panel is shown.
+    lookOpen: boolean
     onformat: (kind: FormatKind) => void
     oncrop: () => void
     onratio: (ratio: number | null) => void
@@ -51,6 +55,7 @@
     onreset: () => void
     onclose: () => void
     onexport: (button: HTMLButtonElement) => void
+    onlook: () => void
   } = $props()
 
   let formats = $derived<{ value: FormatKind; label: string }[]>([
@@ -113,6 +118,9 @@
     {#if kind === 'original'}
       <button class="btn sm" onclick={oncrop}><Icon name="crop" size={14} />{t('editor.crop.open')}</button>
     {/if}
+    <button class="btn sm" class:on={lookOpen} aria-pressed={lookOpen} onclick={onlook}>
+      <Icon name="palette" size={14} />{t('editor.look.open')}
+    </button>
     <span class="grow"></span>
     <button class="btn sm" disabled={!canUndo} onclick={onundo}
       title={t('common.with_shortcut', { label: t('editor.undo'), shortcut: 'Ctrl+Z' })}>
@@ -192,6 +200,12 @@
     padding: 0 10px;
     gap: 6px;
     font-size: 12.5px;
+  }
+
+  .btn.sm.on {
+    background: var(--acc-bg);
+    border-color: transparent;
+    color: var(--acc);
   }
 
   .seg {
