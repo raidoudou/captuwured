@@ -565,8 +565,8 @@ describe('outside Tauri, the fake backend answers', () => {
     const items = await api.libraryList()
     const clip = items.find((i) => i.kind === 'clip')!
     const shot = items.find((i) => i.kind === 'screenshot')!
-    await expect(api.editorLoad(shot.id)).rejects.toBe("Seuls les clips s'éditent")
-    await expect(api.editorLoad(-1)).rejects.toBe("Ce média n'est plus dans la bibliothèque")
+    await expect(api.editorLoad(shot.id)).rejects.toBe('Only clips can be edited')
+    await expect(api.editorLoad(-1)).rejects.toBe('This media is no longer in the library')
 
     const view = await api.editorLoad(clip.id)
     expect(view.item).toEqual(clip)
@@ -577,7 +577,7 @@ describe('outside Tauri, the fake backend answers', () => {
     const plan = await api.editorPlan(clip.id, cut, 'Original')
     expect(plan.duration_ms).toBe(clip.duration_ms! - 2000)
     expect(plan.quality).toBe('precise')
-    await expect(api.editorPlan(clip.id, cut, 'Inconnu')).rejects.toBe('Préréglage inconnu : Inconnu')
+    await expect(api.editorPlan(clip.id, cut, 'Inconnu')).rejects.toBe('Unknown preset: Inconnu')
     expect(await api.editorReset(clip.id)).toEqual(view.state)
     expect((await api.editorLoad(clip.id)).state).toEqual(view.state)
 
@@ -607,9 +607,9 @@ describe('outside Tauri, the fake backend answers', () => {
     await api.shareRetry(started.share_id!)
     expect(seen.at(-1)?.stage).toBe('pending')
     unlisten()
-    await expect(api.shareRetry(-1)).rejects.toBe("Ce partage n'existe plus")
+    await expect(api.shareRetry(-1)).rejects.toBe('This share no longer exists')
     expect((await api.editorShare(clip.id)).kind).toBe('queued')
-    await expect(api.shareStart(-1)).rejects.toBe("Ce média n'est plus dans la bibliothèque")
+    await expect(api.shareStart(-1)).rejects.toBe('This media is no longer in the library')
     // Fireshare, its visibility chosen when sharing.
     const other = items.find((i) => i.kind === 'clip' && i.id !== clip.id && i.upload_status === 'none')!
     const publicSeen: ShareItem[] = []
@@ -620,7 +620,7 @@ describe('outside Tauri, the fake backend answers', () => {
 
     const shared = items.find((i) => i.share_url !== null)!
     expect(await api.shareCopyLink(shared.id)).toBe(shared.share_url)
-    await expect(api.shareCopyLink(clip.id)).rejects.toBe("Ce média n'a pas encore de lien")
+    await expect(api.shareCopyLink(clip.id)).rejects.toBe('This media has no link yet')
 
     const destinations = await api.shareDestinations(null)
     expect(destinations.map((d) => d.id)).toEqual(['fireshare', 'discord', 'sxcu:catbox.moe', 'sxcu:Zipline'])
@@ -631,7 +631,7 @@ describe('outside Tauri, the fake backend answers', () => {
     await api.shareSetSecret('fireshare/password', 'x')
     expect((await api.shareSettings()).fireshare_password_set).toBe(true)
     await expect(api.shareSetSecret('uploader/Zipline/Format', 'x')).rejects.toBe(
-      'Secret inconnu : uploader/Zipline/Format',
+      'Unknown secret: uploader/Zipline/Format',
     )
     const test = await api.shareTestFireshare()
     expect(test.token.status).toBe('ok')
@@ -643,7 +643,7 @@ describe('outside Tauri, the fake backend answers', () => {
     expect((await api.sharePreviewSxcu('C:\\catbox.moe.sxcu')).builtin).toBe(true)
     const imported = await api.shareImportSxcu(path!)
     expect(imported.name).toBe('Zipline')
-    await expect(api.shareImportSxcu('C:\\catbox.moe.sxcu')).rejects.toMatch('déjà fourni')
+    await expect(api.shareImportSxcu('C:\\catbox.moe.sxcu')).rejects.toMatch('already built into the app')
     const configs: Config[] = []
     const unlistenConfig = await api.onConfigChanged((c) => configs.push(c))
     expect(await api.shareStart(clip.id, 'sxcu:Zipline')).toEqual({
@@ -660,7 +660,7 @@ describe('outside Tauri, the fake backend answers', () => {
     unlistenConfig()
     expect(configs.at(-1)?.share.public_ok).toEqual(['catbox.moe'])
     expect((await api.shareSettings()).uploaders).toEqual([])
-    await expect(api.shareRemoveUploader('Zipline')).rejects.toMatch("n'est pas importé")
+    await expect(api.shareRemoveUploader('Zipline')).rejects.toMatch("isn't imported")
 
     // Clearing: the failed and cancelled ones, then every share over; the
     // open ones stay. `shares-cleared` only when something went.
@@ -707,7 +707,7 @@ describe('outside Tauri, the fake backend answers', () => {
       api.hotkeysCheck({ clip: '', screenshot: 'Alt+F1', hotsample_screenshot: '', toggle_buffer: 'Alt+F9' }),
     ).rejects.toMatch('clip')
     await expect(api.profileSave({ exe: 'None.exe', name: null, overrides: {}, file: '' })).rejects.toBe(
-      'Aucun profil pour None.exe',
+      'No profile for None.exe',
     )
     const profile = await api.profileAdd('C:\\Games\\Game.exe', 'Le Jeu')
     expect(profile.exe).toBe('Game.exe')
