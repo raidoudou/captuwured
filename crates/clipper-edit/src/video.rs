@@ -241,7 +241,7 @@ fn decode_parts(
             .find(|&keyframe| keyframe <= from_us)
             .filter(|&keyframe| keyframe > reached_us)
     };
-    let mut pacer = Pacer::new(fps);
+    let mut pacer = Pacer::new(fps, info.fps, job_slots_us(job));
     let mut picture = frame::Video::empty();
     // The part being read, and where it starts in the copy.
     let mut part = 0;
@@ -290,22 +290,48 @@ fn decode_parts(
 
 /// Places the pictures of the copy on its grid of `1/fps`.
 ///
-/// The pictures of a clip of constant rate get the slots 0, 1, 2…, across
-/// the cuts too. A picture that would be a whole slot or more late (a hole in
-/// the source, pictures lost by the cuts) jumps to its slot, and one a whole
-/// slot or more early is dropped: the pictures never drift from the sound by
-/// more than one of them.
+/// The slot `n` is the picture shown `n/fps` into the copy: the first one
+/// that is not before it by more than half a picture of the clip. The
+/// pictures of a clip of the rate of the copy get the slots 0, 1, 2…, across
+/// the cuts too; of a clip of twice that rate, every other picture is kept,
+/// from the first. A picture that would be a whole slot or more late (a hole
+/// in the source, pictures lost by the cuts) jumps to its slot: the pictures
+/// never drift from the sound by more than one of them.
+///
+/// The copy has as many slots as its length says, rounded, and one at least:
+/// a picture past the last one is dropped.
 struct Pacer {
     /// Pictures per µs.
     rate: f64,
+    /// How early a picture may be for its slot, in slots: half a picture of
+    /// the clip.
+    early: f64,
+    /// The slots of the copy.
+    slots: i64,
     /// The next free slot.
     next: i64,
 }
 
 impl Pacer {
-    fn new(fps: Rational) -> Pacer {
+    /// For a copy of `length_us` at `fps`, of a clip of `source_fps`
+    /// (`(numerator, denominator)`).
+    fn new(fps: Rational, source_fps: (i32, i32), length_us: i64) -> Pacer {
+        let fps = f64::from(fps.numerator()) / f64::from(fps.denominator());
+        let source_fps = f64::from(source_fps.0) / f64::from(source_fps.1);
+        // Slots per picture of the clip. A clip slower than the copy, or of
+        // an unknown rate: its pictures are a slot apart at least.
+        let per_picture = if source_fps > fps {
+            fps / source_fps
+        } else {
+            1.0
+        };
+        let rate = fps / 1e6;
         Pacer {
-            rate: f64::from(fps.numerator()) / f64::from(fps.denominator()) / 1e6,
+            rate,
+            early: per_picture / 2.0,
+            // `as` stops at the largest number: a copy without an end has
+            // every slot.
+            slots: ((length_us as f64 * rate).round() as i64).max(1),
             next: 0,
         }
     }
@@ -315,7 +341,7 @@ impl Pacer {
     fn slot(&mut self, at_us: i64) -> Option<i64> {
         let wanted = at_us as f64 * self.rate;
         let early = self.next as f64 - wanted;
-        if early >= 1.0 {
+        if early > self.early {
             return None;
         }
         let slot = if early <= -1.0 {
@@ -323,6 +349,9 @@ impl Pacer {
         } else {
             self.next
         };
+        if slot >= self.slots {
+            return None;
+        }
         self.next = slot + 1;
         Some(slot)
     }
@@ -838,6 +867,15 @@ fn job_length_us(job: &Job) -> i64 {
         .iter()
         .map(|&(from, to)| (to.min(duration_us.max(from)) - from).max(0))
         .sum()
+}
+
+/// The length of the parts `job` keeps, in µs, as the cuts give it: what its
+/// pictures are counted against (`Pacer`). Not bounded by the length of the
+/// clip: a job that keeps all of it, to whatever end, has no count.
+fn job_slots_us(job: &Job) -> i64 {
+    job.segments.iter().fold(0i64, |sum, &(from, to)| {
+        sum.saturating_add((to - from).max(0))
+    })
 }
 
 /// Decodes the pictures of the parts `job` keeps of the clip of `reader` on
@@ -1553,7 +1591,7 @@ mod tests {
     fn pictures_of_a_constant_rate_fill_every_slot() {
         // 30 fps, as the precise test: 48 pictures from 1.4 s, then 84 from
         // 5.2 s, 1.6 s into the copy.
-        let mut pacer = Pacer::new(Rational(30, 1));
+        let mut pacer = Pacer::new(Rational(30, 1), (30, 1), i64::MAX);
         let mut slots = Vec::new();
         for picture in 0..48i64 {
             slots.push(pacer.slot(picture * 1_000_000 / 30).unwrap());
@@ -1565,7 +1603,7 @@ mod tests {
 
         // 60000/1001 fps, a part that starts almost a picture before its
         // first picture: no slot is skipped.
-        let mut pacer = Pacer::new(Rational(60_000, 1001));
+        let mut pacer = Pacer::new(Rational(60_000, 1001), (60_000, 1001), i64::MAX);
         let slots: Vec<i64> = (0..600i64)
             .map(|picture| pacer.slot(16_000 + picture * 1_001_000 / 60).unwrap())
             .collect();
@@ -1576,7 +1614,7 @@ mod tests {
     fn pictures_never_drift_by_more_than_one() {
         // A hole of half a second in the source: the pictures after it are
         // at their time, not half a second early.
-        let mut pacer = Pacer::new(Rational(30, 1));
+        let mut pacer = Pacer::new(Rational(30, 1), (30, 1), i64::MAX);
         assert_eq!(pacer.slot(0), Some(0));
         assert_eq!(pacer.slot(33_333), Some(1));
         assert_eq!(pacer.slot(533_333), Some(16));
@@ -1584,22 +1622,21 @@ mod tests {
 
         // A first picture that is not at 0 (the proxy keeps the times of the
         // clip).
-        let mut pacer = Pacer::new(Rational(30, 1));
+        let mut pacer = Pacer::new(Rational(30, 1), (30, 1), i64::MAX);
         assert_eq!(pacer.slot(1_000_000), Some(30));
         assert_eq!(pacer.slot(1_033_333), Some(31));
 
         // Twice as many pictures as slots: one in two is dropped.
-        let mut pacer = Pacer::new(Rational(30, 1));
+        let mut pacer = Pacer::new(Rational(30, 1), (60, 1), i64::MAX);
         let slots: Vec<Option<i64>> = (0..60i64)
             .map(|picture| pacer.slot(picture * 1_000_000 / 60))
             .collect();
         let kept: Vec<i64> = slots.iter().flatten().copied().collect();
-        assert!((30..=31).contains(&kept.len()), "{slots:?}");
-        assert_eq!(kept, (0..kept.len() as i64).collect::<Vec<i64>>());
+        assert_eq!(kept, (0..30).collect::<Vec<i64>>(), "{slots:?}");
 
         // Every cut keeps a little more than a whole number of pictures:
         // the extra pictures are dropped before they add up.
-        let mut pacer = Pacer::new(Rational(30, 1));
+        let mut pacer = Pacer::new(Rational(30, 1), (30, 1), i64::MAX);
         let mut offset_us = 0;
         let mut last = 0;
         for _ in 0..40 {
@@ -1619,5 +1656,90 @@ mod tests {
         }
         // 4.4 s: 132 slots, not 160.
         assert!((130..=133).contains(&last), "{last}");
+    }
+
+    /// The pictures (counted from 0) a copy of `length_us` at `fps` keeps of
+    /// a clip of `source_fps` whose first picture is `first_us` into it, in
+    /// the order of their slots, which must be 0, 1, 2…
+    fn kept(source_fps: i32, fps: i32, length_us: i64, first_us: i64) -> Vec<i64> {
+        let mut pacer = Pacer::new(Rational(fps, 1), (source_fps, 1), length_us);
+        let mut kept = Vec::new();
+        for picture in 0.. {
+            let at_us = first_us + picture * 1_000_000 / i64::from(source_fps);
+            if at_us >= length_us {
+                break;
+            }
+            if let Some(slot) = pacer.slot(at_us) {
+                assert_eq!(slot, kept.len() as i64, "slot of picture {picture}");
+                kept.push(picture);
+            }
+        }
+        kept
+    }
+
+    #[test]
+    fn a_copy_has_as_many_pictures_as_its_length_says() {
+        // 4.4 s at 15 pictures per second: 66, not 67.
+        assert_eq!(kept(30, 15, 4_400_000, 0).len(), 66);
+        assert_eq!(kept(60, 15, 4_400_000, 0).len(), 66);
+        assert_eq!(kept(15, 15, 4_400_000, 0).len(), 66);
+        assert_eq!(kept(30, 15, 1_000_000, 0).len(), 15);
+        assert_eq!(kept(60, 15, 1_000_000, 0).len(), 15);
+        // The rate of the clip kept: every picture is.
+        assert_eq!(kept(10, 10, 4_400_000, 0), (0..44).collect::<Vec<i64>>());
+        assert_eq!(kept(30, 30, 4_400_000, 0), (0..132).collect::<Vec<i64>>());
+
+        // Wherever the first picture is in its slot: never one too many, and
+        // the first picture is always kept.
+        for first_us in (0..33_333).step_by(1_111) {
+            let pictures = kept(30, 15, 4_400_000, first_us);
+            assert_eq!(pictures[0], 0, "first picture at {first_us}");
+            assert!(
+                (65..=66).contains(&pictures.len()),
+                "{} pictures, the first at {first_us}",
+                pictures.len()
+            );
+        }
+
+        // The same across the cuts of the export tests: 48 pictures of 30 a
+        // second, then 84, 1.6 s into the copy.
+        let mut pacer = Pacer::new(Rational(15, 1), (30, 1), 4_400_000);
+        let mut slots = Vec::new();
+        for picture in 0..48i64 {
+            slots.extend(pacer.slot(picture * 1_000_000 / 30));
+        }
+        for picture in 0..84i64 {
+            slots.extend(pacer.slot(1_600_000 + picture * 1_000_000 / 30));
+        }
+        assert_eq!(slots, (0..66).collect::<Vec<i64>>());
+    }
+
+    #[test]
+    fn a_copy_shorter_than_a_slot_has_one_picture() {
+        // 0.03 s at 15 pictures per second: less than half a slot.
+        assert_eq!(kept(30, 15, 30_000, 0), [0]);
+        assert_eq!(kept(60, 15, 30_000, 0), [0]);
+        assert_eq!(kept(240, 15, 30_000, 0), [0]);
+        assert_eq!(kept(30, 30, 30_000, 0), [0]);
+        // Its only picture is not at the very start.
+        assert_eq!(kept(30, 15, 30_000, 20_000), [0]);
+    }
+
+    #[test]
+    fn half_the_rate_keeps_every_other_picture() {
+        assert_eq!(
+            kept(60, 30, 1_000_000, 0),
+            (0..60).step_by(2).collect::<Vec<i64>>()
+        );
+        assert_eq!(
+            kept(30, 15, 4_400_000, 0),
+            (0..132).step_by(2).collect::<Vec<i64>>()
+        );
+        // Timestamps in ms, as a Matroska file has: the same pictures.
+        let mut pacer = Pacer::new(Rational(30, 1), (60, 1), 1_000_000);
+        let kept: Vec<i64> = (0..60i64)
+            .filter(|picture| pacer.slot((picture * 1000 + 30) / 60 * 1000).is_some())
+            .collect();
+        assert_eq!(kept, (0..60).step_by(2).collect::<Vec<i64>>());
     }
 }

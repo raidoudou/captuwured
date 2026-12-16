@@ -313,9 +313,7 @@ fn a_gif_is_15_fps_480p_without_sound() {
         probe.streams.iter().all(|s| s.codec_type != "audio"),
         "{probe:?}"
     );
-    // 4.4 s at 15 pictures per second: 66 pictures, each written once (67:
-    // the second picture of the clip takes the slot the third one leaves,
-    // see `Pacer`).
+    // 4.4 s at 15 pictures per second: 66 pictures, each written once.
     let wanted = plan.duration_ms as f64 / 1000.0;
     assert!(
         (probe.duration_s - wanted).abs() <= 0.1,
@@ -323,7 +321,7 @@ fn a_gif_is_15_fps_480p_without_sound() {
         probe.duration_s
     );
     let pictures = count_pictures(&copy);
-    assert!((66..=67).contains(&pictures), "{pictures} pictures");
+    assert_eq!(pictures, 66);
     // It plays again and again: the Netscape extension, 0 for ever.
     let bytes = std::fs::read(&copy).unwrap();
     assert!(bytes.starts_with(b"GIF89a"));
@@ -404,9 +402,9 @@ fn a_gif_of_a_slow_clip_keeps_its_rate() {
         "duration {}",
         probe.duration_s
     );
-    // 4.4 s at 10 pictures per second (one more: see `Pacer`).
+    // 4.4 s at 10 pictures per second.
     let pictures = count_pictures(&copy);
-    assert!((44..=45).contains(&pictures), "{pictures} pictures");
+    assert_eq!(pictures, 44);
 
     assert_eq!(steps.first(), Some(&0.0));
     assert_eq!(steps.last(), Some(&1.0));
@@ -447,7 +445,7 @@ fn a_gif_of_a_minute_is_made_in_two_passes() {
     assert_eq!(probe.format_name, "gif", "{probe:?}");
     assert_eq!(probe.streams[0].r_fps, 15.0, "{probe:?}");
     let pictures = count_pictures(&copy);
-    assert!((900..=901).contains(&pictures), "{pictures} pictures");
+    assert_eq!(pictures, 900);
     assert!(steps.windows(2).all(|w| w[0] <= w[1]));
     assert_eq!(steps.last(), Some(&1.0));
 }
