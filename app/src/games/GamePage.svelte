@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { formatBytes, formatCount } from '../lib/format'
+  import { formatBytes } from '../lib/format'
+  import { t, tn } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
   import type { GameTile } from '../lib/types'
   import type { GameTab } from '../main/nav'
   import GameIcon from './GameIcon.svelte'
+  import { gameLabel } from './tiles'
 
   // The head of the page of a game: « Jeux » to go back, its icon (or its
   // initials), its name, what it holds, its executable, and the tabs Médias
@@ -16,16 +18,17 @@
     onback,
   }: { tile: GameTile; tab: GameTab; ontab: (tab: GameTab) => void; onback: () => void } = $props()
 
-  const TABS: { id: GameTab; label: string; icon: 'all' | 'gear' }[] = [
-    { id: 'media', label: 'Médias', icon: 'all' },
-    { id: 'profile', label: 'Profil', icon: 'gear' },
+  const TABS: { id: GameTab; icon: 'all' | 'gear' }[] = [
+    { id: 'media', icon: 'all' },
+    { id: 'profile', icon: 'gear' },
   ]
+  const tabLabel = (id: GameTab) => (id === 'media' ? t('games.tab.media') : t('games.tab.profile'))
 
   /// Arrows move between the tabs, as in the tab lists of Windows.
   function keydown(event: KeyboardEvent) {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
-    const index = TABS.findIndex((t) => t.id === tab)
+    const index = TABS.findIndex((entry) => entry.id === tab)
     const next = TABS[(index + (event.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length]
     ontab(next.id)
     document.getElementById(`game-tab-${next.id}`)?.focus()
@@ -33,28 +36,28 @@
 </script>
 
 <div class="gh">
-  <button class="back" onclick={onback}><Icon name="back" size={14} />Jeux</button>
+  <button class="back" onclick={onback}><Icon name="back" size={14} />{t('games.title')}</button>
   <div class="who">
-    <GameIcon icon={tile.icon} name={tile.game} size={56} />
+    <GameIcon icon={tile.icon} name={gameLabel(tile.game)} size={56} />
     <div class="text">
-      <h1 class="display">{tile.game}</h1>
+      <h1 class="display">{gameLabel(tile.game)}</h1>
       <p class="meta">
-        {formatCount(tile.count, 'élément', 'éléments')} · {formatBytes(tile.bytes)}{#if tile.exe}{' · '}<span
+        {tn('library.item_count', tile.count)} · {formatBytes(tile.bytes)}{#if tile.exe}{' · '}<span
             class="exe">{tile.exe}</span
           >{/if}
       </p>
     </div>
   </div>
-  <div class="tabs" role="tablist" aria-label="Page du jeu" tabindex="-1" onkeydown={keydown}>
-    {#each TABS as t (t.id)}
+  <div class="tabs" role="tablist" aria-label={t('games.tab.list')} tabindex="-1" onkeydown={keydown}>
+    {#each TABS as entry (entry.id)}
       <button
-        id="game-tab-{t.id}"
+        id="game-tab-{entry.id}"
         role="tab"
         class="tab"
-        class:on={tab === t.id}
-        aria-selected={tab === t.id}
-        tabindex={tab === t.id ? 0 : -1}
-        onclick={() => ontab(t.id)}><Icon name={t.icon} size={14} />{t.label}</button
+        class:on={tab === entry.id}
+        aria-selected={tab === entry.id}
+        tabindex={tab === entry.id ? 0 : -1}
+        onclick={() => ontab(entry.id)}><Icon name={entry.icon} size={14} />{tabLabel(entry.id)}</button
       >
     {/each}
   </div>

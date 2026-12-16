@@ -11,6 +11,7 @@
   import Select from '../lib/Select.svelte'
   import { shareAcceptPublic } from '../lib/api'
   import { stem } from '../lib/format'
+  import { t } from '../lib/i18n.svelte'
   import {
     FIELDS,
     SHARE_ROWS,
@@ -22,6 +23,7 @@
     formatValue,
     setInherited,
     setValue,
+    trackLabel,
     withShareDefault,
     type Field,
   } from '../lib/profileForm'
@@ -93,10 +95,10 @@
   let canSave = $derived(dirty && !busy && Object.keys(errors).length === 0)
   let own = $derived(ROWS.filter(({ field }) => draft.overrides[field] !== undefined).length)
 
-  const visibility = [
-    { value: 'private', label: 'Privée' },
-    { value: 'public', label: 'Publique' },
-  ] as const
+  let visibility = $derived([
+    { value: 'private' as const, label: t('profile.value.private') },
+    { value: 'public' as const, label: t('profile.value.public') },
+  ])
 
   // The « fichier public » dialog: before the game sends to a ShareX host on
   // its own.
@@ -112,9 +114,13 @@
     if (name && name !== before) {
       const clips = effective('upload_auto', base, next).value
       const shots = effective('upload_screenshots', base, next).value
-      const what = clips && shots ? 'chaque clip et chaque capture' : clips ? 'chaque clip' : 'chaque capture'
       const game = displayName({ ...profile, name: draft.name.trim() || profile.name })
-      const note = `Avec l'envoi automatique, ${what} de ${game} partira là-bas dès ${clips ? "qu'il est sauvegardé" : "qu'elle est prise"}.`
+      const note =
+        clips && shots
+          ? t('profile.public.note.both', { game })
+          : clips
+            ? t('profile.public.note.clips', { game })
+            : t('profile.public.note.shots', { game })
       const ok = await new Promise<boolean>((resolve) => (asking = { name, note, resolve }))
       if (!ok) return false
       publicError = null
@@ -208,14 +214,14 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="ed" id="{uid}-panel" onkeydown={keydown}>
-  <h3 class="visually-hidden" id="{uid}-h" tabindex="-1">Profil de {profile.name ?? stem(profile.exe)}</h3>
+  <h3 class="visually-hidden" id="{uid}-h" tabindex="-1">{t('profile.heading', { game: profile.name ?? stem(profile.exe) })}</h3>
 
   <fieldset disabled={saving} aria-busy={saving}>
-  <legend class="visually-hidden">Réglages du profil</legend>
+  <legend class="visually-hidden">{t('profile.legend')}</legend>
   <div class="line name">
     <div class="text">
-      <label class="title" for="{uid}-name">Nom affiché</label>
-      <span class="desc" id="{uid}-name-d">Facultatif. Sans nom, le jeu prend celui de l'exécutable.</span>
+      <label class="title" for="{uid}-name">{t('profile.name.title')}</label>
+      <span class="desc" id="{uid}-name-d">{t('profile.name.description')}</span>
     </div>
     <div class="control">
       <input
@@ -230,20 +236,20 @@
 
   {#each ROWS as { field, label, description } (field)}
     {@const value = effective(field, base, draft.overrides)}
-    {@const mine = value.from === 'jeu'}
+    {@const mine = value.from === 'game'}
     {@const fieldError = errors[field]}
     {@const described = description ? `${id(field)}-x ${id(field)}-d` : `${id(field)}-d`}
-    {#if field === SHARE_ROWS[0].field}<h4 class="grp">Partage</h4>{/if}
+    {#if field === SHARE_ROWS[0].field}<h4 class="grp">{t('profile.group.share')}</h4>{/if}
     <div class="line" class:mine class:invalid={!!fieldError}>
       <div class="text">
         <label class="title" id="{id(field)}-t" for={mine ? id(field) : `${id(field)}-b`}>{label}</label>
         {#if description}<span class="desc" id="{id(field)}-x">{description}</span>{/if}
         {#if mine}
           <span class="desc" id="{id(field)}-d">
-            Pour ce jeu. Par défaut : {formatValue(field, effective(field, base, {}).value)}.
+            {t('profile.row.own', { value: formatValue(field, effective(field, base, {}).value) })}
           </span>
         {:else}
-          <span class="inh" id="{id(field)}-d">Hérité, {formatValue(field, value.value)}</span>
+          <span class="inh" id="{id(field)}-d">{t('profile.row.inherited', { value: formatValue(field, value.value) })}</span>
         {/if}
         <span class="error" id="{id(field)}-e" aria-live="polite">
           {#if fieldError}<Icon name="warn" size={13} />{fieldError}{/if}
@@ -252,7 +258,7 @@
       <div class="control">
         {#if mine}
           {#if field === 'auto_buffer' || field === 'mic' || field === 'voice'}
-            <span class="state" aria-hidden="true">{draft.overrides[field] ? 'Activé' : 'Désactivé'}</span>
+            <span class="state" aria-hidden="true">{draft.overrides[field] ? t('common.on') : t('common.off')}</span>
             <input
               type="checkbox"
               role="switch"
@@ -296,7 +302,7 @@
               min="1"
               max="1000"
               step="1"
-              aria-label="Débit en Mbit/s"
+              aria-label={t('profile.bitrate_label')}
               disabled={draft.overrides.bitrate_mbps === 'auto'}
               bind:value={() => mbps, (v) => ((mbps = v), set('bitrate_mbps', v))}
               aria-invalid={!!fieldError}
@@ -312,7 +318,7 @@
                 bind:checked={() => draft.overrides.bitrate_mbps === 'auto', (on) => set('bitrate_mbps', on ? 'auto' : mbps)}
                 aria-describedby="{id(field)}-d"
               />
-              Auto
+              {t('profile.value.auto')}
             </label>
           {:else if field === 'codec'}
             <Segmented id={id(field)} bind:value={() => draft.overrides.codec ?? 'hevc', (v) => set('codec', v)} options={codecs} />
@@ -325,7 +331,7 @@
                     checked={effective('tracks', base, draft.overrides).value.includes(track.track)}
                     onchange={(e) => toggleTrack(track.track, e.currentTarget.checked)}
                   />
-                  {track.title}
+                  {trackLabel(track.track)}
                 </label>
               {/each}
             </div>
@@ -337,7 +343,7 @@
               describedby="{described} {id(field)}-e"
             />
           {:else if field === 'upload_auto' || field === 'upload_screenshots' || field === 'share_strip_voice'}
-            <span class="state" aria-hidden="true">{draft.overrides[field] ? 'Activé' : 'Désactivé'}</span>
+            <span class="state" aria-hidden="true">{draft.overrides[field] ? t('common.on') : t('common.off')}</span>
             <input
               type="checkbox"
               role="switch"
@@ -381,11 +387,11 @@
         <button
           class="btn ghost act"
           id="{id(field)}-b"
-          aria-label="{mine ? 'Hériter du profil par défaut' : 'Personnaliser pour ce jeu'} : {label}"
+          aria-label={mine ? t('profile.row.inherit_label', { label }) : t('profile.row.customize_label', { label })}
           aria-describedby={described}
           onclick={() => (mine ? inherit(field) : customize(field))}
         >
-          {mine ? 'Hériter' : 'Personnaliser'}
+          {mine ? t('profile.row.inherit') : t('profile.row.customize')}
         </button>
       </div>
     </div>
@@ -395,47 +401,46 @@
   {#if current}
     <p class="note" id="{uid}-note">
       <Icon name="info" size={14} />
-      Ce jeu est en cours : le facteur change dès la prochaine capture agrandie, la vidéo et l'audio au prochain démarrage
-      du buffer, le buffer automatique au prochain lancement du jeu.
+      {t('profile.current_note')}
     </p>
   {/if}
 
   {#if error}
     <div class="failed" role="alert">
       <Icon name="warn" size={14} />
-      <span>{error}<span class="detail">Vos modifications sont toujours là : corrigez-les, puis enregistrez de nouveau.</span></span>
+      <span>{error}<span class="detail">{t('profile.error.save_detail')}</span></span>
     </div>
   {/if}
 
   {#if publicError}
     <div class="failed" role="alert">
       <Icon name="warn" size={14} />
-      <span>{publicError}<span class="detail">La destination et l'envoi automatique n'ont pas changé.</span></span>
+      <span>{publicError}<span class="detail">{t('profile.error.public_detail')}</span></span>
     </div>
   {/if}
 
   {#if deleteError}
     <div class="failed" role="alert">
       <Icon name="warn" size={14} />
-      <span>{deleteError}<span class="detail">Le profil et son fichier sont toujours là.</span></span>
+      <span>{deleteError}<span class="detail">{t('profile.error.delete_detail')}</span></span>
     </div>
   {/if}
 
   <div class="actions">
-    <button class="btn ghost danger-text" id="{uid}-del" onclick={ondelete} disabled={busy}><Icon name="trash" size={14} />Supprimer le profil</button>
-    <button class="btn ghost" onclick={resetAll} disabled={saving || own === 0}>Tout rétablir</button>
-    <button class="btn ghost" onclick={customizeEvery} disabled={saving || own === ROWS.length}>Tout personnaliser</button>
+    <button class="btn ghost danger-text" id="{uid}-del" onclick={ondelete} disabled={busy}><Icon name="trash" size={14} />{t('profile.delete')}</button>
+    <button class="btn ghost" onclick={resetAll} disabled={saving || own === 0}>{t('profile.reset_all')}</button>
+    <button class="btn ghost" onclick={customizeEvery} disabled={saving || own === ROWS.length}>{t('profile.customize_all')}</button>
     <span class="grow"></span>
     {#if Object.keys(errors).length}
-      <span class="status danger">Corrigez les champs en rouge</span>
+      <span class="status danger">{t('profile.status.invalid')}</span>
     {:else if dirty}
-      <span class="status">Modifications non enregistrées</span>
+      <span class="status">{t('profile.status.dirty')}</span>
     {:else if saved}
-      <span class="status ok" role="status"><Icon name="check" size={13} />Profil enregistré</span>
+      <span class="status ok" role="status"><Icon name="check" size={13} />{t('profile.status.saved')}</span>
     {/if}
-    <button class="btn" onclick={ondiscard} disabled={!dirty || saving}>Annuler les modifications</button>
-    <button class="btn pri" onclick={onsave} disabled={!canSave} aria-busy={saving} title="Enregistrer le profil (Ctrl+S)">
-      {saving ? 'Enregistrement…' : 'Enregistrer le profil'}
+    <button class="btn" onclick={ondiscard} disabled={!dirty || saving}>{t('profile.discard')}</button>
+    <button class="btn pri" onclick={onsave} disabled={!canSave} aria-busy={saving} title={t('common.with_shortcut', { label: t('profile.save'), shortcut: 'Ctrl+S' })}>
+      {saving ? t('profile.saving') : t('profile.save')}
     </button>
   </div>
 
@@ -443,8 +448,8 @@
     {@const ask = asking}
     <ConfirmPublic
       name={ask.name}
-      title="Envoyer vers {ask.name} ?"
-      confirmLabel="J'ai compris, utiliser {ask.name}"
+      title={t('profile.public.title', { name: ask.name })}
+      confirmLabel={t('profile.public.confirm', { name: ask.name })}
       note={ask.note}
       onconfirm={() => ask.resolve(true)}
       onclose={() => {

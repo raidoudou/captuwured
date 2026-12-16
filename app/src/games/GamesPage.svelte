@@ -15,13 +15,14 @@
     thumbUrl,
     type Unlisten,
   } from '../lib/api'
-  import { formatBytes, formatCount } from '../lib/format'
+  import { formatBytes } from '../lib/format'
+  import { t, tn } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import type { GameTile } from '../lib/types'
   import type { GameTab } from '../main/nav'
   import GameIcon from './GameIcon.svelte'
-  import { filterTiles, isDesktop, tileImage } from './tiles'
+  import { filterTiles, gameLabel, isDesktop, tileImage } from './tiles'
 
   // The page Jeux: a tile per game (its cover, else the thumbnail of its
   // latest clip), like the game shelves of the media servers; a game with
@@ -44,7 +45,8 @@
   let tiles = $state.raw<GameTile[]>([])
   let loading = $state(true)
   let failure = $state<string | null>(null)
-  let actionError = $state<string | null>(null)
+  /// What the last action could not do; computed when shown (language).
+  let actionError = $state<(() => string) | null>(null)
   let search = $state('')
   let shown = $derived(filterTiles(tiles, search))
   let menu = $state<{ x: number; y: number; entries: MenuEntry[]; tile: HTMLElement } | null>(null)
@@ -93,12 +95,13 @@
   async function changeImage(tile: GameTile) {
     actionError = null
     try {
-      const path = await pickImage(`Image de ${tile.game}`)
+      const path = await pickImage(t('games.pick_image_of', { game: gameLabel(tile.game) }))
       if (path === null) return
       await librarySetCover(tile.game, path)
       await load()
     } catch (e) {
-      actionError = `L'image n'a pas été changée : ${String(e)}`
+      const error = String(e)
+      actionError = () => t('games.error.image', { error })
     }
   }
 
@@ -108,7 +111,8 @@
       await libraryClearCover(tile.game)
       await load()
     } catch (e) {
-      actionError = String(e)
+      const error = String(e)
+      actionError = () => error
     }
   }
 
@@ -118,13 +122,14 @@
   async function addGame() {
     actionError = null
     try {
-      const exe = await pickExe('Exécutable du jeu')
+      const exe = await pickExe(t('games.pick_exe'))
       if (exe === null) return
       adding = true
       await profileAdd(exe, null)
       await load()
     } catch (e) {
-      actionError = `Le jeu n'a pas été ajouté : ${String(e)}`
+      const error = String(e)
+      actionError = () => t('games.error.add', { error })
     } finally {
       adding = false
     }
@@ -136,14 +141,16 @@
       y,
       tile: element,
       entries: [
-        { label: 'Ouvrir', icon: 'open', run: () => onopen(tile, 'media') },
+        { label: t('library.action.open'), icon: 'open', run: () => onopen(tile, 'media') },
         ...(isDesktop(tile.game)
           ? []
-          : [{ label: 'Profil du jeu', icon: 'gear' as const, run: () => onopen(tile, 'profile') }]),
-        { label: 'Afficher dans la bibliothèque', icon: 'lib', run: () => onlibrary(tile.game) },
+          : [{ label: t('games.menu.profile'), icon: 'gear' as const, run: () => onopen(tile, 'profile') }]),
+        { label: t('shares.show_in_library'), icon: 'lib', run: () => onlibrary(tile.game) },
         null,
-        { label: "Changer l'image…", icon: 'image', run: () => void changeImage(tile) },
-        ...(tile.cover ? [{ label: 'Image par défaut', icon: 'retry' as const, run: () => void clearImage(tile) }] : []),
+        { label: t('games.menu.change_image'), icon: 'image', run: () => void changeImage(tile) },
+        ...(tile.cover
+          ? [{ label: t('games.menu.default_image'), icon: 'retry' as const, run: () => void clearImage(tile) }]
+          : []),
       ],
     }
   }
@@ -166,44 +173,44 @@
 
   let notices = $derived.by(() => {
     const list: Notice[] = []
-    if (failure) list.push({ key: 'failure', tone: 'danger', title: 'Les jeux ne sont pas disponibles.', detail: failure })
-    if (actionError) list.push({ key: 'action', tone: 'danger', text: actionError, dismiss: () => (actionError = null) })
+    if (failure) list.push({ key: 'failure', tone: 'danger', title: t('games.unavailable'), detail: failure })
+    if (actionError) list.push({ key: 'action', tone: 'danger', text: actionError(), dismiss: () => (actionError = null) })
     return list
   })
 </script>
 
 <div class="page">
   <div class="ph">
-    <h1 class="display">Jeux</h1>
+    <h1 class="display">{t('games.title')}</h1>
     <label class="search">
       <Icon name="search" size={14} />
-      <input type="search" placeholder="Rechercher un jeu" aria-label="Rechercher un jeu" bind:value={search} />
+      <input type="search" placeholder={t('games.search')} aria-label={t('games.search')} bind:value={search} />
     </label>
     <button class="btn" disabled={adding} aria-busy={adding} onclick={addGame}
-      ><Icon name="plus" size={14} />{adding ? 'Ajout…' : 'Ajouter un jeu…'}</button
+      ><Icon name="plus" size={14} />{adding ? t('games.adding') : t('games.add')}</button
     >
   </div>
   <Notices {notices} />
 
   <div class="scroll">
     {#if loading}
-      <p class="muted">Lecture des jeux…</p>
+      <p class="muted">{t('games.loading')}</p>
     {:else if !tiles.length && !failure}
       <div class="empty">
         <Icon name="game" size={32} weight={1.2} />
-        <p>Aucun jeu pour l'instant : vos clips et vos screenshots se rangent ici par jeu.</p>
+        <p>{t('games.empty')}</p>
       </div>
     {:else if !shown.length}
-      <p class="muted">Aucun jeu ne correspond à « {search.trim()} ».</p>
+      <p class="muted">{t('games.no_match', { search: search.trim() })}</p>
     {:else}
-      <ul class="grid" aria-label="Jeux">
+      <ul class="grid" aria-label={t('games.title')}>
         {#each shown as tile (tile.game)}
           {@const image = tileImage(tile, urls)}
           {@const pictured = !!image && !broken.has(image)}
           <li>
             <button
               class="tile"
-              aria-label="{tile.game}, {formatCount(tile.count, 'élément', 'éléments')}"
+              aria-label="{gameLabel(tile.game)}, {tn('library.item_count', tile.count)}"
               onclick={() => onopen(tile, 'media')}
               oncontextmenu={(e) => {
                 e.preventDefault()
@@ -232,9 +239,9 @@
               <span class="text">
                 <span class="name">
                   {#if tile.icon && pictured}<span class="badge"><GameIcon icon={tile.icon} name={tile.game} size={28} /></span>{/if}
-                  <span class="label">{tile.game}</span>
+                  <span class="label">{gameLabel(tile.game)}</span>
                 </span>
-                <span class="meta">{formatCount(tile.count, 'élément', 'éléments')} · {formatBytes(tile.bytes)}</span>
+                <span class="meta">{tn('library.item_count', tile.count)} · {formatBytes(tile.bytes)}</span>
               </span>
             </button>
           </li>

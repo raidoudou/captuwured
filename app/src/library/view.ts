@@ -3,6 +3,7 @@
 // (the slider of the « Affichage » menu, Ctrl + wheel, Ctrl + / Ctrl −).
 
 import type { SortKey } from '../lib/filters'
+import { t } from '../lib/i18n.svelte'
 
 export type ViewMode = 'grid' | 'list' | 'details'
 
@@ -19,12 +20,21 @@ export const SIZE_STEP = 20
 
 export const DEFAULT_VIEW: View = { mode: 'grid', size: 160 }
 
+export type Preset = 'large' | 'medium' | 'small'
+
 /// The sizes named in the menu, largest first.
-export const PRESETS: readonly { size: number; label: string }[] = [
-  { size: 320, label: 'Grandes vignettes' },
-  { size: 220, label: 'Moyennes vignettes' },
-  { size: 140, label: 'Petites vignettes' },
+export const PRESETS: readonly { size: number; preset: Preset }[] = [
+  { size: 320, preset: 'large' },
+  { size: 220, preset: 'medium' },
+  { size: 140, preset: 'small' },
 ]
+
+/// The name of a preset, in the language in use.
+export function presetLabel(preset: Preset): string {
+  if (preset === 'large') return t('library.view.large')
+  if (preset === 'medium') return t('library.view.medium')
+  return t('library.view.small')
+}
 
 // The slider, top to bottom: the cards from the largest to the smallest,
 // then the list, then the details (fixed points past a gap).
@@ -61,10 +71,11 @@ export function step(view: View, direction: 1 | -1): View {
 
 /// The name of `view` in the menu: the nearest preset for the cards.
 export function viewLabel(view: View): string {
-  if (view.mode === 'list') return 'Liste'
-  if (view.mode === 'details') return 'Détails'
-  return PRESETS.reduce((best, p) => (Math.abs(p.size - view.size) < Math.abs(best.size - view.size) ? p : best))
-    .label
+  if (view.mode === 'list') return t('library.view.list')
+  if (view.mode === 'details') return t('library.view.details')
+  return presetLabel(
+    PRESETS.reduce((best, p) => (Math.abs(p.size - view.size) < Math.abs(best.size - view.size) ? p : best)).preset,
+  )
 }
 
 const STORAGE_KEY = 'clipper.library.view'

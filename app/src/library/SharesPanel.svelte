@@ -4,6 +4,7 @@
   import Icon from '../lib/Icon.svelte'
   import { thumbUrl } from '../lib/api'
   import { stem } from '../lib/format'
+  import { t, tn } from '../lib/i18n.svelte'
   import type { MediaItem, ShareItem } from '../lib/types'
   import { clearable, destinationIcon, focusAfterClear, isOpen, shareStatus, splitShares } from './share'
 
@@ -47,8 +48,9 @@
   /// « Effacer l'historique » asked: the row of actions is its confirmation.
   let confirming = $state(false)
   let clearing = $state(false)
-  /// What the last action did (« N partages retirés. »).
-  let said = $state<string | null>(null)
+  /// What the last action did: how many shares it removed (said in the
+  /// language in use when shown).
+  let said = $state<number | null>(null)
   let failure = $state<string | null>(null)
 
   onMount(() => closeButton.focus())
@@ -66,7 +68,7 @@
     failure = null
     try {
       const n = await onclear(which)
-      said = n === 0 ? 'Aucun partage à retirer.' : n === 1 ? '1 partage retiré.' : `${n} partages retirés.`
+      said = n
     } catch (e) {
       failure = String(e)
     } finally {
@@ -118,32 +120,32 @@
     <div class="n" title={share.media_name}>{stem(share.media_name)}</div>
     <span class="act">
       {#if share.stage === 'done' && share.destination === 'discord'}
-        <button class="btn ghost ib" title="Copier à nouveau" aria-label="Copier à nouveau" onclick={() => oncopy(share)}
+        <button class="btn ghost ib" title={t('shares.copy_again')} aria-label={t('shares.copy_again')} onclick={() => oncopy(share)}
           ><Icon name="copy" size={14} /></button
         >
       {:else if share.stage === 'done' && share.url}
-        <button class="btn ghost ib" title="Copier le lien" aria-label="Copier le lien" onclick={() => oncopy(share)}
+        <button class="btn ghost ib" title={t('library.action.copy_link')} aria-label={t('library.action.copy_link')} onclick={() => oncopy(share)}
           ><Icon name="link" size={14} /></button
         >
       {/if}
       {#if share.stage === 'failed' || share.stage === 'cancelled'}
-        <button class="btn ghost ib" title="Réessayer" aria-label="Réessayer" onclick={() => onretry(share)}
+        <button class="btn ghost ib" title={t('common.retry')} aria-label={t('common.retry')} onclick={() => onretry(share)}
           ><Icon name="retry" size={14} /></button
         >
       {:else if isOpen(share.stage) && share.next_try_ms !== null}
-        <button class="btn ghost ib" title="Réessayer maintenant" aria-label="Réessayer maintenant" onclick={() => onretry(share)}
+        <button class="btn ghost ib" title={t('shares.retry_now')} aria-label={t('shares.retry_now')} onclick={() => onretry(share)}
           ><Icon name="retry" size={14} /></button
         >
       {/if}
       {#if isOpen(share.stage)}
-        <button class="btn ghost ib" title="Annuler" aria-label="Annuler" onclick={() => oncancel(share)}
+        <button class="btn ghost ib" title={t('common.cancel')} aria-label={t('common.cancel')} onclick={() => oncancel(share)}
           ><Icon name="x" size={14} /></button
         >
       {/if}
       <button
         class="btn ghost ib"
-        title="Afficher dans la bibliothèque"
-        aria-label="Afficher dans la bibliothèque"
+        title={t('shares.show_in_library')}
+        aria-label={t('shares.show_in_library')}
         onclick={() => onshow(share)}><Icon name="lib" size={14} /></button
       >
     </span>
@@ -156,7 +158,7 @@
       <div
         class="bar"
         role="progressbar"
-        aria-label="Progression"
+        aria-label={t('shares.progress')}
         aria-valuenow={Math.round(share.progress * 100)}
         aria-valuemin={0}
         aria-valuemax={100}
@@ -170,32 +172,36 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside class="panel shares-panel" aria-labelledby="shares-t" bind:this={panel} onkeydown={keydown}>
   <header>
-    <h2 id="shares-t" class="display" tabindex="-1" bind:this={heading}>Partages</h2>
-    <button class="btn ghost x" bind:this={closeButton} title="Fermer (Échap)" aria-label="Fermer le panneau Partages" onclick={onclose}
-      ><Icon name="x" size={14} /></button
+    <h2 id="shares-t" class="display" tabindex="-1" bind:this={heading}>{t('shares.title')}</h2>
+    <button
+      class="btn ghost x"
+      bind:this={closeButton}
+      title={t('common.with_shortcut', { label: t('common.close'), shortcut: t('common.key.escape') })}
+      aria-label={t('shares.close')}
+      onclick={onclose}><Icon name="x" size={14} /></button
     >
   </header>
   <div class="pl">
     {#if parts.open.length}
-      <h3 class="grp">En cours</h3>
+      <h3 class="grp">{t('shares.open')}</h3>
       {#each parts.open as share (share.id)}{@render line(share)}{/each}
     {/if}
     {#if parts.recent.length}
-      <h3 class="grp">Récents</h3>
+      <h3 class="grp">{t('shares.recent')}</h3>
       {#each parts.recent as share (share.id)}{@render line(share)}{/each}
     {/if}
     {#if !shares.length}
-      <div class="empty">Aucun partage pour l'instant.</div>
+      <div class="empty">{t('shares.empty')}</div>
     {/if}
   </div>
   <footer>
-    <p class="note">Les envois reprennent tout seuls après une coupure ou un redémarrage.</p>
+    <p class="note">{t('shares.resume_note')}</p>
     {#if confirming}
       <div class="confirm" role="group" aria-labelledby="shares-confirm">
-        <p id="shares-confirm">Effacer l'historique des partages ? Les liens déjà en ligne restent valables.</p>
+        <p id="shares-confirm">{t('shares.clear_history.confirm')}</p>
         <div class="actions">
-          <button class="btn danger" disabled={clearing} onclick={(e) => void clear('history', e.currentTarget)}>Effacer</button>
-          <button class="btn" bind:this={cancelButton} disabled={clearing} onclick={() => void keepHistory()}>Annuler</button>
+          <button class="btn danger" disabled={clearing} onclick={(e) => void clear('history', e.currentTarget)}>{t('shares.clear_history.yes')}</button>
+          <button class="btn" bind:this={cancelButton} disabled={clearing} onclick={() => void keepHistory()}>{t('common.cancel')}</button>
         </div>
       </div>
     {:else}
@@ -207,17 +213,17 @@
           bind:this={unavailableButton}
           disabled={counts.history === 0}
           aria-disabled={clearing}
-          onclick={(e) => void clear('unavailable', e.currentTarget)}>Retirer les indisponibles</button
+          onclick={(e) => void clear('unavailable', e.currentTarget)}>{t('shares.remove_unavailable')}</button
         >
         <button
           class="btn ghost danger-text"
           bind:this={historyButton}
           disabled={clearing || counts.history === 0}
-          onclick={() => void askHistory()}>Effacer l'historique</button
+          onclick={() => void askHistory()}>{t('shares.clear_history')}</button
         >
       </div>
     {/if}
-    <p class="said" role="status">{said ?? ''}</p>
+    <p class="said" role="status">{said === null ? '' : said === 0 ? t('shares.removed_none') : tn('shares.removed', said)}</p>
     {#if failure}
       <p class="error" role="alert">{failure}</p>
     {/if}

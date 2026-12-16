@@ -4,6 +4,7 @@
 // values of the uploaders go straight to `shareSetSecret`, and the core only
 // says whether each one is saved.
 
+import { formatNumber, t, tn } from './i18n.svelte'
 import type { Config, ProfileOverrides, SxcuPreview, UploaderView } from './types'
 
 export interface ShareForm {
@@ -71,18 +72,24 @@ export function rebaseShare(form: ShareForm, before: ShareForm, after: ShareForm
   return next
 }
 
-/// The checks of `ShareConfig::validate`, in French, by field.
+/// The checks of `ShareConfig::validate`, in the language in use, by field.
 export function validateShare(form: ShareForm): Record<string, string> {
   const errors: Record<string, string> = {}
   const url = urlError(form.fireshare_url.trim())
   if (url) errors.fireshare_url = url
   const limit = form.discord_limit_mib
   if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 2048) {
-    errors.discord_limit_mib = 'Entre 1 et 2048 Mio.'
+    errors.discord_limit_mib = t('shares.error.discord_limit', {
+      min: formatNumber(1),
+      max: formatNumber(2048, { useGrouping: false }),
+    })
   }
   const cap = form.upload_limit_mbps
   if (typeof cap !== 'number' || !Number.isFinite(cap) || cap < 0.1 || cap > 1000) {
-    errors.upload_limit_mbps = 'Entre 0,1 et 1000 Mo/s.'
+    errors.upload_limit_mbps = t('shares.error.upload_limit', {
+      min: formatNumber(0.1),
+      max: formatNumber(1000, { useGrouping: false }),
+    })
   }
   return errors
 }
@@ -92,12 +99,12 @@ export function validateShare(form: ShareForm): Record<string, string> {
 function urlError(url: string): string | null {
   if (url === '') return null
   const scheme = /^https?:\/\//i.exec(url)?.[0]
-  if (!scheme) return 'Une adresse en https:// (ou http://).'
+  if (!scheme) return t('shares.error.url_scheme')
   const authority = url.slice(scheme.length).split(/[/?#]/)[0]
-  if (authority.includes('@')) return "Sans identifiant ni mot de passe dans l'adresse."
-  if (/\s/.test(url)) return "L'adresse ne doit pas contenir d'espace."
+  if (authority.includes('@')) return t('shares.error.url_credentials')
+  if (/\s/.test(url)) return t('shares.error.url_space')
   const host = authority.replace(/:[^:\]]*$/, '')
-  if (host === '') return `Il manque le nom du serveur après ${scheme.toLowerCase()}.`
+  if (host === '') return t('shares.error.url_host', { scheme: scheme.toLowerCase() })
   return null
 }
 
@@ -105,18 +112,27 @@ function urlError(url: string): string | null {
 /// network in clear.
 export const httpWarning = (url: string) => url.trim().toLowerCase().startsWith('http://')
 
-/// The Discord limits offered (verified on docs.discord.com, Task 7).
-export const DISCORD_LIMITS: readonly { value: number; label: string }[] = [
-  { value: 20, label: 'Gratuit (20 Mio)' },
-  { value: 50, label: '50 Mio (Nitro Basic, boost niveau 2)' },
-  { value: 100, label: '100 Mio (boost niveau 3)' },
-  { value: 500, label: '500 Mio (Nitro)' },
-]
+/// The Discord limits offered, in MiB (verified on docs.discord.com, Task 7).
+export const DISCORD_LIMITS: readonly number[] = [20, 50, 100, 500]
+
+/// `size` MiB, as the language writes it (`20 MiB`, `20 Mio`).
+const mib = (size: number) => t('shares.size.mib', { size: formatNumber(size) })
+
+/// What each limit of `DISCORD_LIMITS` stands for.
+function discordLimitLabel(value: number): string {
+  const size = mib(value)
+  if (value === 20) return t('shares.discord_limit.free', { size })
+  if (value === 50) return t('shares.discord_limit.basic', { size })
+  if (value === 100) return t('shares.discord_limit.boost3', { size })
+  if (value === 500) return t('shares.discord_limit.nitro', { size })
+  return size
+}
 
 /// `DISCORD_LIMITS`, plus the value of the file when it is another one.
 export function discordLimitOptions(current: number): { value: number; label: string }[] {
-  if (DISCORD_LIMITS.some((o) => o.value === current) || !Number.isFinite(current)) return [...DISCORD_LIMITS]
-  return [...DISCORD_LIMITS, { value: current, label: `${current} Mio` }].sort((a, b) => a.value - b.value)
+  const values =
+    DISCORD_LIMITS.includes(current) || !Number.isFinite(current) ? [...DISCORD_LIMITS] : [...DISCORD_LIMITS, current]
+  return values.sort((a, b) => a - b).map((value) => ({ value, label: discordLimitLabel(value) }))
 }
 
 /// The built-in ShareX uploader.
@@ -125,7 +141,7 @@ export const CATBOX = 'sxcu:catbox.moe'
 /// A destination, as the settings show it.
 export function destinationLabel(destination: string): string {
   if (destination === 'fireshare') return 'Fireshare'
-  if (destination === 'discord') return 'Copier pour Discord'
+  if (destination === 'discord') return t('shares.destination.discord')
   return destination.startsWith('sxcu:') ? destination.slice(5) : destination
 }
 
@@ -138,7 +154,7 @@ export function destinationOptions(uploaders: readonly string[], current: string
     label: destinationLabel(value),
   }))
   if (!options.some((o) => o.value === current)) {
-    options.push({ value: current, label: `${destinationLabel(current)} (introuvable)` })
+    options.push({ value: current, label: t('shares.destination.missing', { name: destinationLabel(current) }) })
   }
   return options
 }
@@ -157,16 +173,14 @@ export const missingSecrets = (uploader: Pick<UploaderView, 'secrets' | 'secrets
 
 /// What the import dialog says of a `.sxcu`, before anything is written.
 export function previewLines(preview: SxcuPreview): { where: string; secrets: string; warning: string | null } {
-  const body = preview.body === 'multipart' ? 'formulaire (multipart)' : 'fichier brut'
+  const body = preview.body === 'multipart' ? t('shares.sxcu.body_multipart') : t('shares.sxcu.body_raw')
   const count = preview.secrets.length
   const secrets =
-    count === 0
-      ? 'Aucun secret.'
-      : `${count} ${count > 1 ? 'secrets' : 'secret'} (${preview.secrets.join(', ')}) ${count > 1 ? 'iront' : 'ira'} dans le Gestionnaire d'identification de Windows, jamais dans un fichier.`
+    count === 0 ? t('shares.sxcu.no_secret') : tn('shares.sxcu.secrets', count, { names: preview.secrets.join(', ') })
   const warning = preview.builtin
-    ? `${preview.name} est déjà fourni par l'application : changez le champ Name du fichier .sxcu pour l'importer sous un autre nom.`
+    ? t('shares.sxcu.builtin', { name: preview.name })
     : preview.replaces
-      ? `L'uploader ${preview.name} déjà importé sera remplacé, avec ses secrets.`
+      ? t('shares.sxcu.replaces', { name: preview.name })
       : null
   return { where: `${preview.method} ${preview.host} · ${body}`, secrets, warning }
 }

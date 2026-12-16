@@ -2,6 +2,7 @@
 // vers… » menu, the badge of a card and the lines of the « Partages » panel.
 
 import type { IconName } from '../lib/Icon.svelte'
+import { formatNumber, intl, t } from '../lib/i18n.svelte'
 import type { Config, MediaItem, ShareDestination, ShareItem, ShareStage, ShareStartResult } from '../lib/types'
 
 type Media = Pick<MediaItem, 'id' | 'kind'>
@@ -69,7 +70,7 @@ export async function requestShare(
 /// What the window says when « Partager » goes to a destination not
 /// configured (`needs_setup`): the share settings are opened.
 export const setupNotice = (name: string | null) =>
-  `${name ? `Destination « ${name} »` : 'Destination de partage'} non configurée : renseignez-la dans les réglages de partage`
+  name ? t('shares.setup_needed.named', { name }) : t('shares.setup_needed')
 
 /// An entry of « Partager vers… ».
 export interface DestinationEntry {
@@ -100,19 +101,19 @@ export function menuFor(
       if (d.id === 'fireshare') {
         return [true, false].map((pub) => ({
           id: d.id,
-          label: `${d.label} · ${pub ? 'publique' : 'privée'}`,
+          label: `${d.label} · ${pub ? t('shares.visibility.public') : t('shares.visibility.private')}`,
           public: pub,
           done: d.done,
-          hint: d.id === defaultId && pub === defaultPublic ? 'par défaut' : null,
+          hint: d.id === defaultId && pub === defaultPublic ? t('shares.menu.default') : null,
         }))
       }
       return [
         {
           id: d.id,
-          label: d.id === 'discord' ? 'Copier pour Discord' : d.label,
+          label: d.id === 'discord' ? t('shares.destination.discord') : d.label,
           public: null,
           done: d.done,
-          hint: d.id === defaultId ? 'par défaut' : d.id.startsWith('sxcu:') ? 'public' : null,
+          hint: d.id === defaultId ? t('shares.menu.default') : d.id.startsWith('sxcu:') ? t('shares.menu.public') : null,
         },
       ]
     })
@@ -132,32 +133,41 @@ export interface Badge {
 /// first (it comes before the media is updated), else its `upload_status`.
 export function badgeFor(item: Pick<MediaItem, 'id' | 'upload_status'>, shares: readonly ShareItem[]): Badge | null {
   const open = shares.find((s) => s.media_id === item.id && isOpen(s.stage))
-  if (open?.waits_for_game) return { tone: 'up', label: 'En attente', progress: null }
+  if (open?.waits_for_game) return { tone: 'up', label: t('shares.stage.pending'), progress: null }
   if (open || item.upload_status === 'queued' || item.upload_status === 'uploading') {
-    return { tone: 'up', label: 'Envoi…', progress: open?.stage === 'uploading' ? open.progress : null }
+    return { tone: 'up', label: t('shares.badge.sending'), progress: open?.stage === 'uploading' ? open.progress : null }
   }
-  if (item.upload_status === 'done') return { tone: 'ok', label: 'Partagé', progress: null }
-  if (item.upload_status === 'failed') return { tone: 'ko', label: 'Échec', progress: null }
+  if (item.upload_status === 'done') return { tone: 'ok', label: t('shares.stage.done'), progress: null }
+  if (item.upload_status === 'failed') return { tone: 'ko', label: t('shares.stage.failed'), progress: null }
   return null
 }
 
-const STAGE_LABELS: Record<ShareStage, string> = {
-  pending: 'En attente',
-  copying: 'Préparation',
-  uploading: 'Envoi',
-  linking: 'Lien…',
-  publishing: 'Mise en publique',
-  done: 'Partagé',
-  failed: 'Échec',
-  cancelled: 'Annulé',
+/// The name of a stage, in the language in use.
+export function stageLabel(stage: ShareStage): string {
+  switch (stage) {
+    case 'pending':
+      return t('shares.stage.pending')
+    case 'copying':
+      return t('shares.stage.copying')
+    case 'uploading':
+      return t('shares.stage.uploading')
+    case 'linking':
+      return t('shares.stage.linking')
+    case 'publishing':
+      return t('shares.stage.publishing')
+    case 'done':
+      return t('shares.stage.done')
+    case 'failed':
+      return t('shares.stage.failed')
+    case 'cancelled':
+      return t('shares.stage.cancelled')
+  }
 }
 
-export const stageLabel = (stage: ShareStage) => STAGE_LABELS[stage]
-
-/// `HH:MM`, local time.
+/// The hour and minute of `ms`, local time, as the language writes them
+/// (`9:04 PM`, `21:04` in French).
 function clock(ms: number): string {
-  const d = new Date(ms)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return intl((code) => new Intl.DateTimeFormat(code, { timeStyle: 'short' })).format(new Date(ms))
 }
 
 /// What a line of the panel says of its share, and its color (`ok`, `ko`,
@@ -168,20 +178,30 @@ export function shareStatus(share: ShareItem): { tone: 'ok' | 'ko' | null; text:
     if (share.error && share.next_try_ms !== null) {
       return {
         tone: null,
-        text: `${share.error} · nouvel essai à ${clock(share.next_try_ms)} (${share.attempts}/${SHARE_MAX_ATTEMPTS})`,
+        text: t('shares.status.retry_at', {
+          error: share.error,
+          time: clock(share.next_try_ms),
+          attempt: share.attempts,
+          max: SHARE_MAX_ATTEMPTS,
+        }),
       }
     }
     // Held by `after_game`: nothing is sent before the game ends.
-    if (share.waits_for_game) return { tone: null, text: 'En attente de la fin de la partie' }
-    const percent = stage === 'copying' || stage === 'uploading' ? ` ${Math.round(share.progress * 100)} %` : ''
-    return { tone: null, text: stageLabel(stage) + percent }
+    if (share.waits_for_game) return { tone: null, text: t('shares.status.waits_for_game') }
+    if (stage === 'copying' || stage === 'uploading') {
+      const percent = formatNumber(Math.round(share.progress * 100) / 100, { style: 'percent' })
+      return { tone: null, text: t('shares.status.progress', { stage: stageLabel(stage), percent }) }
+    }
+    return { tone: null, text: stageLabel(stage) }
   }
   if (stage === 'done') {
-    if (share.destination === 'discord') return { tone: 'ok', text: 'Prêt à coller' }
-    const parts = ['Partagé', share.public ? 'publique' : null, share.note, clock(share.updated_ms)]
+    if (share.destination === 'discord') return { tone: 'ok', text: t('shares.status.ready_to_paste') }
+    const parts = [t('shares.stage.done'), share.public ? t('shares.visibility.public') : null, share.note, clock(share.updated_ms)]
     return { tone: 'ok', text: parts.filter(Boolean).join(' · ') }
   }
-  if (stage === 'failed') return { tone: 'ko', text: share.error ? `Échec : ${share.error}` : 'Échec' }
+  if (stage === 'failed') {
+    return { tone: 'ko', text: share.error ? t('shares.status.failed', { error: share.error }) : t('shares.stage.failed') }
+  }
   return { tone: null, text: stageLabel(stage) }
 }
 

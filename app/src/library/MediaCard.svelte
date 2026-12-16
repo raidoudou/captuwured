@@ -6,6 +6,7 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
   import { formatBytes, formatDuration, formatResolution, formatTakenAt, stem } from '../lib/format'
+  import { t } from '../lib/i18n.svelte'
   import type { MediaItem } from '../lib/types'
   import { itemKeydown } from './itemKeys'
   import { nearScreen } from './nearScreen'
@@ -93,11 +94,11 @@
     <button
       class="ck"
       tabindex="-1"
-      aria-label={selected ? 'Retirer de la sélection' : 'Ajouter à la sélection'}
+      aria-label={selected ? t('library.item.unselect') : t('library.item.select')}
       onclick={ontoggle}
       ondblclick={(e) => e.stopPropagation()}>{#if selected}<Icon name="check" size={14} weight={2.4} exact />{/if}</button
     >
-    <button class="more" tabindex="-1" aria-label="Actions" onclick={more} ondblclick={(e) => e.stopPropagation()}><Icon name="more" /></button>
+    <button class="more" tabindex="-1" aria-label={t('library.item.actions')} onclick={more} ondblclick={(e) => e.stopPropagation()}><Icon name="more" /></button>
   </div>
   <div class="tx">
     <div class="n">{stem(item.name)}</div>

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import profilesViewFixture from './fixtures/profiles_view.json'
 import settingsViewFixture from './fixtures/settings_view.json'
@@ -19,29 +19,32 @@ import {
   splitWarning,
   withShareDefault,
 } from './profileForm'
+import { speak } from './testLanguage'
 import type { GameProfile, ProfileOverrides, ProfilesView, SettingsView } from './types'
+
+afterEach(() => speak('en'))
 
 /// `Config::default().profile`, as `settings_get` sends it (contract fixture).
 const defaults = () => structuredClone((settingsViewFixture as SettingsView).config!.profile)
 
 describe('effective', () => {
   it('takes `[profile]` when the game leaves the key out', () => {
-    expect(effective('fps', { fps: 120 }, {})).toEqual({ value: 120, from: 'défaut' })
+    expect(effective('fps', { fps: 120 }, {})).toEqual({ value: 120, from: 'default' })
   })
 
   it('takes the value of the game first', () => {
-    expect(effective('fps', { fps: 120 }, { fps: 30 })).toEqual({ value: 30, from: 'jeu' })
+    expect(effective('fps', { fps: 120 }, { fps: 30 })).toEqual({ value: 30, from: 'game' })
   })
 
   it('falls back to the built-in value, shown as the default', () => {
-    expect(effective('fps', {}, {})).toEqual({ value: 60, from: 'défaut' })
+    expect(effective('fps', {}, {})).toEqual({ value: 60, from: 'default' })
   })
 
   it('keeps a value the game sets to false or auto', () => {
-    expect(effective('mic', { mic: true }, { mic: false })).toEqual({ value: false, from: 'jeu' })
+    expect(effective('mic', { mic: true }, { mic: false })).toEqual({ value: false, from: 'game' })
     expect(effective('bitrate_mbps', { bitrate_mbps: 80 }, { bitrate_mbps: 'auto' })).toEqual({
       value: 'auto',
-      from: 'jeu',
+      from: 'game',
     })
   })
 })
@@ -70,9 +73,9 @@ describe('the six share keys', () => {
 
   it('are inherited from `[profile]`, else from the built-in values', () => {
     for (const field of SHARE_FIELDS) {
-      expect(effective(field, values, {})).toEqual({ value: values[field], from: 'défaut' })
+      expect(effective(field, values, {})).toEqual({ value: values[field], from: 'default' })
       if (field !== 'share_destination') {
-        expect(effective(field, {}, {})).toEqual({ value: BUILTIN[field], from: 'défaut' })
+        expect(effective(field, {}, {})).toEqual({ value: BUILTIN[field], from: 'default' })
       }
     }
   })
@@ -86,21 +89,33 @@ describe('the six share keys', () => {
       fireshare_public: false,
       share_strip_voice: false,
     }
-    for (const field of SHARE_FIELDS) expect(effective(field, values, game)).toEqual({ value: game[field], from: 'jeu' })
+    for (const field of SHARE_FIELDS) expect(effective(field, values, game)).toEqual({ value: game[field], from: 'game' })
   })
 
   it('inherit the destination of `[share]` when `[profile]` sets none', () => {
     const base = withShareDefault({}, 'sxcu:catbox.moe')
-    expect(effective('share_destination', base, {})).toEqual({ value: 'sxcu:catbox.moe', from: 'défaut' })
+    expect(effective('share_destination', base, {})).toEqual({ value: 'sxcu:catbox.moe', from: 'default' })
     expect(effective('share_destination', withShareDefault({ share_destination: 'discord' }, 'fireshare'), {}).value).toBe(
       'discord',
     )
   })
 
-  it('are written in French', () => {
-    expect(formatValue('upload_auto', true)).toBe('Oui')
+  it('are written in English', () => {
+    expect(formatValue('upload_auto', true)).toBe('Yes')
     expect(formatValue('share_destination', 'fireshare')).toBe('Fireshare')
+    expect(formatValue('share_destination', 'discord')).toBe('Copy for Discord')
     expect(formatValue('share_destination', 'sxcu:Zipline')).toBe('Zipline')
+    expect(formatValue('upload_when', 'limited')).toBe('Limited speed')
+    expect(formatValue('upload_when', 'after_game')).toBe('After the game')
+    expect(formatValue('upload_when', 'now')).toBe('Right away')
+    expect(formatValue('fireshare_public', true)).toBe('Public')
+    expect(formatValue('fireshare_public', false)).toBe('Private')
+    expect(formatValue('share_strip_voice', false)).toBe('No')
+  })
+
+  it('are written in French when the app is', () => {
+    speak('fr')
+    expect(formatValue('upload_auto', true)).toBe('Oui')
     expect(formatValue('upload_when', 'limited')).toBe('Débit limité')
     expect(formatValue('upload_when', 'after_game')).toBe('Après la partie')
     expect(formatValue('upload_when', 'now')).toBe('Tout de suite')
@@ -159,10 +174,10 @@ describe('the hotsampling factor', () => {
     const factor = FIELDS.find((f) => f.field === 'hotsampling_factor')
     expect(factor).toEqual({
       field: 'hotsampling_factor',
-      label: 'Facteur de la capture agrandie',
-      description: 'Utilisé par la touche de capture agrandie. ×3 et ×4 peuvent faire planter certains jeux.',
+      label: 'Enlarged capture factor',
+      description: 'Used by the enlarged capture key. ×3 and ×4 can crash some games.',
     })
-    expect(effective('hotsampling_factor', defaults(), {})).toEqual({ value: 2, from: 'défaut' })
+    expect(effective('hotsampling_factor', defaults(), {})).toEqual({ value: 2, from: 'default' })
   })
 
   it('follows « Tout personnaliser » and « Tout rétablir »', () => {
@@ -216,21 +231,40 @@ describe('sameOverrides', () => {
 })
 
 describe('formatValue', () => {
-  it('writes each value in French', () => {
-    expect(formatValue('auto_buffer', true)).toBe('Oui')
+  it('writes each value in English', () => {
+    expect(formatValue('auto_buffer', true)).toBe('Yes')
     expect(formatValue('buffer_seconds', 180)).toBe('3 min')
     expect(formatValue('resolution', 'native')).toBe('Native')
     expect(formatValue('resolution', '1440p')).toBe('1440p')
-    expect(formatValue('fps', 60)).toBe('60 i/s')
+    expect(formatValue('fps', 60)).toBe('60 fps')
     expect(formatValue('bitrate_mbps', 'auto')).toBe('Auto')
     expect(formatValue('bitrate_mbps', 70)).toBe('70 Mbit/s')
     expect(formatValue('codec', 'hevc')).toBe('HEVC')
     expect(formatValue('codec', 'av1')).toBe('AV1')
+    expect(formatValue('tracks', ['mix', 'game', 'voice', 'mic', 'gvm'])).toBe('5 tracks')
+    expect(formatValue('tracks', ['mic'])).toBe('Mic')
+    expect(formatValue('tracks', [])).toBe('No tracks')
+    expect(formatValue('mic', false)).toBe('No')
+    expect(formatValue('hotsampling_factor', 3)).toBe('×3')
+  })
+
+  it('writes each value in French when the app is', () => {
+    speak('fr')
+    expect(formatValue('auto_buffer', true)).toBe('Oui')
+    expect(formatValue('fps', 60)).toBe('60 i/s')
+    expect(formatValue('bitrate_mbps', 70)).toBe('70 Mbit/s')
     expect(formatValue('tracks', ['mix', 'game', 'voice', 'mic', 'gvm'])).toBe('5 pistes')
     expect(formatValue('tracks', ['mic'])).toBe('Micro')
     expect(formatValue('tracks', [])).toBe('Aucune piste')
     expect(formatValue('mic', false)).toBe('Non')
-    expect(formatValue('hotsampling_factor', 3)).toBe('×3')
+  })
+
+  it('labels the lines of the editor in the language in use', () => {
+    const fps = FIELDS.find((f) => f.field === 'fps')!
+    expect(fps.label).toBe('Frames per second')
+    speak('fr')
+    expect(fps.label).toBe('Images par seconde')
+    expect(SHARE_ROWS[0].description).toBe('Le lien arrive dans le presse-papier sans autre geste.')
   })
 })
 

@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import editorView from '../lib/fixtures/editor_view.json'
 import exportPlan from '../lib/fixtures/export_plan.json'
 import shareEvent from '../lib/fixtures/share_event.json'
+import { spaces, speak } from '../lib/testLanguage'
 import type { EditorView, EditState, ExportEvent, ExportPlan, Preset, ShareItem, ShareStartResult } from '../lib/types'
 import {
   CONTAINERS,
@@ -214,8 +215,19 @@ describe('sharing the copy', () => {
     expect(followShare({ ...share, media_id: 41 }, share, 42)).toBe(share)
   })
 
+  // The lines of the banner are still French (Plan 11, Task 3 moves the
+  // editor to the catalogs); the stages they quote come from the catalogs.
+  afterEach(() => speak('en'))
+
   it('says where the share is', () => {
-    expect(shareLine(share)).toEqual({ tone: null, text: 'Partage vers Fireshare : envoi 63 %', progress: 0.63, open: true })
+    speak('fr')
+    const line = shareLine(share)
+    expect({ ...line, text: spaces(line.text) }).toEqual({
+      tone: null,
+      text: 'Partage vers Fireshare : envoi 63 %',
+      progress: 0.63,
+      open: true,
+    })
     expect(shareLine({ ...share, stage: 'pending', progress: 0 })).toEqual({
       tone: null,
       text: 'Partage vers Fireshare : en attente',
@@ -263,6 +275,7 @@ describe('sharing the copy', () => {
   })
 
   it('says what an answer without a share did', () => {
+    speak('fr')
     const result = (change: Partial<ShareStartResult>): ShareStartResult => ({
       kind: 'already_done',
       share_id: null,

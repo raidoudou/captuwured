@@ -1,5 +1,6 @@
 // The tiles of the page Jeux, without the page.
 
+import { t } from '../lib/i18n.svelte'
 import type { Cover, GameTile, MediaItem } from '../lib/types'
 
 /// How a tile addresses its images (`coverUrl` and `thumbUrl` of the api).
@@ -23,10 +24,13 @@ const fold = (text: string) =>
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase()
 
-/// The tiles whose name holds `search` (case and accents ignored).
+/// The tiles whose name, as shown or as the folder says, holds `search`
+/// (case and accents ignored).
 export function filterTiles(tiles: GameTile[], search: string): GameTile[] {
   const wanted = fold(search.trim())
-  return wanted ? tiles.filter((tile) => fold(tile.game).includes(wanted)) : tiles
+  return wanted
+    ? tiles.filter((tile) => fold(tile.game).includes(wanted) || fold(gameLabel(tile.game)).includes(wanted))
+    : tiles
 }
 
 /// The tile of the game `game` (its folder: case ignored, as Windows);
@@ -37,12 +41,19 @@ export function tileOf(tiles: GameTile[], game: string): GameTile | null {
 }
 
 /// The folder of what is recorded outside a game
-/// (`clipper_core::library::DESKTOP_NAME`).
+/// (`clipper_core::library::DESKTOP_NAME`): a name on disk, not a text of
+/// the window (`gameLabel` shows it in the language in use).
 export const DESKTOP = 'Bureau'
 
 /// Whether `game` is the desktop: no game, so no profile of its own.
 export function isDesktop(game: string): boolean {
   return game.toLowerCase() === DESKTOP.toLowerCase()
+}
+
+/// The name a game is shown by: its folder, the desktop's in the language
+/// in use.
+export function gameLabel(game: string): string {
+  return isDesktop(game) ? t('games.desktop') : game
 }
 
 /// One or two letters for a game without an icon.

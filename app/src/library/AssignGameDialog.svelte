@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
 
-  import { formatCount, hasForbiddenCharacter } from '../lib/format'
+  import { hasForbiddenCharacter } from '../lib/format'
+  import { t, tn } from '../lib/i18n.svelte'
   import type { GameCount } from '../lib/types'
 
   // « Attribuer à un jeu » : the game typed or picked among those of the
@@ -56,16 +57,16 @@
 
 <dialog bind:this={dialog} onclose={onclose} aria-labelledby="assign-title">
   <form onsubmit={submit}>
-    <h2 id="assign-title" class="display">Attribuer à un jeu</h2>
-    <p class="lead">{formatCount(count, 'média sélectionné', 'médias sélectionnés')}</p>
+    <h2 id="assign-title" class="display">{t('library.assign.title')}</h2>
+    <p class="lead">{tn('library.assign.count', count)}</p>
     <div class="field" class:bad={error || forbidden}>
       <input
         bind:this={input}
         bind:value={game}
         list="assign-games"
         maxlength={MAX_LENGTH}
-        placeholder="Nom du jeu"
-        aria-label="Jeu"
+        placeholder={t('library.assign.placeholder')}
+        aria-label={t('library.assign.label')}
         aria-invalid={error !== null || forbidden}
         aria-describedby={error ? 'assign-error' : forbidden ? 'assign-chars' : 'assign-hint'}
         spellcheck="false"
@@ -76,11 +77,11 @@
       </datalist>
     </div>
     {#if error}<p class="error" id="assign-error" role="alert">{error}</p>{/if}
-    {#if forbidden}<p class="error" id="assign-chars">Ces caractères ne sont pas permis : \ / : * ? " &lt; &gt; |</p>{/if}
-    <p class="hint" id="assign-hint">Un nouveau nom crée le jeu. Les noms que vous avez changés sont gardés.</p>
+    {#if forbidden}<p class="error" id="assign-chars">{t('library.assign.forbidden')}</p>{/if}
+    <p class="hint" id="assign-hint">{t('library.assign.hint')}</p>
     <div class="actions">
-      <button class="btn pri" type="submit" disabled={busy || forbidden || !game.trim()}>Attribuer</button>
-      <button class="btn" type="button" onclick={() => dialog.close()}>Annuler</button>
+      <button class="btn pri" type="submit" disabled={busy || forbidden || !game.trim()}>{t('library.assign.confirm')}</button>
+      <button class="btn" type="button" onclick={() => dialog.close()}>{t('common.cancel')}</button>
     </div>
   </form>
 </dialog>

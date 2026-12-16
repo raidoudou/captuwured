@@ -23,6 +23,7 @@
   import { onMount, tick } from 'svelte'
 
   import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n.svelte'
 
   // The Fluent context menu of a card (mockup B): rounded 8 px, entries of
   // 34 px, shortcut on the right. Arrows move, Enter runs, Escape or a
@@ -166,7 +167,7 @@
 
 {#snippet item(entry: NonNullable<MenuEntry>)}
   <Icon name={entry.icon} />{entry.label}
-  {#if entry.checked}<span class="chk"><Icon name="check" size={14} weight={2} /><span class="sr">, déjà partagé</span></span>{/if}
+  {#if entry.checked}<span class="chk"><Icon name="check" size={14} weight={2} /><span class="sr">{t('library.menu.already_shared')}</span></span>{/if}
   {#if entry.hint || entry.shortcut || entry.submenu !== undefined}
     <span class="r">
       {#if entry.hint}{entry.hint}{/if}{#if entry.hint && entry.shortcut}{' · '}{/if}{#if entry.shortcut}<em>{entry.shortcut}</em>{/if}
@@ -222,7 +223,7 @@
         {/if}
       {/each}
     {:else}
-      <button role="menuitem" disabled>Chargement…</button>
+      <button role="menuitem" disabled>{t('library.menu.loading')}</button>
     {/if}
   </div>
 {/if}

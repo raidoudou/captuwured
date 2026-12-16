@@ -1,6 +1,7 @@
 // The filters of the library page and what the page does with the list it
 // has loaded: apply a change pushed by the core, sort, group by game.
 
+import { intl, language } from './i18n.svelte'
 import type { LibraryChange, LibraryQuery, MediaItem, MediaKind } from './types'
 
 /// The date filter: a preset, or a range picked by hand.
@@ -126,15 +127,25 @@ const ORDERS: Record<SortKey, (a: MediaItem, b: MediaItem) => number> = {
   oldest: (a, b) => -newestFirst(a, b),
   largest: (a, b) => b.bytes - a.bytes || b.id - a.id,
   smallest: (a, b) => a.bytes - b.bytes || a.id - b.id,
-  name: (a, b) => byName.compare(a.name, b.name) || a.id - b.id,
-  'name-desc': (a, b) => byName.compare(b.name, a.name) || b.id - a.id,
+  name: (a, b) => byName().compare(a.name, b.name) || a.id - b.id,
+  'name-desc': (a, b) => byName().compare(b.name, a.name) || b.id - a.id,
   longest: (a, b) => byDuration(a, b, -1) || newestFirst(a, b),
   shortest: (a, b) => byDuration(a, b, 1) || newestFirst(a, b),
 }
 
-/// Names as a person reads them: case and accents aside, "clip 2" before
-/// "clip 10".
-const byName = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' })
+const collators = new Map<string, Intl.Collator>()
+
+/// Names as a person reads them, in the language in use: case and accents
+/// aside, "clip 2" before "clip 10".
+function byName(): Intl.Collator {
+  const code = language().code
+  let collator = collators.get(code)
+  if (!collator) {
+    collator = intl((c) => new Intl.Collator(c, { numeric: true, sensitivity: 'base' }))
+    collators.set(code, collator)
+  }
+  return collator
+}
 
 /// By duration, `direction` 1 for the shortest first; what has none (the
 /// screenshots) last either way.

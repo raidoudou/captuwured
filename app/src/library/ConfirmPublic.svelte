@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
 
+  import { t } from '../lib/i18n.svelte'
+
   // Before the first share to a ShareX host (catbox.moe…): its files are
   // public. Accepted once per uploader (`shareAcceptPublic`). The settings
   // ask it too, when an uploader is picked for the automatic uploads: their
@@ -8,7 +10,7 @@
   let {
     name,
     title,
-    confirmLabel = 'Partager',
+    confirmLabel,
     note = null,
     onconfirm,
     onclose,
@@ -34,10 +36,9 @@
 </script>
 
 <dialog bind:this={dialog} onclose={onclose} aria-labelledby="public-title" aria-describedby="public-text">
-  <h2 id="public-title" class="display">{title ?? `Ce fichier sera public sur ${name}`}</h2>
+  <h2 id="public-title" class="display">{title ?? t('library.public.title', { name })}</h2>
   <p id="public-text">
-    Les fichiers envoyés à {name} sont publics : toute personne qui a le lien peut les voir, et ils restent en ligne.
-    Captuwured ne peut pas les supprimer ensuite.
+    {t('library.public.text', { name })}
   </p>
   {#if note}<p class="note">{note}</p>{/if}
   <div class="actions">
@@ -46,9 +47,9 @@
       onclick={() => {
         onconfirm()
         dialog.close()
-      }}>{confirmLabel}</button
+      }}>{confirmLabel ?? t('library.action.share')}</button
     >
-    <button class="btn" bind:this={cancel} onclick={() => dialog.close()}>Annuler</button>
+    <button class="btn" bind:this={cancel} onclick={() => dialog.close()}>{t('common.cancel')}</button>
   </div>
 </dialog>
 

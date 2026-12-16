@@ -59,8 +59,9 @@ const plurals = new Map<string, Intl.PluralRules>()
 const numbers = new Map<string, Intl.NumberFormat>()
 
 /// `make` for the language in use, or for English when `Intl` refuses its
-/// code (a pack with an odd tag must never break a window).
-function intl<T>(make: (code: string) => T): T {
+/// code (a pack with an odd tag must never break a window). Every `Intl`
+/// object of the front is built through it (dates, times, collation…).
+export function intl<T>(make: (code: string) => T): T {
   try {
     return make(current.code)
   } catch {

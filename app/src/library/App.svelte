@@ -49,7 +49,9 @@
     type FilterState,
     type SortKey,
   } from '../lib/filters'
-  import { formatCount, hotkeyKeys, stem } from '../lib/format'
+  import { hotkeyKeys, stem } from '../lib/format'
+  import { formatNumber, t, tn } from '../lib/i18n.svelte'
+  import { gameLabel } from '../games/tiles'
   import type {
     Config,
     EngineStatus,
@@ -195,7 +197,8 @@
   let panelOpen = $state(false)
   let openShares = $derived(shares.filter((s) => isOpen(s.stage)).length)
   let confirming = $state<{ name: string; answer: (yes: boolean) => void } | null>(null)
-  let shareInfo = $state<string | null>(null)
+  /// Computed when shown, so it follows a change of language.
+  let shareInfo = $state<(() => string) | null>(null)
   /// The last copy « Exporter en… » wrote (not indexed: « Ouvrir le
   /// dossier » shows it).
   let exported = $state<string | null>(null)
@@ -212,9 +215,8 @@
   let deleting = $state<number[] | null>(null)
   /// The media « Attribuer à un jeu » acts on.
   let assigning = $state<number[] | null>(null)
-  /// Title of the « kept » notice: what the last action left in place.
-  let keptTitle = $state("Certains fichiers n'ont pas été supprimés.")
-  let keptText = $state('Ils sont restés dans la bibliothèque.')
+  /// The action whose « kept » notice shows: what it left in place.
+  let keptBy = $state<'delete' | 'assign'>('delete')
   let grid = $state<ReturnType<typeof Grid>>()
 
   // Loading.
@@ -557,8 +559,7 @@
       const next = nextAfterRemoval(shown, gone, focused)
       const lostFocus = focused !== null && gone.has(focused)
       absorb({ added: [], updated: [], removed: result.deleted, reset: false, root_missing: null })
-      keptTitle = "Certains fichiers n'ont pas été supprimés."
-      keptText = 'Ils sont restés dans la bibliothèque.'
+      keptBy = 'delete'
       kept = result.kept.map((k) => ({ name: names.get(k.id) ?? `#${k.id}`, reason: k.reason }))
       if (lostFocus) {
         focused = next
@@ -581,8 +582,7 @@
       next.delete(target)
       folded = next
     }
-    keptTitle = "Certains fichiers n'ont pas été déplacés."
-    keptText = 'Ils sont restés dans leur jeu.'
+    keptBy = 'assign'
     kept = result.kept.map((k) => ({ name: names.get(k.id) ?? `#${k.id}`, reason: k.reason }))
     void loadGames()
   }
@@ -622,11 +622,13 @@
       )
       if (result?.kind === 'already_done') {
         // Nothing sent again: the link (Discord: the copy) is on the clipboard.
-        shareInfo = result.url ? `Lien copié : ${result.url}` : 'Copie remise dans le presse-papier'
+        const url = result.url
+        shareInfo = () => (url ? t('library.notice.link_copied', { url }) : t('library.notice.copied_again'))
       } else if (result?.kind === 'in_progress') {
         panelOpen = true
       } else if (result?.kind === 'needs_setup') {
-        shareInfo = setupNotice(result.name)
+        const name = result.name
+        shareInfo = () => setupNotice(name)
         await goToSettings()
       }
     })
@@ -636,7 +638,7 @@
     shareInfo = null
     await attempt(async () => {
       const url = await shareCopyLink(id)
-      shareInfo = `Lien copié : ${url}`
+      shareInfo = () => t('library.notice.link_copied', { url })
     })
   }
 
@@ -661,7 +663,7 @@
           }),
         ),
         null,
-        { label: 'Ajouter un uploader… (Réglages)', icon: 'plus', dim: true, run: () => void goToSettings() },
+        { label: t('library.menu.add_uploader'), icon: 'plus', dim: true, run: () => void goToSettings() },
       ]
     } catch (e) {
       entry.submenu = [{ label: String(e), icon: 'warn', dim: true }]
@@ -672,23 +674,23 @@
     if (!sel.ids.has(item.id)) sel = { ids: new Set([item.id]), anchor: item.id }
     focused = item.id
     const targets = selectedIn(sel, order)
-    const shareTo: MenuEntry = { label: 'Partager vers…', icon: 'share', submenu: null }
+    const shareTo: MenuEntry = { label: t('library.action.share_to'), icon: 'share', submenu: null }
     const entry: Record<Action, MenuEntry[]> = {
-      open: [{ label: 'Ouvrir', icon: 'open', shortcut: 'Entrée', run: () => open(item) }],
-      edit: [{ label: 'Éditer', icon: 'scissors', shortcut: 'E', run: () => edit(item.id) }],
+      open: [{ label: t('library.action.open'), icon: 'open', shortcut: t('common.key.enter'), run: () => open(item) }],
+      edit: [{ label: t('library.action.edit'), icon: 'scissors', shortcut: 'E', run: () => edit(item.id) }],
       share: [
         null,
-        { label: 'Partager', icon: 'share', shortcut: 'P', run: () => shareDefault(item) },
+        { label: t('library.action.share'), icon: 'share', shortcut: 'P', run: () => shareDefault(item) },
         shareTo,
-        ...(hasLink(item) ? [{ label: 'Copier le lien', icon: 'link', run: () => void copyLink(item.id) } as const] : []),
+        ...(hasLink(item) ? [{ label: t('library.action.copy_link'), icon: 'link', run: () => void copyLink(item.id) } as const] : []),
         null,
       ],
-      rename: [{ label: 'Renommer', icon: 'rename', shortcut: 'F2', run: () => (renaming = item) }],
-      assign: [{ label: 'Attribuer à un jeu…', icon: 'game', run: () => (assigning = targets) }],
-      reveal: [{ label: 'Ouvrir le dossier', icon: 'folder', run: () => reveal(item) }],
+      rename: [{ label: t('library.action.rename'), icon: 'rename', shortcut: 'F2', run: () => (renaming = item) }],
+      assign: [{ label: t('library.action.assign'), icon: 'game', run: () => (assigning = targets) }],
+      reveal: [{ label: t('library.action.reveal'), icon: 'folder', run: () => reveal(item) }],
       export: [
         {
-          label: 'Exporter en…',
+          label: t('library.action.export'),
           icon: 'image',
           submenu: [
             { label: 'JPEG', icon: 'image', hint: '.jpg', run: () => void exportImage(item.id, 'jpeg') },
@@ -698,7 +700,7 @@
       ],
       delete: [
         null,
-        { label: 'Mettre à la corbeille', icon: 'trash', shortcut: 'Suppr', danger: true, run: () => askDelete(targets) },
+        { label: t('library.action.delete'), icon: 'trash', shortcut: t('common.key.delete'), danger: true, run: () => askDelete(targets) },
       ],
     }
     const media = targets.flatMap((id) => byId.get(id) ?? [])
@@ -773,36 +775,38 @@
       list.push({
         key: 'root',
         tone: 'danger',
-        title: 'Le dossier de la bibliothèque est introuvable.',
-        text: "Disque débranché, dossier renommé ou supprimé ? Rien n'a été retiré de la liste.",
+        title: t('library.notice.root_missing.title'),
+        text: t('library.notice.root_missing.text'),
         detail: libraryDir,
-        action: { label: 'Ouvrir les réglages', run: goToSettings },
+        action: { label: t('library.notice.open_settings'), run: goToSettings },
       })
     if (moving) {
-      const progress = moving !== 'started' && moving.total ? ` (${moving.done} / ${moving.total})` : ''
       list.push({
         key: 'moving',
         tone: 'info',
-        text: `Déplacement des fichiers en cours — la liste sera mise à jour à la fin${progress}.`,
+        text:
+          moving !== 'started' && moving.total
+            ? t('library.notice.moving_progress', { done: formatNumber(moving.done), total: formatNumber(moving.total) })
+            : t('library.notice.moving'),
       })
     }
     if (kept.length)
       list.push({
         key: 'kept',
         tone: 'danger',
-        title: keptTitle,
-        text: keptText,
+        title: keptBy === 'delete' ? t('library.notice.kept_delete.title') : t('library.notice.kept_assign.title'),
+        text: keptBy === 'delete' ? t('library.notice.kept_delete.text') : t('library.notice.kept_assign.text'),
         lines: kept,
         dismiss: () => (kept = []),
       })
-    if (shareInfo) list.push({ key: 'share', tone: 'info', text: shareInfo, dismiss: () => (shareInfo = null) })
+    if (shareInfo) list.push({ key: 'share', tone: 'info', text: shareInfo(), dismiss: () => (shareInfo = null) })
     if (exported) {
       const path = exported
       list.push({
         key: 'exported',
         tone: 'info',
-        text: `Copie exportée : ${path.slice(path.lastIndexOf('\\') + 1)}`,
-        action: { label: 'Ouvrir le dossier', run: () => void attempt(() => libraryRevealPath(path)) },
+        text: t('library.notice.exported', { name: path.slice(path.lastIndexOf('\\') + 1) }),
+        action: { label: t('library.action.reveal'), run: () => void attempt(() => libraryRevealPath(path)) },
         dismiss: () => (exported = null),
       })
     }
@@ -819,16 +823,16 @@
     {@render header()}
   {:else}
   <div class="ph">
-    <h1 class="display">Bibliothèque</h1>
+    <h1 class="display">{t('library.title')}</h1>
     <button
       class="btn"
       class:on={panelOpen}
       aria-expanded={panelOpen}
-      aria-label={openShares ? `Partages, ${openShares} en cours` : 'Partages'}
+      aria-label={openShares ? t('library.shares.button_open', { count: formatNumber(openShares) }) : t('library.shares.button')}
       onclick={() => (panelOpen = !panelOpen)}
-      ><Icon name="share" size={14} />Partages{#if openShares}<span class="count" aria-hidden="true">{openShares}</span>{/if}</button
+      ><Icon name="share" size={14} />{t('library.shares.button')}{#if openShares}<span class="count" aria-hidden="true">{openShares}</span>{/if}</button
     >
-    <button class="btn" onclick={() => reveal(null)}><Icon name="folder" size={14} />Ouvrir le dossier de la bibliothèque</button>
+    <button class="btn" onclick={() => reveal(null)}><Icon name="folder" size={14} />{t('library.open_folder')}</button>
   </div>
   {/if}
 
@@ -838,27 +842,27 @@
   {#if failure}
     <div class="state">
       <Icon name="warn" size={32} weight={1.2} />
-      <h2 class="display">La bibliothèque n'est pas disponible</h2>
+      <h2 class="display">{t('library.unavailable')}</h2>
       <p>{failure}</p>
-      <button class="btn" onclick={() => void load().then(rescan)}>Réessayer</button>
+      <button class="btn" onclick={() => void load().then(rescan)}>{t('common.retry')}</button>
     </div>
   {:else}
     <Filters bind:filters bind:sort {games} hideGame={!!lockedGame}>
       {#snippet end()}
         {#if selection.length}
           {@const toEdit = editTarget(selection)}
-          <span class="picked">{formatCount(selection.length, 'sélectionné', 'sélectionnés')}</span>
+          <span class="picked">{tn('library.selected', selection.length)}</span>
           <button
             class="btn icon"
-            title="Éditer (E)"
-            aria-label="Éditer"
+            title={t('common.with_shortcut', { label: t('library.action.edit'), shortcut: 'E' })}
+            aria-label={t('library.action.edit')}
             disabled={toEdit === null}
             onclick={() => toEdit !== null && void edit(toEdit)}><Icon name="scissors" size={14} /></button
           >
           <button
             class="btn icon"
-            title="Renommer (F2)"
-            aria-label="Renommer"
+            title={t('common.with_shortcut', { label: t('library.action.rename'), shortcut: 'F2' })}
+            aria-label={t('library.action.rename')}
             disabled={selection.length !== 1}
             onclick={() => {
               focused = selection[0].id
@@ -867,27 +871,30 @@
           >
           <button
             class="btn icon"
-            title="Attribuer à un jeu"
-            aria-label="Attribuer à un jeu"
+            title={t('library.assign.title')}
+            aria-label={t('library.assign.title')}
             onclick={() => {
               focused = selection[0].id
               assigning = selection.map((item) => item.id)
             }}><Icon name="game" size={14} /></button
           >
-          <button class="btn icon" title="Ouvrir le dossier" aria-label="Ouvrir le dossier" onclick={() => reveal(selection[0])}
+          <button class="btn icon" title={t('library.action.reveal')} aria-label={t('library.action.reveal')} onclick={() => reveal(selection[0])}
             ><Icon name="folder" size={14} /></button
           >
           <button
             class="btn icon"
-            title="Mettre à la corbeille (Suppr)"
-            aria-label="Mettre à la corbeille"
+            title={t('common.with_shortcut', { label: t('library.action.delete'), shortcut: t('common.key.delete') })}
+            aria-label={t('library.action.delete')}
             onclick={() => askDelete(selection.map((item) => item.id))}><Icon name="trash" size={14} /></button
           >
-          <button class="btn ghost icon" title="Désélectionner (Échap)" aria-label="Désélectionner" onclick={() => (sel = NONE)}
-            ><Icon name="x" size={14} /></button
+          <button
+            class="btn ghost icon"
+            title={t('common.with_shortcut', { label: t('library.action.deselect'), shortcut: t('common.key.escape') })}
+            aria-label={t('library.action.deselect')}
+            onclick={() => (sel = NONE)}><Icon name="x" size={14} /></button
           >
         {:else}
-          {formatCount(items.length, 'élément', 'éléments')}
+          {tn('library.item_count', items.length)}
         {/if}
         <ViewMenu bind:view />
       {/snippet}
@@ -915,35 +922,36 @@
         onprofile={lockedGame ? undefined : ongame}
       />
     {:else if loading}
-      <div class="state quiet" role="status">Chargement de la bibliothèque…</div>
+      <div class="state quiet" role="status">{t('library.loading')}</div>
     {:else if isFiltered({ ...filters, game: null })}
       <div class="state">
         <Icon name="search" size={32} weight={1.2} />
-        <h2 class="display">Aucun résultat</h2>
-        <p>Aucun clip ni screenshot ne correspond à ces filtres.</p>
-        <button class="btn" onclick={clearFilters}>Effacer les filtres</button>
+        <h2 class="display">{t('library.no_result.title')}</h2>
+        <p>{t('library.no_result.text')}</p>
+        <button class="btn" onclick={clearFilters}>{t('library.clear_filters')}</button>
       </div>
     {:else if lockedGame}
       <div class="state">
         <Icon name="clip" size={32} weight={1.2} />
-        <h2 class="display">Aucun média</h2>
-        <p>Les clips et les screenshots de {lockedGame} s'afficheront ici.</p>
+        <h2 class="display">{t('library.no_media.title')}</h2>
+        <p>{t('library.no_media.text', { game: gameLabel(lockedGame) })}</p>
       </div>
     {:else if filters.game !== null}
       <div class="state">
         <Icon name="search" size={32} weight={1.2} />
-        <h2 class="display">Aucun résultat</h2>
-        <p>Aucun clip ni screenshot ne correspond à ces filtres.</p>
-        <button class="btn" onclick={clearFilters}>Effacer les filtres</button>
+        <h2 class="display">{t('library.no_result.title')}</h2>
+        <p>{t('library.no_result.text')}</p>
+        <button class="btn" onclick={clearFilters}>{t('library.clear_filters')}</button>
       </div>
     {:else}
+      {@const [before, after] = t('library.empty.text').split('{keys}')}
       <div class="state">
         <Icon name="clip" size={32} weight={1.2} />
-        <h2 class="display">Aucun clip pour l'instant.</h2>
+        <h2 class="display">{t('library.empty.title')}</h2>
         <p>
-          En jeu, {#each hotkeyKeys(hotkeys?.clip ?? 'Alt+F10') as key, i (i)}{#if i > 0}<span class="plus">+</span>{/if}<span
+          {before}{#each hotkeyKeys(hotkeys?.clip ?? 'Alt+F10') as key, i (i)}{#if i > 0}<span class="plus">+</span>{/if}<span
               class="kc">{key}</span
-            >{/each} enregistre les dernières secondes.
+            >{/each}{after}
         </p>
       </div>
     {/if}

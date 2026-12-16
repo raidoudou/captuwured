@@ -61,11 +61,11 @@ describe('a step of Ctrl + wheel', () => {
 
 describe('the name of the view', () => {
   it('is the nearest preset for the cards', () => {
-    expect(viewLabel(grid(300))).toBe('Grandes vignettes')
-    expect(viewLabel(grid(200))).toBe('Moyennes vignettes')
-    expect(viewLabel(grid(MIN_SIZE))).toBe('Petites vignettes')
-    expect(viewLabel({ mode: 'list', size: 200 })).toBe('Liste')
-    expect(viewLabel({ mode: 'details', size: 200 })).toBe('Détails')
+    expect(viewLabel(grid(300))).toBe('Large icons')
+    expect(viewLabel(grid(200))).toBe('Medium icons')
+    expect(viewLabel(grid(MIN_SIZE))).toBe('Small icons')
+    expect(viewLabel({ mode: 'list', size: 200 })).toBe('List')
+    expect(viewLabel({ mode: 'details', size: 200 })).toBe('Details')
   })
 })
 

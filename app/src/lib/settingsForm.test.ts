@@ -320,7 +320,7 @@ describe('the share settings in the form', () => {
     expect(written.share).toEqual({ ...config.share, discord_limit_mib: 100 })
     expect(written.profile).toEqual({ ...config.profile, fireshare_public: true })
     form.share.fireshare_url = 'clips.example.com'
-    expect(validate(form)).toEqual({ fireshare_url: 'Une adresse en https:// (ou http://).' })
+    expect(validate(form)).toEqual({ fireshare_url: 'An address starting with https:// (or http://).' })
   })
 
   it('are rebased field by field', () => {

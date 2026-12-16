@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte'
 
   import { hasForbiddenCharacter, stem, stripExtension } from '../lib/format'
+  import { t } from '../lib/i18n.svelte'
   import type { MediaItem } from '../lib/types'
 
   // Renaming a media: the name without its extension (the core keeps it
@@ -63,13 +64,13 @@
 
 <dialog bind:this={dialog} onclose={onclose} aria-labelledby="rename-title">
   <form onsubmit={submit}>
-    <h2 id="rename-title" class="display">Renommer</h2>
+    <h2 id="rename-title" class="display">{t('library.action.rename')}</h2>
     <div class="field" class:bad={error}>
       <input
         bind:this={input}
         bind:value={name}
         maxlength={MAX_LENGTH}
-        aria-label="Nouveau nom"
+        aria-label={t('library.rename.label')}
         aria-invalid={error !== null}
         aria-describedby={described}
         spellcheck="false"
@@ -77,11 +78,11 @@
       <span class="ext">{extension}</span>
     </div>
     {#if error}<p class="error" id="rename-error" role="alert">{error}</p>{/if}
-    {#if typedExtension}<p class="hint" id="rename-ext">L'extension {extension} est ajoutée d'office : elle sera retirée du nom.</p>{/if}
-    {#if forbidden}<p class="hint" id="rename-chars">Les caractères &lt; &gt; : " / \ | ? * seront retirés du nom.</p>{/if}
+    {#if typedExtension}<p class="hint" id="rename-ext">{t('library.rename.extension', { extension })}</p>{/if}
+    {#if forbidden}<p class="hint" id="rename-chars">{t('library.rename.forbidden')}</p>{/if}
     <div class="actions">
-      <button class="btn pri" type="submit" disabled={busy || !stripExtension(name, extension)}>Renommer</button>
-      <button class="btn" type="button" onclick={() => dialog.close()}>Annuler</button>
+      <button class="btn pri" type="submit" disabled={busy || !stripExtension(name, extension)}>{t('library.action.rename')}</button>
+      <button class="btn" type="button" onclick={() => dialog.close()}>{t('common.cancel')}</button>
     </div>
   </form>
 </dialog>
