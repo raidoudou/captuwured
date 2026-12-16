@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use clipper_edit::{
-    EditError, EditState, ExportPlan, Format, FormatKind, Quality, Rect, SourceInfo, SourceStamp,
-    analyze, builtin_preset, export, make_proxy, plan_export,
+    Container, EditError, EditState, ExportPlan, Format, FormatKind, Quality, Rect, SourceInfo,
+    SourceStamp, analyze, builtin_preset, export, make_proxy, plan_export,
 };
 use common::{ClipSpec, ffprobe, is_faststart, make_clip, tmp};
 
@@ -274,8 +274,7 @@ fn precise_cuts_are_frame_accurate() {
         "duration {}",
         probe.duration_s
     );
-    let frames = count_frames(&copy);
-    assert!((131..=133).contains(&frames), "{frames} pictures");
+    assert_eq!(count_frames(&copy), 132);
     let video = &probe.streams[0];
     assert_eq!(video.codec_name, "h264");
     assert_eq!((video.width, video.height), (1280, 720));
@@ -304,6 +303,76 @@ fn precise_cuts_are_frame_accurate() {
     );
     assert!(!copied.has_b_frames);
     assert!(!is_faststart(&copy));
+    assert_eq!(colours(&copy), "yuv420p,tv,bt709");
+    assert_eq!(decode_errors(&copy), "");
+}
+
+#[test]
+#[ignore = "needs AMD GPU"]
+fn a_precise_export_to_mkv_is_a_matroska_file() {
+    let source = clip("precise-mkv");
+    let info = analyze(&source).unwrap();
+    let mut state = cuts(&info);
+    state.container = Container::Mkv;
+    let plan = plan(&state, &info, &source);
+    assert_eq!(plan.container, Container::Mkv);
+    assert_eq!(plan.duration_ms, 4_400);
+    let copy = run(&source, &state, "precise export to MKV of the 8 s clip");
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).mkv")));
+    assert_eq!(
+        files(source.parent().unwrap()),
+        vec![format!("{STEM} (édité).mkv"), format!("{STEM}.mp4")]
+    );
+    // A Matroska file: its EBML header, and what `ffprobe` says of it.
+    let bytes = std::fs::read(&copy).unwrap();
+    assert!(
+        bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]),
+        "no EBML header"
+    );
+    let probe = ffprobe(&copy);
+    assert!(probe.format_name.contains("matroska"), "{probe:?}");
+
+    // The pictures re-encoded at the size and the rate of the clip, then
+    // its tracks.
+    let rows: Vec<(&str, &str, &str, bool)> = probe
+        .streams
+        .iter()
+        .map(|s| {
+            (
+                s.codec_type.as_str(),
+                s.codec_name.as_str(),
+                s.title.as_str(),
+                s.default,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("video", "h264", "", true),
+            ("audio", "aac", "Mix", true),
+            ("audio", "aac", "Jeu", false),
+            ("audio", "aac", "Voix", false),
+            ("audio", "aac", "Micro", false),
+        ]
+    );
+    let video = &probe.streams[0];
+    assert_eq!((video.width, video.height), (1280, 720));
+    assert!((video.avg_fps - 30.0).abs() <= 0.2, "fps {}", video.avg_fps);
+
+    // 4.4 s, 132 pictures: the cuts are those of the MP4.
+    let frame = 1.0 / 30.0;
+    assert!(
+        (probe.duration_s - 4.4).abs() <= frame + 0.001,
+        "duration {}",
+        probe.duration_s
+    );
+    for stream in &probe.streams {
+        assert!(stream.start_time_s.abs() <= 0.03, "{stream:?}");
+    }
+    assert_eq!(count_frames(&copy), 132);
+    // (Not read back by `analyze`: the FFmpeg of the app writes Matroska
+    // files, and reads none.)
     assert_eq!(colours(&copy), "yuv420p,tv,bt709");
     assert_eq!(decode_errors(&copy), "");
 }

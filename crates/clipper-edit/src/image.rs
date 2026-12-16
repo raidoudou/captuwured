@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use clipper_core::library::reserve_path;
-use clipper_core::screenshot::{BgraImage, decode_png};
+use clipper_core::screenshot::{BgraImage, bgra_len, decode_png, png_size};
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::software::scaling;
 use ffmpeg_next::{self as ff, Dictionary, Packet, Rational, codec, color, ffi, format, frame};
@@ -54,11 +54,11 @@ impl ImageFormat {
 pub fn export_image(source: &Path, format: ImageFormat) -> Result<PathBuf, EditError> {
     clipper_core::init()?;
     let png = std::fs::read(source)?;
-    // Told by the header, before anything is decoded: a picture too large
-    // for the format may also be too large to decode.
+    // Told by the header, before anything is decoded or any room made for
+    // it: a picture too large for the format, or too large to decode.
     let max = format.max_side();
     if let Some((width, height)) = png_size(&png)
-        && (width > max || height > max)
+        && (width > max || height > max || bgra_len(width, height).is_none())
     {
         return Err(EditError::TooLarge { width, height, max });
     }
@@ -76,19 +76,6 @@ pub fn export_image(source: &Path, format: ImageFormat) -> Result<PathBuf, EditE
         let _ = std::fs::remove_file(&part_path);
     }
     written
-}
-
-/// (width, height) of the PNG file whose bytes are `png`, read in its
-/// `IHDR` chunk (always the first); `None` when the bytes do not start as a
-/// PNG file does.
-fn png_size(png: &[u8]) -> Option<(u32, u32)> {
-    const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
-    if png.get(..8)? != SIGNATURE || png.get(12..16)? != b"IHDR" {
-        return None;
-    }
-    let width = u32::from_be_bytes(png.get(16..20)?.try_into().ok()?);
-    let height = u32::from_be_bytes(png.get(20..24)?.try_into().ok()?);
-    Some((width, height))
 }
 
 /// A picture encoded, not yet written.
@@ -432,6 +419,32 @@ mod tests {
         assert_eq!(files_in(dir.path()), ["x.png"]);
         assert_eq!(png_size(b"not a PNG"), None);
         assert_eq!(png_size(&bytes), Some((100_000, 100_000)));
+
+        // Sides a JPEG may have, but 14 GB of pixels: refused by the header
+        // too, never allocated.
+        bytes[16..20].copy_from_slice(&60_000u32.to_be_bytes());
+        bytes[20..24].copy_from_slice(&60_000u32.to_be_bytes());
+        // With its checksum and the start of the picture data, so that a
+        // decoder would believe the header and want the room for the pixels.
+        let mut crc = u32::MAX;
+        for &byte in &bytes[12..29] {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
+            }
+        }
+        bytes[29..33].copy_from_slice(&(!crc).to_be_bytes());
+        bytes.extend_from_slice(&[0, 0, 0, 0, b'I', b'D', b'A', b'T', 0x35, 0xaf, 0x06, 0x1e]);
+        std::fs::write(&png, &bytes).unwrap();
+        assert!(matches!(
+            export_image(&png, ImageFormat::Jpeg),
+            Err(EditError::TooLarge {
+                width: 60_000,
+                height: 60_000,
+                max: 65_500
+            })
+        ));
+        assert_eq!(files_in(dir.path()), ["x.png"]);
     }
 
     #[test]

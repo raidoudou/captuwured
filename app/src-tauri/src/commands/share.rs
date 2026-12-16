@@ -15,7 +15,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -535,43 +534,94 @@ pub(crate) fn shares_clear_impl(
     Ok(deleted)
 }
 
+/// What [`GoneFiles`] asks the disk: the real one ([`RealDisk`]), or a fake
+/// in the tests.
+trait Disk {
+    fn exists(&self, path: &Path) -> bool;
+    fn is_dir(&self, path: &Path) -> bool;
+    /// [`clipper_library::volume_offline`].
+    fn volume_offline(&self, path: &Path) -> bool;
+}
+
+struct RealDisk;
+
+impl Disk for RealDisk {
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn volume_offline(&self, path: &Path) -> bool {
+        clipper_library::volume_offline(path)
+    }
+}
+
 /// Whether the files of media are gone, as the library rescan tells it: a
 /// file that cannot be reached is not gone. Under the library root while
 /// the root is not there (unplugged disk, share away), or on a drive or a
 /// share that cannot be reached now: nothing says the file is gone.
-struct GoneFiles {
+struct GoneFiles<'a> {
+    disk: &'a dyn Disk,
     root: PathBuf,
     root_reached: bool,
     /// Whether each drive or share (the first component of the paths)
     /// cannot be reached, asked once: a share that is away answers slowly.
-    offline: HashMap<OsString, bool>,
+    offline: HashMap<String, bool>,
 }
 
-impl GoneFiles {
+impl GoneFiles<'static> {
     fn new(root: PathBuf) -> Self {
-        let root_reached = root.is_dir();
+        GoneFiles::with_disk(root, &RealDisk)
+    }
+}
+
+impl<'a> GoneFiles<'a> {
+    fn with_disk(root: PathBuf, disk: &'a dyn Disk) -> Self {
+        let root_reached = disk.is_dir(&root);
         Self {
+            disk,
             root,
             root_reached,
             offline: HashMap::new(),
         }
     }
 
+    /// The root or the volume first (asked once each), then the file: the
+    /// files of a NAS that is away are never looked at one by one.
     fn is_gone(&mut self, path: &Path) -> bool {
-        if path.exists() {
-            return false;
+        if under_ignoring_case(path, &self.root) {
+            // The root there, its volume is too.
+            return self.root_reached && !self.disk.exists(path);
         }
-        if !self.root_reached && path.starts_with(&self.root) {
-            return false;
+        if let Some(volume) = path.components().next() {
+            let disk = self.disk;
+            let key = volume.as_os_str().to_string_lossy().to_lowercase();
+            let offline = *self
+                .offline
+                .entry(key)
+                .or_insert_with(|| disk.volume_offline(path));
+            if offline {
+                return false;
+            }
         }
-        let Some(volume) = path.components().next() else {
-            return true;
-        };
-        !*self
-            .offline
-            .entry(volume.as_os_str().to_owned())
-            .or_insert_with(|| clipper_library::volume_offline(path))
+        !self.disk.exists(path)
     }
+}
+
+/// Whether `path` is `root` or under it, case ignored as Windows ignores it.
+fn under_ignoring_case(path: &Path, root: &Path) -> bool {
+    let mut path = path.components();
+    root.components().all(|part| {
+        path.next().is_some_and(|other| {
+            part.as_os_str()
+                .to_string_lossy()
+                .to_lowercase()
+                .eq(&other.as_os_str().to_string_lossy().to_lowercase())
+        })
+    })
 }
 
 /// « Copier le lien »: the link of the media `id` (its last share done

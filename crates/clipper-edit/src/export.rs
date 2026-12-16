@@ -13,12 +13,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use clipper_core::mux::StreamParams;
-use clipper_core::replay::{EncodedPacket, StreamKind};
+use clipper_core::replay::StreamKind;
 use ffmpeg_next::format::context::Input;
 use ffmpeg_next::{self as ff, Packet, Rescale, codec, ffi};
 
-use crate::audio::{audio_streams, render_audio_with};
+use crate::audio::{AudioPacket, audio_streams, render_audio_with};
 use crate::mux::Writer;
+use crate::opus::set_end_padding;
 use crate::source::{MICROS, VideoStream, failed, invalid, open, video_stream};
 use crate::video::export_precise;
 use crate::{EditError, ExportPlan, Quality, SourceInfo};
@@ -219,15 +220,15 @@ fn seek(input: &mut Input, video: &VideoStream, timestamp: i64) -> Result<(), Ed
 /// The rendered sound of a copy, written between its pictures.
 pub(crate) struct Sound<'a> {
     /// `(stream of the copy, packet)`, in dts order.
-    packets: Vec<(usize, &'a EncodedPacket)>,
+    packets: Vec<(usize, &'a AudioPacket)>,
     next: usize,
 }
 
 impl<'a> Sound<'a> {
     /// `tracks`: the packets of each audio track of the copy, whose streams
     /// follow each other from `first_stream` (1 after a video, 0 without).
-    pub(crate) fn new(tracks: &'a [Vec<EncodedPacket>], first_stream: usize) -> Sound<'a> {
-        let mut packets: Vec<(usize, &EncodedPacket)> = tracks
+    pub(crate) fn new(tracks: &'a [Vec<AudioPacket>], first_stream: usize) -> Sound<'a> {
+        let mut packets: Vec<(usize, &AudioPacket)> = tracks
             .iter()
             .enumerate()
             .flat_map(|(track, packets)| {
@@ -237,7 +238,7 @@ impl<'a> Sound<'a> {
             })
             .collect();
         // Stable: each track keeps its order.
-        packets.sort_by_key(|(_, packet)| packet.dts);
+        packets.sort_by_key(|(_, packet)| packet.packet.dts);
         Sound { packets, next: 0 }
     }
 
@@ -248,7 +249,7 @@ impl<'a> Sound<'a> {
         dts_us: i64,
     ) -> Result<(), EditError> {
         while let Some(&(_, encoded)) = self.packets.get(self.next) {
-            if encoded.dts > dts_us {
+            if encoded.packet.dts > dts_us {
                 break;
             }
             self.write_next(writer)?;
@@ -274,9 +275,10 @@ impl<'a> Sound<'a> {
 
     /// Writes the next packet, if one is left.
     fn write_next(&mut self, writer: &mut Writer) -> Result<(), EditError> {
-        let Some(&(stream, encoded)) = self.packets.get(self.next) else {
+        let Some(&(stream, audio)) = self.packets.get(self.next) else {
             return Ok(());
         };
+        let encoded = &audio.packet;
         let mut packet = Packet::copy(&encoded.data);
         packet.set_pts(Some(encoded.pts));
         packet.set_dts(Some(encoded.dts));
@@ -284,8 +286,86 @@ impl<'a> Sound<'a> {
         if encoded.keyframe {
             packet.set_flags(codec::packet::Flags::KEY);
         }
+        // The silence at the end of the last frame of an Opus track: said
+        // to the muxer, for players not to play it.
+        set_end_padding(&mut packet, audio.end_padding)?;
         writer.write(stream, packet, MICROS)?;
         self.next += 1;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use clipper_core::audio::{CHANNELS, SAMPLE_RATE};
+
+    use super::*;
+    use crate::Container;
+    use crate::opus::OpusEncoder;
+
+    /// Samples (per channel) of the first audio track of the file at
+    /// `path`, as the `ffmpeg` of the `PATH` decodes it: what a player
+    /// plays.
+    fn decoded_samples(path: &Path) -> usize {
+        let out = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(path)
+            .args([
+                "-map", "0:a:0", "-f", "f32le", "-ar", "48000", "-ac", "2", "-",
+            ])
+            .output()
+            .expect("failed to run ffmpeg (is it on PATH?)");
+        assert!(
+            out.status.success(),
+            "ffmpeg could not decode {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout.len() / (4 * CHANNELS)
+    }
+
+    /// A WebM whose Opus track is `samples` samples of a 440 Hz tone, written
+    /// as an export writes its sound; returns how many samples it plays.
+    fn opus_webm_plays(samples: usize) -> usize {
+        let mut encoder = OpusEncoder::new(0, 128_000, 0).unwrap();
+        let tone: Vec<f32> = (0..samples)
+            .flat_map(|n| {
+                let t = n as f64 / f64::from(SAMPLE_RATE);
+                let v = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * t).sin()) as f32;
+                [v, v]
+            })
+            .collect();
+        let mut packets = Vec::new();
+        for chunk in tone.chunks(4_800 * CHANNELS) {
+            packets.extend(encoder.push(chunk).unwrap());
+        }
+        packets.extend(encoder.flush().unwrap());
+        let tracks = [packets];
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("son.webm");
+        let streams = [encoder.stream_params("Mix", true)];
+        let mut writer = Writer::create(&path, &streams, Container::Webm, false).unwrap();
+        let mut sound = Sound::new(&tracks, 0);
+        sound.write_until(&mut writer, i64::MAX).unwrap();
+        let written = writer.finish().unwrap();
+        decoded_samples(&written)
+    }
+
+    /// The silence the Opus encoder fills its last frame with is not played:
+    /// the sound of a WebM lasts what was asked, not up to 20 ms more.
+    #[test]
+    fn a_webm_does_not_end_with_the_padding_of_opus() {
+        // 4.4 s (the copy of the export tests), a length that ends 1 sample
+        // into a frame, and one that fills its last frame but for 1 sample.
+        for samples in [211_200, 48_000 - 311, 48_000 + 647 - 960] {
+            let played = opus_webm_plays(samples);
+            assert!(
+                played.abs_diff(samples) <= 1,
+                "{samples} samples asked, {played} played"
+            );
+        }
     }
 }

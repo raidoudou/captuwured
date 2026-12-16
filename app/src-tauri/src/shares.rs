@@ -501,10 +501,22 @@ impl ShareEnv for AppHandle {
     }
 }
 
-/// The picture of the PNG file `path`, and the file itself.
+/// The picture of the PNG file `path`, and the file itself. A picture whose
+/// header claims more pixels than are ever decoded is refused in French,
+/// like the export of a screenshot refuses it.
 fn decode_png(path: &Path) -> Result<(BgraImage, Vec<u8>), String> {
+    use clipper_core::screenshot::{bgra_len, png_size};
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let bytes = std::fs::read(path).map_err(|e| failed(&e))?;
+    if let Some((width, height)) = png_size(&bytes)
+        && bgra_len(width, height).is_none()
+    {
+        tracing::warn!(
+            "{}: a {width}x{height} picture is too large to decode",
+            path.display()
+        );
+        return Err("Cette image est trop grande.".into());
+    }
     let image = clipper_core::screenshot::decode_png(&bytes).map_err(|e| failed(&e))?;
     Ok((image, bytes))
 }

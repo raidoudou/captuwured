@@ -85,22 +85,14 @@ pub fn proxy_filter(width: u32) -> String {
     }
 }
 
-/// Video filter of an animated GIF, `width` × `height`, 15 pictures per
-/// second: `base` (the video filter of the plan) without its NV12 end, then
-/// the rate, the size, and the 256 colours of each picture (`palettegen`,
-/// `paletteuse`). The pictures come out in `pal8`.
-pub fn gif_filter(base: &str, width: u32, height: u32) -> String {
-    gif_filter_at(base, width, height, (GIF_FPS, 1))
-}
+/// Name of the input of [`gif_filter_at`] that takes the palette.
+pub const GIF_PALETTE_INPUT: &str = "pal";
 
-/// [`gif_filter`] at `fps` pictures per second (`(numerator, denominator)`):
-/// the rate of a clip slower than a GIF.
-///
-/// Each picture gets a palette of its own (`stats_mode=single`, `new=1`):
-/// the pictures go through the graph one by one. One palette for the whole
-/// GIF would be known only after its last picture, and every picture would
-/// wait for it in memory (2 MB each, 9 GB for 5 minutes).
-pub fn gif_filter_at(base: &str, width: u32, height: u32, fps: (i32, i32)) -> String {
+/// What both passes of a GIF do to the pictures of the plan: `base` (its
+/// video filter) without its NV12 end, then the rate and the size. The two
+/// passes must see the very same pictures: the palette of the first is the
+/// one of the pictures of the second.
+fn gif_pictures(base: &str, width: u32, height: u32, fps: (i32, i32)) -> String {
     // One scaler does the size and the RGB: no NV12 in between.
     let head = base.strip_suffix("format=nv12").unwrap_or(base);
     let head = head.strip_suffix(',').unwrap_or(head);
@@ -109,8 +101,42 @@ pub fn gif_filter_at(base: &str, width: u32, height: u32, fps: (i32, i32)) -> St
         (num, 1) => num.to_string(),
         (num, den) => format!("{num}/{den}"),
     };
+    format!("{head}{sep}fps={rate},scale={width}:{height}:flags=lanczos")
+}
+
+/// First pass of an animated GIF, `width` × `height`, 15 pictures per
+/// second: see [`gif_palette_filter_at`].
+pub fn gif_palette_filter(base: &str, width: u32, height: u32) -> String {
+    gif_palette_filter_at(base, width, height, (GIF_FPS, 1))
+}
+
+/// First pass of an animated GIF at `fps` pictures per second
+/// (`(numerator, denominator)`: the rate of a clip slower than a GIF): the
+/// pictures of the GIF go through `palettegen`, which counts their colours
+/// and keeps none of them. One picture comes out, after the last one: the
+/// 256 colours of the whole GIF (16 × 16).
+pub fn gif_palette_filter_at(base: &str, width: u32, height: u32, fps: (i32, i32)) -> String {
     format!(
-        "{head}{sep}fps={rate},scale={width}:{height}:flags=lanczos,split[gif_a][gif_b];[gif_a]palettegen=stats_mode=single[gif_p];[gif_b][gif_p]paletteuse=new=1:dither=bayer:bayer_scale=4"
+        "{},palettegen=stats_mode=full",
+        gif_pictures(base, width, height, fps)
+    )
+}
+
+/// Second pass of an animated GIF, `width` × `height`, 15 pictures per
+/// second: see [`gif_filter_at`].
+pub fn gif_filter(base: &str, width: u32, height: u32) -> String {
+    gif_filter_at(base, width, height, (GIF_FPS, 1))
+}
+
+/// Second pass of an animated GIF at `fps` pictures per second: the same
+/// pictures as in [`gif_palette_filter_at`], drawn with the palette that
+/// pass gave (`paletteuse`), which enters the graph by a second input,
+/// [`GIF_PALETTE_INPUT`]; the pictures enter by `in`. They come out in
+/// `pal8`, one by one: none waits for the ones after it.
+pub fn gif_filter_at(base: &str, width: u32, height: u32, fps: (i32, i32)) -> String {
+    format!(
+        "[in]{}[gif_v];[gif_v][{GIF_PALETTE_INPUT}]paletteuse=dither=bayer:bayer_scale=4",
+        gif_pictures(base, width, height, fps)
     )
 }
 
@@ -238,19 +264,35 @@ mod tests {
     }
 
     #[test]
-    fn the_gif_filter_makes_a_palette() {
+    fn a_gif_is_filtered_in_two_passes() {
         let base = video_filter(&Format::Original { crop: None }, 1280, 720);
+        // Pass 1: one palette for the whole GIF, and no picture kept.
+        let palette = gif_palette_filter(&base, 852, 480);
+        assert_eq!(
+            palette,
+            "setsar=1,fps=15,scale=852:480:flags=lanczos,palettegen=stats_mode=full"
+        );
+        assert!(!palette.contains("paletteuse"), "{palette}");
+        assert!(!palette.contains("split"), "{palette}");
+        // Pass 2: the same pictures, drawn with the palette given.
         let filter = gif_filter(&base, 852, 480);
-        assert!(filter.contains("palettegen"), "{filter}");
-        assert!(filter.contains("paletteuse"), "{filter}");
-        assert!(filter.contains("fps=15"), "{filter}");
         assert_eq!(
             filter,
-            "setsar=1,fps=15,scale=852:480:flags=lanczos,split[gif_a][gif_b];[gif_a]palettegen=stats_mode=single[gif_p];[gif_b][gif_p]paletteuse=new=1:dither=bayer:bayer_scale=4"
+            "[in]setsar=1,fps=15,scale=852:480:flags=lanczos[gif_v];[gif_v][pal]paletteuse=dither=bayer:bayer_scale=4"
         );
+        assert!(!filter.contains("palettegen"), "{filter}");
+        // Not a palette per picture.
+        assert!(!filter.contains("new=1"), "{filter}");
+        assert!(!palette.contains("single"), "{palette}");
+        // Both passes filter the same pictures.
+        let pictures = "setsar=1,fps=15,scale=852:480:flags=lanczos";
+        assert!(palette.starts_with(pictures), "{palette}");
+        assert!(filter.starts_with(&format!("[in]{pictures}[")), "{filter}");
+
         // The pictures are not made NV12 on their way to the palette, and
         // the filter of the plan is kept: its crop, its vertical layout.
         assert!(!filter.contains("nv12"), "{filter}");
+        assert!(!palette.contains("nv12"), "{palette}");
         let crop = Rect {
             x: 100,
             y: 50,
@@ -260,23 +302,48 @@ mod tests {
         let base = video_filter(&Format::Original { crop: Some(crop) }, 1920, 1080);
         assert!(
             gif_filter(&base, 684, 480)
+                .starts_with("[in]crop=1000:700:100:50,setsar=1,fps=15,scale=684:480:"),
+            "{base}"
+        );
+        assert!(
+            gif_palette_filter(&base, 684, 480)
                 .starts_with("crop=1000:700:100:50,setsar=1,fps=15,scale=684:480:"),
             "{base}"
         );
         let base = video_filter_to(&Format::VerticalBlur, 1920, 1080, (270, 480));
         let filter = gif_filter(&base, 270, 480);
+        assert!(filter.starts_with("[in]split=2[bg][fg];"), "{filter}");
         assert!(
-            filter.contains("[b][f]overlay=0:(H-h)/2,fps=15,scale=270:480:flags=lanczos,split["),
+            filter.contains(
+                "[b][f]overlay=0:(H-h)/2,fps=15,scale=270:480:flags=lanczos[gif_v];[gif_v][pal]paletteuse="
+            ),
             "{filter}"
         );
-        // A clip slower than a GIF keeps its rate: no picture is repeated.
-        let slow = gif_filter_at("setsar=1,format=nv12", 640, 360, (10, 1));
-        assert!(slow.contains(",fps=10,"), "{slow}");
-        let slow = gif_filter_at("setsar=1,format=nv12", 640, 360, (10_000, 1_001));
-        assert!(slow.contains(",fps=10000/1001,"), "{slow}");
+        assert!(
+            gif_palette_filter(&base, 270, 480).ends_with(
+                "[b][f]overlay=0:(H-h)/2,fps=15,scale=270:480:flags=lanczos,palettegen=stats_mode=full"
+            ),
+            "{base}"
+        );
+        // A clip slower than a GIF keeps its rate, in both passes: no
+        // picture is repeated.
+        for slow in [
+            gif_filter_at("setsar=1,format=nv12", 640, 360, (10, 1)),
+            gif_palette_filter_at("setsar=1,format=nv12", 640, 360, (10, 1)),
+        ] {
+            assert!(slow.contains(",fps=10,"), "{slow}");
+        }
+        for slow in [
+            gif_filter_at("setsar=1,format=nv12", 640, 360, (10_000, 1_001)),
+            gif_palette_filter_at("setsar=1,format=nv12", 640, 360, (10_000, 1_001)),
+        ] {
+            assert!(slow.contains(",fps=10000/1001,"), "{slow}");
+        }
         // Without a filter before it.
-        assert!(gif_filter("", 640, 360).starts_with("fps=15,scale=640:360:"));
-        assert!(gif_filter("format=nv12", 640, 360).starts_with("fps=15,scale=640:360:"));
+        assert!(gif_filter("", 640, 360).starts_with("[in]fps=15,scale=640:360:"));
+        assert!(gif_filter("format=nv12", 640, 360).starts_with("[in]fps=15,scale=640:360:"));
+        assert!(gif_palette_filter("", 640, 360).starts_with("fps=15,scale=640:360:"));
+        assert!(gif_palette_filter("format=nv12", 640, 360).starts_with("fps=15,scale=640:360:"));
     }
 
     #[test]

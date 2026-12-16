@@ -6,18 +6,22 @@
 //! `start_us + sample × 10⁶ / 48 000`. The encoder's delay (the Opus
 //! pre-skip, 6.5 ms) is kept as reported: the first packet starts that much
 //! before `start_us`, and the stream parameters carry it (`initial_padding`,
-//! and the `OpusHead` in the extradata) for the muxer to write.
+//! and the `OpusHead` in the extradata) for the muxer to write. At the other
+//! end, libopus fills its last frame with silence: each packet says how much
+//! of it is padding ([`AudioPacket::end_padding`]), for the muxer to write
+//! too ([`set_end_padding`]).
 
 use std::ffi::c_int;
 use std::ptr;
 
-use clipper_core::audio::{CHANNELS, SAMPLE_RATE};
+use clipper_core::audio::{CHANNELS, SAMPLE_RATE, split_frames};
 use clipper_core::mux::StreamParams;
 use clipper_core::replay::{EncodedPacket, StreamKind};
-use ffmpeg_next::packet::Mut as _;
+use ffmpeg_next::packet::{Mut as _, Ref as _};
 use ffmpeg_next::{Packet, codec, ffi, frame};
 
 use crate::EditError;
+use crate::audio::AudioPacket;
 
 /// Encoder time base: one tick per sample.
 const SAMPLES: ffi::AVRational = ffi::AVRational {
@@ -146,7 +150,7 @@ impl OpusEncoder {
 
     /// Encodes interleaved stereo samples (`L R L R…`, any whole number of
     /// sample pairs). Returns the packets the encoder produced so far.
-    pub(crate) fn push(&mut self, interleaved: &[f32]) -> Result<Vec<EncodedPacket>, EditError> {
+    pub(crate) fn push(&mut self, interleaved: &[f32]) -> Result<Vec<AudioPacket>, EditError> {
         if !interleaved.len().is_multiple_of(CHANNELS) {
             return Err(EditError::Invalid(format!(
                 "{} samples is not a whole number of stereo frames",
@@ -158,31 +162,19 @@ impl OpusEncoder {
         }
         let mut out = Vec::new();
         let frame_len = self.frame_size * CHANNELS;
-        let mut input = interleaved;
-        // Complete the pending partial frame first.
-        if !self.pending.is_empty() {
-            let take = (frame_len - self.pending.len()).min(input.len());
-            self.pending.extend_from_slice(&input[..take]);
-            input = &input[take..];
-            if self.pending.len() < frame_len {
-                return Ok(out);
-            }
-            let pending = std::mem::take(&mut self.pending);
-            self.send(&pending, &mut out)?;
-            self.pending = pending;
-            self.pending.clear();
-        }
-        let mut chunks = input.chunks_exact(frame_len);
-        for chunk in &mut chunks {
-            self.send(chunk, &mut out)?;
-        }
-        self.pending.extend_from_slice(chunks.remainder());
+        // Taken out while the frames are sent: `send` borrows the encoder.
+        let mut pending = std::mem::take(&mut self.pending);
+        let sent = split_frames(&mut pending, interleaved, frame_len, |frame| {
+            self.send(frame, &mut out)
+        });
+        self.pending = pending;
+        sent?;
         Ok(out)
     }
 
     /// Encodes the remaining samples and drains the encoder. Further pushes
     /// are refused; flushing again returns nothing.
-    pub(crate) fn flush(&mut self) -> Result<Vec<EncodedPacket>, EditError> {
+    pub(crate) fn flush(&mut self) -> Result<Vec<AudioPacket>, EditError> {
         let mut out = Vec::new();
         if !self.flushed && !self.pending.is_empty() {
             let mut last = std::mem::take(&mut self.pending);
@@ -214,7 +206,7 @@ impl OpusEncoder {
 
     /// Sends one frame (`interleaved.len() / CHANNELS` samples, at most
     /// `frame_size`), then drains the encoder into `out`.
-    fn send(&mut self, interleaved: &[f32], out: &mut Vec<EncodedPacket>) -> Result<(), EditError> {
+    fn send(&mut self, interleaved: &[f32], out: &mut Vec<AudioPacket>) -> Result<(), EditError> {
         let samples = interleaved.len() / CHANNELS;
         let nb_samples = c_int::try_from(samples).map_err(|_| err("audio frame too large"))?;
         let mut frame = frame::Audio::empty();
@@ -261,7 +253,7 @@ impl OpusEncoder {
     }
 
     /// Receives every packet currently available.
-    fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EditError> {
+    fn drain(&mut self, out: &mut Vec<AudioPacket>) -> Result<(), EditError> {
         let mut pkt = Packet::empty();
         loop {
             // SAFETY: the codec context is open and `pkt` is a valid packet.
@@ -283,16 +275,74 @@ impl OpusEncoder {
             };
             // Both ends converted from samples: no cumulative rounding drift.
             let pts_us = self.to_us(pts);
-            out.push(EncodedPacket {
-                stream: StreamKind::Audio(self.track),
-                data: pkt.data().unwrap_or_default().to_vec().into(),
-                pts: pts_us,
-                dts: pts_us,
-                duration: self.to_us(pts + samples) - pts_us,
-                keyframe: true,
+            out.push(AudioPacket {
+                packet: EncodedPacket {
+                    stream: StreamKind::Audio(self.track),
+                    data: pkt.data().unwrap_or_default().to_vec().into(),
+                    pts: pts_us,
+                    dts: pts_us,
+                    duration: self.to_us(pts + samples) - pts_us,
+                    keyframe: true,
+                },
+                end_padding: end_padding(&pkt),
             });
         }
     }
+}
+
+/// Size of an `AV_PKT_DATA_SKIP_SAMPLES` side data: the samples to skip at
+/// the start (`u32`, little endian), those to drop at the end (the same),
+/// and one byte each for why.
+const SKIP_SAMPLES_LEN: usize = 10;
+
+/// The samples at the end of `packet` that are padding, as the encoder says
+/// (`AV_PKT_DATA_SKIP_SAMPLES`): libopus only codes whole frames, fills the
+/// last one with silence and declares that silence here. 0 when it says
+/// nothing.
+fn end_padding(packet: &Packet) -> u32 {
+    let mut size = 0;
+    // SAFETY: `packet` is a valid packet; the side data returned, if any,
+    // holds `size` bytes and lives as long as the packet.
+    unsafe {
+        let data = ffi::av_packet_get_side_data(
+            packet.as_ptr(),
+            ffi::AVPacketSideDataType::AV_PKT_DATA_SKIP_SAMPLES,
+            &mut size,
+        );
+        if data.is_null() || size < SKIP_SAMPLES_LEN {
+            return 0;
+        }
+        let bytes = std::slice::from_raw_parts(data, SKIP_SAMPLES_LEN);
+        u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]])
+    }
+}
+
+/// Declares on `packet` that the last `samples` samples it decodes to are
+/// padding (`AV_PKT_DATA_SKIP_SAMPLES`): the Matroska muxer writes it as the
+/// `DiscardPadding` of the block, and players drop them. Nothing for 0.
+///
+/// Not tied to a container: the side data goes to whatever muxer writes
+/// the packet, and one that has no use for it leaves it out.
+pub(crate) fn set_end_padding(packet: &mut Packet, samples: u32) -> Result<(), EditError> {
+    if samples == 0 {
+        return Ok(());
+    }
+    // SAFETY: `packet` is a valid packet; the side data it allocates holds
+    // `SKIP_SAMPLES_LEN` writable bytes, owned by the packet.
+    unsafe {
+        let data = ffi::av_packet_new_side_data(
+            packet.as_mut_ptr(),
+            ffi::AVPacketSideDataType::AV_PKT_DATA_SKIP_SAMPLES,
+            SKIP_SAMPLES_LEN,
+        );
+        if data.is_null() {
+            return Err(err("av_packet_new_side_data failed"));
+        }
+        let bytes = std::slice::from_raw_parts_mut(data, SKIP_SAMPLES_LEN);
+        bytes.fill(0);
+        bytes[4..8].copy_from_slice(&samples.to_le_bytes());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -320,6 +370,10 @@ mod tests {
         packets.extend(encoder.flush().unwrap());
         assert!(encoder.flush().unwrap().is_empty());
         assert!(encoder.push(&[0.0; 2]).is_err());
+        // 48 312 samples with the pre-skip: 50 frames and 312 samples of a
+        // last one, whose 648 others are padding.
+        let padding: Vec<u32> = packets.iter().map(|p| p.end_padding).collect();
+        let packets: Vec<EncodedPacket> = packets.into_iter().map(|p| p.packet).collect();
 
         // 50 frames, and one more for the delay of the encoder.
         assert!(
@@ -373,6 +427,59 @@ mod tests {
             i32::from(u16::from_le_bytes([head[10], head[11]])),
             par.initial_padding
         );
+        // The silence that fills the last frame is declared, on it alone.
+        let held = (par.initial_padding as usize + SAMPLE_RATE as usize) % 960;
+        let (last, others) = padding.split_last().unwrap();
+        assert!(others.iter().all(|&p| p == 0), "{padding:?}");
+        assert_eq!(*last as usize, (960 - held) % 960, "{padding:?}");
+    }
+
+    /// The pre-skip of a new encoder, in samples.
+    fn pre_skip() -> usize {
+        let encoder = OpusEncoder::new(0, 128_000, 0).unwrap();
+        // SAFETY: the context is open while `encoder` lives.
+        let padding = unsafe { (*encoder.codec.0).initial_padding };
+        usize::try_from(padding).unwrap()
+    }
+
+    /// Whatever the length of the track, a decoder that drops the pre-skip
+    /// at the start and the padding declared at the end gives the samples
+    /// pushed, to the sample.
+    #[test]
+    fn the_padding_of_the_last_frame_is_declared() {
+        let pre_skip = pre_skip();
+        assert!(pre_skip < 960, "pre-skip {pre_skip}");
+        // The last: the pre-skip and the samples fill whole frames.
+        for samples in [1, 959, 960, 48_100, 211_200, 960 * 10 - pre_skip] {
+            let mut encoder = OpusEncoder::new(0, 128_000, 0).unwrap();
+            let sound = vec![0.0f32; samples * CHANNELS];
+            let mut packets = Vec::new();
+            for chunk in sound.chunks(4_800 * CHANNELS) {
+                packets.extend(encoder.push(chunk).unwrap());
+            }
+            packets.extend(encoder.flush().unwrap());
+
+            let decoded = packets.len() * 960;
+            let padding: usize = packets.iter().map(|p| p.end_padding as usize).sum();
+            assert_eq!(
+                decoded - pre_skip - padding,
+                samples,
+                "{samples} samples: {} packets, {padding} of padding",
+                packets.len()
+            );
+            // Only the last packet is padded, and never whole.
+            let (last, others) = packets.split_last().unwrap();
+            assert!(others.iter().all(|p| p.end_padding == 0), "{samples}");
+            assert!(last.end_padding < 960, "{samples}: {}", last.end_padding);
+            assert_eq!(
+                last.end_padding as usize,
+                (960 - (pre_skip + samples) % 960) % 960,
+                "{samples} samples"
+            );
+            // And the times say the same: the sound ends where it ends.
+            let end_us = (samples as i64 * 1_000_000 + 24_000) / 48_000;
+            assert_eq!(last.packet.pts + last.packet.duration, end_us, "{samples}");
+        }
     }
 
     #[test]

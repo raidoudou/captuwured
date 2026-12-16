@@ -1255,7 +1255,7 @@ mod tests {
         header.extend_from_slice(&100_000u32.to_be_bytes());
         header.extend_from_slice(&100_000u32.to_be_bytes());
         header.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
-        fs::write(&shot.path, header).unwrap();
+        fs::write(&shot.path, &header).unwrap();
         for format in [ImageFormat::Jpeg, ImageFormat::Webp] {
             assert_eq!(
                 library_export_image_impl(&state, shot.id, format).unwrap_err(),
@@ -1263,6 +1263,15 @@ mod tests {
                 "{format:?}"
             );
         }
+
+        // Sides a JPEG may have, but gigabytes of pixels.
+        header[16..20].copy_from_slice(&60_000u32.to_be_bytes());
+        header[20..24].copy_from_slice(&60_000u32.to_be_bytes());
+        fs::write(&shot.path, header).unwrap();
+        assert_eq!(
+            library_export_image_impl(&state, shot.id, ImageFormat::Jpeg).unwrap_err(),
+            too_large
+        );
         let mut names: Vec<_> = fs::read_dir(root.join("Jeu"))
             .unwrap()
             .map(|e| e.unwrap().file_name())

@@ -21,7 +21,7 @@ mod share;
 mod source;
 mod video;
 
-pub use audio::{mix_into, render_audio};
+pub use audio::{AudioPacket, mix_into, render_audio};
 pub use encode::AmfSoftEncoder;
 pub use export::export;
 pub use filters::{even, proxy_filter, video_filter};
@@ -57,8 +57,11 @@ pub enum EditError {
     /// A request that cannot be carried out as given (sizes, edit model…).
     #[error("{0}")]
     Invalid(String),
-    /// A picture larger than its export format allows.
-    #[error("a {width}x{height} picture is too large for this format ({max} pixels a side at most)")]
+    /// A picture larger than its export format allows (`max` pixels a
+    /// side), or with more pixels than are ever decoded.
+    #[error(
+        "a {width}x{height} picture is too large: at most {max} pixels a side in this format, and a bounded number of pixels to decode"
+    )]
     TooLarge { width: u32, height: u32, max: u32 },
     #[error(transparent)]
     Core(#[from] clipper_core::CoreError),

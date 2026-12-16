@@ -1021,6 +1021,109 @@ fn a_file_on_a_drive_out_of_reach_is_not_gone() {
 }
 
 #[test]
+fn unavailable_compares_the_library_root_case_ignored() {
+    let temp = tempfile::tempdir().unwrap();
+    let ids = {
+        let state = state_in(temp.path());
+        shared(
+            &state,
+            temp.path(),
+            &["a.png"],
+            &[("a.png", "fireshare", ShareStage::Done, None)],
+        )
+    };
+    // The library root written in another case than the paths of its
+    // media (`…\LIB` and `…\lib\Jeu\a.png`), then away.
+    let library = Library::open(&temp.path().join("library.db"), temp.path().join("LIB")).unwrap();
+    let state = AppState::for_tests(temp.path(), Ok(library));
+    std::fs::rename(temp.path().join("lib"), temp.path().join("away")).unwrap();
+
+    let cleared = shares_clear_impl(&state, &Recorder::default(), ShareClear::Unavailable).unwrap();
+
+    assert!(cleared.is_empty());
+    assert_eq!(left(&state), ids);
+}
+
+/// The disk of [`GoneFiles`] in the tests: which folders and files are
+/// there, which volumes are away, and every question asked.
+#[derive(Default)]
+struct FakeDisk {
+    dirs: Vec<PathBuf>,
+    files: Vec<PathBuf>,
+    offline: Vec<String>,
+    asked: RefCell<Vec<String>>,
+}
+
+impl Disk for FakeDisk {
+    fn exists(&self, path: &Path) -> bool {
+        self.asked
+            .borrow_mut()
+            .push(format!("exists {}", path.display()));
+        self.files.iter().any(|file| file == path)
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        self.asked
+            .borrow_mut()
+            .push(format!("is_dir {}", path.display()));
+        self.dirs.iter().any(|dir| dir == path)
+    }
+
+    fn volume_offline(&self, path: &Path) -> bool {
+        self.asked
+            .borrow_mut()
+            .push(format!("volume {}", path.display()));
+        let volume = path.components().next().unwrap();
+        let volume = volume.as_os_str().to_string_lossy().to_lowercase();
+        self.offline.contains(&volume)
+    }
+}
+
+#[test]
+fn a_library_root_out_of_reach_is_asked_once_and_its_files_never() {
+    let disk = FakeDisk::default();
+    let mut gone = GoneFiles::with_disk(PathBuf::from(r"\\nas\clips\Captuwured"), &disk);
+    for path in [
+        r"\\nas\clips\Captuwured\Jeu\a.mp4",
+        r"\\NAS\Clips\captuwured\Jeu\b.mp4",
+        r"\\nas\clips\Captuwured\Autre\c.png",
+    ] {
+        assert!(!gone.is_gone(Path::new(path)), "{path}");
+    }
+    assert_eq!(
+        *disk.asked.borrow(),
+        [r"is_dir \\nas\clips\Captuwured"],
+        "one check of the root, no file looked at"
+    );
+}
+
+#[test]
+fn a_volume_out_of_reach_is_asked_once_and_its_files_never() {
+    let disk = FakeDisk {
+        dirs: vec![PathBuf::from(r"C:\Clips")],
+        files: vec![PathBuf::from(r"C:\Clips\Jeu\here.mp4")],
+        offline: vec![r"\\nas\old".into()],
+        ..FakeDisk::default()
+    };
+    let mut gone = GoneFiles::with_disk(PathBuf::from(r"C:\Clips"), &disk);
+    // Outside the library, on a share away: kept, its files never looked at.
+    assert!(!gone.is_gone(Path::new(r"\\nas\old\Jeu\a.mp4")));
+    assert!(!gone.is_gone(Path::new(r"\\NAS\Old\Jeu\b.mp4")));
+    // In the library, which is there: looked at.
+    assert!(!gone.is_gone(Path::new(r"C:\Clips\Jeu\here.mp4")));
+    assert!(gone.is_gone(Path::new(r"c:\clips\Jeu\deleted.mp4")));
+    assert_eq!(
+        *disk.asked.borrow(),
+        [
+            r"is_dir C:\Clips",
+            r"volume \\nas\old\Jeu\a.mp4",
+            r"exists C:\Clips\Jeu\here.mp4",
+            r"exists c:\clips\Jeu\deleted.mp4",
+        ]
+    );
+}
+
+#[test]
 fn clearing_tells_the_ids() {
     let temp = tempfile::tempdir().unwrap();
     let state = state_in(temp.path());

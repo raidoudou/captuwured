@@ -2389,4 +2389,21 @@ fn a_png_is_decoded_for_the_clipboard_and_made_a_jpeg() {
     assert_eq!(written[..3], [0xff, 0xd8, 0xff], "a JPEG file");
     assert!(decode_png(&temp.path().join("absent.png")).is_err());
     assert!(decode_png(&jpeg).is_err());
+
+    // A file whose header claims 100 000 x 100 000 pixels is refused, not
+    // given 40 GB.
+    let mut huge = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+    huge.extend_from_slice(&13u32.to_be_bytes());
+    huge.extend_from_slice(b"IHDR");
+    huge.extend_from_slice(&100_000u32.to_be_bytes());
+    huge.extend_from_slice(&100_000u32.to_be_bytes());
+    huge.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    std::fs::write(&png, huge).unwrap();
+    // Told in French, like the export of a screenshot does.
+    let refused = decode_png(&png).unwrap_err();
+    assert_eq!(refused, "Cette image est trop grande.");
+    assert_eq!(
+        png_to_jpeg(&png, &jpeg).unwrap_err(),
+        "Cette image est trop grande."
+    );
 }

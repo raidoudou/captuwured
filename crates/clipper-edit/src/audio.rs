@@ -49,6 +49,20 @@ pub fn mix_into(out: &mut [f32], inputs: &[(&[f32], f32)]) {
     }
 }
 
+/// One packet of the sound of a copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioPacket {
+    /// The packet, in µs; its duration is that of the sound it holds.
+    pub packet: EncodedPacket,
+    /// Samples (per channel, at 48 kHz) the decoder gives at the end of the
+    /// packet that are not sound of the copy: the silence an encoder that
+    /// only codes whole frames (Opus) fills its last frame with. Non-zero at
+    /// most on the last packet of an Opus track (0 there too when its sound
+    /// fills whole frames). The file says so (`DiscardPadding` in a
+    /// WebM) and players drop them.
+    pub end_padding: u32,
+}
+
 /// The encoder of one track of the copy: both take interleaved stereo
 /// samples at 48 kHz and give packets in µs.
 enum Encoder {
@@ -57,16 +71,16 @@ enum Encoder {
 }
 
 impl Encoder {
-    fn push(&mut self, interleaved: &[f32]) -> Result<Vec<EncodedPacket>, EditError> {
+    fn push(&mut self, interleaved: &[f32]) -> Result<Vec<AudioPacket>, EditError> {
         match self {
-            Encoder::Aac(encoder) => Ok(encoder.push(interleaved)?),
+            Encoder::Aac(encoder) => Ok(whole(encoder.push(interleaved)?)),
             Encoder::Opus(encoder) => encoder.push(interleaved),
         }
     }
 
-    fn flush(&mut self) -> Result<Vec<EncodedPacket>, EditError> {
+    fn flush(&mut self) -> Result<Vec<AudioPacket>, EditError> {
         match self {
-            Encoder::Aac(encoder) => Ok(encoder.flush()?),
+            Encoder::Aac(encoder) => Ok(whole(encoder.flush()?)),
             Encoder::Opus(encoder) => encoder.flush(),
         }
     }
@@ -77,6 +91,18 @@ impl Encoder {
             Encoder::Opus(encoder) => encoder.stream_params(title, default),
         }
     }
+}
+
+/// Packets without padding at their end: those of the AAC encoder, whose
+/// last frame the MP4 muxer cuts by the duration of its packet.
+fn whole(packets: Vec<EncodedPacket>) -> Vec<AudioPacket> {
+    packets
+        .into_iter()
+        .map(|packet| AudioPacket {
+            packet,
+            end_padding: 0,
+        })
+        .collect()
 }
 
 /// The encoder, in `codec`, of the track `index` of the copy. An Opus track
@@ -105,14 +131,16 @@ pub(crate) fn audio_streams(plan: &ExportPlan) -> Result<Vec<StreamParams>, Edit
 
 /// The sound of the copy `plan` makes of the clip at `path`: for each track
 /// of `plan.audio`, its packets in `plan.audio_codec` (µs, at
-/// [`OutTrack::bitrate_bps`]). The kept parts (`plan.segments_us`) follow each other without a gap, the
-/// first sample at time 0; where a track of the source has no sound, the
-/// copy is silent. `cancel` is checked at every packet read.
+/// [`OutTrack::bitrate_bps`], with the padding at the end of an Opus track:
+/// [`AudioPacket::end_padding`]). The kept parts (`plan.segments_us`) follow
+/// each other without a gap, the first sample at time 0; where a track of
+/// the source has no sound, the copy is silent. `cancel` is checked at every
+/// packet read.
 pub fn render_audio(
     path: &Path,
     plan: &ExportPlan,
     cancel: &AtomicBool,
-) -> Result<Vec<Vec<EncodedPacket>>, EditError> {
+) -> Result<Vec<Vec<AudioPacket>>, EditError> {
     render_audio_with(path, plan, cancel, &mut |_| {})
 }
 
@@ -122,7 +150,7 @@ pub(crate) fn render_audio_with(
     plan: &ExportPlan,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
-) -> Result<Vec<Vec<EncodedPacket>>, EditError> {
+) -> Result<Vec<Vec<AudioPacket>>, EditError> {
     if plan.audio.is_empty() {
         return Ok(Vec::new());
     }
@@ -208,7 +236,7 @@ struct Out {
     encoder: Encoder,
     /// `(position in the sources, gain)` of what the track sums.
     inputs: Vec<(usize, f32)>,
-    packets: Vec<EncodedPacket>,
+    packets: Vec<AudioPacket>,
 }
 
 /// The rendering of the kept parts, one after the other.

@@ -236,11 +236,13 @@ fn webm_is_av1_and_opus() {
         assert!(stream.start_time_s.abs() <= 0.03, "{stream:?}");
     }
     // The tracks hold their sound, at their length: the tones of the clip,
-    // and the silence.
+    // and the silence. 4.4 s to the millisecond: the pre-skip of Opus is
+    // dropped at the start, and the silence that fills its last frame (up to
+    // 20 ms) at the end.
     for (track, wanted) in [(0, 0.5), (1, 0.5), (2, 0.0), (3, 0.5)] {
         let samples = decode_track(&copy, track);
         assert!(
-            (samples.len() as i64 - 211_200).abs() <= 2_400,
+            (samples.len() as i64 - 211_200).abs() <= 48,
             "track {track}: {} samples",
             samples.len()
         );
@@ -311,9 +313,7 @@ fn a_gif_is_15_fps_480p_without_sound() {
         probe.streams.iter().all(|s| s.codec_type != "audio"),
         "{probe:?}"
     );
-    // 4.4 s at 15 pictures per second: 66 pictures, each written once (67:
-    // the second picture of the clip takes the slot the third one leaves,
-    // see `Pacer`).
+    // 4.4 s at 15 pictures per second: 66 pictures, each written once.
     let wanted = plan.duration_ms as f64 / 1000.0;
     assert!(
         (probe.duration_s - wanted).abs() <= 0.1,
@@ -321,7 +321,7 @@ fn a_gif_is_15_fps_480p_without_sound() {
         probe.duration_s
     );
     let pictures = count_pictures(&copy);
-    assert!((66..=67).contains(&pictures), "{pictures} pictures");
+    assert_eq!(pictures, 66);
     // It plays again and again: the Netscape extension, 0 for ever.
     let bytes = std::fs::read(&copy).unwrap();
     assert!(bytes.starts_with(b"GIF89a"));
@@ -331,10 +331,125 @@ fn a_gif_is_15_fps_480p_without_sound() {
         "the GIF does not loop for ever"
     );
 
-    // Progress goes from 0 to 1 and never back.
+    // One palette for the whole GIF: the pictures hold only what changes
+    // from one to the next, and no palette of their own. Never larger than
+    // with a palette per picture (what this very GIF weighed then).
+    assert!(
+        bytes.len() <= GIF_SIZE_WITH_A_PALETTE_PER_PICTURE,
+        "the GIF weighs {} bytes",
+        bytes.len()
+    );
+    // The palette is in the header (the global colour table, 256 colours).
+    assert_eq!(bytes[10] & 0x87, 0x87, "no global palette of 256 colours");
+
+    // Progress goes from 0 to 1 and never back, through both passes: the
+    // palette is the first half, and nothing jumps over it.
     assert_eq!(steps.first(), Some(&0.0));
     assert_eq!(steps.last(), Some(&1.0));
     assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+    for half in [0.0..0.5f32, 0.5..1.0f32] {
+        let inside = steps.iter().filter(|step| half.contains(step)).count();
+        assert!(inside >= 30, "{inside} steps in {half:?}: {steps:?}");
+    }
+}
+
+/// Size of the GIF of `a_gif_is_15_fps_480p_without_sound` when each of its
+/// pictures had a palette of its own (`palettegen=stats_mode=single`,
+/// `paletteuse=new=1`), before the two passes, in bytes. Measured on the
+/// development machine: the clip of the test is made by the `ffmpeg` of the
+/// `PATH`, so another build of it may give another size.
+const GIF_SIZE_WITH_A_PALETTE_PER_PICTURE: usize = 3_945_007;
+
+#[test]
+fn a_gif_of_a_slow_clip_keeps_its_rate() {
+    // 10 pictures per second: fewer than a GIF may have.
+    let source = tmp("gif-slow").join(format!("{STEM}.mp4"));
+    let spec = ClipSpec {
+        fps: 10,
+        keyint: 10,
+        ..ClipSpec::default()
+    };
+    make_clip(&source, &spec);
+    let dir = source.parent().unwrap();
+    let info = analyze(&source).unwrap();
+    assert_eq!(info.fps, (10, 1));
+    let plan = plan(&cuts(&info, Container::Gif), &info, &source);
+    assert_eq!(plan.fps, (10, 1));
+    assert_eq!(plan.duration_ms, 4_400);
+
+    let cancel = AtomicBool::new(false);
+    let mut steps: Vec<f32> = Vec::new();
+    let copy = export(&source, &info, &plan, dir, &cancel, &mut |p| steps.push(p)).unwrap();
+
+    assert_eq!(
+        files(dir),
+        vec![format!("{STEM} (édité).gif"), format!("{STEM}.mp4")]
+    );
+    // A valid GIF, at the rate of the clip: no picture is repeated to make
+    // 15 a second.
+    let bytes = std::fs::read(&copy).unwrap();
+    assert!(bytes.starts_with(b"GIF89a"));
+    assert_eq!(bytes.last(), Some(&0x3B), "the GIF has no end");
+    let probe = ffprobe(&copy);
+    assert_eq!(probe.format_name, "gif", "{probe:?}");
+    assert_eq!(probe.streams.len(), 1, "{probe:?}");
+    let video = &probe.streams[0];
+    assert_eq!(video.codec_name, "gif");
+    assert_eq!((video.width, video.height), (640, 360));
+    assert_eq!(video.r_fps, 10.0, "{video:?}");
+    assert_eq!(video.avg_fps, 10.0, "{video:?}");
+    let wanted = plan.duration_ms as f64 / 1000.0;
+    assert!(
+        (probe.duration_s - wanted).abs() <= 0.1,
+        "duration {}",
+        probe.duration_s
+    );
+    // 4.4 s at 10 pictures per second.
+    let pictures = count_pictures(&copy);
+    assert_eq!(pictures, 44);
+
+    assert_eq!(steps.first(), Some(&0.0));
+    assert_eq!(steps.last(), Some(&1.0));
+    assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+}
+
+/// A minute of 1080p: 900 pictures of 852 × 480 in the GIF, 1.5 GB if they
+/// were all held for the palette. Run alone to read the peak memory of the
+/// process (`export_formats a_gif_of_a_minute --ignored`).
+#[test]
+#[ignore = "long: a minute of 1080p, decoded twice"]
+fn a_gif_of_a_minute_is_made_in_two_passes() {
+    let source = tmp("gif-long").join(format!("{STEM}.mp4"));
+    let spec = ClipSpec {
+        width: 1920,
+        height: 1080,
+        seconds: 60,
+        tracks: Vec::new(),
+        ..ClipSpec::default()
+    };
+    make_clip(&source, &spec);
+    let dir = source.parent().unwrap();
+    let info = analyze(&source).unwrap();
+    let mut state = cuts(&info, Container::Gif);
+    state.start_ms = 0;
+    state.end_ms = 60_000;
+    state.splits_ms = Vec::new();
+    state.removed_ms = Vec::new();
+    let plan = plan(&state, &info, &source);
+    assert_eq!((plan.width, plan.height), (852, 480));
+    assert_eq!(plan.duration_ms, 60_000);
+
+    let cancel = AtomicBool::new(false);
+    let mut steps: Vec<f32> = Vec::new();
+    let copy = export(&source, &info, &plan, dir, &cancel, &mut |p| steps.push(p)).unwrap();
+
+    let probe = ffprobe(&copy);
+    assert_eq!(probe.format_name, "gif", "{probe:?}");
+    assert_eq!(probe.streams[0].r_fps, 15.0, "{probe:?}");
+    let pictures = count_pictures(&copy);
+    assert_eq!(pictures, 900);
+    assert!(steps.windows(2).all(|w| w[0] <= w[1]));
+    assert_eq!(steps.last(), Some(&1.0));
 }
 
 #[test]
@@ -344,8 +459,9 @@ fn a_cancelled_gif_leaves_nothing() {
     let before = files(dir);
     let info = analyze(&source).unwrap();
     let plan = plan(&cuts(&info, Container::Gif), &info, &source);
-    // At the first step, then while the pictures are written.
-    for limit in [0.0, 0.5] {
+    // At the first step, in the first pass (the palette: nothing is written
+    // yet), between the two, then while the pictures are written.
+    for limit in [0.0, 0.25, 0.5, 0.75] {
         let cancel = AtomicBool::new(false);
         let result = export(&source, &info, &plan, dir, &cancel, &mut |p| {
             if p >= limit {
