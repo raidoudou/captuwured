@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte'
   import type { EditState } from '../lib/types'
   import { pieceAt, pieces } from './edit'
   import { formatClock, gaps, msToX, rulerTicks, xToMs, type Ranges } from './timeline'
@@ -163,7 +164,9 @@
         style:left={pct(piece.from)}
         style:width={pct(piece.to - piece.from)}
         aria-pressed={selected === i}
-        aria-label="Passage de {formatClock(piece.from)} à {formatClock(piece.to)}{piece.removed ? ', retiré' : ''}"
+        aria-label={piece.removed
+          ? t('editor.timeline.piece_removed', { from: formatClock(piece.from), to: formatClock(piece.to) })
+          : t('editor.timeline.piece', { from: formatClock(piece.from), to: formatClock(piece.to) })}
         onpointerdown={(e) => e.button === 0 && grab(e, 'head')}
         onclick={(e) => {
           // A pointer already selected it (`grab`); the keyboard comes here.
@@ -179,7 +182,7 @@
       style:left={pct(start)}
       role="slider"
       tabindex="0"
-      aria-label="Début du clip"
+      aria-label={t('editor.timeline.start')}
       aria-valuemin={0}
       aria-valuemax={duration}
       aria-valuenow={start}
@@ -192,7 +195,7 @@
       style:left={pct(end)}
       role="slider"
       tabindex="0"
-      aria-label="Fin du clip"
+      aria-label={t('editor.timeline.end')}
       aria-valuemin={0}
       aria-valuemax={duration}
       aria-valuenow={end}

@@ -1,6 +1,7 @@
 // The navigation column of the window: what it lists for the page shown.
 
 import type { NavEntry } from '../lib/AppFrame.svelte'
+import { t } from '../lib/i18n.svelte'
 import type { MediaKind, Page } from '../lib/types'
 
 /// Where the window is: its page and, for the library, the kind of media
@@ -19,10 +20,10 @@ export type Route = {
 /// The tabs of the page of a game.
 export type GameTab = 'media' | 'profile'
 
-/// Bibliothèque (children: Tout, Clips, Screenshots, Jeux), Éditeur, then
-/// Réglages at the foot, whose children are the sections of the settings
+/// Library (children: All, Clips, Screenshots, Games), Editor, then
+/// Settings at the foot, whose children are the sections of the settings
 /// while they are shown (`settingsSections`). Each entry asks `go` for its
-/// route.
+/// route. The labels are in the language in use: call it from a `$derived`.
 export function navEntries(
   route: Route,
   settingsSections: NavEntry[] | null,
@@ -38,16 +39,16 @@ export function navEntries(
   })
   return [
     {
-      label: 'Bibliothèque',
+      label: t('library.title'),
       icon: 'lib',
       active: library || games,
       onclick: () => go({ page: 'library', kind: null, reset: true }),
       children: [
-        view('Tout', null),
-        view('Clips', 'clip'),
-        view('Screenshots', 'screenshot'),
+        view(t('app.nav.all'), null),
+        view(t('library.filter.kind.clips'), 'clip'),
+        view(t('library.filter.kind.screenshots'), 'screenshot'),
         {
-          label: 'Jeux',
+          label: t('games.title'),
           icon: 'game',
           active: games,
           onclick: () => go({ page: 'games', kind: null }),
@@ -55,13 +56,13 @@ export function navEntries(
       ],
     },
     {
-      label: 'Éditeur',
+      label: t('editor.title'),
       icon: 'scissors',
       active: route.page === 'editor',
       onclick: () => go({ page: 'editor', kind: null }),
     },
     {
-      label: 'Réglages',
+      label: t('settings.title'),
       icon: 'gear',
       bottom: true,
       active: route.page === 'settings',

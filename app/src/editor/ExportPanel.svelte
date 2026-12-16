@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
 
   import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n.svelte'
   import Select from '../lib/Select.svelte'
   import type { Container, EditorView, EditState, ExportPlan, Preset, Quality } from '../lib/types'
   import { formatTag } from './edit'
@@ -47,10 +48,10 @@
     onclose: () => void
   } = $props()
 
-  const QUALITIES: { value: Quality; label: string }[] = [
-    { value: 'fast', label: 'Rapide' },
-    { value: 'precise', label: 'Précis' },
-  ]
+  let qualities: { value: Quality; label: string }[] = $derived([
+    { value: 'fast', label: t('editor.export.quality.fast') },
+    { value: 'precise', label: t('editor.export.quality.precise') },
+  ])
 
   let panel: HTMLElement
   let name = $state('')
@@ -80,7 +81,7 @@
     try {
       await onexport(name.trim())
     } catch (e) {
-      failure = refusal('L’export n’a pas démarré', e)
+      failure = refusal(t('editor.export.error.start'), e)
     } finally {
       starting = false
     }
@@ -93,7 +94,7 @@
     try {
       await onimport()
     } catch (e) {
-      // Already « Le préréglage n'a pas été importé : <raison> ».
+      // Already a whole sentence of the app, with its reason.
       importFailure = String(e)
     } finally {
       importing = false
@@ -117,15 +118,15 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <dialog class="panel" open bind:this={panel} aria-labelledby="export-t" onkeydown={onKey}>
   <header>
-    <h2 id="export-t" class="display">Exporter une copie</h2>
-    <button class="btn ghost x" aria-label="Fermer le panneau d’export" onclick={onclose}><Icon name="x" size={14} /></button>
+    <h2 id="export-t" class="display">{t('editor.export.title')}</h2>
+    <button class="btn ghost x" aria-label={t('editor.export.close')} onclick={onclose}><Icon name="x" size={14} /></button>
   </header>
 
   <dl>
-    <dt>Format</dt>
+    <dt>{t('editor.export.format')}</dt>
     <dd>{formatTag(edit.format, view.width, view.height)}</dd>
 
-    <dt><label for="export-container">Fichier</label></dt>
+    <dt><label for="export-container">{t('editor.export.file')}</label></dt>
     <dd>
       <Select
         id="export-container"
@@ -135,7 +136,7 @@
       />
     </dd>
 
-    <dt><label for="export-preset">Préréglage</label></dt>
+    <dt><label for="export-preset">{t('editor.export.preset')}</label></dt>
     <dd>
       <div class="preset">
         {#if presets.length > 1}
@@ -151,10 +152,10 @@
         <button
           class="btn sm"
           disabled={importing}
-          title="Ajouter un préréglage depuis un fichier .toml"
+          title={t('editor.export.import_hint')}
           onclick={() => void importPreset()}
         >
-          {importing ? 'Import…' : 'Importer…'}
+          {importing ? t('editor.export.importing') : t('editor.export.import')}
         </button>
       </div>
       {#if importFailure}
@@ -162,10 +163,10 @@
       {/if}
     </dd>
 
-    <dt id="quality-t">Qualité</dt>
+    <dt id="quality-t">{t('editor.export.quality')}</dt>
     <dd>
       <div class="seg" role="radiogroup" aria-labelledby="quality-t">
-        {#each QUALITIES as option (option.value)}
+        {#each qualities as option (option.value)}
           {@const off = option.value === 'fast' && !!refused}
           <label class:on={quality === option.value} class:off title={off ? (refused ?? '') : undefined}>
             <input
@@ -184,14 +185,14 @@
         {#if refused}
           {refused}
         {:else if quality === 'fast'}
-          La vidéo est copiée sans réencodage ; les coupes partent de l’image clé d’avant.
+          {t('editor.export.quality.fast_note')}
         {:else}
-          La vidéo est réencodée : coupes à l’image près, plus long.
+          {t('editor.export.quality.precise_note')}
         {/if}
       </p>
     </dd>
 
-    <dt><label for="export-name">Nom</label></dt>
+    <dt><label for="export-name">{t('editor.export.name')}</label></dt>
     <dd>
       <div class="name">
         <input
@@ -208,23 +209,23 @@
         <span class="ext">.{extension(plan?.container ?? edit.container)}</span>
       </div>
       <p class="note" id="export-where">
-        {#if blank && plan}Donnez un nom à la copie.{:else}À côté de l’original, dans le dossier {view.item.game}.{/if}
+        {#if blank && plan}{t('editor.export.name_missing')}{:else}{t('editor.export.where', { folder: view.item.game })}{/if}
       </p>
     </dd>
 
-    <dt>Copie</dt>
+    <dt>{t('editor.export.copy')}</dt>
     <dd>
       {#if plan}
         {describeCopy(plan, view.fps)}
       {:else if !planError}
-        <span class="muted">Calcul…</span>
+        <span class="muted">{t('editor.export.computing')}</span>
       {:else}
         —
       {/if}
     </dd>
 
     {#if gap.length > 0}
-      <dt>Écart</dt>
+      <dt>{t('editor.export.gap')}</dt>
       <dd>
         {#each gap as line (line)}<span class="gap">{line}</span>{/each}
       </dd>
@@ -237,17 +238,17 @@
     </ul>
   {/if}
   {#if planError}
-    <p class="error" role="alert">{refusal('Réglage refusé', planError)}</p>
+    <p class="error" role="alert">{refusal(t('editor.export.error.plan'), planError)}</p>
   {/if}
   {#if failure}
     <p class="error" role="alert">{failure}</p>
   {/if}
   {#if busy}
-    <p class="note">Un export est déjà en cours : attendez qu’il finisse.</p>
+    <p class="note">{t('editor.export.busy')}</p>
   {/if}
 
   <button class="btn pri go" disabled={!plan || busy || blank || starting} onclick={start}>
-    {starting ? 'Démarrage…' : 'Exporter une copie'}
+    {starting ? t('editor.export.starting') : t('editor.export.title')}
   </button>
 </dialog>
 

@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import type { NavEntry } from '../lib/AppFrame.svelte'
+import { speak } from '../lib/testLanguage'
 import { navEntries, type Route } from './nav'
 
 const go = () => {}
@@ -8,54 +9,63 @@ const labels = (entries: NavEntry[] | undefined) => (entries ?? []).map((e) => e
 const active = (entries: NavEntry[] | undefined) => (entries ?? []).filter((e) => e.active).map((e) => e.label)
 const at = (route: Route, sections: NavEntry[] | null = null) => navEntries(route, sections, go)
 
+afterEach(() => speak('en'))
+
 describe('the navigation column', () => {
-  it('Bibliothèque has its views as children, Réglages sits at the foot', () => {
+  it('Library has its views as children, Settings sits at the foot', () => {
     const nav = at({ page: 'library', kind: 'clip' })
-    expect(labels(nav)).toEqual(['Bibliothèque', 'Éditeur', 'Réglages'])
-    expect(active(nav)).toEqual(['Bibliothèque'])
-    expect(labels(nav[0].children)).toEqual(['Tout', 'Clips', 'Screenshots', 'Jeux'])
+    expect(labels(nav)).toEqual(['Library', 'Editor', 'Settings'])
+    expect(active(nav)).toEqual(['Library'])
+    expect(labels(nav[0].children)).toEqual(['All', 'Clips', 'Screenshots', 'Games'])
     expect(active(nav[0].children)).toEqual(['Clips'])
     expect(nav[2].bottom).toBe(true)
     expect(nav[2].children).toBeUndefined()
   })
 
-  it('the whole library: « Tout »', () => {
-    expect(active(at({ page: 'library', kind: null })[0].children)).toEqual(['Tout'])
+  it('is in French when the app is', () => {
+    speak('fr')
+    const nav = at({ page: 'library', kind: null })
+    expect(labels(nav)).toEqual(['Bibliothèque', 'Éditeur', 'Réglages'])
+    expect(labels(nav[0].children)).toEqual(['Tout', 'Clips', 'Screenshots', 'Jeux'])
+  })
+
+  it('the whole library: « All »', () => {
+    expect(active(at({ page: 'library', kind: null })[0].children)).toEqual(['All'])
     expect(active(at({ page: 'library', kind: 'screenshot' })[0].children)).toEqual(['Screenshots'])
   })
 
-  it('the games page: « Jeux » under Bibliothèque', () => {
+  it('the games page: « Games » under Library', () => {
     const nav = at({ page: 'games', kind: null })
-    expect(active(nav)).toEqual(['Bibliothèque'])
-    expect(active(nav[0].children)).toEqual(['Jeux'])
+    expect(active(nav)).toEqual(['Library'])
+    expect(active(nav[0].children)).toEqual(['Games'])
   })
 
-  it('the page of a game: « Jeux » under Bibliothèque, not « Tout »', () => {
+  it('the page of a game: « Games » under Library, not « All »', () => {
     for (const tab of ['media', 'profile'] as const) {
       const nav = at({ page: 'game', kind: null, game: 'Hades', tab })
-      expect(active(nav)).toEqual(['Bibliothèque'])
-      expect(active(nav[0].children)).toEqual(['Jeux'])
+      expect(active(nav)).toEqual(['Library'])
+      expect(active(nav[0].children)).toEqual(['Games'])
     }
   })
 
   it('the settings show their sections as children', () => {
     const sections: NavEntry[] = [
-      { label: 'Général', icon: 'home', active: true },
-      { label: 'Raccourcis', icon: 'kbd' },
+      { label: 'General', icon: 'home', active: true },
+      { label: 'Shortcuts', icon: 'kbd' },
     ]
     const nav = at({ page: 'settings', kind: null }, sections)
-    expect(active(nav)).toEqual(['Réglages'])
+    expect(active(nav)).toEqual(['Settings'])
     expect(nav[2].children).toBe(sections)
     expect(active(nav[0].children)).toEqual([])
   })
 
   it('the editor: no child active anywhere', () => {
     const nav = at({ page: 'editor', kind: null })
-    expect(active(nav)).toEqual(['Éditeur'])
+    expect(active(nav)).toEqual(['Editor'])
     expect(active(nav[0].children)).toEqual([])
   })
 
-  it('Bibliothèque asks for the whole library, filters cleared; « Tout » keeps them', () => {
+  it('Library asks for the whole library, filters cleared; « All » keeps them', () => {
     const asked: Route[] = []
     const nav = navEntries({ page: 'library', kind: 'clip' }, null, (route) => asked.push(route))
     nav[0].onclick?.()

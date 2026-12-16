@@ -3,9 +3,10 @@
   import { onMount } from 'svelte'
 
   import { isTauri } from './api'
+  import { t } from './i18n.svelte'
 
-  // The buttons of the title bar the window draws itself: Réduire,
-  // Agrandir / Restaurer, Fermer, with the glyphs of Windows 11 (Segoe
+  // The buttons of the title bar the window draws itself: Minimize,
+  // Maximize / Restore, Close, with the glyphs of Windows 11 (Segoe
   // Fluent Icons, Segoe MDL2 Assets on Windows 10). Closing destroys the
   // window, as its X did: the app stays in the notification area.
   let maximized = $state(false)
@@ -28,18 +29,28 @@
 </script>
 
 <div class="controls">
-  <button class="cb" title="Réduire" aria-label="Réduire" onclick={() => win()?.minimize().catch(warn('minimize'))}>
+  <button
+    class="cb"
+    title={t('frame.minimize')}
+    aria-label={t('frame.minimize')}
+    onclick={() => win()?.minimize().catch(warn('minimize'))}
+  >
     <span aria-hidden="true">&#xE921;</span>
   </button>
   <button
     class="cb"
-    title={maximized ? 'Restaurer' : 'Agrandir'}
-    aria-label={maximized ? 'Restaurer' : 'Agrandir'}
+    title={maximized ? t('frame.restore') : t('frame.maximize')}
+    aria-label={maximized ? t('frame.restore') : t('frame.maximize')}
     onclick={() => win()?.toggleMaximize().catch(warn('toggle_maximize'))}
   >
     <span aria-hidden="true">{maximized ? '' : ''}</span>
   </button>
-  <button class="cb close" title="Fermer" aria-label="Fermer" onclick={() => win()?.close().catch(warn('close'))}>
+  <button
+    class="cb close"
+    title={t('common.close')}
+    aria-label={t('common.close')}
+    onclick={() => win()?.close().catch(warn('close'))}
+  >
     <span aria-hidden="true">&#xE8BB;</span>
   </button>
 </div>

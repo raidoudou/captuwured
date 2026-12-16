@@ -27,6 +27,7 @@
   import ConfirmPublic from '../library/ConfirmPublic.svelte'
   import { requestShare } from '../library/share'
   import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import type {
     EditFormat,
@@ -76,7 +77,9 @@
   // key (a handle, a volume, the vertical frame) make one change, saved a
   // little after the last one; anything leaving the clip saves it first.
 
-  /// Answer of `editor_load` overtaken by another clip: not an error.
+  /// Answer of `editor_load` overtaken by another clip: not an error. The
+  /// text of the Rust app, matched as it is written there (French until
+  /// the app's errors are translated).
   const OVERTAKEN = 'Un autre clip a été ouvert dans l’éditeur'
   const OVERTAKEN_ASCII = "Un autre clip a été ouvert dans l'éditeur"
   /// Steps of the same key closer than this make one change.
@@ -163,7 +166,7 @@
       list.push({
         key: 'load',
         tone: 'danger',
-        title: 'Le clip demandé n’a pas pu être ouvert.',
+        title: t('editor.error.load'),
         detail: error,
         dismiss: () => (error = null),
       })
@@ -173,7 +176,7 @@
       list.push({
         key: 'save',
         tone: 'danger',
-        title: 'Les réglages n’ont pas été enregistrés.',
+        title: t('editor.error.save'),
         detail: saveError,
         dismiss: () => (saveError = null),
       })
@@ -316,13 +319,12 @@
     }
   }
 
-  const TOO_SHORT = 'Il faut garder au moins 100 ms du clip.'
 
   /// A change of the cuts: made, or said refused when the model kept the
   /// state although something was asked (less than 100 ms would stay).
   function cutChange(next: EditState, asked: boolean, merge?: string): void {
     if (next !== edit) commit(next, merge)
-    else if (asked) refused = TOO_SHORT
+    else if (asked) refused = t('editor.too_short')
   }
 
   /// « Début ici », a handle: gives the start kept.
@@ -414,14 +416,14 @@
       saveError = null
       syncHistory()
     } catch (e) {
-      actionError = refusal('Les réglages n’ont pas été réinitialisés', e)
+      actionError = refusal(t('editor.error.reset'), e)
     }
   }
 
   /// « Fermer »: back to the library. Leaving the page saves the last
   /// change and closes the session (`onMount`).
   function close(): void {
-    openPage('library').catch((e) => (actionError = refusal('La bibliothèque ne s’est pas ouverte', e)))
+    openPage('library').catch((e) => (actionError = refusal(t('editor.error.library'), e)))
   }
 
   // Export.
@@ -453,7 +455,7 @@
   }
 
   function cancelExport(): void {
-    editorExportCancel().catch((e) => (actionError = refusal('L’export n’a pas été annulé', e)))
+    editorExportCancel().catch((e) => (actionError = refusal(t('editor.error.export_cancel'), e)))
   }
 
   // Sharing the copy exported.
@@ -487,7 +489,7 @@
       shareInfo = shareAnswer(result)
       // Its destination is not configured: the share settings open.
       if (result?.kind === 'needs_setup') {
-        await openPage('settings').catch((e) => (actionError = refusal('Les réglages ne se sont pas ouverts', e)))
+        await openPage('settings').catch((e) => (actionError = refusal(t('editor.error.settings'), e)))
       }
       // A share already going on (or whose events came first): read it, its
       // next event may be far.
@@ -650,7 +652,7 @@
 
 <div class="win">
   <header class="tb">
-    <h1 class="display t">Éditeur</h1>
+    <h1 class="display t">{t('editor.title')}</h1>
     {#if view}<span class="sep" aria-hidden="true">—</span><span class="file">{view.item.name}</span>{/if}
   </header>
 
@@ -748,14 +750,17 @@
       <div class="ctrl">
         <button
           class="play"
-          aria-label={playing ? 'Pause' : 'Lecture'}
-          title={playing ? 'Pause (Espace)' : 'Lecture (Espace)'}
+          aria-label={playing ? t('editor.pause') : t('editor.play')}
+          title={t('common.with_shortcut', {
+            label: playing ? t('editor.pause') : t('editor.play'),
+            shortcut: t('common.key.space'),
+          })}
           onclick={() => player?.toggle()}
         >
           <Icon name={playing ? 'pause' : 'play'} size={14} />
         </button>
         <span class="tc">
-          {formatClock(outputMsIn(ranges, position))} / {formatClock(total)}{#if cut}&nbsp;(après coupes){/if}
+          {formatClock(outputMsIn(ranges, position))} / {formatClock(total)}{#if cut}&nbsp;{t('editor.after_cuts')}{/if}
         </span>
         <span class="grow"></span>
         {#if piece && selected !== null}
@@ -763,20 +768,20 @@
           <button
             class="btn sm"
             class:pri={!piece.removed}
-            title="Suppr"
+            title={t('common.key.delete')}
             onclick={() => toggle(index)}
           >
-            {piece.removed ? 'Rétablir ce passage' : 'Retirer ce passage'}
+            {piece.removed ? t('editor.piece.restore') : t('editor.piece.remove')}
           </button>
         {/if}
         <button class="btn sm" title="S" onclick={() => edit && commit(splitAt(edit, position))}>
-          <Icon name="scissors" size={14} />Couper ici
+          <Icon name="scissors" size={14} />{t('editor.split_here')}
         </button>
         <button class="btn sm" title="I" onclick={() => moveStart(position)}>
-          <Icon name="mark-in" size={14} />Début ici
+          <Icon name="mark-in" size={14} />{t('editor.start_here')}
         </button>
         <button class="btn sm" title="O" onclick={() => moveEnd(position)}>
-          Fin ici<Icon name="mark-out" size={14} />
+          {t('editor.end_here')}<Icon name="mark-out" size={14} />
         </button>
       </div>
 
@@ -805,9 +810,9 @@
       {#if error}
         <p class="error" role="alert">{error}</p>
       {:else if loading}
-        <p class="muted">Ouverture du clip…</p>
+        <p class="muted">{t('editor.loading')}</p>
       {:else}
-        <p class="muted">Choisissez un clip dans la bibliothèque, puis Éditer.</p>
+        <p class="muted">{t('editor.empty')}</p>
       {/if}
     </div>
   {/if}

@@ -2,6 +2,8 @@
 // how much more the fast copy keeps, the tracks of the copy. The front never
 // moves cuts to keyframes itself: the gap is read from the plan.
 
+import { formatNumber, t, tn } from '../lib/i18n.svelte'
+import { trackTitle } from '../lib/settingsForm'
 import type { Codec, Container, EditState, ExportEvent, ExportPlan, Preset, ShareItem, ShareStartResult } from '../lib/types'
 import { isOpen, setupNotice, shareStatus } from '../library/share'
 import { keptMs } from './edit'
@@ -10,10 +12,9 @@ import { formatClock } from './timeline'
 /// Below this, a gap is not worth saying (the plan rounds µs down to ms).
 const NOTICEABLE_MS = 50
 
-/// `400` → `0,4 s`, `12000` → `12 s`.
+/// `400` → `0.4 s` (`0,4 s` in French), `12000` → `12 s`.
 export function seconds(ms: number): string {
-  const tenths = Math.round(ms / 100) / 10
-  return `${String(tenths).replace('.', ',')} s`
+  return t('editor.seconds', { value: formatNumber(Math.round(ms / 100) / 10) })
 }
 
 /// The gap of the fast mode: the start moved back to its keyframe, and, when
@@ -24,39 +25,45 @@ export function fastGap(plan: ExportPlan, edit: EditState): string[] {
   const atStart = plan.start_extra_ms
   const inAll = Math.max(0, plan.duration_ms - keptMs(edit))
   const lines: string[] = []
-  if (atStart >= NOTICEABLE_MS) lines.push(`+${seconds(atStart)} au début`)
-  if (inAll - atStart >= NOTICEABLE_MS) {
-    lines.push(`+${seconds(inAll)} en tout (chaque reprise part de l’image clé d’avant)`)
-  }
+  if (atStart >= NOTICEABLE_MS) lines.push(t('editor.export.gap.start', { gap: seconds(atStart) }))
+  if (inAll - atStart >= NOTICEABLE_MS) lines.push(t('editor.export.gap.all', { gap: seconds(inAll) }))
   return lines
 }
 
 /// Why the core gives no fast export (`plan.fast_allowed` false), as
 /// `plan_export` decides it.
 export function fastRefusal(edit: EditState, preset: Preset | undefined, codec: Codec | null): string {
-  if (edit.container === 'webm') return 'Le WebM est toujours réencodé en AV1.'
-  if (edit.container === 'gif') return 'Un GIF est toujours recalculé.'
-  if (edit.container === 'm4a') return 'L’audio seul est toujours réencodé.'
-  if (edit.format.kind !== 'original') return 'Les formats verticaux sont toujours réencodés.'
-  if (edit.format.crop) return 'Un rognage demande un réencodage.'
+  if (edit.container === 'webm') return t('editor.export.slow.webm')
+  if (edit.container === 'gif') return t('editor.export.slow.gif')
+  if (edit.container === 'm4a') return t('editor.export.slow.m4a')
+  if (edit.format.kind !== 'original') return t('editor.export.slow.vertical')
+  if (edit.format.crop) return t('editor.export.slow.crop')
   if (preset && (preset.codec !== 'same' || preset.width || preset.height || preset.video_bitrate_bps)) {
-    return 'Ce préréglage demande un réencodage.'
+    return t('editor.export.slow.preset')
   }
-  if (!codec) return 'Le codec de ce clip ne permet pas l’export rapide.'
-  return 'Ce clip ne permet pas l’export rapide (images B, ou pas d’images clés lisibles).'
+  if (!codec) return t('editor.export.slow.codec')
+  return t('editor.export.slow.clip')
 }
 
 export function codecName(codec: Codec): string {
   return { h264: 'H.264', hevc: 'HEVC', av1: 'AV1' }[codec]
 }
 
-/// The « Fichier » choices of the export panel, MP4 (the default) first.
-export const CONTAINERS: readonly { value: Container; label: string }[] = [
+/// A choice whose label is read in the language in use (a getter).
+const choice = <T>(value: T, label: () => string): { readonly value: T; readonly label: string } => ({
+  value,
+  get label() {
+    return label()
+  },
+})
+
+/// The « File » choices of the export panel, MP4 (the default) first.
+export const CONTAINERS: readonly { readonly value: Container; readonly label: string }[] = [
   { value: 'mp4', label: 'MP4' },
   { value: 'mkv', label: 'MKV' },
   { value: 'webm', label: 'WebM (AV1)' },
-  { value: 'gif', label: 'GIF animé' },
-  { value: 'm4a', label: 'Audio seul (M4A)' },
+  choice<Container>('gif', () => t('editor.export.container.gif')),
+  choice<Container>('m4a', () => t('editor.export.container.m4a')),
 ]
 
 /// Highest frame rate of a GIF (`GIF_FPS` of `plan.rs`): a slower clip keeps its own.
@@ -67,30 +74,35 @@ export function extension(container: Container): string {
   return container
 }
 
-/// What the copy will be: `3440×1440 · HEVC · 1:11.0 · 3 pistes : Mix, Jeu,
-/// Micro`; a GIF `480×200 · GIF · 15 i/s · sans son · 0:12.0`; the sound
-/// alone `Audio seul · AAC · 0:42.0 · Mix`. The plan does not carry the frame
+/// The titles of the tracks of a copy, in the language in use (the plan's
+/// own titles are those written in the file).
+const trackNames = (plan: ExportPlan) => plan.audio.map((x) => trackTitle(x.track)).join(', ')
+
+/// What the copy will be: `3440×1440 · HEVC · 1:11.0 · 3 tracks: Mix, Game,
+/// Mic`; a GIF `480×200 · GIF · 15 fps · no sound · 0:12.0`; the sound
+/// alone `Audio only · AAC · 0:42.0 · Mix`. The plan does not carry the frame
 /// rate: a GIF's is that of the clip (`fps`, `[num, den]`) up to 15.
 export function describeCopy(plan: ExportPlan, fps?: [number, number]): string {
   const clock = formatClock(plan.duration_ms)
   if (!plan.has_video) {
-    const tracks = plan.audio.map((t) => t.title).join(', ')
-    return `Audio seul · ${plan.audio_codec === 'opus' ? 'Opus' : 'AAC'} · ${clock} · ${tracks}`
+    const codec = plan.audio_codec === 'opus' ? 'Opus' : 'AAC'
+    return `${t('editor.copy.audio_only')} · ${codec} · ${clock} · ${trackNames(plan)}`
   }
   const size = `${plan.width}×${plan.height}`
   if (plan.container === 'gif') {
     const [num, den] = fps ?? [GIF_FPS, 1]
     const rate = num > 0 && den > 0 && num < GIF_FPS * den ? Math.round((num / den) * 10) / 10 : GIF_FPS
-    return `${size} · GIF · ${String(rate).replace('.', ',')} i/s · sans son · ${clock}`
+    const perSecond = t('editor.copy.fps', { rate: formatNumber(rate) })
+    return `${size} · GIF · ${perSecond} · ${t('editor.copy.silent')} · ${clock}`
   }
   return `${size} · ${codecName(plan.codec)} · ${clock} · ${describeTracks(plan)}`
 }
 
-/// `3 pistes : Mix, Jeu, Micro`, `1 piste : Mix`, `sans son`.
+/// `3 tracks: Mix, Game, Mic`, `1 track: Mix`, `no sound`.
 export function describeTracks(plan: ExportPlan): string {
   const n = plan.audio.length
-  if (n === 0) return 'sans son'
-  return `${n} ${n > 1 ? 'pistes' : 'piste'} : ${plan.audio.map((t) => t.title).join(', ')}`
+  if (n === 0) return t('editor.copy.silent')
+  return tn('editor.copy.tracks', n, { names: trackNames(plan) })
 }
 
 /// Whether two edits cut the clip the same way (the sound aside): the parts
@@ -159,7 +171,10 @@ export function shareLine(share: ShareItem): ShareLine {
     const moving = !waiting && !share.waits_for_game && (share.stage === 'copying' || share.stage === 'uploading')
     return {
       tone: null,
-      text: `Partage vers ${label} : ${waiting ? status : status.charAt(0).toLowerCase() + status.slice(1)}`,
+      text: t('editor.share.open', {
+        label,
+        status: waiting ? status : status.charAt(0).toLowerCase() + status.slice(1),
+      }),
       progress: moving ? share.progress : null,
       open: true,
     }
@@ -167,17 +182,25 @@ export function shareLine(share: ShareItem): ShareLine {
   if (share.stage === 'done') {
     const text =
       share.destination === 'discord'
-        ? 'Copie pour Discord prête à coller'
+        ? t('editor.share.discord_ready')
         : share.url
-          ? [`Lien copié : ${share.url}`, share.public ? 'publique' : null, share.note].filter(Boolean).join(' · ')
-          : `Partagé vers ${label}`
+          ? [
+              t('library.notice.link_copied', { url: share.url }),
+              share.public ? t('shares.visibility.public') : null,
+              share.note,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : t('editor.share.done', { label })
     return { tone: 'ok', text, progress: null, open: false }
   }
   if (share.stage === 'failed') {
-    const text = share.error ? `Échec du partage vers ${label} : ${share.error}` : `Échec du partage vers ${label}`
+    const text = share.error
+      ? t('editor.share.failed_why', { label, error: share.error })
+      : t('editor.share.failed', { label })
     return { tone: 'ko', text, progress: null, open: false }
   }
-  return { tone: null, text: `Partage vers ${label} annulé`, progress: null, open: false }
+  return { tone: null, text: t('editor.share.cancelled', { label }), progress: null, open: false }
 }
 
 /// What « Partager » says when nothing was sent (`already_done`: the link,
@@ -187,10 +210,10 @@ export function shareLine(share: ShareItem): ShareLine {
 export function shareAnswer(result: ShareStartResult | null): string | null {
   if (result?.kind === 'needs_setup') return setupNotice(result.name)
   if (result?.kind !== 'already_done') return null
-  return result.url ? `Lien copié : ${result.url}` : 'Copie remise dans le presse-papier'
+  return result.url ? t('library.notice.link_copied', { url: result.url }) : t('library.notice.copied_again')
 }
 
-/// A refusal of the core: a French sentence, then its detail (often English).
+/// A refusal of the core: a sentence of the front, then its detail.
 export function refusal(sentence: string, detail: unknown): string {
-  return `${sentence} : ${String(detail)}`
+  return t('editor.refusal', { sentence, detail: String(detail) })
 }

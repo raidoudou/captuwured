@@ -10,6 +10,10 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
 
+// `i18n.svelte` imports this module too: `t` is only called inside
+// functions, never while the modules load.
+import { t } from './i18n.svelte'
+
 import type {
   AppNavigate,
   AssignResult,
@@ -105,7 +109,7 @@ const tauriBackend: Backend = {
       directory: false,
       multiple: false,
       title,
-      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+      filters: [{ name: t('app.picker.images'), extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
     })
     return typeof picked === 'string' ? picked : null
   },
@@ -119,7 +123,7 @@ const tauriBackend: Backend = {
       directory: false,
       multiple: false,
       title,
-      filters: [{ name: 'Programmes', extensions: ['exe'] }],
+      filters: [{ name: t('app.picker.programs'), extensions: ['exe'] }],
     })
     return typeof picked === 'string' ? picked : null
   },
@@ -128,7 +132,7 @@ const tauriBackend: Backend = {
       directory: false,
       multiple: false,
       title,
-      filters: [{ name: 'Uploaders ShareX', extensions: ['sxcu'] }],
+      filters: [{ name: t('app.picker.sxcu'), extensions: ['sxcu'] }],
     })
     return typeof picked === 'string' ? picked : null
   },
@@ -137,8 +141,9 @@ const tauriBackend: Backend = {
 let fakeBackend: Backend | undefined
 let loading: Promise<Backend> | undefined
 
-/// What a production page outside the app answers.
-const OUTSIDE_THE_APP = "Captuwured : cette page ne fonctionne que dans l'application"
+/// What a production page outside the app answers (read when asked: in the
+/// language in use, English outside the app).
+const outsideTheApp = () => t('app.outside')
 
 /// The backend, loaded once. The fake one only exists in development:
 /// `import.meta.env.DEV` is `false` in a production build, so the import of
@@ -149,7 +154,7 @@ function backend(): Promise<Backend> {
     loading ??= import('./mock').then((mock) => (fakeBackend = mock.mockBackend))
     return loading
   }
-  return Promise.reject(OUTSIDE_THE_APP)
+  return Promise.reject(outsideTheApp())
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {

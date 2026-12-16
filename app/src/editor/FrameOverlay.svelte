@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatNumber, t } from '../lib/i18n.svelte'
   import type { EditFormat, Rect } from '../lib/types'
   import { clampCenter, dragCrop, verticalFrame, type Grip } from './frame'
 
@@ -176,12 +177,12 @@
       style:height={px(frame.h)}
       role="slider"
       tabindex="0"
-      aria-label="Position du cadre vertical"
+      aria-label={t('editor.frame.vertical')}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(center * 100)}
-      aria-valuetext="{Math.round(center * 100)} % de la largeur"
-      title="Glisser pour placer le cadre (flèches gauche et droite au clavier)"
+      aria-valuetext={t('editor.frame.of_width', { percent: formatNumber(Math.round(center * 100) / 100, { style: 'percent' }) })}
+      title={t('editor.frame.drag')}
       onpointerdown={grabFrame}
       onpointermove={slide}
       onpointerup={dropFrame}
@@ -200,7 +201,7 @@
       {#if draft}
         <button
           class="body"
-          aria-label="Cadre du rognage, {draft.w}×{draft.h} : flèches pour le déplacer"
+          aria-label={t('editor.frame.crop', { size: `${draft.w}×${draft.h}` })}
           onpointerdown={(e) => grabCrop(e, 'move')}
           onpointermove={pullCrop}
           onpointerup={() => (pull = null)}
@@ -212,7 +213,7 @@
           {#if grip === 'se'}
             <button
               class="grip se"
-              aria-label="Coin du cadre : flèches pour l’agrandir ou le réduire"
+              aria-label={t('editor.frame.corner')}
               onpointerdown={(e) => grabCrop(e, grip)}
               onpointermove={pullCrop}
               onpointerup={() => (pull = null)}

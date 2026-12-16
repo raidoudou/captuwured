@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from './Icon.svelte'
   import { formatBufferLength, formatBytes, hotkeyKeys } from './format'
+  import { t } from './i18n.svelte'
   import type { EngineStatus, HotkeyConfig } from './types'
 
   // The state banner under the page title (mockup B): green while the
@@ -18,16 +19,16 @@
   let subject = $derived.by(() => {
     const buffer = status?.buffer
     if (!buffer) return ''
-    return buffer.target.startsWith(DESKTOP) || !status?.game ? 'le bureau' : status.game
+    return buffer.target.startsWith(DESKTOP) || !status?.game ? t('app.status.desktop') : status.game
   })
   let memory = $derived(status?.buffer ? (status.buffer.bitrate_bps / 8) * status.buffer.seconds : 0)
   let keys = $derived(
     hotkeys
       ? [
-          { label: 'Clip', keys: hotkeyKeys(hotkeys.clip) },
-          { label: 'Screenshot', keys: hotkeyKeys(hotkeys.screenshot) },
-          { label: 'Agrandie', keys: hotkeyKeys(hotkeys.hotsample_screenshot) },
-          { label: 'Buffer', keys: hotkeyKeys(hotkeys.toggle_buffer) },
+          { label: t('app.status.key.clip'), keys: hotkeyKeys(hotkeys.clip) },
+          { label: t('app.status.key.screenshot'), keys: hotkeyKeys(hotkeys.screenshot) },
+          { label: t('app.status.key.enlarged'), keys: hotkeyKeys(hotkeys.hotsample_screenshot) },
+          { label: t('app.status.key.buffer'), keys: hotkeyKeys(hotkeys.toggle_buffer) },
           // A hotkey left empty (the enlarged screenshot) is not shown.
         ].filter((hotkey) => hotkey.keys.length > 0)
       : [],
@@ -39,17 +40,17 @@
     <span class="dot"><Icon name={tone === 'ok' ? 'check' : tone === 'danger' ? 'x' : 'info'} size={11} weight={2} /></span>
     <span class="text">
       {#if starting}
-        <b>Le moteur démarre…</b> Les raccourcis seront actifs dans un instant.
+        <b>{t('app.status.starting')}</b> {t('app.status.starting_text')}
       {:else if tone === 'danger'}
-        <b>Le moteur est arrêté.</b> Les raccourcis ne fonctionnent pas.
+        <b>{t('app.status.stopped')}</b> {t('app.status.stopped_text')}
         {#if status.error}<span class="detail">{status.error}</span>{/if}
       {:else if status.buffer}
-        <b>Le buffer enregistre {subject}.</b>
-        {formatBufferLength(status.buffer.seconds)} en mémoire, {formatBytes(memory)}.
+        <b>{t('app.status.recording', { subject })}</b>
+        {t('app.status.memory', { length: formatBufferLength(status.buffer.seconds), size: formatBytes(memory) })}
       {:else if status.game}
-        <b>{status.game} est détecté.</b> Le buffer est coupé.
+        <b>{t('app.status.detected', { game: status.game })}</b> {t('app.status.detected_text')}
       {:else}
-        <b>En attente d'un jeu.</b> Le buffer démarre quand un jeu est détecté.
+        <b>{t('app.status.waiting')}</b> {t('app.status.waiting_text')}
       {/if}
     </span>
     {#if status.running && keys.length}
@@ -66,7 +67,7 @@
   {#if status.pending_settings}
     <div class="info idle" role="status">
       <span class="dot"><Icon name="info" size={11} weight={2} /></span>
-      <span class="text">Les réglages vidéo et audio seront appliqués au prochain démarrage du buffer.</span>
+      <span class="text">{t('app.status.pending')}</span>
     </div>
   {/if}
 {/if}

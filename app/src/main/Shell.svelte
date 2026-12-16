@@ -10,6 +10,7 @@
   import SettingsPage from '../settings/App.svelte'
   import AppFrame, { type NavEntry } from '../lib/AppFrame.svelte'
   import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n.svelte'
   import {
     appPendingPage,
     editorOpen,
@@ -46,7 +47,7 @@
   /// or by the core (`show`).
   let leavingVia: 'go' | 'show' = 'show'
   /// What « Quitter sans enregistrer ? » says would be lost.
-  let leavingText = $derived(route.page === 'game' ? 'Vos modifications du profil seront perdues.' : undefined)
+  let leavingText = $derived(route.page === 'game' ? t('app.leave.profile') : undefined)
   let navError = $state<string | null>(null)
   /// The clip selected alone in the library (« Éditer » would open it).
   let editable = $state<number | null>(null)
@@ -100,7 +101,7 @@
     try {
       const tile = tileOf(await libraryGameTiles(), name)
       if (tile) openGame(tile, 'profile')
-      else navError = `${name} n'est plus dans la bibliothèque.`
+      else navError = t('app.error.game_gone', { name })
     } catch (e) {
       navError = String(e)
     }
@@ -227,8 +228,8 @@
         <Icon name="search" size={14} />
         <input
           type="search"
-          placeholder="Rechercher par nom"
-          aria-label="Rechercher par nom"
+          placeholder={t('app.search')}
+          aria-label={t('app.search')}
           bind:value={search}
           onkeydown={(e) => e.key === 'Escape' && (search = '')}
         />

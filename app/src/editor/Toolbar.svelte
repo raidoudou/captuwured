@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n.svelte'
   import type { FormatKind } from '../lib/types'
   import { aspectName } from './edit'
   import { ASPECTS } from './frame'
@@ -53,9 +54,9 @@
   } = $props()
 
   let formats = $derived<{ value: FormatKind; label: string }[]>([
-    { value: 'original', label: `Original ${aspectName(width, height)}`.trim() },
-    { value: 'vertical_crop', label: 'Vertical · rognage' },
-    { value: 'vertical_blur', label: 'Vertical · fond flou' },
+    { value: 'original', label: t('editor.format.original', { aspect: aspectName(width, height) }).trim() },
+    { value: 'vertical_crop', label: t('editor.format.vertical_crop') },
+    { value: 'vertical_blur', label: t('editor.format.vertical_blur') },
   ])
 
   let confirming = $state(false)
@@ -74,9 +75,9 @@
 
 <div class="tools">
   {#if cropping}
-    <span class="lbl" id="crop-t">ROGNAGE</span>
+    <span class="lbl" id="crop-t">{t('editor.crop.label')}</span>
     <div class="seg" role="radiogroup" aria-labelledby="crop-t">
-      {#each ASPECTS as option (option.label)}
+      {#each ASPECTS as option (option.ratio)}
         <label class:on={ratio === option.ratio}>
           <input
             class="visually-hidden"
@@ -88,13 +89,13 @@
         </label>
       {/each}
     </div>
-    <button class="btn sm" onclick={onwhole}>Image entière</button>
-    <span class="hint">Glissez le cadre ou ses poignées sur l’image.</span>
+    <button class="btn sm" onclick={onwhole}>{t('editor.crop.whole')}</button>
+    <span class="hint">{t('editor.crop.hint')}</span>
     <span class="grow"></span>
-    <button class="btn sm" onclick={oncropcancel}>Annuler</button>
-    <button class="btn sm pri" onclick={oncropapply}><Icon name="check" size={14} />Valider</button>
+    <button class="btn sm" onclick={oncropcancel}>{t('common.cancel')}</button>
+    <button class="btn sm pri" onclick={oncropapply}><Icon name="check" size={14} />{t('editor.crop.apply')}</button>
   {:else}
-    <span class="lbl" id="format-t">FORMAT</span>
+    <span class="lbl" id="format-t">{t('editor.format.label')}</span>
     <div class="seg" role="radiogroup" aria-labelledby="format-t">
       {#each formats as option (option.value)}
         <label class:on={kind === option.value}>
@@ -110,23 +111,25 @@
       {/each}
     </div>
     {#if kind === 'original'}
-      <button class="btn sm" onclick={oncrop}><Icon name="crop" size={14} />Rogner…</button>
+      <button class="btn sm" onclick={oncrop}><Icon name="crop" size={14} />{t('editor.crop.open')}</button>
     {/if}
     <span class="grow"></span>
-    <button class="btn sm" disabled={!canUndo} onclick={onundo} title="Annuler (Ctrl+Z)">
-      <Icon name="undo" size={14} />Annuler
+    <button class="btn sm" disabled={!canUndo} onclick={onundo}
+      title={t('common.with_shortcut', { label: t('editor.undo'), shortcut: 'Ctrl+Z' })}>
+      <Icon name="undo" size={14} />{t('editor.undo')}
     </button>
-    <button class="btn sm" disabled={!canRedo} onclick={onredo} title="Rétablir (Ctrl+Y)">
-      <Icon name="redo" size={14} />Rétablir
+    <button class="btn sm" disabled={!canRedo} onclick={onredo}
+      title={t('common.with_shortcut', { label: t('editor.redo'), shortcut: 'Ctrl+Y' })}>
+      <Icon name="redo" size={14} />{t('editor.redo')}
     </button>
-    <button class="btn sm" onclick={() => (confirming = true)}>Tout réinitialiser</button>
-    <button class="btn sm" onclick={onclose}>Fermer</button>
+    <button class="btn sm" onclick={() => (confirming = true)}>{t('editor.reset')}</button>
+    <button class="btn sm" onclick={onclose}>{t('common.close')}</button>
     <button
       class="btn sm pri"
       bind:this={exportButton}
       aria-expanded={exportOpen}
       aria-haspopup="dialog"
-      onclick={() => exportButton && onexport(exportButton)}>Exporter…</button
+      onclick={() => exportButton && onexport(exportButton)}>{t('editor.export.open')}</button
     >
   {/if}
 </div>
@@ -138,20 +141,17 @@
     aria-labelledby="reset-t"
     aria-describedby="reset-d"
   >
-    <h2 id="reset-t" class="display">Tout réinitialiser ?</h2>
-    <p id="reset-d">
-      Les coupes, le format, le rognage et les réglages du son de ce clip sont effacés : il revient tel qu’il a été
-      enregistré. Le fichier lui-même n’est pas touché. « Annuler » pourra encore revenir en arrière.
-    </p>
+    <h2 id="reset-t" class="display">{t('editor.reset.title')}</h2>
+    <p id="reset-d">{t('editor.reset.text')}</p>
     <div class="actions">
       <button
         class="btn danger"
         onclick={() => {
           onreset()
           dialog?.close()
-        }}>Tout réinitialiser</button
+        }}>{t('editor.reset')}</button
       >
-      <button class="btn" bind:this={keep} onclick={() => dialog?.close()}>Garder mes réglages</button>
+      <button class="btn" bind:this={keep} onclick={() => dialog?.close()}>{t('editor.reset.keep')}</button>
     </div>
   </dialog>
 {/if}
