@@ -15,9 +15,6 @@ pub const EDIT_STATE_VERSION: u32 = 1;
 /// The fewest milliseconds an edit must keep.
 pub const MIN_KEPT_MS: u64 = 100;
 
-const TOO_SHORT: &str = "Il faut garder au moins 100 ms du clip";
-const SOURCE_CHANGED: &str = "Le clip a changé depuis la dernière édition : les coupes au-delà de sa durée ont été ramenées.";
-
 /// Everything the user set on one clip.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EditState {
@@ -324,15 +321,15 @@ impl EditState {
             _ => {}
         }
         if self.kept_ms() < MIN_KEPT_MS {
-            return Err(EditError::Invalid(TOO_SHORT.into()));
+            return Err(EditError::TooShort);
         }
         Ok(self)
     }
 
     /// The state moved onto a new version of its file: what lies beyond the
-    /// new duration is brought back or dropped. The message says so, only if
-    /// something moved.
-    pub fn fit(mut self, stamp: SourceStamp) -> (EditState, Option<String>) {
+    /// new duration is brought back or dropped. `true` when a cut moved (the
+    /// user is to be told).
+    pub fn fit(mut self, stamp: SourceStamp) -> (EditState, bool) {
         let before = self.clone();
         self.source = stamp;
         let duration = stamp.duration_ms;
@@ -355,7 +352,7 @@ impl EditState {
             &before.splits_ms,
             &before.removed_ms,
         );
-        (self, moved.then(|| SOURCE_CHANGED.to_string()))
+        (self, moved)
     }
 }
 
@@ -392,13 +389,6 @@ pub(crate) mod tests {
         state(120_000, 12_000, 120_000, &[48_000, 65_000], &[48_000])
     }
 
-    fn invalid_message(result: Result<EditState, EditError>) -> String {
-        match result {
-            Err(EditError::Invalid(message)) => message,
-            other => panic!("expected Invalid, got {other:?}"),
-        }
-    }
-
     #[test]
     fn kept_ranges_skip_removed_pieces() {
         let state = maquette();
@@ -424,16 +414,13 @@ pub(crate) mod tests {
 
     #[test]
     fn at_least_100_ms_must_stay() {
-        assert_eq!(
-            invalid_message(state_all_removed().validate()),
-            "Il faut garder au moins 100 ms du clip"
-        );
+        assert!(matches!(
+            state_all_removed().validate(),
+            Err(EditError::TooShort)
+        ));
         let short = state(10_000, 1_000, 10_000, &[1_099], &[1_099]);
         assert_eq!(short.kept_ms(), 99);
-        assert_eq!(
-            invalid_message(short.validate()),
-            "Il faut garder au moins 100 ms du clip"
-        );
+        assert!(matches!(short.validate(), Err(EditError::TooShort)));
         let enough = state(10_000, 1_000, 10_000, &[1_100], &[1_100]);
         assert_eq!(enough.validate().unwrap().kept_ms(), 100);
         // The same at the very start and the very end of the clip.
@@ -492,34 +479,29 @@ pub(crate) mod tests {
             &[48_000, 65_000, 95_000],
             &[48_000, 95_000],
         );
-        let (fitted, warning) = state.clone().fit(stamp(90_000));
+        let (fitted, moved) = state.clone().fit(stamp(90_000));
         assert_eq!(fitted.source.duration_ms, 90_000);
         assert_eq!(fitted.end_ms, 90_000);
         assert_eq!(fitted.splits_ms, vec![48_000, 65_000]);
         assert_eq!(fitted.removed_ms, vec![48_000]);
-        assert_eq!(
-            warning.as_deref(),
-            Some(
-                "Le clip a changé depuis la dernière édition : les coupes au-delà de sa durée ont été ramenées."
-            )
-        );
-        let (same, warning) = state.clone().fit(stamp(120_000));
+        assert!(moved);
+        let (same, moved) = state.clone().fit(stamp(120_000));
         assert_eq!(same, state);
-        assert_eq!(warning, None);
+        assert!(!moved);
         // A new file of the same length or longer: nothing moves, no warning.
         let longer = SourceStamp {
             bytes: 1,
             ..stamp(150_000)
         };
-        let (moved, warning) = state.clone().fit(longer);
-        assert_eq!(moved.source, longer);
-        assert_eq!(moved.end_ms, 120_000);
-        assert_eq!(warning, None);
+        let (kept, moved) = state.clone().fit(longer);
+        assert_eq!(kept.source, longer);
+        assert_eq!(kept.end_ms, 120_000);
+        assert!(!moved);
         // A start beyond the new end goes back to the start of the clip.
-        let (fitted, warning) = state.fit(stamp(10_000));
+        let (fitted, moved) = state.fit(stamp(10_000));
         assert_eq!((fitted.start_ms, fitted.end_ms), (0, 10_000));
         assert!(fitted.splits_ms.is_empty() && fitted.removed_ms.is_empty());
-        assert!(warning.is_some());
+        assert!(moved);
     }
 
     /// The complete state of `edit-state.json`.

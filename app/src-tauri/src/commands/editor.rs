@@ -7,12 +7,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
 use clipper_core::engine::EngineAction;
-use clipper_core::library::clean_name;
+use clipper_core::library::{EDITED_WORD, clean_name};
 use clipper_core::settings::{Codec, Track};
 use clipper_edit::{
-    Container, EditError, EditState, ExportPlan, FormatKind, Preset, SourceInfo, SourceStamp,
-    analyze, builtin_presets, export, extract_track, filmstrip, import_preset, load_presets,
-    make_proxy, plan_export, waveform,
+    Container, EditError, EditState, ExportPlan, FormatKind, MAX_PRESET_BYTES, Preset, SourceInfo,
+    SourceStamp, analyze, builtin_presets, export, extract_track, filmstrip, import_preset,
+    load_presets, make_proxy, plan_export, waveform,
 };
 use clipper_library::{LibraryError, MediaItem, MediaKind};
 use serde::Serialize;
@@ -28,6 +28,7 @@ use crate::exports::{self, BufferWatch, ExportEnv, ExportJob, Exporter, Priority
 use crate::i18n::{self, tr};
 use crate::state::{AppState, lock};
 use crate::windows::{self as app_windows, MAIN, Page};
+use crate::words;
 
 /// Slices of the waveform of a track.
 const WAVEFORM_BUCKETS: usize = 1000;
@@ -261,7 +262,7 @@ fn presets(state: &AppState) -> Vec<Preset> {
     let dir = presets_dir(state);
     let (mut presets, errors) = load_presets(&dir);
     for (path, why) in errors {
-        note_rejected_preset(&path, &why);
+        note_rejected_preset(&path, &why.to_string());
     }
     let builtins = builtin_presets().len();
     let own = presets.split_off(builtins.min(presets.len()));
@@ -280,9 +281,8 @@ fn presets(state: &AppState) -> Vec<Preset> {
 /// in some language ([`is_builtin_name`]). A file that cannot be read or is
 /// no preset: `None`, `import_preset` says why.
 fn builtin_name_in(file: &Path) -> Option<String> {
-    // `clipper_edit::presets::MAX_PRESET_BYTES`: a larger file is not read.
-    const MAX_BYTES: u64 = 64 * 1024;
-    if std::fs::metadata(file).map_or(true, |meta| meta.len() > MAX_BYTES) {
+    // A larger file is not read.
+    if std::fs::metadata(file).map_or(true, |meta| meta.len() > MAX_PRESET_BYTES) {
         return None;
     }
     let text = std::fs::read_to_string(file).ok()?;
@@ -456,7 +456,8 @@ fn build(
     let (state, warning) = match saved.map(serde_json::from_str::<EditState>) {
         None => (fresh(), None),
         Some(Ok(saved)) => {
-            let (fitted, warning) = saved.fit(stamp);
+            let (fitted, moved) = saved.fit(stamp);
+            let warning = moved.then(|| tr("error.editor.source_changed", &[]));
             // `fit` may leave less than the least an edit keeps.
             match fitted.validate() {
                 Ok(state) => (state, warning),
@@ -495,7 +496,7 @@ fn build(
 pub(crate) fn editor_save_impl(state: &AppState, id: i64, edit: EditState) -> Result<(), String> {
     let edit = of_session(state, id, edit)?;
     clip(state, id)?;
-    let edit = edit.validate().map_err(|e| e.to_string())?;
+    let edit = edit.validate().map_err(|e| words::edit(&e))?;
     let json = serde_json::to_string(&edit)
         .map_err(|e| titled(&tr("error.settings.not_saved", &[]), e))?;
     state
@@ -538,7 +539,32 @@ pub(crate) fn editor_plan_impl(
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    plan_export(edit, &info, &preset, &stem).map_err(|e| e.to_string())
+    plan_export(edit, &info, &preset, &stem, &edited_word()).map_err(|e| words::edit(&e))
+}
+
+/// The word of the name of an edited copy in the language in use
+/// (`<name> (edited)`): a word a file name can hold, or the English one.
+pub(crate) fn edited_word() -> String {
+    let word = tr("export.edited_word", &[]);
+    match clean_name(&word) {
+        Some(clean) if clean == word && !word.contains(['(', ')']) => word,
+        _ => EDITED_WORD.to_owned(),
+    }
+}
+
+/// An export plan as the window sees it: its warnings in words.
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanView {
+    #[serde(flatten)]
+    pub plan: ExportPlan,
+    pub warnings: Vec<String>,
+}
+
+impl PlanView {
+    pub(crate) fn of(plan: ExportPlan) -> PlanView {
+        let warnings = plan.warnings.iter().map(words::plan_warning).collect();
+        PlanView { plan, warnings }
+    }
 }
 
 /// The first of `stem`, `stem (2)`, `stem (3)`… that names no `.<ext>`
@@ -631,7 +657,8 @@ pub(crate) fn editor_import_preset_impl(
                 tr("error.editor.preset_name_taken", &[("name", &name)]),
             ));
         }
-        import_preset(&presets_dir(state), file).map_err(|e| titled(&not_imported(), e))?;
+        import_preset(&presets_dir(state), file)
+            .map_err(|e| titled(&not_imported(), words::preset(&e)))?;
     }
     Ok(presets_shown(presets(state)))
 }
@@ -784,9 +811,9 @@ pub async fn editor_plan(
     id: i64,
     state: EditState,
     preset: String,
-) -> Result<ExportPlan, String> {
+) -> Result<PlanView, String> {
     blocking(app, move |app| {
-        editor_plan_impl(&app.state::<AppState>(), id, &state, &preset)
+        editor_plan_impl(&app.state::<AppState>(), id, &state, &preset).map(PlanView::of)
     })
     .await
 }
@@ -1236,9 +1263,15 @@ pub(crate) mod tests {
         short.splits_ms = vec![50];
         short.removed_ms = vec![50];
         assert_eq!(
+            editor_save_impl(&state, id, short.clone()).unwrap_err(),
+            "At least 100 ms of the clip must be kept"
+        );
+        crate::i18n::set_language("fr");
+        assert_eq!(
             editor_save_impl(&state, id, short).unwrap_err(),
             "Il faut garder au moins 100 ms du clip"
         );
+        crate::i18n::set_language("en");
         assert_eq!(saved(), None);
         // Beyond the clip.
         let mut long = view.state.clone();
@@ -1314,7 +1347,10 @@ pub(crate) mod tests {
         assert_eq!(fitted.state.splits_ms, [1_000]);
         assert_eq!(fitted.state.removed_ms, [0u64; 0]);
         assert_eq!(fitted.state.source, view.state.source);
-        assert!(fitted.warning.unwrap().starts_with("Le clip a changé"));
+        assert_eq!(
+            fitted.warning.as_deref(),
+            Some("The clip changed since the last edit: the cuts past its end were brought back.")
+        );
 
         // What `fit` leaves keeps less than 100 ms: the raw clip.
         let mut nothing = view.state.clone();
@@ -1354,7 +1390,7 @@ pub(crate) mod tests {
         edit.start_ms = 1_500;
         let plan = editor_plan_impl(&state, id, &edit, "Original").unwrap();
         assert_eq!(plan.quality, Quality::Fast);
-        assert_eq!(plan.file_stem, "a (édité)");
+        assert_eq!(plan.file_stem, "a (edited)");
         // Back to the keyframe of the second 1.
         assert_eq!(plan.segments_us[0].0, 1_000_000);
         assert_eq!(plan.start_extra_ms, 500);
@@ -1363,7 +1399,12 @@ pub(crate) mod tests {
             .iter()
             .map(|track| track.title.as_str())
             .collect();
-        assert_eq!(titles, ["Mix", "Jeu", "Micro"]);
+        assert_eq!(titles, ["Mix", "Game", "Mic"]);
+        // A new copy takes the word of the language in use.
+        crate::i18n::set_language("fr");
+        let french_copy = editor_plan_impl(&state, id, &edit, "Original").unwrap();
+        assert_eq!(french_copy.file_stem, "a (édité)");
+        crate::i18n::set_language("en");
 
         edit.format = Format::VerticalBlur;
         let vertical =
@@ -1485,7 +1526,7 @@ pub(crate) mod tests {
         // Twice: its name is taken.
         assert_eq!(
             editor_import_preset_impl(&state, Some(&picked.join("tiktok.toml"))).unwrap_err(),
-            "The preset wasn't imported: le nom « TikTok 60 s » est déjà pris"
+            "The preset wasn't imported: the name “TikTok 60 s” is already taken"
         );
 
         // The editor offers them, and the plan uses them.
@@ -1496,8 +1537,24 @@ pub(crate) mod tests {
         let plan = editor_plan_impl(&state, id, &edit, "TikTok 60 s").unwrap();
         assert_eq!((plan.width, plan.height), (720, 1280));
         assert_eq!(
-            plan.warnings,
+            PlanView::of(plan.clone()).warnings,
+            ["Longer than 1 s: the platform may refuse the copy."]
+        );
+        crate::i18n::set_language("fr");
+        assert_eq!(
+            PlanView::of(plan).warnings,
             ["Plus long que 1 s : la plateforme refusera peut-être la copie."]
+        );
+        crate::i18n::set_language("en");
+        // An invalid file: why, in the language in use.
+        std::fs::write(
+            picked.join("bad.toml"),
+            "name = \"B\"\nformat = \"carré\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            editor_import_preset_impl(&state, Some(&picked.join("bad.toml"))).unwrap_err(),
+            "The preset wasn't imported: format = \"carré\": choose original, vertical_crop or vertical_blur"
         );
     }
 
@@ -1508,7 +1565,7 @@ pub(crate) mod tests {
         assert!(note_rejected_preset(&path, "format = \"carré\""));
         assert!(!note_rejected_preset(&path, "format = \"carré\""));
         // Another reason, or another file: said.
-        assert!(note_rejected_preset(&path, "fichier trop gros"));
+        assert!(note_rejected_preset(&path, "file too large"));
         assert!(note_rejected_preset(
             &temp.path().join("other.toml"),
             "format = \"carré\""

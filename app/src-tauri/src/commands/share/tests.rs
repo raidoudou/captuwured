@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use clipper_core::config::profile::GameProfile;
 use clipper_library::{Library, MediaKind};
+use clipper_upload::{HttpStatus, Problem};
 
 use super::*;
 use crate::commands::testing::{Recorder, write_png};
@@ -81,10 +82,10 @@ struct FakeProbe {
 impl FireshareProbe for FakeProbe {
     fn check(&self, _url: &str, token: &str) -> Result<ServerInfo, UploadError> {
         if self.check_fails {
-            return Err(UploadError::Permanent {
-                title: "Jeton Fireshare refusé".into(),
-                detail: format!("HTTP 401: bad token {token}"),
-            });
+            return Err(UploadError::Permanent(Problem::AccessDenied(HttpStatus {
+                code: 401,
+                body: format!("bad token {token}"),
+            })));
         }
         Ok(ServerInfo {
             username: "raid".into(),
@@ -731,16 +732,26 @@ fn the_connection_test_checks_the_token_then_the_account() {
         check_fails: true,
         login: |password| {
             Err(PublicError::Other(UploadError::Transient {
-                message: format!("Fireshare a planté (login {password})"),
+                problem: Problem::Unavailable(HttpStatus {
+                    code: 500,
+                    body: format!("Fireshare crashed (login {password})"),
+                }),
                 retry_after: None,
             }))
         },
     };
     let result = test(&refused);
     assert_eq!(result.login, LoginCheck::Error);
-    assert!(
-        matches!(&result.token, TokenCheck::Error { .. }),
-        "{result:?}"
+    assert_eq!(
+        result.token,
+        TokenCheck::Error {
+            message: "The server refused access (token or credentials): HTTP 401: bad token ***"
+                .into()
+        }
+    );
+    assert_eq!(
+        result.message.as_deref(),
+        Some("The server is unavailable for now (HTTP 500: Fireshare crashed (login ***))")
     );
     assert_no_secret(&serde_json::to_string(&result).unwrap());
     let mfa = FakeProbe {
@@ -754,7 +765,21 @@ fn the_connection_test_checks_the_token_then_the_account() {
     };
     let result = test(&bad);
     assert_eq!(result.login, LoginCheck::Bad);
-    assert!(result.message.is_some());
+    assert_eq!(
+        result.message.as_deref(),
+        Some("Fireshare username or password refused")
+    );
+    crate::i18n::set_language("fr");
+    assert_eq!(
+        test(&bad).message.as_deref(),
+        Some("identifiant ou mot de passe Fireshare refusé")
+    );
+    assert_eq!(
+        test(&refused).message.as_deref(),
+        Some(
+            "Le serveur est indisponible pour le moment (HTTP 500 : Fireshare crashed (login ***))"
+        )
+    );
 }
 
 #[test]

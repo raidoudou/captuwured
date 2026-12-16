@@ -1,62 +1,62 @@
-# Captuwured : réglages généraux.
-# Profils par jeu : dossier « profiles » à côté de ce fichier, un fichier par jeu
-# qui ne contient que ce qui change par rapport à [profile]. Exemple :
+# Captuwured: general settings.
+# Per-game profiles: "profiles" folder next to this file, one file per game
+# holding only what differs from [profile]. Example:
 #   exe = "StarCitizen.exe"
 #   name = "Star Citizen"
 #   hotsampling_factor = 3
 
-# Dossier des clips et screenshots (défaut : %USERPROFILE%\Videos\Captuwured).
+# Folder of the clips and screenshots (default: %USERPROFILE%\Videos\Captuwured).
 # library_dir = 'D:\Clips'
 
-# Son court quand un clip ou un screenshot est enregistré, ou échoue.
+# Short sound when a clip or a screenshot is saved, or fails.
 feedback_sound = true
 
 [hotkeys]
 clip = "Alt+F10"
 screenshot = "Alt+F1"
-hotsample_screenshot = "Alt+F2" # capture agrandie (hotsampling), fenêtré ou sans bordure seulement
+hotsample_screenshot = "Alt+F2" # enlarged capture (hotsampling), windowed or borderless only
 toggle_buffer = "Alt+F9"
 
 [screenshots]
-# Copier aussi chaque screenshot dans le presse-papier.
+# Also copy each screenshot to the clipboard.
 clipboard = false
 
 [detection]
-# Exécutables à ne jamais prendre pour un jeu, en plus de la liste intégrée.
+# Executables never taken for a game, on top of the built-in list.
 exclude = []
 
-# Profil par défaut, hérité par tous les jeux.
+# Default profile, inherited by every game.
 [profile]
-auto_buffer = true       # démarrer le buffer quand le jeu est détecté
+auto_buffer = true       # start the buffer when the game is detected
 buffer_seconds = 120
-resolution = "native"    # native, 720p, 900p, 1080p, 1440p, 2160p (jamais d'agrandissement)
+resolution = "native"    # native, 720p, 900p, 1080p, 1440p, 2160p (never upscaled)
 fps = 60
-bitrate_mbps = "auto"    # "auto" ou un nombre de Mbit/s
+bitrate_mbps = "auto"    # "auto" or a number of Mbit/s
 codec = "hevc"           # hevc, h264, av1
 tracks = ["mix", "game", "voice", "mic", "gvm"]
 mic = true
 voice = true
-hotsampling_factor = 2   # 2 à 4, pour la touche de capture agrandie (hotsample_screenshot)
-# Partage (destination, réglages : section [share] plus bas) :
-# upload_auto = false           # partager chaque clip sauvegardé
-# upload_screenshots = false    # partager aussi chaque screenshot
-# share_destination = "discord" # fireshare, discord ou sxcu:<nom> (défaut : celle de [share])
-# upload_when = "limited"       # pendant le jeu : limited (débit plafonné), after_game, now
-# fireshare_public = false      # vidéos Fireshare publiques
-# share_strip_voice = false     # copies de partage sans voix ni micro (piste Jeu seule)
+hotsampling_factor = 2   # 2 to 4, for the enlarged capture key (hotsample_screenshot)
+# Sharing (destination, settings: [share] section below):
+# upload_auto = false           # share each saved clip
+# upload_screenshots = false    # share each screenshot too
+# share_destination = "discord" # fireshare, discord or sxcu:<name> (default: the one of [share])
+# upload_when = "limited"       # while playing: limited (capped rate), after_game, now
+# fireshare_public = false      # public Fireshare videos
+# share_strip_voice = false     # share copies without voice or mic (Game track alone)
 
-# Partage. Le jeton, le mot de passe et les clés des uploaders sont rangés dans
-# le Gestionnaire d'identification Windows, jamais dans ce fichier.
+# Sharing. The token, the password and the keys of the uploaders are kept in
+# the Windows Credential Manager, never in this file.
 [share]
-default_destination = "fireshare" # fireshare, discord ou sxcu:<nom> (uploader ShareX)
+default_destination = "fireshare" # fireshare, discord or sxcu:<name> (ShareX uploader)
 # fireshare_url = "https://fireshare.example.com"
 # fireshare_user = "admin"
-# Limite de taille de Discord, en Mio : 20 gratuit (docs.discord.com, 13/12/2026),
-# 50 (Nitro Basic, boost niveau 2), 100 (boost niveau 3), 500 (Nitro).
+# Discord size limit, in MiB: 20 free (docs.discord.com, 2026-12-13),
+# 50 (Nitro Basic, boost level 2), 100 (boost level 3), 500 (Nitro).
 discord_limit_mib = 20
-upload_limit_mbps = 5.0  # débit des envois pendant un jeu (upload_when = "limited"), en Mo/s
-public_ok = []           # uploaders dont l'avertissement « fichier public » est accepté
+upload_limit_mbps = 5.0  # upload rate while playing (upload_when = "limited"), in MB/s
+public_ok = []           # uploaders whose "public file" warning was accepted
 
 [ui]
-theme = "system"         # system (suit Windows), light, dark
-language = "system"      # system (suit Windows), en, fr, ou le code d'un pack de langue
+theme = "system"         # system (follows Windows), light, dark
+language = "system"      # system (follows Windows), en, fr, or the code of a language pack

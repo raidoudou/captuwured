@@ -12,6 +12,7 @@ use clipper_core::config::ConfigPaths;
 use clipper_core::config::profile::ProfileOverrides;
 use clipper_edit::EditError;
 use clipper_library::Library;
+use clipper_upload::HttpStatus;
 use serde_json::Value;
 
 use super::*;
@@ -138,7 +139,7 @@ impl Transport for FakeTransport {
         if wait == LinkWait::Now {
             self.note(format!("has {id}"));
             return lock(&self.has).clone().ok_or(UploadError::Transient {
-                message: "Fireshare n'a pas encore publié la vidéo".into(),
+                problem: Problem::NotPublished { image },
                 retry_after: None,
             });
         }
@@ -531,18 +532,33 @@ fn wait_stage(env: &TestEnv, id: i64, stage: ShareStage) -> Share {
     }
 }
 
-fn transient(message: &str, retry_after: Option<Duration>) -> UploadError {
+fn http_status(code: u16, body: &str) -> HttpStatus {
+    HttpStatus {
+        code,
+        body: body.into(),
+    }
+}
+
+/// A server unavailable for now, that says `body`.
+fn transient(body: &str, retry_after: Option<Duration>) -> UploadError {
     UploadError::Transient {
-        message: message.into(),
+        problem: Problem::Unavailable(http_status(503, body)),
         retry_after,
     }
 }
 
-fn permanent(title: &str, detail: &str) -> UploadError {
-    UploadError::Permanent {
-        title: title.into(),
-        detail: detail.into(),
-    }
+/// A server that refuses the request, and says `body`.
+fn permanent(body: &str) -> UploadError {
+    UploadError::Permanent(Problem::Refused(http_status(400, body)))
+}
+
+/// An uploader named `name` that answers no link but `body`: both are
+/// told, the name in the title.
+fn no_link(name: &str, body: &str) -> UploadError {
+    UploadError::Permanent(Problem::NoLink {
+        uploader: name.into(),
+        status: http_status(200, body),
+    })
 }
 
 #[test]
@@ -640,11 +656,8 @@ fn fireshare_public_failure_still_copies_the_link_and_says_why() {
         ),
         (
             "c.mp4",
-            Some(PublicError::Other(permanent(
-                "Le serveur a refusé la demande",
-                "HTTP 500",
-            ))),
-            Some("Le serveur a refusé la demande"),
+            Some(PublicError::Other(permanent("boom"))),
+            Some("The server refused the request"),
         ),
         ("mix.mp4", None, None),
     ];
@@ -1017,7 +1030,7 @@ fn transient_errors_back_off_then_fail_after_8_attempts() {
         for n in 1..=8 {
             // The server asks for an hour once: longer than the usual wait.
             let retry_after = (n == 2).then_some(Duration::from_secs(3600));
-            uploads.push_back(Err(transient("Le serveur ne répond pas", retry_after)));
+            uploads.push_back(Err(transient("busy", retry_after)));
         }
     }
     let id = app.ask("a.mp4", None, false);
@@ -1036,7 +1049,10 @@ fn transient_errors_back_off_then_fail_after_8_attempts() {
             Some(now + wait_s * 1000),
             "try {attempts}"
         );
-        assert_eq!(share.error.as_deref(), Some("Le serveur ne répond pas"));
+        assert_eq!(
+            share.error.as_deref(),
+            Some("The server is unavailable for now (HTTP 503: busy)")
+        );
         assert_eq!(app.count("upload"), attempts as usize);
         // Not before its time.
         app.clock.store(now + wait_s * 1000 - 1, Ordering::SeqCst);
@@ -1051,13 +1067,16 @@ fn transient_errors_back_off_then_fail_after_8_attempts() {
     assert_eq!(failed.attempts, MAX_ATTEMPTS);
     assert_eq!(MAX_ATTEMPTS, 8);
     assert_eq!(failed.next_try_ms, None);
-    assert_eq!(failed.error.as_deref(), Some("Le serveur ne répond pas"));
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("The server is unavailable for now (HTTP 503: busy)")
+    );
     assert_eq!(app.count("upload"), 8);
     wait_until("the toast", || !app.toasts().is_empty());
     assert_eq!(
         app.toasts(),
         [Toast::error(
-            "Sharing a.mp4 failed: Le serveur ne répond pas"
+            "Sharing a.mp4 failed: The server is unavailable for now (HTTP 503: busy)"
         )]
     );
     assert_eq!(app.media("a.mp4").upload_status, UploadStatus::Failed);
@@ -1077,24 +1096,31 @@ fn transient_errors_back_off_then_fail_after_8_attempts() {
 fn a_permanent_error_fails_at_once_and_a_wait_can_be_skipped() {
     let app = app();
     start(&app);
-    lock(&app.transport.uploads).push_back(Err(permanent("Jeton refusé", "HTTP 401")));
+    lock(&app.transport.uploads).push_back(Err(UploadError::Permanent(Problem::AccessDenied(
+        http_status(401, ""),
+    ))));
     let id = app.ask("a.mp4", None, true);
     let failed = wait_stage(&app, id, ShareStage::Failed);
-    assert_eq!(failed.error.as_deref(), Some("Jeton refusé (HTTP 401)"));
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("The server refused access (token or credentials) (HTTP 401)")
+    );
     assert_eq!(failed.attempts, 0);
     wait_until("the toast", || !app.toasts().is_empty());
     assert_eq!(
         app.toasts(),
-        [Toast::error("Sharing a.mp4 failed: Jeton refusé")]
+        [Toast::error(
+            "Sharing a.mp4 failed: The server refused access (token or credentials)"
+        )]
     );
     assert_eq!(app.count("upload"), 1);
 
     // The link that does not come is waited for again, the file not sent
     // again; « Réessayer » skips the wait.
-    lock(&app.transport.links).push_back(Err(transient(
-        "Fireshare n'a pas encore publié la vidéo",
-        None,
-    )));
+    lock(&app.transport.links).push_back(Err(UploadError::Transient {
+        problem: Problem::NotPublished { image: false },
+        retry_after: None,
+    }));
     let id = app.ask("b.mp4", None, true);
     wait_until("the link is late", || app.share(id).next_try_ms.is_some());
     assert_eq!(app.share(id).stage, ShareStage::Linking);
@@ -1105,10 +1131,9 @@ fn a_permanent_error_fails_at_once_and_a_wait_can_be_skipped() {
 
     // A Fireshare without image folder: noted, for the automatic shares.
     assert!(!app.queue().images_refused());
-    lock(&app.transport.uploads).push_back(Err(permanent(
-        "Votre Fireshare n'accepte pas les images",
-        "HTTP 503",
-    )));
+    lock(&app.transport.uploads).push_back(Err(UploadError::Permanent(Problem::ImagesRefused(
+        http_status(503, ""),
+    ))));
     let id = app.ask("shot.png", None, false);
     wait_stage(&app, id, ShareStage::Failed);
     assert!(app.queue().images_refused());
@@ -1275,11 +1300,8 @@ fn a_share_whose_source_vanished_fails_cleanly() {
     start(&app);
     let failed = wait_stage(&app, id, ShareStage::Failed);
     let error = failed.error.unwrap();
-    // The detail in French too, from the kind of the error.
-    assert_eq!(
-        error,
-        "The original file can't be found (fichier introuvable)"
-    );
+    // The detail in the language in use too, from the kind of the error.
+    assert_eq!(error, "The original file can't be found (file not found)");
     wait_until("the toast", || !app.toasts().is_empty());
     assert_eq!(
         app.toasts(),
@@ -1727,7 +1749,7 @@ fn strip_voice_refusal_fails_with_the_message() {
     let app = app();
     lock(&app.config).profile.share_strip_voice = Some(true);
     start(&app);
-    let message = "Impossible de retirer la voix et le micro : ce clip n'a pas de piste Jeu. Partagez-le depuis l'éditeur pour choisir le son.";
+    let message = "The voice and the mic can't be removed: this clip has no Game track. Share it from the Editor to choose the sound.";
     for destination in ["fireshare", "discord", "sxcu:catbox.moe"] {
         let toasts = app.toasts().len();
         let id = app.ask("mix.mp4", Some(destination), true);
@@ -1893,7 +1915,7 @@ fn secrets_never_reach_events_or_errors() {
     {
         let mut uploads = lock(&app.transport.uploads);
         uploads.push_back(Err(transient(&leak("try"), None)));
-        uploads.push_back(Err(permanent(&leak("title"), &leak("detail"))));
+        uploads.push_back(Err(no_link(&leak("title"), &leak("detail"))));
     }
     let failed = app.ask("a.mp4", None, true);
     wait_until("the first try fails", || app.share(failed).attempts == 1);
@@ -1901,11 +1923,11 @@ fn secrets_never_reach_events_or_errors() {
     app.queue().retry(failed).unwrap();
     wait_stage(&app, failed, ShareStage::Failed);
 
-    *lock(&app.transport.public) = Some(PublicError::Other(permanent(&leak("public"), "x")));
+    *lock(&app.transport.public) = Some(PublicError::Other(no_link(&leak("public"), "x")));
     let private = app.ask("b.mp4", None, true);
     wait_stage(&app, private, ShareStage::Done);
 
-    lock(&app.transport.uploads).push_back(Err(permanent(&leak_key("sxcu"), &leak_key("detail"))));
+    lock(&app.transport.uploads).push_back(Err(no_link(&leak_key("sxcu"), &leak_key("detail"))));
     let sxcu = app.ask("c.mp4", Some("sxcu:zipline"), true);
     wait_stage(&app, sxcu, ShareStage::Failed);
     wait_until("the toasts", || app.toasts().len() == 3);
@@ -2184,7 +2206,7 @@ fn closing_a_share_leaves_the_media_what_its_other_shares_say() {
     assert_eq!(app.media("b.mp4").upload_status, UploadStatus::None);
 
     // The last one fails: failed. Cancelled instead: nothing.
-    lock(&app.transport.uploads).push_back(Err(permanent("Refusé", "HTTP 400")));
+    lock(&app.transport.uploads).push_back(Err(permanent("nope")));
     app.transport.hold.store(false, Ordering::SeqCst);
     wait_stage(&app, waiting, ShareStage::Failed);
     assert_eq!(status(), UploadStatus::Failed);
@@ -2198,7 +2220,7 @@ fn closing_a_share_leaves_the_media_what_its_other_shares_say() {
     app.transport.hold.store(false, Ordering::SeqCst);
     let done = app.ask("a.mp4", Some("fireshare"), true);
     let url = wait_stage(&app, done, ShareStage::Done).url;
-    lock(&app.transport.uploads).push_back(Err(permanent("Refusé", "HTTP 400")));
+    lock(&app.transport.uploads).push_back(Err(permanent("nope")));
     let other = app.ask("a.mp4", Some("sxcu:catbox.moe"), true);
     wait_stage(&app, other, ShareStage::Failed);
     assert_eq!(status(), UploadStatus::Done);
@@ -2500,11 +2522,17 @@ fn a_png_is_decoded_for_the_clipboard_and_made_a_jpeg() {
     png_to_jpeg(&png, &jpeg).unwrap();
     let written = std::fs::read(&jpeg).unwrap();
     assert_eq!(written[..3], [0xff, 0xd8, 0xff], "a JPEG file");
-    // Why, in French, by the kind of the error.
+    // Why, in the language in use, by the kind of the error.
+    assert_eq!(
+        decode_png(&temp.path().join("absent.png")).unwrap_err(),
+        "file not found"
+    );
+    crate::i18n::set_language("fr");
     assert_eq!(
         decode_png(&temp.path().join("absent.png")).unwrap_err(),
         "fichier introuvable"
     );
+    crate::i18n::set_language("en");
     assert_eq!(
         decode_png(&jpeg).unwrap_err(),
         "This file isn't a readable PNG."

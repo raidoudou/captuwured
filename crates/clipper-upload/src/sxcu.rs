@@ -30,7 +30,8 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
-use crate::{Control, Http, Part, PartValue, UploadError, classify, mime_for, redact};
+use crate::http::http_status;
+use crate::{Control, Http, Part, PartValue, Problem, UploadError, classify, mime_for, redact};
 
 /// Largest `.sxcu` file read, in bytes.
 pub const MAX_SXCU_BYTES: usize = 64 * 1024;
@@ -61,9 +62,6 @@ const SHAREX_FUNCTIONS: [&str; 15] = [
     "prompt",
     "rnd",
 ];
-
-/// How much of a response body an error shows, in characters.
-const MAX_ERROR_BODY: usize = 300;
 
 /// Keys of a `.sxcu` this module knows.
 const KNOWN_KEYS: [&str; 17] = [
@@ -166,25 +164,96 @@ pub fn catbox() -> Uploader {
     }
 }
 
-/// Reads a `.sxcu`. The error, in French, names what is not supported.
-pub fn parse_sxcu(text: &str) -> Result<Uploader, String> {
+/// Why a `.sxcu` is refused, or an uploader cannot be filled; the app
+/// tells the user. The keys, values and names it carries are shown as
+/// they are (never a secret: a value is never named, only its key).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SxcuError {
+    /// Larger than [`MAX_SXCU_BYTES`].
+    #[error(".sxcu file too large (over 64 KiB)")]
+    TooLarge,
+    /// Not JSON: where the reader stopped.
+    #[error("invalid .sxcu file (unreadable JSON at line {line}, column {column})")]
+    Json { line: usize, column: usize },
+    /// JSON, but not an object.
+    #[error("invalid .sxcu file (JSON: an object is expected)")]
+    NotAnObject,
+    /// A key this module does not know.
+    #[error(".sxcu key not supported: {0}")]
+    UnknownKey(String),
+    /// A `DestinationType` with neither `ImageUploader` nor `FileUploader`.
+    #[error("DestinationType not supported: {0} (ImageUploader or FileUploader expected)")]
+    DestinationType(String),
+    /// A pre-13.0 `ResponseType` other than `Text`.
+    #[error("ResponseType not supported: {0}")]
+    ResponseType(String),
+    /// A `RegexList` that is not empty.
+    #[error("RegexList not supported (regular expressions)")]
+    RegexList,
+    /// Neither `POST` nor `PUT`.
+    #[error("RequestMethod not supported: {0} (POST or PUT expected)")]
+    Method(String),
+    #[error("RequestURL is missing (the upload address)")]
+    NoUrl,
+    /// Credentials in the address (`user:pass@`): shown without them nor
+    /// its query.
+    #[error(
+        "invalid RequestURL: {0} (credentials in the address are not supported, put them in a header)"
+    )]
+    UrlCredentials(String),
+    /// Not `http(s)://` with a host: shown without its query.
+    #[error("invalid RequestURL: {0} (http or https expected)")]
+    UrlScheme(String),
+    /// A ShareX function other than `{filename}` in an argument: where, and
+    /// the function alone (the value may be a secret).
+    #[error("ShareX syntax not supported in {at}: {token}")]
+    Syntax { at: String, token: String },
+    #[error("FileFormName is missing (the field of the file)")]
+    NoFileField,
+    /// Neither `MultipartFormData` nor `Binary`.
+    #[error("Body not supported: {0} (MultipartFormData or Binary expected)")]
+    Body(String),
+    /// A `Data` body (JSON or XML).
+    #[error("Data not supported (JSON or XML body)")]
+    Data,
+    #[error("Arguments not supported with Body: Binary")]
+    ArgumentsWithBinary,
+    /// `URL` or `ErrorMessage` (`key`) other than `{response}` or
+    /// `{json:path}`.
+    #[error("{key} not supported: {text} (only {{response}} and {{json:path}} are supported)")]
+    Rule { key: String, text: String },
+    /// A key that should hold a text.
+    #[error("invalid {0} (text expected)")]
+    NotText(String),
+    /// A key that should hold an object.
+    #[error("invalid {0} (object expected)")]
+    NotAnObjectKey(String),
+    /// A `Name` that cannot be a file name.
+    #[error("invalid Name: {0} (64 characters at most, without \\ / : * ? \" < > | {{ }})")]
+    Name(String),
+    /// A `{secret:<field>}` without a value in the Credential Manager.
+    #[error("secret missing for the uploader {uploader}: {field}")]
+    SecretMissing { uploader: String, field: String },
+}
+
+/// Reads a `.sxcu`. The error names what is not supported.
+pub fn parse_sxcu(text: &str) -> Result<Uploader, SxcuError> {
     if text.len() > MAX_SXCU_BYTES {
-        return Err("Fichier .sxcu trop gros (plus de 64 Kio)".to_owned());
+        return Err(SxcuError::TooLarge);
     }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let root: Value = serde_json::from_str(text).map_err(|e: serde_json::Error| {
-        // Where, from the error itself: its text is English.
-        format!(
-            "Fichier .sxcu invalide (JSON illisible ligne {}, colonne {})",
-            e.line(),
-            e.column()
-        )
+        // Where, from the error itself: its text stays in the log.
+        SxcuError::Json {
+            line: e.line(),
+            column: e.column(),
+        }
     })?;
     let Value::Object(root) = root else {
-        return Err("Fichier .sxcu invalide (JSON : un objet est attendu)".to_owned());
+        return Err(SxcuError::NotAnObject);
     };
     if let Some(key) = root.keys().find(|k| !KNOWN_KEYS.contains(&k.as_str())) {
-        return Err(format!("Clé .sxcu non gérée : {key}"));
+        return Err(SxcuError::UnknownKey(key.clone()));
     }
 
     if let Some(kind) = string(&root, "DestinationType")? {
@@ -193,49 +262,38 @@ pub fn parse_sxcu(text: &str) -> Result<Uploader, String> {
             .map(str::trim)
             .any(|k| k == "ImageUploader" || k == "FileUploader");
         if !fits {
-            return Err(format!(
-                "DestinationType non géré : {kind} (ImageUploader ou FileUploader attendu)"
-            ));
+            return Err(SxcuError::DestinationType(kind));
         }
     }
     if let Some(kind) = string(&root, "ResponseType")?
         && kind != "Text"
     {
-        return Err(format!("ResponseType non géré : {kind}"));
+        return Err(SxcuError::ResponseType(kind));
     }
     if let Some(Value::Array(list)) = root.get("RegexList")
         && !list.is_empty()
     {
-        return Err("RegexList non géré (expressions régulières)".to_owned());
+        return Err(SxcuError::RegexList);
     }
 
     let method = string(&root, "RequestMethod")?
         .unwrap_or_else(|| "POST".to_owned())
         .to_ascii_uppercase();
     if method != "POST" && method != "PUT" {
-        return Err(format!(
-            "RequestMethod non géré : {method} (POST ou PUT attendu)"
-        ));
+        return Err(SxcuError::Method(method));
     }
 
     let mut url = string(&root, "RequestURL")?
         .map(|u| u.trim().to_owned())
         .filter(|u| !u.is_empty())
-        .ok_or("Il manque RequestURL (l'adresse d'envoi)")?;
+        .ok_or(SxcuError::NoUrl)?;
     // The refusals name the address without its query nor its userinfo:
     // both may hold a secret.
     if authority(&url).contains('@') {
-        return Err(format!(
-            "RequestURL invalide : {} (identifiants dans l'adresse non gérés, \
-             les mettre dans un en-tête)",
-            shown_url(&url)
-        ));
+        return Err(SxcuError::UrlCredentials(shown_url(&url)));
     }
     if !(url.starts_with("https://") || url.starts_with("http://")) || host(&url).is_empty() {
-        return Err(format!(
-            "RequestURL invalide : {} (http ou https attendu)",
-            shown_url(&url)
-        ));
+        return Err(SxcuError::UrlScheme(shown_url(&url)));
     }
     refuse_syntax("RequestURL", &url, false)?;
     for (name, value) in pairs(&root, "Parameters")? {
@@ -251,22 +309,18 @@ pub fn parse_sxcu(text: &str) -> Result<Uploader, String> {
         None | Some("MultipartFormData") => {
             let file_field = string(&root, "FileFormName")?
                 .filter(|f| !f.trim().is_empty())
-                .ok_or("Il manque FileFormName (le champ du fichier)")?;
+                .ok_or(SxcuError::NoFileField)?;
             refuse_syntax("FileFormName", &file_field, false)?;
             SxcuBody::Multipart { file_field }
         }
         Some("Binary") => SxcuBody::Binary,
-        Some(other) => {
-            return Err(format!(
-                "Body non géré : {other} (MultipartFormData ou Binary attendu)"
-            ));
-        }
+        Some(other) => return Err(SxcuError::Body(other.to_owned())),
     };
     if let Some(data) = root.get("Data")
         && !data.is_null()
         && data.as_str() != Some("")
     {
-        return Err("Data non géré (corps JSON ou XML)".to_owned());
+        return Err(SxcuError::Data);
     }
 
     let headers = pairs(&root, "Headers")?;
@@ -280,7 +334,7 @@ pub fn parse_sxcu(text: &str) -> Result<Uploader, String> {
         refuse_syntax(&format!("Arguments.{name}"), value, true)?;
     }
     if body == SxcuBody::Binary && !arguments.is_empty() {
-        return Err("Arguments non géré avec Body: Binary".to_owned());
+        return Err(SxcuError::ArgumentsWithBinary);
     }
 
     let link =
@@ -356,18 +410,16 @@ pub fn split_secrets(u: &Uploader) -> (Uploader, Vec<(String, String)>) {
 }
 
 /// The uploader with every `{secret:<field>}` replaced by `get(field)`. The
-/// error, in French, names the missing field.
+/// error names the missing field.
 pub fn fill_secrets(
     u: &Uploader,
     get: &dyn Fn(&str) -> Option<String>,
-) -> Result<Uploader, String> {
-    let missing = |field: &str| {
-        format!(
-            "Secret manquant pour l'uploader {} : {field} (le saisir à nouveau)",
-            u.name
-        )
+) -> Result<Uploader, SxcuError> {
+    let missing = |field: &str| SxcuError::SecretMissing {
+        uploader: u.name.clone(),
+        field: field.to_owned(),
     };
-    let fill = |value: &str| -> Result<String, String> {
+    let fill = |value: &str| -> Result<String, SxcuError> {
         match field_of(value) {
             Some(field) => get(field).ok_or_else(|| missing(field)),
             None => Ok(value.to_owned()),
@@ -470,10 +522,10 @@ fn run(
         .chain(query(&u.url).filter_map(|(_, v)| field_of(v)))
         .next();
     if let Some(field) = unfilled {
-        return Err(UploadError::Permanent {
-            title: format!("Secret manquant pour l'uploader {} : {field}", u.name),
-            detail: "à renseigner dans les réglages de partage".to_owned(),
-        });
+        return Err(UploadError::Permanent(Problem::SecretMissing {
+            uploader: u.name.clone(),
+            field: field.to_owned(),
+        }));
     }
 
     let len = std::fs::metadata(file)
@@ -485,15 +537,11 @@ fn run(
     if let Some(max) = u.max_bytes
         && len > max
     {
-        return Err(UploadError::Permanent {
-            title: format!(
-                "Fichier trop volumineux pour {} ({} Mo, {} Mo au plus)",
-                u.name,
-                len.div_ceil(1_000_000),
-                max / 1_000_000
-            ),
-            detail: format!("{len} octets, {max} au plus"),
-        });
+        return Err(UploadError::Permanent(Problem::TooLargeFor {
+            uploader: u.name.clone(),
+            size: len,
+            max,
+        }));
     }
 
     let file_name = file
@@ -536,20 +584,10 @@ fn run(
         return Err(error);
     }
     extract_link(&u.link, &response.body).ok_or_else(|| {
-        let shown = message();
-        let shown = shown.trim();
-        UploadError::Permanent {
-            title: format!("{} n'a pas renvoyé de lien", u.name),
-            detail: if shown.is_empty() {
-                format!("HTTP {} : réponse vide", response.status)
-            } else {
-                format!(
-                    "HTTP {} : {}",
-                    response.status,
-                    truncate(shown, MAX_ERROR_BODY)
-                )
-            },
-        }
+        UploadError::Permanent(Problem::NoLink {
+            uploader: u.name.clone(),
+            status: http_status(response.status, &message()),
+        })
     })
 }
 
@@ -598,24 +636,11 @@ fn secret_values(u: &Uploader) -> Vec<(String, String)> {
 
 /// `error` with the `secrets` masked in every text.
 fn redact_error(error: UploadError, secrets: &[(String, String)]) -> UploadError {
-    match error {
-        UploadError::Transient {
-            message,
-            retry_after,
-        } => UploadError::Transient {
-            message: redact(&message, secrets),
-            retry_after,
-        },
-        UploadError::Permanent { title, detail } => UploadError::Permanent {
-            title: redact(&title, secrets),
-            detail: redact(&detail, secrets),
-        },
-        UploadError::Cancelled => UploadError::Cancelled,
-    }
+    error.redacted(secrets)
 }
 
 /// Reads `URL` or `ErrorMessage`: `None` when empty.
-fn rule(key: &str, text: &str) -> Result<Option<LinkRule>, String> {
+fn rule(key: &str, text: &str) -> Result<Option<LinkRule>, SxcuError> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);
@@ -630,8 +655,10 @@ fn rule(key: &str, text: &str) -> Result<Option<LinkRule>, String> {
             text.strip_prefix("$json:")
                 .and_then(|p| p.strip_suffix('$'))
         });
-    let refused =
-        || format!("{key} non géré : {text} (seuls {{response}} et {{json:chemin}} sont gérés)");
+    let refused = || SxcuError::Rule {
+        key: key.to_owned(),
+        text: text.to_owned(),
+    };
     let path = path.ok_or_else(refused)?;
     json_path(path)
         .map(|p| Some(LinkRule::Json(p)))
@@ -698,20 +725,20 @@ fn rule_text(rule: &LinkRule) -> String {
 }
 
 /// A string key of the root, `None` when absent or `null`.
-fn string(root: &Map<String, Value>, key: &str) -> Result<Option<String>, String> {
+fn string(root: &Map<String, Value>, key: &str) -> Result<Option<String>, SxcuError> {
     match root.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(format!("{key} invalide (texte attendu)")),
+        Some(_) => Err(SxcuError::NotText(key.to_owned())),
     }
 }
 
 /// An object of texts, sorted by name; `null` values are empty texts.
-fn pairs(root: &Map<String, Value>, key: &str) -> Result<Vec<(String, String)>, String> {
+fn pairs(root: &Map<String, Value>, key: &str) -> Result<Vec<(String, String)>, SxcuError> {
     let map = match root.get(key) {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Object(map)) => map,
-        Some(_) => return Err(format!("{key} invalide (objet attendu)")),
+        Some(_) => return Err(SxcuError::NotAnObjectKey(key.to_owned())),
     };
     let mut out = Vec::new();
     for (name, value) in map {
@@ -720,7 +747,7 @@ fn pairs(root: &Map<String, Value>, key: &str) -> Result<Vec<(String, String)>, 
             Value::String(s) => s.clone(),
             Value::Number(n) => n.to_string(),
             Value::Bool(b) => b.to_string(),
-            _ => return Err(format!("{key}.{name} invalide (texte attendu)")),
+            _ => return Err(SxcuError::NotText(format!("{key}.{name}"))),
         };
         out.push((name.clone(), value));
     }
@@ -731,7 +758,7 @@ fn pairs(root: &Map<String, Value>, key: &str) -> Result<Vec<(String, String)>, 
 /// Refuses the ShareX syntax in `value` (the field `at`), but `{filename}`
 /// when `filename` is allowed. Only the function is named in the error: the
 /// value may be a secret.
-fn refuse_syntax(at: &str, value: &str, filename: bool) -> Result<(), String> {
+fn refuse_syntax(at: &str, value: &str, filename: bool) -> Result<(), SxcuError> {
     for (i, c) in value.char_indices() {
         if c != '{' && c != '$' {
             continue;
@@ -754,13 +781,16 @@ fn refuse_syntax(at: &str, value: &str, filename: bool) -> Result<(), String> {
         if filename && token == "{filename}" {
             continue;
         }
-        return Err(format!("Syntaxe ShareX non gérée dans {at} : {token}"));
+        return Err(SxcuError::Syntax {
+            at: at.to_owned(),
+            token,
+        });
     }
     Ok(())
 }
 
 /// Refuses a name that cannot be a file name or a secret target.
-fn check_name(name: &str) -> Result<(), String> {
+fn check_name(name: &str) -> Result<(), SxcuError> {
     let bad = name.chars().count() > 64
         || name.starts_with('.')
         || name.ends_with('.')
@@ -768,9 +798,7 @@ fn check_name(name: &str) -> Result<(), String> {
             .chars()
             .any(|c| c.is_control() || "\\/:*?\"<>|{}".contains(c));
     if bad {
-        return Err(format!(
-            "Name invalide : {name} (64 caractères au plus, sans \\ / : * ? \" < > | {{ }})"
-        ));
+        return Err(SxcuError::Name(name.to_owned()));
     }
     Ok(())
 }
@@ -893,14 +921,4 @@ fn decode(text: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
-}
-
-/// First `max` characters of `text`, the last one an ellipsis when cut.
-fn truncate(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let mut cut: String = text.chars().take(max - 1).collect();
-    cut.push('…');
-    cut
 }

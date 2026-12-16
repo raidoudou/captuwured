@@ -32,12 +32,12 @@ pub use model::{
 };
 pub use mux::Writer;
 pub use plan::{
-    AudioCodec, DISCORD, ExportPlan, GIF_FPS, GIF_MAX_HEIGHT, GIF_WARN_S, OutTrack, SourceInfo,
-    SourceTrack, discord_stem, export_stem, plan_export,
+    AudioCodec, DISCORD, ExportPlan, GIF_FPS, GIF_MAX_HEIGHT, GIF_WARN_S, OutTrack, PlanWarning,
+    SourceInfo, SourceTrack, discord_stem, export_stem, plan_export,
 };
 pub use presets::{
-    Preset, PresetAudio, PresetCodec, builtin_preset, builtin_presets, import_preset, load_presets,
-    parse_preset,
+    MAX_PRESET_BYTES, Preset, PresetAudio, PresetCodec, PresetError, builtin_preset,
+    builtin_presets, import_preset, load_presets, parse_preset,
 };
 pub use share::{ShareAudio, ShareCopy, ShareRefusal, fits_as_is, share_plan};
 pub use source::{analyze, extract_track, filmstrip, waveform};
@@ -65,6 +65,12 @@ pub enum EditError {
     TooLarge { width: u32, height: u32, max: u32 },
     #[error(transparent)]
     Core(#[from] clipper_core::CoreError),
+    /// The edit keeps less than [`MIN_KEPT_MS`] of the clip.
+    #[error("the edit keeps less than {} ms of the clip", MIN_KEPT_MS)]
+    TooShort,
+    /// An audio-only copy (M4A) of a clip without sound.
+    #[error("the clip has no sound")]
+    Silent,
 }
 
 #[cfg(test)]

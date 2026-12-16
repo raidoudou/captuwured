@@ -15,10 +15,10 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use clipper_upload::sxcu::{
-    LinkRule, SxcuBody, Uploader, catbox, extract_link, fill_secrets, parse_sxcu, split_secrets,
-    to_sxcu, upload,
+    LinkRule, SxcuBody, SxcuError, Uploader, catbox, extract_link, fill_secrets, parse_sxcu,
+    split_secrets, to_sxcu, upload,
 };
-use clipper_upload::{Control, Http, Throttle, UploadError};
+use clipper_upload::{Control, Http, Problem, Throttle, UploadError};
 use multipart::{field, fields, text};
 use server::{Reply, Server};
 
@@ -271,23 +271,17 @@ fn unsupported_features_are_refused_with_the_reason() {
                 r#""Name": "big", "Version": "{}""#,
                 "1".repeat(64 * 1024)
             )),
-            "64 Kio",
+            "64 KiB",
         ),
         (with(r#""Name": "a/b""#), "a/b"),
     ];
     for (text, named) in cases {
-        let error = parse_sxcu(&text).expect_err(&text[..text.len().min(120)]);
+        let error = parse_sxcu(&text)
+            .expect_err(&text[..text.len().min(120)])
+            .to_string();
         assert!(
             error.contains(named),
             "the refusal of {named} must name it: {error}"
-        );
-        // French: an accented word or a French phrase.
-        assert!(
-            error.contains("non géré")
-                || error.contains("invalide")
-                || error.contains("manque")
-                || error.contains("trop gros"),
-            "the refusal must be in French: {error}"
         );
     }
 }
@@ -348,7 +342,13 @@ fn secrets_are_split_and_filled() {
         (field != "token").then(|| secrets[field].clone())
     })
     .unwrap_err();
-    assert!(error.contains("token") && error.contains("Mine"), "{error}");
+    assert_eq!(
+        error,
+        SxcuError::SecretMissing {
+            uploader: "Mine".into(),
+            field: "token".into()
+        }
+    );
 }
 
 #[test]
@@ -407,8 +407,14 @@ fn a_file_over_the_known_limit_is_refused_before_sending() {
         ..local(&server.url())
     };
     let error = with_ctl(|ctl| upload(&u, &http(), &path, ctl)).unwrap_err();
-    assert!(!error.is_transient(), "{error:?}");
-    assert!(error.to_string().contains("trop volumineux"), "{error}");
+    assert_eq!(
+        error,
+        UploadError::Permanent(Problem::TooLargeFor {
+            uploader: u.name.clone(),
+            size: 1001,
+            max: 1000
+        })
+    );
     assert!(server.requests().is_empty());
 
     // At the limit, it goes.
@@ -601,15 +607,26 @@ fn a_refused_request_url_never_shows_its_secrets() {
     for (url, shown) in cases {
         let text = format!(r#"{{"RequestURL": "{url}", "FileFormName": "file"}}"#);
         let error = parse_sxcu(&text).expect_err(url);
-        assert!(!error.contains("URLSECRET1"), "{url}: {error}");
-        assert!(error.contains("RequestURL invalide"), "{url}: {error}");
-        assert!(error.contains(shown), "{url}: {error}");
+        assert!(
+            matches!(
+                &error,
+                SxcuError::UrlScheme(s) | SxcuError::UrlCredentials(s) if s == shown
+            ),
+            "{url}: {error:?}"
+        );
+        assert!(
+            !format!("{error} {error:?}").contains("URLSECRET1"),
+            "{url}: {error}"
+        );
     }
     let error = parse_sxcu(
         r#"{"RequestURL": "https://user:pass1234@host.example/api", "FileFormName": "file"}"#,
     )
     .unwrap_err();
-    assert!(error.contains("identifiants"), "{error}");
+    assert_eq!(
+        error,
+        SxcuError::UrlCredentials("https://host.example/api".into())
+    );
 
     // An `@` in the query is not userinfo.
     let u = parse_sxcu(
@@ -620,22 +637,29 @@ fn a_refused_request_url_never_shows_its_secrets() {
 }
 
 #[test]
-fn an_unreachable_server_and_a_broken_sxcu_are_told_in_french() {
+fn an_unreachable_server_and_a_broken_sxcu_say_their_kind() {
     let temp = tempfile::tempdir().unwrap();
     let (path, _) = sample_file(temp.path(), "clip.mp4", 64);
     let u = local(&format!("http://127.0.0.1:{}/up", closed_port()));
     let error = with_ctl(|ctl| upload(&u, &http(), &path, ctl)).unwrap_err();
-    // From the kind of the error, never the English text of the transport.
-    let shown = error.to_string();
-    assert!(shown.starts_with("Serveur injoignable ("), "{shown}");
+    // From the kind of the error, never the text of the transport.
     assert!(
-        !shown.contains("error") && !shown.contains("refused"),
-        "{shown}"
+        matches!(
+            error,
+            UploadError::Transient {
+                problem: Problem::ConnectionRefused | Problem::Unreachable(_),
+                ..
+            }
+        ),
+        "{error:?}"
     );
 
     let broken = parse_sxcu("{\n  \"RequestURL\": ,\n}").unwrap_err();
     assert_eq!(
         broken,
-        "Fichier .sxcu invalide (JSON illisible ligne 2, colonne 17)"
+        SxcuError::Json {
+            line: 2,
+            column: 17
+        }
     );
 }

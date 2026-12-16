@@ -300,11 +300,7 @@ pub(crate) fn library_assign_game_impl(
         .into_iter()
         .map(|(id, reason)| KeptMedia {
             id,
-            reason: if reason.starts_with("no media with id") {
-                not_in_library()
-            } else {
-                reason
-            },
+            reason: crate::words::assign_kept(&reason),
         })
         .collect();
     if !report.moved.is_empty() {

@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use clipper_upload::{
-    Control, Http, Part, PartValue, Response, Throttle, UploadError, classify, mime_for, redact,
+    Control, Http, Part, PartValue, Problem, Response, Throttle, UploadError, classify, mime_for,
+    redact,
 };
 use server::{Reply, Server};
 
@@ -386,11 +387,15 @@ fn errors_are_classified() {
         assert_eq!(response.status, status);
         let error = error_of(&response).unwrap();
         assert!(!error.is_transient(), "{status}: {error:?}");
-        let UploadError::Permanent { title, detail } = &error else {
+        let UploadError::Permanent(problem) = &error else {
             panic!("{status}: {error:?}");
         };
-        assert!(!title.is_empty());
-        assert_eq!(detail, &format!("HTTP {status} : nope"));
+        assert!(
+            problem
+                .to_string()
+                .ends_with(&format!("(HTTP {status}: nope)")),
+            "{problem}"
+        );
     }
 
     let response = http.get(&server.url(), &[]).unwrap();
@@ -431,7 +436,13 @@ fn a_timeout_is_transient() {
 #[test]
 fn a_bad_address_is_permanent() {
     let error = http().get("not an address", &[]).unwrap_err();
-    assert!(matches!(error, UploadError::Permanent { .. }), "{error:?}");
+    assert!(
+        matches!(
+            error,
+            UploadError::Permanent(Problem::BadRequest | Problem::BadAddress { .. })
+        ),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -471,7 +482,10 @@ fn a_missing_file_is_permanent_and_sends_nothing() {
             &mut ctl,
         )
         .unwrap_err();
-    assert!(matches!(error, UploadError::Permanent { .. }), "{error:?}");
+    assert_eq!(
+        error,
+        UploadError::Permanent(Problem::FileUnreadable(std::io::ErrorKind::NotFound))
+    );
     assert!(server.requests().is_empty());
 }
 
@@ -498,11 +512,11 @@ fn the_token_never_appears_in_an_error() {
     assert!(!shown.contains("fsk_SECRET"), "{shown}");
     assert!(!format!("{error:?}").contains("fsk_SECRET"));
     assert!(shown.contains("Authorization: ***"), "{shown}");
-    let UploadError::Permanent { detail, .. } = &error else {
+    let UploadError::Permanent(Problem::AccessDenied(status)) = &error else {
         panic!("{error:?}");
     };
-    // "HTTP 401 : " and 300 characters of body, ellipsis included.
-    assert_eq!(detail.chars().count(), "HTTP 401 : ".len() + 300);
+    // 300 characters of body, ellipsis included.
+    assert_eq!(status.body.chars().count(), 300);
 
     // A short value is not a secret: masking it would shred the text.
     assert_eq!(

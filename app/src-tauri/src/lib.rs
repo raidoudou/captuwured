@@ -20,6 +20,7 @@ pub mod status;
 pub mod toasts;
 pub mod tray;
 pub mod windows;
+pub(crate) mod words;
 
 use std::sync::Mutex;
 

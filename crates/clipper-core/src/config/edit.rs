@@ -499,7 +499,10 @@ mod tests {
         let text = read_config(&paths);
         let changed = changed_lines(DEFAULT_CONFIG, &text);
         assert_eq!(changed.len(), 1, "{changed:?}");
-        assert!(changed[0].0.starts_with("language = \"system\""), "{changed:?}");
+        assert!(
+            changed[0].0.starts_with("language = \"system\""),
+            "{changed:?}"
+        );
         assert!(changed[0].1.starts_with("language = \"fr\""), "{changed:?}");
         assert_eq!(load_config(&paths).unwrap(), config);
     }
@@ -615,10 +618,10 @@ mod tests {
     fn the_comment_above_the_last_key_of_a_table_stays_before_the_next_header() {
         let (_temp, paths) = temp_paths();
         let model = DEFAULT_CONFIG.replace("\r\n", "\n");
-        let share = "\n# Partage. Le jeton";
+        let share = "\n# Sharing. The token";
         let set = model.replace(
             share,
-            &format!("\n# copies sans voix\nshare_strip_voice = false\n{share}"),
+            &format!("\n# copies without voice\nshare_strip_voice = false\n{share}"),
         );
         assert_ne!(set, model);
         write_config(&paths, &set);
@@ -631,13 +634,13 @@ mod tests {
         let start = set.find(share).unwrap();
         let tables = set[start..].to_string();
         let last = set.replace(&tables, "").replace(
-            "# Profil par défaut",
-            &format!("{}\n# Profil par défaut", tables.trim()),
+            "# Default profile",
+            &format!("{}\n# Default profile", tables.trim()),
         );
-        let last = format!("{last}# fin du fichier\n");
+        let last = format!("{last}# end of file\n");
         assert_ne!(last, set);
         assert!(
-            last.contains("share_strip_voice = false\n# fin du fichier\n"),
+            last.contains("share_strip_voice = false\n# end of file\n"),
             "{last}"
         );
         write_config(&paths, &last);
@@ -727,7 +730,7 @@ mod tests {
         // LF only (the checkout may give the model CRLF line ends).
         let text = read_config(&paths).replace("\r\n", "\n");
         assert_eq!(load_config(&paths).unwrap(), config);
-        assert!(text.contains("upload_limit_mbps = 5.1  # débit"), "{text}");
+        assert!(text.contains("upload_limit_mbps = 5.1  # upload rate"), "{text}");
         assert!(text.contains("discord_limit_mib = 500\n"), "{text}");
         assert!(text.contains("upload_when = \"after_game\"\n"), "{text}");
         // The comments of the model are all still there.

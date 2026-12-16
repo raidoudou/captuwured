@@ -77,7 +77,7 @@ use clipper_upload::fireshare::{
     CHUNK, ChunkState, Fireshare, PublicError, SIMPLE_MAX, UploadMeta, UploadOutcome, video_id,
 };
 use clipper_upload::sxcu::{self, Uploader};
-use clipper_upload::{Control, Http, Throttle, UploadError, redact};
+use clipper_upload::{Control, Http, Problem, Throttle, UploadError, redact};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
@@ -86,6 +86,7 @@ use crate::exports::{self, ExportEnv, ExportJob, Exporter, JobEnd, JobId, OnEnd,
 use crate::i18n::{self, tr};
 use crate::state::{LIBRARY_CHANGED, LibraryChange, lock};
 use crate::status::{EngineStatus, Toast};
+use crate::words;
 
 /// Name of the event that tells a share changed ([`ShareItem`]).
 pub const SHARE_CHANGED: &str = "share-changed";
@@ -214,10 +215,6 @@ fn bad_login() -> String {
 fn no_login() -> String {
     tr("share.no_login", &[])
 }
-
-/// Part of the title of the error of a Fireshare without image folder
-/// (`clipper_upload::fireshare`).
-const IMAGES_REFUSED: &str = "n'accepte pas les images";
 
 /// The settings of a share, frozen when it is asked and kept in its row
 /// (`shares.settings`, JSON).
@@ -597,11 +594,10 @@ impl ClipboardRefused {
 }
 
 /// The reason of the I/O error `error` about `path`, for the user
-/// ([`clipper_upload::io_reason`]: still French until Task 5), logged in
-/// English.
+/// ([`words::io`]), logged in English.
 fn io_failed(path: &Path, error: &std::io::Error) -> String {
     tracing::warn!("{}: {error}", path.display());
-    clipper_upload::io_reason(error.kind()).to_owned()
+    words::io(error.kind())
 }
 
 /// The picture of the PNG file `path`, and the file itself. `Err`: why, in
@@ -678,10 +674,30 @@ pub(crate) fn load_uploader(env: &dyn ShareEnv, name: &str) -> Result<Uploader, 
         return Err(tr("share.uploader_too_big", &[("name", &name)]));
     }
     let text = std::fs::read_to_string(&file).map_err(|_| unknown())?;
-    let uploader = sxcu::parse_sxcu(&text)?;
+    let uploader = sxcu::parse_sxcu(&text).map_err(|e| words::sxcu(&e))?;
     sxcu::fill_secrets(&uploader, &|field| {
         env.secret(&format!("uploader/{name}/{field}"))
     })
+    .map_err(|e| words::sxcu(&e))
+}
+
+/// Why a stage of a share stopped: an upload that failed, or a failure the
+/// app found itself.
+enum StepError {
+    Upload(UploadError),
+    Failed(Failure),
+}
+
+impl From<UploadError> for StepError {
+    fn from(error: UploadError) -> Self {
+        StepError::Upload(error)
+    }
+}
+
+impl From<Failure> for StepError {
+    fn from(failure: Failure) -> Self {
+        StepError::Failed(failure)
+    }
 }
 
 /// Why a share fails: a title and, maybe, a detail, in the language in use. The
@@ -721,11 +737,11 @@ impl Failure {
     }
 
     /// `title`, the reason of the I/O error `error` about `path` as its
-    /// detail ([`clipper_upload::io_reason`]), the error for the log.
+    /// detail ([`words::io`]), the error for the log.
     fn io(title: impl Into<String>, path: &Path, error: &std::io::Error) -> Failure {
         Failure {
             technical: Some(format!("{}: {error}", path.display())),
-            ..Failure::with(title, clipper_upload::io_reason(error.kind()))
+            ..Failure::with(title, words::io(error.kind()))
         }
     }
 
@@ -733,14 +749,6 @@ impl Failure {
     fn report(&self) {
         if let Some(technical) = &self.technical {
             tracing::warn!("a share fails: {technical}");
-        }
-    }
-
-    fn permanent(self) -> UploadError {
-        self.report();
-        UploadError::Permanent {
-            title: self.title,
-            detail: self.detail.unwrap_or_default(),
         }
     }
 }
@@ -1697,7 +1705,7 @@ impl ShareQueue {
         }
         let plan =
             clipper_edit::share_plan(&info, ShareCopy::Web, audio_of(&prefs), &stem(&item), 1.0)
-                .map_err(|refusal| Failure::new(refusal.0))?;
+                .map_err(|refusal| Failure::new(words::share_refusal(&refusal)))?;
         // Refused before anything is encoded when the copy cannot fit.
         if let Destination::Sxcu(name) = &kind {
             let uploader = load_uploader(&**env, name).map_err(Failure::new)?;
@@ -1759,7 +1767,7 @@ impl ShareQueue {
             return Ok(());
         }
         let plan = clipper_edit::share_plan(&info, copy, audio_of(prefs), &stem(item), 1.0)
-            .map_err(|refusal| Failure::new(refusal.0))?;
+            .map_err(|refusal| Failure::new(words::share_refusal(&refusal)))?;
         let dir = item
             .path
             .parent()
@@ -2015,22 +2023,22 @@ impl ShareQueue {
         share: &Share,
         item: &MediaItem,
         cancel: &AtomicBool,
-    ) -> Result<bool, UploadError> {
+    ) -> Result<bool, StepError> {
         let id = share.id;
-        let prefs = prefs_of(share).map_err(Failure::permanent)?;
+        let prefs = prefs_of(share)?;
         let file = share
             .copy_path
             .clone()
             .filter(|file| file.is_file())
-            .ok_or_else(|| Failure::new(source_gone()).permanent())?;
-        let unreadable = |e: std::io::Error| Failure::io(source_gone(), &file, &e).permanent();
+            .ok_or_else(|| Failure::new(source_gone()))?;
+        let unreadable = |e: std::io::Error| Failure::io(source_gone(), &file, &e);
         let name = match Destination::parse(&share.destination) {
             Some(Destination::Fireshare) => None,
             Some(Destination::Sxcu(name)) => Some(name),
             // Nothing is ever sent to Discord: a row that says so is wrong.
             Some(Destination::Discord) | None => {
                 let detail = format!("nothing to upload to {}", share.destination);
-                return Err(Failure::logged(bad_settings(), detail).permanent());
+                return Err(Failure::logged(bad_settings(), detail).into());
             }
         };
         let transport = env.http();
@@ -2039,8 +2047,7 @@ impl ShareQueue {
         let mut shown = 0.0f32;
 
         if let Some(name) = name {
-            let uploader =
-                load_uploader(env, &name).map_err(|message| Failure::new(message).permanent())?;
+            let uploader = load_uploader(env, &name).map_err(Failure::new)?;
             let mut progress = |sent: u64, total: u64| {
                 if last_rate.elapsed() >= THROTTLE_EVERY {
                     last_rate = Instant::now();
@@ -2066,8 +2073,8 @@ impl ShareQueue {
             return Ok(self.finish(env, id, item, Some(url), None));
         }
 
-        let config = env.config().map_err(|m| Failure::new(m).permanent())?;
-        let server = fireshare_access(env, &config).map_err(Failure::permanent)?;
+        let config = env.config().map_err(Failure::new)?;
+        let server = fireshare_access(env, &config)?;
         let image = item.kind == MediaKind::Screenshot;
         let remote_id = video_id(&file).map_err(unreadable)?;
         let after_link = if prefs.public && !image {
@@ -2199,7 +2206,7 @@ impl ShareQueue {
                     share.chunk_key =
                         Some(resume.check_sum.clone()).filter(|key| chunked && !key.is_empty());
                 });
-                Err(error)
+                Err(error.into())
             }
         }
     }
@@ -2211,15 +2218,15 @@ impl ShareQueue {
         share: &Share,
         item: &MediaItem,
         cancel: &AtomicBool,
-    ) -> Result<bool, UploadError> {
-        let prefs = prefs_of(share).map_err(Failure::permanent)?;
-        let config = env.config().map_err(|m| Failure::new(m).permanent())?;
-        let server = fireshare_access(env, &config).map_err(Failure::permanent)?;
+    ) -> Result<bool, StepError> {
+        let prefs = prefs_of(share)?;
+        let config = env.config().map_err(Failure::new)?;
+        let server = fireshare_access(env, &config)?;
         let image = item.kind == MediaKind::Screenshot;
         let remote_id = share
             .remote_id
             .clone()
-            .ok_or_else(|| Failure::logged(bad_settings(), "no remote id").permanent())?;
+            .ok_or_else(|| Failure::logged(bad_settings(), "no remote id"))?;
         let url =
             env.http()
                 .fireshare_link(&server, &remote_id, image, cancel, LinkWait::Published)?;
@@ -2240,8 +2247,8 @@ impl ShareQueue {
         env: &dyn ShareEnv,
         share: &Share,
         item: &MediaItem,
-    ) -> Result<bool, UploadError> {
-        let config = env.config().map_err(|m| Failure::new(m).permanent())?;
+    ) -> Result<bool, StepError> {
+        let config = env.config().map_err(Failure::new)?;
         let login = config
             .share
             .fireshare_user
@@ -2257,7 +2264,7 @@ impl ShareQueue {
                         .map_err(|error| match error {
                             PublicError::Mfa => mfa(),
                             PublicError::BadLogin => bad_login(),
-                            PublicError::Other(error) => title_of(&error),
+                            PublicError::Other(error) => words::upload(&error).0,
                         })
                 }),
             _ => Err(no_login()),
@@ -2318,7 +2325,15 @@ impl ShareQueue {
     }
 
     /// A stage of the share `id` failed on the upload thread.
-    fn step_failed(&self, env: &dyn ShareEnv, id: i64, error: UploadError) {
+    fn step_failed(&self, env: &dyn ShareEnv, id: i64, error: StepError) {
+        let error = match error {
+            StepError::Upload(error) => error,
+            StepError::Failed(failure) => {
+                failure.report();
+                self.fail(env, id, &failure.title, failure.detail.as_deref());
+                return;
+            }
+        };
         match error {
             // The app exits: the share stays as it is. Cancelled by hand:
             // its row is closed already, `send` deletes its copy.
@@ -2330,10 +2345,8 @@ impl ShareQueue {
                     self.remove_cache(id);
                 }
             }
-            UploadError::Transient {
-                message,
-                retry_after,
-            } => {
+            UploadError::Transient { retry_after, .. } => {
+                let (message, _) = words::upload(&error);
                 let Some((share, _)) = self.load(env, id) else {
                     self.remove_cache(id);
                     return;
@@ -2356,11 +2369,12 @@ impl ShareQueue {
                     share.progress = 0.0;
                 });
             }
-            UploadError::Permanent { title, detail } => {
-                if title.contains(IMAGES_REFUSED) {
+            UploadError::Permanent(ref problem) => {
+                if matches!(problem, Problem::ImagesRefused(_)) {
                     self.set_images_refused(true);
                 }
-                self.fail(env, id, &title, Some(&detail));
+                let (title, detail) = words::upload(&error);
+                self.fail(env, id, &title, detail.as_deref());
             }
         }
     }
@@ -2577,15 +2591,6 @@ fn forget_copy(share: &mut Share) {
     share.remote_id = None;
     share.chunks_confirmed = 0;
     share.chunk_key = None;
-}
-
-/// The part of an upload error shown to the user, without its technical detail.
-fn title_of(error: &UploadError) -> String {
-    match error {
-        UploadError::Transient { message, .. } => message.clone(),
-        UploadError::Permanent { title, .. } => title.clone(),
-        UploadError::Cancelled => error.to_string(),
-    }
 }
 
 fn fraction(sent: u64, total: u64) -> f32 {

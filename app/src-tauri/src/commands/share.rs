@@ -34,6 +34,7 @@ use crate::shares::{
     self, Destination, FIRESHARE_PASSWORD, FIRESHARE_TOKEN, ShareEnv, ShareItem, ShareRequest,
 };
 use crate::state::{AppState, lock};
+use crate::words;
 
 /// Most shares `shares_list` answers.
 const MAX_LIST: u32 = 500;
@@ -268,11 +269,11 @@ impl SecretStore for CredentialManager {
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        clipper_upload::secrets::set(key, value)
+        clipper_upload::secrets::set(key, value).map_err(|e| words::secret(&e))
     }
 
     fn delete(&self, key: &str) -> Result<(), String> {
-        clipper_upload::secrets::delete(key)
+        clipper_upload::secrets::delete(key).map_err(|e| words::secret(&e))
     }
 }
 
@@ -333,7 +334,7 @@ fn read_sxcu(file: &Path) -> Result<Uploader, String> {
         return Err(sxcu_too_big());
     }
     let text = std::fs::read_to_string(file).map_err(unreadable)?;
-    sxcu::parse_sxcu(&text)
+    sxcu::parse_sxcu(&text).map_err(|e| words::sxcu(&e))
 }
 
 /// The names of the secret fields of `uploader` (its `{secret:<field>}`
@@ -806,7 +807,7 @@ pub(crate) fn share_test_fireshare_impl(
                 }
             }
             Err(e) => TokenCheck::Error {
-                message: scrub(e.to_string()),
+                message: scrub(words::upload_message(&e)),
             },
         },
     };
@@ -820,7 +821,7 @@ pub(crate) fn share_test_fireshare_impl(
                     PublicError::BadLogin => LoginCheck::Bad,
                     PublicError::Other(_) => LoginCheck::Error,
                 };
-                (check, Some(scrub(e.to_string())))
+                (check, Some(scrub(words::public(&e))))
             }
         },
         _ => (LoginCheck::Skipped, None),

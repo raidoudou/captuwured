@@ -174,12 +174,13 @@ fn keyframes(input: &mut Input, index: usize) -> Result<Vec<i64>, EditError> {
 /// - the codec is `None` when the app does not encode it;
 /// - the video bitrate is the stream's, else that of the whole file;
 /// - the keyframes are read on the video packets, without decoding;
-/// - the audio tracks are recognized by their title (`Mix`, `Jeu`, `Voix`,
-///   `Micro`; `Jeu + Voix + Micro` and any other are left out, and so is a
-///   second track of the same title). When none is recognized (a clip that
-///   does not come from the app: no title), the first audio track counts as
-///   the Mix, alone. The first `Jeu + Voix + Micro` track is given apart
-///   (`gvm_stream`), for the share copies.
+/// - the audio tracks are recognized by their title (`Mix`, `Game`,
+///   `Voice`, `Mic`, or the French titles of the clips recorded before:
+///   [`Track::from_title`]; `Game + Voice + Mic` and any other are left out,
+///   and so is a second track of the same kind). When none is recognized (a
+///   clip that does not come from the app: no title), the first audio track
+///   counts as the Mix, alone. The first `Game + Voice + Mic` track is given
+///   apart (`gvm_stream`), for the share copies.
 pub fn analyze(path: &Path) -> Result<SourceInfo, EditError> {
     let mut input = open(path)?;
     let duration_us = end_us(&input);
@@ -282,10 +283,11 @@ fn tracks(input: &Input) -> (Vec<SourceTrack>, Option<usize>) {
         let metadata = stream.metadata();
         // `name`: how older MP4 demuxers report the title of a track.
         let title = metadata.get("title").or_else(|| metadata.get("name"));
-        if title.is_some_and(|title| title.trim() == Track::GameVoiceMic.title()) {
+        let named = title.and_then(Track::from_title);
+        if named == Some(Track::GameVoiceMic) {
             gvm.get_or_insert(stream.index());
         }
-        let known = title.and_then(|title| KNOWN.into_iter().find(|t| t.title() == title.trim()));
+        let known = named.filter(|track| KNOWN.contains(track));
         if let Some(track) = known
             && tracks.iter().all(|t| t.track != track)
         {

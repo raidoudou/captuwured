@@ -173,7 +173,7 @@ fn editor_view() -> EditorView {
 /// What `editor_plan` answers for a fast export of [`clip`] in MKV cut from
 /// 12,5 s to 100 s, with a passage of half a second removed (too short for
 /// the fast mode) and another of 17 s.
-fn export_plan() -> clipper_edit::ExportPlan {
+fn export_plan() -> super::editor::PlanView {
     let mut edit = clip_edit();
     edit.container = clipper_edit::Container::Mkv;
     edit.start_ms = 12_500;
@@ -185,7 +185,9 @@ fn export_plan() -> clipper_edit::ExportPlan {
         &clip_info(),
         &builtin_preset(FormatKind::Original),
         "Star Citizen 2026-12-12 21-04-33",
+        "edited",
     )
+    .map(super::editor::PlanView::of)
     .unwrap()
 }
 
@@ -616,8 +618,12 @@ fn the_values_the_front_relies_on() {
     assert_eq!(plan["removals_dropped"], 1);
     assert_eq!(plan["warnings"].as_array().unwrap().len(), 1);
     assert_eq!(
+        plan["warnings"][0],
+        "1 removed passage is too short for the fast export: it will be kept. Choose Precise to remove it."
+    );
+    assert_eq!(
         plan["file_stem"],
-        "Star Citizen 2026-12-12 21-04-33 (édité)"
+        "Star Citizen 2026-12-12 21-04-33 (edited)"
     );
     assert_eq!(plan["audio"][0]["sources"], serde_json::json!([[1, 1.0]]));
     assert_eq!(plan["audio"][0]["default"], true);

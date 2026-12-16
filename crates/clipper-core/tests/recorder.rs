@@ -677,7 +677,7 @@ fn clip_has_synced_audio_tracks() {
     let started = Instant::now();
     let rec = Recorder::start(CaptureTarget::Monitor(primary.index), video, audio).unwrap();
     let status = rec.status();
-    assert_eq!(status.audio_tracks, ["Mix", "Jeu", "Micro"], "{status:?}");
+    assert_eq!(status.audio_tracks, ["Mix", "Game", "Mic"], "{status:?}");
 
     thread::sleep(Duration::from_millis(2_500));
     let (tone, tone_started) = play_tone(Duration::from_secs(1));
@@ -704,8 +704,8 @@ fn clip_has_synced_audio_tracks() {
         [
             ("video", "", true),
             ("audio", "Mix", true),
-            ("audio", "Jeu", false),
-            ("audio", "Micro", false),
+            ("audio", "Game", false),
+            ("audio", "Mic", false),
         ]
     );
     let video_s = p.streams[0].duration_s;
@@ -795,7 +795,7 @@ fn audio_failure_never_stops_video() {
     println!("status: {status:?}");
     assert!(status.running, "{status:?}");
     assert_eq!(status.last_error, None);
-    assert_eq!(status.audio_tracks, ["Mix", "Micro"]);
+    assert_eq!(status.audio_tracks, ["Mix", "Mic"]);
     assert!(!status.audio_warnings.is_empty(), "{status:?}");
     // Two sources, each reopened at most once per second.
     let opens = backend.opens.load(Ordering::SeqCst);

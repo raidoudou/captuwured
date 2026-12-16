@@ -66,7 +66,14 @@ fn cuts(info: &SourceInfo) -> EditState {
 
 fn plan(state: &EditState, info: &SourceInfo, source: &Path) -> ExportPlan {
     let stem = source.file_stem().unwrap().to_str().unwrap();
-    let plan = plan_export(state, info, &builtin_preset(FormatKind::Original), stem).unwrap();
+    let plan = plan_export(
+        state,
+        info,
+        &builtin_preset(FormatKind::Original),
+        stem,
+        "edited",
+    )
+    .unwrap();
     assert_eq!(plan.quality, Quality::Fast);
     plan
 }
@@ -192,10 +199,10 @@ fn fast_export_cuts_on_keyframes() {
     eprintln!("fast export of the 8 s clip: {:?}", started.elapsed());
 
     // Beside the source, named after it; nothing else is left.
-    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).mp4")));
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (edited).mp4")));
     assert_eq!(
         files(source.parent().unwrap()),
-        vec![format!("{STEM} (édité).mp4"), format!("{STEM}.mp4")]
+        vec![format!("{STEM} (edited).mp4"), format!("{STEM}.mp4")]
     );
 
     let probe = ffprobe(&copy);
@@ -220,9 +227,9 @@ fn fast_export_cuts_on_keyframes() {
         rows[1..],
         [
             ("audio", "aac", "Mix", true),
-            ("audio", "aac", "Jeu", false),
-            ("audio", "aac", "Voix", false),
-            ("audio", "aac", "Micro", false),
+            ("audio", "aac", "Game", false),
+            ("audio", "aac", "Voice", false),
+            ("audio", "aac", "Mic", false),
         ]
     );
     // The video is the source's: same codec, same size, same rate.
@@ -374,10 +381,10 @@ fn a_second_export_gets_a_number() {
     let state = cuts(&info);
     let first = run(&source, &state).unwrap();
     let second = run(&source, &state).unwrap();
-    assert_eq!(first, source.with_file_name(format!("{STEM} (édité).mp4")));
+    assert_eq!(first, source.with_file_name(format!("{STEM} (edited).mp4")));
     assert_eq!(
         second,
-        source.with_file_name(format!("{STEM} (édité) (2).mp4"))
+        source.with_file_name(format!("{STEM} (edited) (2).mp4"))
     );
     assert!(first.exists() && second.exists());
     // A copy of a copy is named after the original.
@@ -385,7 +392,7 @@ fn a_second_export_gets_a_number() {
     let third = run(&first, &raw(&info)).unwrap();
     assert_eq!(
         third,
-        source.with_file_name(format!("{STEM} (édité) (3).mp4"))
+        source.with_file_name(format!("{STEM} (edited) (3).mp4"))
     );
 }
 
@@ -437,7 +444,7 @@ fn unusual_tracks_export_what_is_there() {
     make_clip(&foreign, &short(vec![("", 440.0), ("", 220.0)]));
     let info = analyze(&foreign).unwrap();
     let copy = run(&foreign, &raw(&info)).unwrap();
-    assert_eq!(copy, dir.join("foreign (édité).mp4"));
+    assert_eq!(copy, dir.join("foreign (edited).mp4"));
     assert_eq!(titles(&copy), [("Mix".to_string(), true)]);
     let level = tone(&decode_track(&copy, 0), 440.0);
     assert!((0.4..=0.6).contains(&level), "440 Hz at {level}");
@@ -458,8 +465,8 @@ fn unusual_tracks_export_what_is_there() {
         titles(&copy),
         [
             ("Mix".to_string(), true),
-            ("Jeu".to_string(), false),
-            ("Micro".to_string(), false)
+            ("Game".to_string(), false),
+            ("Mic".to_string(), false)
         ]
     );
     let mix = decode_track(&copy, 0);
@@ -517,12 +524,12 @@ fn fast_export_to_mkv() {
     assert_eq!(plan.container, Container::Mkv);
     let copy = run(&source, &state).unwrap();
 
-    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).mkv")));
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (edited).mkv")));
     assert_eq!(
         files(dir),
         vec![
-            format!("{STEM} (édité).mkv"),
-            format!("{STEM} (édité).mp4"),
+            format!("{STEM} (edited).mkv"),
+            format!("{STEM} (edited).mp4"),
             format!("{STEM}.mp4")
         ]
     );
@@ -563,9 +570,9 @@ fn fast_export_to_mkv() {
     let second = run(&source, &state).unwrap();
     assert_eq!(
         second,
-        source.with_file_name(format!("{STEM} (édité) (2).mkv"))
+        source.with_file_name(format!("{STEM} (edited) (2).mkv"))
     );
-    assert!(!dir.join(format!("{STEM} (édité) (2).mp4")).exists());
+    assert!(!dir.join(format!("{STEM} (edited) (2).mp4")).exists());
 }
 
 /// HEVC, which carries the `hvc1` tag of the MP4, is copied to Matroska too.
@@ -586,7 +593,7 @@ fn a_hevc_clip_is_copied_to_mkv() {
     state.start_ms = 1_200;
     state.container = Container::Mkv;
     let copy = run(&source, &state).unwrap();
-    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).mkv")));
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (edited).mkv")));
     let probe = ffprobe(&copy);
     assert!(probe.format_name.contains("matroska"), "{probe:?}");
     assert_eq!(probe.streams[0].codec_name, "hevc");
@@ -666,8 +673,8 @@ fn write_all(writer: &mut Writer, packets: &[clipper_core::replay::EncodedPacket
 #[test]
 fn a_dropped_writer_removes_its_part() {
     let dir = tmp("dropped");
-    let path = dir.join(format!("{STEM} (édité).mp4"));
-    let part = dir.join(format!("{STEM} (édité).mp4.part"));
+    let path = dir.join(format!("{STEM} (edited).mp4"));
+    let part = dir.join(format!("{STEM} (edited).mp4.part"));
     let (stream, packets) = tone_packets();
     for faststart in [false, true] {
         let mut writer = Writer::create(
@@ -687,7 +694,7 @@ fn a_dropped_writer_removes_its_part() {
             faststart,
         )
         .unwrap();
-        assert!(dir.join(format!("{STEM} (édité) (2).mp4.part")).exists());
+        assert!(dir.join(format!("{STEM} (edited) (2).mp4.part")).exists());
         drop(other);
         drop(writer);
         assert_eq!(files(&dir), Vec::<String>::new());
@@ -749,7 +756,7 @@ fn the_part_of_a_running_writer_cannot_be_deleted() {
 #[test]
 fn a_finished_writer_never_replaces_a_file() {
     let dir = tmp("no-replace");
-    let path = dir.join(format!("{STEM} (édité).mp4"));
+    let path = dir.join(format!("{STEM} (edited).mp4"));
     let (stream, packets) = tone_packets();
     for faststart in [false, true] {
         let mut writer = Writer::create(
@@ -762,13 +769,13 @@ fn a_finished_writer_never_replaces_a_file() {
         write_all(&mut writer, &packets);
         std::fs::write(&path, b"someone else's file").unwrap();
         let written = writer.finish().unwrap();
-        assert_eq!(written, dir.join(format!("{STEM} (édité) (2).mp4")));
+        assert_eq!(written, dir.join(format!("{STEM} (edited) (2).mp4")));
         assert_eq!(std::fs::read(&path).unwrap(), b"someone else's file");
         assert_eq!(
             files(&dir),
             vec![
-                format!("{STEM} (édité) (2).mp4"),
-                format!("{STEM} (édité).mp4")
+                format!("{STEM} (edited) (2).mp4"),
+                format!("{STEM} (edited).mp4")
             ]
         );
         assert_eq!(ffprobe(&written).streams.len(), 1);

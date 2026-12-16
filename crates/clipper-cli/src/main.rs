@@ -25,7 +25,7 @@ use clipper_core::game::{
 };
 use clipper_core::hotkey::{Hotkey, HotkeyListener};
 use clipper_core::library::{
-    DESKTOP_NAME, default_library_dir, local_now, media_dir, sanitize_name,
+    DESKTOP_NAME, default_library_dir, desktop_name, local_now, media_dir, sanitize_name,
 };
 use clipper_core::recorder::Recorder;
 use clipper_core::settings::{AudioSettings, Codec, Track, VideoSettings};
@@ -184,7 +184,8 @@ struct RecordArgs {
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=1000))]
     bitrate_mbps: Option<u64>,
     /// Library root: clips go into <DIR>\<name>\, <name> being the window
-    /// title or Bureau for a monitor [default: %USERPROFILE%\Videos\Captuwured].
+    /// title or Desktop for a monitor (Bureau in a library that already has
+    /// that folder) [default: %USERPROFILE%\Videos\Captuwured].
     #[arg(long, value_name = "DIR")]
     out: Option<PathBuf>,
     /// Hotkey that saves a clip.
@@ -532,7 +533,7 @@ fn screenshot(args: &ScreenshotArgs) -> Result<ExitCode, String> {
             }
             (
                 CaptureTarget::Monitor(index),
-                DESKTOP_NAME.to_string(),
+                desktop_name(&root).to_string(),
                 Some(index),
                 None,
             )
@@ -541,7 +542,7 @@ fn screenshot(args: &ScreenshotArgs) -> Result<ExitCode, String> {
             let index = monitor_or_primary(monitor_under_cursor());
             (
                 CaptureTarget::Monitor(index),
-                DESKTOP_NAME.to_string(),
+                desktop_name(&root).to_string(),
                 Some(index),
                 None,
             )
@@ -715,7 +716,7 @@ fn record(args: RecordArgs) -> Result<ExitCode, String> {
     }
 
     let clip_key = Hotkey::parse(&args.clip_key).map_err(|e| e.to_string())?;
-    let target = resolve_target(&args)?;
+    let mut target = resolve_target(&args)?;
     let settings = settings_for(&args, &target);
     // The root of the game's process tree, as the daemon follows it.
     let (audio, game_exe_warning) =
@@ -728,6 +729,10 @@ fn record(args: RecordArgs) -> Result<ExitCode, String> {
         Some(dir) => dir.clone(),
         None => default_library_dir().map_err(|e| format!("{e}; pass --out <DIR>"))?,
     };
+    if matches!(target.capture, CaptureTarget::Monitor(_)) {
+        // A library that already has the former desktop folder keeps it.
+        target.name = desktop_name(&root).into();
+    }
     let out_dir = media_dir(&root, &target.name);
     std::fs::create_dir_all(&out_dir)
         .map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
