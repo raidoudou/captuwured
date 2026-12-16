@@ -363,7 +363,7 @@ pub fn classify(status: u16, retry_after: Option<&str>, body: &str) -> Option<Up
     let detail = if body.is_empty() {
         format!("HTTP {status}")
     } else {
-        format!("HTTP {status}: {}", truncate(body, MAX_ERROR_BODY))
+        format!("HTTP {status} : {}", truncate(body, MAX_ERROR_BODY))
     };
     let title = match status {
         408 | 425 | 429 | 500..=599 => {

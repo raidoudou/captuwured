@@ -544,7 +544,7 @@ fn run(
                 format!("HTTP {} : réponse vide", response.status)
             } else {
                 format!(
-                    "HTTP {}: {}",
+                    "HTTP {} : {}",
                     response.status,
                     truncate(shown, MAX_ERROR_BODY)
                 )

@@ -627,7 +627,7 @@ fn images_refused(response: &Response) -> UploadError {
     }
 }
 
-/// `HTTP <status>: <body or explanation>`, cut to 300 characters.
+/// `HTTP <status> : <body or explanation>`, cut to 300 characters.
 fn detail(response: &Response, fallback: &str) -> String {
     let body = response.body.trim();
     let body = if body.is_empty() { fallback } else { body };
@@ -636,7 +636,7 @@ fn detail(response: &Response, fallback: &str) -> String {
         cut.pop();
         cut.push('…');
     }
-    format!("HTTP {}: {cut}", response.status)
+    format!("HTTP {} : {cut}", response.status)
 }
 
 /// `error` with every secret of `secrets` masked.

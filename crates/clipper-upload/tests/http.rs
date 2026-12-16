@@ -390,7 +390,7 @@ fn errors_are_classified() {
             panic!("{status}: {error:?}");
         };
         assert!(!title.is_empty());
-        assert_eq!(detail, &format!("HTTP {status}: nope"));
+        assert_eq!(detail, &format!("HTTP {status} : nope"));
     }
 
     let response = http.get(&server.url(), &[]).unwrap();
@@ -501,8 +501,8 @@ fn the_token_never_appears_in_an_error() {
     let UploadError::Permanent { detail, .. } = &error else {
         panic!("{error:?}");
     };
-    // "HTTP 401: " and 300 characters of body, ellipsis included.
-    assert_eq!(detail.chars().count(), "HTTP 401: ".len() + 300);
+    // "HTTP 401 : " and 300 characters of body, ellipsis included.
+    assert_eq!(detail.chars().count(), "HTTP 401 : ".len() + 300);
 
     // A short value is not a secret: masking it would shred the text.
     assert_eq!(
