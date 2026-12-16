@@ -436,10 +436,10 @@ pub(crate) trait ShareEnv: ExportEnv {
     /// The secret kept under `key`, if any. Never logged, never sent to a
     /// window.
     fn secret(&self, key: &str) -> Option<String>;
-    fn clipboard_text(&self, text: &str) -> Result<(), String>;
-    fn clipboard_files(&self, files: &[PathBuf]) -> Result<(), String>;
+    fn clipboard_text(&self, text: &str) -> Result<(), ClipboardRefused>;
+    fn clipboard_files(&self, files: &[PathBuf]) -> Result<(), ClipboardRefused>;
     /// Puts the picture of the PNG file `png` on the clipboard.
-    fn clipboard_image(&self, png: &Path) -> Result<(), String>;
+    fn clipboard_image(&self, png: &Path) -> Result<(), ClipboardRefused>;
     fn http(&self) -> Arc<dyn Transport>;
 
     /// Writes the picture of the PNG file `png` as the JPEG file `out`.
@@ -483,17 +483,17 @@ impl ShareEnv for AppHandle {
         }
     }
 
-    fn clipboard_text(&self, text: &str) -> Result<(), String> {
-        clipper_core::clipboard::copy_text(text).map_err(clipboard_refused)
+    fn clipboard_text(&self, text: &str) -> Result<(), ClipboardRefused> {
+        clipper_core::clipboard::copy_text(text).map_err(ClipboardRefused::logged)
     }
 
-    fn clipboard_files(&self, files: &[PathBuf]) -> Result<(), String> {
-        clipper_core::clipboard::copy_files(files).map_err(clipboard_refused)
+    fn clipboard_files(&self, files: &[PathBuf]) -> Result<(), ClipboardRefused> {
+        clipper_core::clipboard::copy_files(files).map_err(ClipboardRefused::logged)
     }
 
-    fn clipboard_image(&self, png: &Path) -> Result<(), String> {
-        let (image, bytes) = decode_png(png)?;
-        clipper_core::clipboard::copy_image(&image, &bytes).map_err(clipboard_refused)
+    fn clipboard_image(&self, png: &Path) -> Result<(), ClipboardRefused> {
+        let (image, bytes) = decode_png(png).map_err(ClipboardRefused::because)?;
+        clipper_core::clipboard::copy_image(&image, &bytes).map_err(ClipboardRefused::logged)
     }
 
     fn http(&self) -> Arc<dyn Transport> {
@@ -501,11 +501,36 @@ impl ShareEnv for AppHandle {
     }
 }
 
-/// The clipboard refused a copy: logged in English, told by the title of
-/// the failure alone ([`CLIPBOARD_FAILED`]).
-fn clipboard_refused(error: clipper_core::CoreError) -> String {
-    tracing::warn!("clipboard refused: {error}");
-    String::new()
+/// Why nothing was put on the clipboard: a French detail (the picture to
+/// copy could not be read…), or none when only the log knows (the clipboard
+/// itself refused: its English text is logged).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipboardRefused {
+    pub detail: Option<String>,
+}
+
+impl ClipboardRefused {
+    /// The clipboard refused: logged in English, no detail shown.
+    pub(crate) fn logged(error: clipper_core::CoreError) -> ClipboardRefused {
+        tracing::warn!("clipboard refused: {error}");
+        ClipboardRefused { detail: None }
+    }
+
+    /// `detail`, in French.
+    pub(crate) fn because(detail: String) -> ClipboardRefused {
+        ClipboardRefused {
+            detail: Some(detail).filter(|detail| !detail.is_empty()),
+        }
+    }
+
+    /// What the user is told: « Le presse-papier n'est pas disponible »,
+    /// then its detail when there is one.
+    pub(crate) fn message(&self) -> String {
+        match &self.detail {
+            Some(detail) => format!("{CLIPBOARD_FAILED} : {detail}"),
+            None => CLIPBOARD_FAILED.to_owned(),
+        }
+    }
 }
 
 /// The reason, in French, of the I/O error `error` about `path` (logged in
@@ -599,10 +624,13 @@ pub(crate) fn load_uploader(env: &dyn ShareEnv, name: &str) -> Result<Uploader, 
 }
 
 /// Why a share fails: a French title and, maybe, a French detail. The
-/// technical text (English) is logged when the failure is made, never shown.
+/// technical text (English) is never shown: it is logged once the failure
+/// is reported ([`Failure::report`], [`Failure::permanent`]), not when it is
+/// made, so a caller that drops it (a check) logs nothing.
 struct Failure {
     title: String,
     detail: Option<String>,
+    technical: Option<String>,
 }
 
 impl Failure {
@@ -610,6 +638,7 @@ impl Failure {
         Failure {
             title: title.into(),
             detail: None,
+            technical: None,
         }
     }
 
@@ -617,24 +646,37 @@ impl Failure {
     fn with(title: impl Into<String>, detail: impl Into<String>) -> Failure {
         let detail: String = detail.into();
         Failure {
-            title: title.into(),
             detail: Some(detail).filter(|detail| !detail.is_empty()),
+            ..Failure::new(title)
         }
     }
 
-    /// `title` alone; `technical` (English) goes to the log.
+    /// `title` alone; `technical` (English) for the log.
     fn logged(title: impl Into<String>, technical: impl std::fmt::Display) -> Failure {
-        tracing::warn!("a share fails: {technical}");
-        Failure::new(title)
+        Failure {
+            technical: Some(technical.to_string()),
+            ..Failure::new(title)
+        }
     }
 
     /// `title`, the reason of the I/O error `error` about `path` as its
-    /// detail ([`clipper_upload::io_reason`]).
+    /// detail ([`clipper_upload::io_reason`]), the error for the log.
     fn io(title: impl Into<String>, path: &Path, error: &std::io::Error) -> Failure {
-        Failure::with(title, io_failed(path, error))
+        Failure {
+            technical: Some(format!("{}: {error}", path.display())),
+            ..Failure::with(title, clipper_upload::io_reason(error.kind()))
+        }
+    }
+
+    /// Logs the technical text, if any: the failure is being reported.
+    fn report(&self) {
+        if let Some(technical) = &self.technical {
+            tracing::warn!("a share fails: {technical}");
+        }
     }
 
     fn permanent(self) -> UploadError {
+        self.report();
         UploadError::Permanent {
             title: self.title,
             detail: self.detail.unwrap_or_default(),
@@ -831,13 +873,7 @@ impl ShareQueue {
     ) -> Result<ShareRequest, String> {
         if existing.destination != "discord" {
             if let Some(url) = &existing.url {
-                env.clipboard_text(url).map_err(|e| {
-                    if e.is_empty() {
-                        format!("{CLIPBOARD_FAILED}.")
-                    } else {
-                        format!("{CLIPBOARD_FAILED} : {e}")
-                    }
-                })?;
+                env.clipboard_text(url).map_err(|e| e.message())?;
             }
             return Ok(ShareRequest::AlreadyDone {
                 url: existing.url.clone(),
@@ -856,7 +892,7 @@ impl ShareQueue {
             None => None,
         };
         if let Some(what) = what {
-            put_for_discord(env, &what).map_err(|e| format!("{CLIPBOARD_FAILED} : {e}"))?;
+            put_for_discord(env, &what).map_err(|e| e.message())?;
             return Ok(ShareRequest::AlreadyDone { url: None });
         }
         // Its result is gone: the share is failed, then opened again the
@@ -1541,6 +1577,7 @@ impl ShareQueue {
     /// The share `share` waits: its copy is asked (or it needs none).
     fn prepare(&self, env: &Arc<dyn ShareEnv>, share: &Share) {
         if let Err(failure) = self.try_prepare(env, share) {
+            failure.report();
             self.fail(&**env, share.id, &failure.title, failure.detail.as_deref());
         }
     }
@@ -1830,6 +1867,7 @@ impl ShareQueue {
             })
         };
         if let Err(failure) = again {
+            failure.report();
             self.fail(&**env, share.id, &failure.title, failure.detail.as_deref());
         }
     }
@@ -1838,7 +1876,7 @@ impl ShareQueue {
     /// share is done (`copy`: the file made for it, kept).
     fn discord_done(&self, env: &dyn ShareEnv, id: i64, what: ForDiscord, copy: Option<PathBuf>) {
         if let Err(e) = put_for_discord(env, &what) {
-            self.fail(env, id, CLIPBOARD_FAILED, Some(&e));
+            self.fail(env, id, CLIPBOARD_FAILED, e.detail.as_deref());
             return;
         }
         let done = self.patch(env, id, |share| {
@@ -2456,7 +2494,7 @@ fn discord_limit(share: &ShareConfig) -> u64 {
     u64::from(share.discord_limit_mib) * 1024 * 1024
 }
 
-fn put_for_discord(env: &dyn ShareEnv, what: &ForDiscord) -> Result<(), String> {
+fn put_for_discord(env: &dyn ShareEnv, what: &ForDiscord) -> Result<(), ClipboardRefused> {
     match what {
         ForDiscord::File(file) => env.clipboard_files(std::slice::from_ref(file)),
         ForDiscord::Image(png) => env.clipboard_image(png),

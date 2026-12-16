@@ -647,8 +647,7 @@ pub(crate) fn share_copy_link_impl(env: &dyn ShareEnv, id: i64) -> Result<String
         }
         Err(e) => return Err(titled(READ_FAILED, e)),
     };
-    env.clipboard_text(&url)
-        .map_err(|e| titled("Le presse-papier n'est pas disponible", e))?;
+    env.clipboard_text(&url).map_err(|e| e.message())?;
     Ok(url)
 }
 
