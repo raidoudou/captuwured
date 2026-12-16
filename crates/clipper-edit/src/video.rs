@@ -1647,7 +1647,7 @@ mod tests {
         look: Option<&crate::LookValues>,
         fades_ms: (u32, u32),
         duration_ms: u64,
-        fps: i32,
+        fps: (i32, i32),
     ) -> String {
         let look = look.and_then(crate::look_filter);
         crate::filters::finished(
@@ -1657,7 +1657,7 @@ mod tests {
                 fade_in_ms: fades_ms.0,
                 fade_out_ms: fades_ms.1,
                 duration_ms,
-                fps: (fps, 1),
+                fps,
             },
         )
     }
@@ -1702,8 +1702,13 @@ mod tests {
             for format in formats {
                 for look in [None, Some(&brighter), Some(&sharper)] {
                     // 1 s at 30 pictures per second, fades of 250 ms.
-                    let filter =
-                        finished_with(&video_filter(&format, 640, 360), look, (250, 250), 1000, 30);
+                    let filter = finished_with(
+                        &video_filter(&format, 640, 360),
+                        look,
+                        (250, 250),
+                        1000,
+                        (30, 1),
+                    );
                     let pictures = (0..30)
                         .map(|pts| {
                             let mut picture = flat(pixel, 640, 360, [grey, 128, 128], pts);
@@ -1756,17 +1761,26 @@ mod tests {
         let black = [16, 128, 128];
         // (pictures per second, pictures of the copy, fade in ms)
         for (fps, count, fade_ms) in [
-            (30, 30, 250),
-            (30, 45, 500),
-            (60, 60, 250),
-            (60, 90, 1000),
-            (15, 40, 2000),
-            (30, 91, 1000),
+            ((30, 1), 30, 250),
+            ((30, 1), 45, 500),
+            ((60, 1), 60, 250),
+            ((60, 1), 90, 1000),
+            ((15, 1), 40, 2000),
+            ((30, 1), 91, 1000),
+            // Rates that are not a whole number of pictures a second.
+            ((30_000, 1_001), 30, 250),
+            ((30_000, 1_001), 90, 1000),
+            ((30_000, 1_001), 300, 2000),
+            ((60_000, 1_001), 120, 250),
+            ((60_000, 1_001), 121, 500),
+            ((24_000, 1_001), 48, 1000),
             // Shorter than its fades.
-            (30, 12, 1000),
-            (30, 2, 250),
+            ((30, 1), 12, 1000),
+            ((30_000, 1_001), 12, 1000),
+            ((30, 1), 2, 250),
         ] {
-            let duration_ms = (count * 1000 / fps) as u64;
+            let duration_ms =
+                (i64::from(count) * 1000 * i64::from(fps.1) / i64::from(fps.0)) as u64;
             let filter = finished_with(
                 &video_filter(&Format::Original { crop: None }, 640, 360),
                 None,
@@ -1778,7 +1792,7 @@ mod tests {
                 .map(|pts| flat(Pixel::YUV420P, 640, 360, [126, 128, 128], pts))
                 .collect();
             let spec = graph_spec(&filter);
-            let mut graph = Filter::new(&pictures[0], Rational(fps, 1), &spec).unwrap();
+            let mut graph = Filter::new(&pictures[0], Rational(fps.0, fps.1), &spec).unwrap();
             let mut out = Vec::new();
             let mut filtered = frame::Video::empty();
             for mut picture in pictures {
@@ -1791,7 +1805,7 @@ mod tests {
             while graph.pull(&mut filtered).unwrap() {
                 out.push(nv12_at(&filtered, 320, 180));
             }
-            let case = format!("{count} pictures at {fps}, {fade_ms} ms: {filter}");
+            let case = format!("{count} pictures at {fps:?}, {fade_ms} ms: {filter}");
             assert_eq!(out.len(), count as usize, "{case}");
             assert!(near(out[0], black), "{case}: starts with {:?}", out[0]);
             let last = out[out.len() - 1];
@@ -1823,7 +1837,7 @@ mod tests {
             size.1,
         );
         // 40 pictures at 15 a second, the last 500 ms fading to black.
-        let base = finished_with(&base, Some(&look), (0, 500), 2667, 15);
+        let base = finished_with(&base, Some(&look), (0, 500), 2667, (15, 1));
         let palette = gif_palette_of(&base, source, size);
         // Black and white: no red nor green in the palette, but greys.
         let line = palette.stride(0);

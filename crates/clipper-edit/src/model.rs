@@ -126,7 +126,7 @@ impl Overlay {
     /// `Ok` when the overlay can be drawn: its place, size and opacity in
     /// range (a NaN is in none), a text of at most [`MAX_OVERLAY_TEXT`]
     /// characters in a known font and a `#RRGGBB` colour, an image named
-    /// without a folder.
+    /// without a folder, a drive or a stream.
     pub fn validate(&self) -> Result<(), EditError> {
         let refused = |what: String| Err(EditError::Invalid(format!("overlay: {what}")));
         for (name, value, min) in [
@@ -158,7 +158,9 @@ impl Overlay {
                 }
             }
             OverlayContent::Image { file } => {
-                if file.is_empty() || file.contains(['/', '\\']) || file.contains("..") {
+                // No folder, no drive (`C:logo.png` is a file of the current
+                // folder of the drive C), no stream of a file (`a.png:b`).
+                if file.is_empty() || file.contains(['/', '\\', ':']) || file.contains("..") {
                     return refused(format!("{file:?} is not the name of an image"));
                 }
             }
@@ -1217,6 +1219,10 @@ pub(crate) mod tests {
             "a/logo.png",
             r"a\logo.png",
             r"C:\logo.png",
+            "C:logo.png",
+            "a.png:b",
+            "logo.png::$DATA",
+            ":",
             "logo..png",
         ] {
             refused(image(file));
