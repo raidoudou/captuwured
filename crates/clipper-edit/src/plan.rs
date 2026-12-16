@@ -6,7 +6,7 @@ use clipper_core::settings::{Codec, Track};
 use serde::Serialize;
 
 use crate::EditError;
-use crate::filters::{VERTICAL_HEIGHT, VERTICAL_WIDTH, even, fit_crop, video_filter_to};
+use crate::filters::{VERTICAL_HEIGHT, VERTICAL_WIDTH, even, fit_crop, scaled_to, video_filter_to};
 use crate::model::{AudioMode, Container, EditState, Format, FormatKind, Quality, Rect};
 use crate::presets::{Preset, PresetAudio, PresetCodec};
 
@@ -237,11 +237,13 @@ pub fn plan_export(
     } else {
         codec
     };
+    let unaligned = (width, height);
     let (width, height) = match container {
         Container::Gif if height > GIF_MAX_HEIGHT => {
             let scaled = u64::from(width) * u64::from(GIF_MAX_HEIGHT) / u64::from(height);
             (even(scaled as u32).max(2), GIF_MAX_HEIGHT)
         }
+        Container::Webm => av1_size(width, height),
         Container::M4a => (0, 0),
         _ => (width, height),
     };
@@ -258,6 +260,10 @@ pub fn plan_export(
 
     let video_filter = if fast || !has_video {
         String::new()
+    } else if container == Container::Webm && !vertical {
+        // The original image (cropped or not) scaled to the AV1 size.
+        let filter = video_filter_to(&state.format, info.width, info.height, (width, height));
+        scaled_to(&filter, unaligned, width, height)
     } else {
         video_filter_to(&state.format, info.width, info.height, (width, height))
     };
@@ -310,6 +316,18 @@ pub fn plan_export(
         file_stem: export_stem(source_stem, kind),
         warnings,
     })
+}
+
+/// The size of an AV1 copy. AMF's AV1 encoder (RDNA 3) codes a width that
+/// is a multiple of 64 and a height that is a multiple of 16: any other size
+/// gets black columns or lines that only a cropping hint hides, and browsers
+/// and Discord ignore that hint. The copy is scaled to the nearest such size
+/// instead (under 1 % of stretch at usual sizes; a tie goes down).
+fn av1_size(width: u32, height: u32) -> (u32, u32) {
+    fn nearest(value: u32, step: u32) -> u32 {
+        (((value + step / 2 - 1) / step) * step).max(step)
+    }
+    (nearest(width, 64), nearest(height, 16))
 }
 
 /// The codec of a copy with `codec`: « same » is the source's, H.264 when
@@ -893,16 +911,37 @@ mod tests {
         assert_eq!(plan.codec, Codec::Av1);
         assert_eq!(plan.audio_codec, AudioCodec::Opus);
         assert!(plan.has_video);
-        assert_eq!((plan.width, plan.height), (3440, 1440));
+        // 3440 is not a multiple of 64: AMF would add 16 black columns.
+        assert_eq!((plan.width, plan.height), (3456, 1440));
+        assert_eq!(plan.video_filter, "scale=3456:1440,setsar=1,format=nv12");
         assert_eq!(plan.segments_us[0], (12_400_000, 48_000_000));
         assert_eq!(plan.audio.len(), 4);
         assert!(!plan.faststart);
-        // A vertical copy too.
+        // A vertical copy too: 1080 wide would get 8 black columns.
         let mut vertical = in_container(Container::Webm, Quality::Fast);
         vertical.format = Format::VerticalCrop { center_x: 0.5 };
         let vertical = super::tests::plan(&vertical, &info());
         assert_eq!(vertical.codec, Codec::Av1);
-        assert_eq!((vertical.width, vertical.height), (1080, 1920));
+        assert_eq!((vertical.width, vertical.height), (1088, 1920));
+        assert!(vertical.video_filter.contains("scale=1088:1920,"));
+    }
+
+    #[test]
+    fn a_webm_has_a_size_amf_encodes_without_black_edges() {
+        // Width a multiple of 64, height of 16, the nearest one (a tie goes
+        // down: never larger than needed).
+        assert_eq!(av1_size(3440, 1440), (3456, 1440));
+        assert_eq!(av1_size(1920, 1080), (1920, 1072));
+        assert_eq!(av1_size(2560, 1080), (2560, 1072));
+        assert_eq!(av1_size(1280, 720), (1280, 720));
+        assert_eq!(av1_size(640, 360), (640, 352));
+        assert_eq!(av1_size(720, 1280), (704, 1280));
+        assert_eq!(av1_size(1080, 1920), (1088, 1920));
+        // A tiny crop still has a picture.
+        assert_eq!(av1_size(20, 6), (64, 16));
+        // The other formats keep their size.
+        let mp4 = plan(&in_container(Container::Mp4, Quality::Precise), &info());
+        assert_eq!((mp4.width, mp4.height), (3440, 1440));
     }
 
     #[test]

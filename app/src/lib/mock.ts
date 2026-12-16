@@ -359,7 +359,7 @@ function fakeTracks(): TrackView[] {
 /// The plan of a fake export of `item`: in fast mode (MP4, MKV), each kept
 /// part starts on the whole second before it (one keyframe per second, as
 /// the clips have); a vertical copy is H.264 1080×1920 with the Mix alone; a
-/// crop gives its size. A WebM is AV1 + Opus; a GIF at most 480 px high,
+/// crop gives its size. A WebM is AV1 + Opus at an AMF-aligned size; a GIF at most 480 px high,
 /// without sound; an M4A without image, refused without sound. The tracks
 /// are those `?tracks=` leaves. Same names, refusals and warnings as
 /// `plan_export`; the video filter and bitrates are the fixture's.
@@ -408,6 +408,12 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
   if (container === 'gif' && height > 480) {
     width = Math.max(2, Math.floor((width * 480) / height / 2) * 2)
     height = 480
+  }
+  // A WebM takes the nearest size AMF's AV1 encoder codes without black
+  // edges: width a multiple of 64, height of 16 (a tie goes down).
+  if (container === 'webm') {
+    const nearest = (value: number, step: number) => Math.max(step, Math.floor((value + step / 2 - 1) / step) * step)
+    ;[width, height] = [nearest(width, 64), nearest(height, 16)]
   }
   if (container === 'm4a') [width, height] = [0, 0]
   // The sound of the clip as `?tracks=` has it: the Mix alone for a vertical copy.

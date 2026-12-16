@@ -220,11 +220,11 @@ fn webm_is_av1_and_opus() {
         ]
     );
     let video = &probe.streams[0];
-    // AMD's AV1 hardware encoder before RX 9000 codes two more lines (the
-    // last one, repeated) when the height is not a multiple of 16, whatever
-    // its `align` option; ffprobe reports the coded height.
-    assert_eq!(video.width, 640);
-    assert!((360..=362).contains(&video.height), "{video:?}");
+    // AMF's AV1 encoder pads a width that is not a multiple of 64 or a height
+    // that is not a multiple of 16 with black; the plan asks for 640 × 352,
+    // which it codes as it is.
+    assert_eq!((plan.width, plan.height), (640, 352));
+    assert_eq!((video.width, video.height), (640, 352), "{video:?}");
     assert!((video.avg_fps - 30.0).abs() <= 0.01, "{video:?}");
     let wanted = plan.duration_ms as f64 / 1000.0;
     assert!(

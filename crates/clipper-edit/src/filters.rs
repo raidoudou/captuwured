@@ -63,6 +63,19 @@ pub fn video_filter_to(format: &Format, width: u32, height: u32, vertical: (u32,
     }
 }
 
+/// `filter` (one of [`video_filter_to`]'s) giving `width` × `height`
+/// pictures: a scale goes before its SAR and pixel-format tail. Nothing
+/// changes when its pictures already have that size (`from`).
+pub fn scaled_to(filter: &str, from: (u32, u32), width: u32, height: u32) -> String {
+    if from == (width, height) {
+        return filter.to_string();
+    }
+    match filter.strip_suffix(TAIL) {
+        Some(head) => format!("{head}scale={width}:{height},{TAIL}"),
+        None => format!("{filter},scale={width}:{height},{TAIL}"),
+    }
+}
+
 /// Video filter of the preview proxy: at most [`PROXY_MAX_WIDTH`] wide.
 pub fn proxy_filter(width: u32) -> String {
     if width > PROXY_MAX_WIDTH {
@@ -201,6 +214,27 @@ mod tests {
         );
         assert_eq!(proxy_filter(3440), "scale=1280:-2,setsar=1,format=nv12");
         assert_eq!(proxy_filter(1280), "setsar=1,format=nv12");
+    }
+
+    #[test]
+    fn a_filter_is_scaled_before_its_tail() {
+        assert_eq!(
+            scaled_to("setsar=1,format=nv12", (3440, 1440), 3456, 1440),
+            "scale=3456:1440,setsar=1,format=nv12"
+        );
+        assert_eq!(
+            scaled_to(
+                "crop=640:360:0:0,setsar=1,format=nv12",
+                (640, 360),
+                640,
+                352
+            ),
+            "crop=640:360:0:0,scale=640:352,setsar=1,format=nv12"
+        );
+        assert_eq!(
+            scaled_to("setsar=1,format=nv12", (1280, 720), 1280, 720),
+            "setsar=1,format=nv12"
+        );
     }
 
     #[test]
