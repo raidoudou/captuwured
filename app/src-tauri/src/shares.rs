@@ -436,10 +436,10 @@ pub(crate) trait ShareEnv: ExportEnv {
     /// The secret kept under `key`, if any. Never logged, never sent to a
     /// window.
     fn secret(&self, key: &str) -> Option<String>;
-    fn clipboard_text(&self, text: &str) -> Result<(), String>;
-    fn clipboard_files(&self, files: &[PathBuf]) -> Result<(), String>;
+    fn clipboard_text(&self, text: &str) -> Result<(), ClipboardRefused>;
+    fn clipboard_files(&self, files: &[PathBuf]) -> Result<(), ClipboardRefused>;
     /// Puts the picture of the PNG file `png` on the clipboard.
-    fn clipboard_image(&self, png: &Path) -> Result<(), String>;
+    fn clipboard_image(&self, png: &Path) -> Result<(), ClipboardRefused>;
     fn http(&self) -> Arc<dyn Transport>;
 
     /// Writes the picture of the PNG file `png` as the JPEG file `out`.
@@ -483,17 +483,17 @@ impl ShareEnv for AppHandle {
         }
     }
 
-    fn clipboard_text(&self, text: &str) -> Result<(), String> {
-        clipper_core::clipboard::copy_text(text).map_err(|e| e.to_string())
+    fn clipboard_text(&self, text: &str) -> Result<(), ClipboardRefused> {
+        clipper_core::clipboard::copy_text(text).map_err(ClipboardRefused::logged)
     }
 
-    fn clipboard_files(&self, files: &[PathBuf]) -> Result<(), String> {
-        clipper_core::clipboard::copy_files(files).map_err(|e| e.to_string())
+    fn clipboard_files(&self, files: &[PathBuf]) -> Result<(), ClipboardRefused> {
+        clipper_core::clipboard::copy_files(files).map_err(ClipboardRefused::logged)
     }
 
-    fn clipboard_image(&self, png: &Path) -> Result<(), String> {
-        let (image, bytes) = decode_png(png)?;
-        clipper_core::clipboard::copy_image(&image, &bytes).map_err(|e| e.to_string())
+    fn clipboard_image(&self, png: &Path) -> Result<(), ClipboardRefused> {
+        let (image, bytes) = decode_png(png).map_err(ClipboardRefused::because)?;
+        clipper_core::clipboard::copy_image(&image, &bytes).map_err(ClipboardRefused::logged)
     }
 
     fn http(&self) -> Arc<dyn Transport> {
@@ -501,28 +501,67 @@ impl ShareEnv for AppHandle {
     }
 }
 
-/// The picture of the PNG file `path`, and the file itself. A picture whose
-/// header claims more pixels than are ever decoded is refused in French,
-/// like the export of a screenshot refuses it.
-fn decode_png(path: &Path) -> Result<(BgraImage, Vec<u8>), String> {
-    use clipper_core::screenshot::{bgra_len, png_size};
-    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    let bytes = std::fs::read(path).map_err(|e| failed(&e))?;
-    if let Some((width, height)) = png_size(&bytes)
-        && bgra_len(width, height).is_none()
-    {
-        tracing::warn!(
-            "{}: a {width}x{height} picture is too large to decode",
-            path.display()
-        );
-        return Err("Cette image est trop grande.".into());
+/// Why nothing was put on the clipboard: a French detail (the picture to
+/// copy could not be read…), or none when only the log knows (the clipboard
+/// itself refused: its English text is logged).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipboardRefused {
+    pub detail: Option<String>,
+}
+
+impl ClipboardRefused {
+    /// The clipboard refused: logged in English, no detail shown.
+    pub(crate) fn logged(error: clipper_core::CoreError) -> ClipboardRefused {
+        tracing::warn!("clipboard refused: {error}");
+        ClipboardRefused { detail: None }
     }
-    let image = clipper_core::screenshot::decode_png(&bytes).map_err(|e| failed(&e))?;
+
+    /// `detail`, in French.
+    pub(crate) fn because(detail: String) -> ClipboardRefused {
+        ClipboardRefused {
+            detail: Some(detail).filter(|detail| !detail.is_empty()),
+        }
+    }
+
+    /// What the user is told: « Le presse-papier n'est pas disponible »,
+    /// then its detail when there is one.
+    pub(crate) fn message(&self) -> String {
+        match &self.detail {
+            Some(detail) => format!("{CLIPBOARD_FAILED} : {detail}"),
+            None => CLIPBOARD_FAILED.to_owned(),
+        }
+    }
+}
+
+/// The reason, in French, of the I/O error `error` about `path` (logged in
+/// English).
+fn io_failed(path: &Path, error: &std::io::Error) -> String {
+    tracing::warn!("{}: {error}", path.display());
+    clipper_upload::io_reason(error.kind()).to_owned()
+}
+
+/// The picture of the PNG file `path`, and the file itself. `Err`: why, in
+/// French, by the kind of the error (a picture too large to decode, no
+/// memory for it, a file that is no PNG), like the export of a screenshot
+/// tells it; the English goes to the log.
+fn decode_png(path: &Path) -> Result<(BgraImage, Vec<u8>), String> {
+    use clipper_core::CoreError;
+    let bytes = std::fs::read(path).map_err(|e| io_failed(path, &e))?;
+    let image = clipper_core::screenshot::decode_png(&bytes).map_err(|e| {
+        tracing::warn!("{}: {e}", path.display());
+        match e {
+            CoreError::PngTooLarge { .. } => "Cette image est trop grande.",
+            CoreError::OutOfMemory { .. } => "Pas assez de mémoire pour cette image.",
+            _ => "Ce fichier n'est pas un PNG lisible.",
+        }
+        .to_owned()
+    })?;
     Ok((image, bytes))
 }
 
 /// Writes the picture of the PNG file `png` as the JPEG file `out`, with
 /// the JPEG encoder of the thumbnails ([`clipper_library::encode_jpeg`]).
+/// `Err`: why, in French ([`decode_png`]).
 fn png_to_jpeg(png: &Path, out: &Path) -> Result<(), String> {
     use clipper_core::ffmpeg_next::format::Pixel;
     use clipper_core::ffmpeg_next::{color, frame};
@@ -536,10 +575,14 @@ fn png_to_jpeg(png: &Path, out: &Path) -> Result<(), String> {
     for (y, line) in image.data.chunks_exact(row).enumerate() {
         plane[y * stride..y * stride + row].copy_from_slice(line);
     }
+    let not_encoded = |e: &dyn std::fmt::Display| {
+        tracing::warn!("{}: JPEG not encoded: {e}", png.display());
+        "l'encodage JPEG a échoué".to_owned()
+    };
     let scaled = clipper_library::scale_for_jpeg(&picture, image.width, image.height)
-        .map_err(|e| e.to_string())?;
-    let jpeg = clipper_library::encode_jpeg(scaled).map_err(|e| e.to_string())?;
-    std::fs::write(out, jpeg).map_err(|e| format!("{}: {e}", out.display()))
+        .map_err(|e| not_encoded(&e))?;
+    let jpeg = clipper_library::encode_jpeg(scaled).map_err(|e| not_encoded(&e))?;
+    std::fs::write(out, jpeg).map_err(|e| io_failed(out, &e))
 }
 
 /// `%LOCALAPPDATA%\Captuwured\shares`: the share copies, one folder
@@ -580,10 +623,14 @@ pub(crate) fn load_uploader(env: &dyn ShareEnv, name: &str) -> Result<Uploader, 
     })
 }
 
-/// Why a share fails: a French title, an English detail.
+/// Why a share fails: a French title and, maybe, a French detail. The
+/// technical text (English) is never shown: it is logged once the failure
+/// is reported ([`Failure::report`], [`Failure::permanent`]), not when it is
+/// made, so a caller that drops it (a check) logs nothing.
 struct Failure {
     title: String,
     detail: Option<String>,
+    technical: Option<String>,
 }
 
 impl Failure {
@@ -591,17 +638,45 @@ impl Failure {
         Failure {
             title: title.into(),
             detail: None,
+            technical: None,
         }
     }
 
-    fn with(title: impl Into<String>, detail: impl std::fmt::Display) -> Failure {
+    /// `detail`: in French.
+    fn with(title: impl Into<String>, detail: impl Into<String>) -> Failure {
+        let detail: String = detail.into();
         Failure {
-            title: title.into(),
-            detail: Some(detail.to_string()),
+            detail: Some(detail).filter(|detail| !detail.is_empty()),
+            ..Failure::new(title)
+        }
+    }
+
+    /// `title` alone; `technical` (English) for the log.
+    fn logged(title: impl Into<String>, technical: impl std::fmt::Display) -> Failure {
+        Failure {
+            technical: Some(technical.to_string()),
+            ..Failure::new(title)
+        }
+    }
+
+    /// `title`, the reason of the I/O error `error` about `path` as its
+    /// detail ([`clipper_upload::io_reason`]), the error for the log.
+    fn io(title: impl Into<String>, path: &Path, error: &std::io::Error) -> Failure {
+        Failure {
+            technical: Some(format!("{}: {error}", path.display())),
+            ..Failure::with(title, clipper_upload::io_reason(error.kind()))
+        }
+    }
+
+    /// Logs the technical text, if any: the failure is being reported.
+    fn report(&self) {
+        if let Some(technical) = &self.technical {
+            tracing::warn!("a share fails: {technical}");
         }
     }
 
     fn permanent(self) -> UploadError {
+        self.report();
         UploadError::Permanent {
             title: self.title,
             detail: self.detail.unwrap_or_default(),
@@ -798,8 +873,7 @@ impl ShareQueue {
     ) -> Result<ShareRequest, String> {
         if existing.destination != "discord" {
             if let Some(url) = &existing.url {
-                env.clipboard_text(url)
-                    .map_err(|e| format!("{CLIPBOARD_FAILED} : {e}"))?;
+                env.clipboard_text(url).map_err(|e| e.message())?;
             }
             return Ok(ShareRequest::AlreadyDone {
                 url: existing.url.clone(),
@@ -818,7 +892,7 @@ impl ShareQueue {
             None => None,
         };
         if let Some(what) = what {
-            put_for_discord(env, &what).map_err(|e| format!("{CLIPBOARD_FAILED} : {e}"))?;
+            put_for_discord(env, &what).map_err(|e| e.message())?;
             return Ok(ShareRequest::AlreadyDone { url: None });
         }
         // Its result is gone: the share is failed, then opened again the
@@ -1503,6 +1577,7 @@ impl ShareQueue {
     /// The share `share` waits: its copy is asked (or it needs none).
     fn prepare(&self, env: &Arc<dyn ShareEnv>, share: &Share) {
         if let Err(failure) = self.try_prepare(env, share) {
+            failure.report();
             self.fail(&**env, share.id, &failure.title, failure.detail.as_deref());
         }
     }
@@ -1515,10 +1590,14 @@ impl ShareQueue {
             _ => return Ok(()),
         };
         let prefs = prefs_of(share)?;
-        let kind = Destination::parse(&share.destination)
-            .ok_or_else(|| Failure::with(BAD_SETTINGS, &share.destination))?;
+        let kind = Destination::parse(&share.destination).ok_or_else(|| {
+            Failure::logged(
+                BAD_SETTINGS,
+                format!("unknown destination {}", share.destination),
+            )
+        })?;
         let bytes = std::fs::metadata(&item.path)
-            .map_err(|e| Failure::with(SOURCE_GONE, format!("{}: {e}", item.path.display())))?
+            .map_err(|e| Failure::io(SOURCE_GONE, &item.path, &e))?
             .len();
         let config = env.config().map_err(Failure::new)?;
         if kind == Destination::Discord {
@@ -1546,7 +1625,7 @@ impl ShareQueue {
             return Ok(());
         }
         let info =
-            clipper_edit::analyze(&item.path).map_err(|e| Failure::with(UNREADABLE_CLIP, e))?;
+            clipper_edit::analyze(&item.path).map_err(|e| Failure::logged(UNREADABLE_CLIP, e))?;
         if prefs.as_is && clipper_edit::fits_as_is(&info, ShareCopy::Web, bytes) {
             as_it_is(&item.path);
             return Ok(());
@@ -1559,7 +1638,7 @@ impl ShareQueue {
             let uploader = load_uploader(&**env, name).map_err(Failure::new)?;
             let expected = expected_bytes(&plan);
             if let Some(max) = uploader.max_bytes.filter(|max| expected > *max) {
-                return Err(Failure::with(
+                return Err(Failure::logged(
                     format!(
                         "Fichier trop volumineux pour {} (environ {} Mo, {} Mo au plus)",
                         uploader.name,
@@ -1571,8 +1650,7 @@ impl ShareQueue {
             }
         }
         let dir = self.cache_of(share.id);
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| Failure::with(COPY_NOT_STARTED, format!("{}: {e}", dir.display())))?;
+        std::fs::create_dir_all(&dir).map_err(|e| Failure::io(COPY_NOT_STARTED, &dir, &e))?;
         self.enqueue(env, share, &item, info, plan, dir, false)
     }
 
@@ -1595,23 +1673,19 @@ impl ShareQueue {
                 return Ok(());
             }
             let dir = self.cache_of(share.id);
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| Failure::with(COPY_NOT_STARTED, format!("{}: {e}", dir.display())))?;
+            std::fs::create_dir_all(&dir).map_err(|e| Failure::io(COPY_NOT_STARTED, &dir, &e))?;
             let jpeg = dir.join(format!("{}.jpg", stem(item)));
             env.jpeg(&item.path, &jpeg)
                 .map_err(|e| Failure::with(COPY_FAILED, e))?;
             let size = std::fs::metadata(&jpeg).map_or(u64::MAX, |meta| meta.len());
             if size > limit {
-                return Err(Failure::with(
-                    DISCORD_TOO_BIG,
-                    format!("{size} bytes, limit {limit} bytes"),
-                ));
+                return Err(Failure::with(DISCORD_TOO_BIG, megabytes(size, limit)));
             }
             self.discord_done(&**env, share.id, ForDiscord::File(jpeg.clone()), Some(jpeg));
             return Ok(());
         }
         let info =
-            clipper_edit::analyze(&item.path).map_err(|e| Failure::with(UNREADABLE_CLIP, e))?;
+            clipper_edit::analyze(&item.path).map_err(|e| Failure::logged(UNREADABLE_CLIP, e))?;
         let copy = ShareCopy::Discord { limit_bytes: limit };
         if prefs.as_is && clipper_edit::fits_as_is(&info, copy, bytes) {
             self.discord_done(&**env, share.id, ForDiscord::File(item.path.clone()), None);
@@ -1622,7 +1696,7 @@ impl ShareQueue {
         let dir = item
             .path
             .parent()
-            .ok_or_else(|| Failure::with(COPY_NOT_STARTED, "the clip has no folder"))?
+            .ok_or_else(|| Failure::logged(COPY_NOT_STARTED, "the clip has no folder"))?
             .to_path_buf();
         self.enqueue(env, share, item, info, plan, dir, false)
     }
@@ -1664,7 +1738,7 @@ impl ShareQueue {
         let job = match exports::enqueue(export_env, env.exporter(), job) {
             Ok(job) => job,
             Err(message) if message == exports::CLOSED || self.stopping() => return Ok(()),
-            Err(message) => return Err(Failure::with(COPY_NOT_STARTED, message)),
+            Err(message) => return Err(Failure::logged(COPY_NOT_STARTED, message)),
         };
         lock(&self.state)
             .copies
@@ -1717,13 +1791,14 @@ impl ShareQueue {
                     forget_copy(share);
                 });
             }
-            JobEnd::Failed(detail) => {
+            // Its reason, in English, is in the log of the exports.
+            JobEnd::Failed(_) => {
                 let title = if item.path.is_file() {
                     COPY_FAILED
                 } else {
                     SOURCE_GONE
                 };
-                self.fail(&**env, id, title, Some(&detail));
+                self.fail(&**env, id, title, None);
             }
             JobEnd::Done(path) if share.destination == "discord" => {
                 self.discord_copied(env, &share, &item, path, retried);
@@ -1767,12 +1842,7 @@ impl ShareQueue {
             return;
         }
         let _ = std::fs::remove_file(&path);
-        let too_big = || {
-            Failure::with(
-                DISCORD_TOO_BIG,
-                format!("{size} bytes, limit {limit} bytes"),
-            )
-        };
+        let too_big = || Failure::with(DISCORD_TOO_BIG, megabytes(size, limit));
         let again = if retried {
             Err(too_big())
         } else {
@@ -1783,7 +1853,7 @@ impl ShareQueue {
             let copy = ShareCopy::Discord { limit_bytes: limit };
             prefs_of(share).and_then(|prefs| {
                 let info = clipper_edit::analyze(&item.path)
-                    .map_err(|e| Failure::with(UNREADABLE_CLIP, e))?;
+                    .map_err(|e| Failure::logged(UNREADABLE_CLIP, e))?;
                 let plan = clipper_edit::share_plan(
                     &info,
                     copy,
@@ -1797,6 +1867,7 @@ impl ShareQueue {
             })
         };
         if let Err(failure) = again {
+            failure.report();
             self.fail(&**env, share.id, &failure.title, failure.detail.as_deref());
         }
     }
@@ -1805,7 +1876,7 @@ impl ShareQueue {
     /// share is done (`copy`: the file made for it, kept).
     fn discord_done(&self, env: &dyn ShareEnv, id: i64, what: ForDiscord, copy: Option<PathBuf>) {
         if let Err(e) = put_for_discord(env, &what) {
-            self.fail(env, id, CLIPBOARD_FAILED, Some(&e));
+            self.fail(env, id, CLIPBOARD_FAILED, e.detail.as_deref());
             return;
         }
         let done = self.patch(env, id, |share| {
@@ -1884,16 +1955,14 @@ impl ShareQueue {
             .clone()
             .filter(|file| file.is_file())
             .ok_or_else(|| Failure::new(SOURCE_GONE).permanent())?;
-        let unreadable = |e: std::io::Error| {
-            Failure::with(SOURCE_GONE, format!("{}: {e}", file.display())).permanent()
-        };
+        let unreadable = |e: std::io::Error| Failure::io(SOURCE_GONE, &file, &e).permanent();
         let name = match Destination::parse(&share.destination) {
             Some(Destination::Fireshare) => None,
             Some(Destination::Sxcu(name)) => Some(name),
             // Nothing is ever sent to Discord: a row that says so is wrong.
             Some(Destination::Discord) | None => {
                 let detail = format!("nothing to upload to {}", share.destination);
-                return Err(Failure::with(BAD_SETTINGS, detail).permanent());
+                return Err(Failure::logged(BAD_SETTINGS, detail).permanent());
             }
         };
         let transport = env.http();
@@ -2082,7 +2151,7 @@ impl ShareQueue {
         let remote_id = share
             .remote_id
             .clone()
-            .ok_or_else(|| Failure::with(BAD_SETTINGS, "no remote id").permanent())?;
+            .ok_or_else(|| Failure::logged(BAD_SETTINGS, "no remote id").permanent())?;
         let url =
             env.http()
                 .fireshare_link(&server, &remote_id, image, cancel, LinkWait::Published)?;
@@ -2167,8 +2236,9 @@ impl ShareQueue {
         self.mark_media(env, share.media_id, UploadStatus::Done, Some(&url));
         let told = match env.clipboard_text(&url) {
             Ok(()) => format!("Lien copié : {url}"),
-            Err(e) => {
-                tracing::warn!("link not copied: {e}");
+            // Why is in the log ([`ClipboardRefused::logged`]).
+            Err(_) => {
+                tracing::warn!("share {id}: link not copied");
                 format!("Partage terminé : {url}")
             }
         };
@@ -2296,12 +2366,7 @@ fn send_share(env: Arc<dyn ShareEnv>, id: i64, cancel: Arc<AtomicBool>) {
     let queue = &env.app_state().shares;
     if catch_unwind(AssertUnwindSafe(|| queue.send(&*env, id, &cancel))).is_err() {
         tracing::error!("the upload of share {id} panicked");
-        queue.fail(
-            &*env,
-            id,
-            UPLOAD_PANICKED,
-            Some("the upload thread panicked"),
-        );
+        queue.fail(&*env, id, UPLOAD_PANICKED, None);
     }
     let mut state = lock(&queue.state);
     state.sending = None;
@@ -2318,7 +2383,10 @@ fn request_error(error: &LibraryError) -> String {
     match error {
         LibraryError::NotFound(_) => MEDIA_GONE.into(),
         LibraryError::ShareExists(_) => ALREADY_SHARED.into(),
-        other => format!("Le partage n'a pas pu être enregistré : {other}"),
+        other => {
+            tracing::warn!("share not recorded: {other}");
+            "Le partage n'a pas pu être enregistré".into()
+        }
     }
 }
 
@@ -2367,7 +2435,7 @@ fn fireshare_access(env: &dyn ShareEnv, config: &Config) -> Result<FireshareAcce
 
 /// The frozen settings of `share`.
 fn prefs_of(share: &Share) -> Result<SharePrefs, Failure> {
-    serde_json::from_str(&share.settings).map_err(|e| Failure::with(BAD_SETTINGS, e))
+    serde_json::from_str(&share.settings).map_err(|e| Failure::logged(BAD_SETTINGS, e))
 }
 
 /// What the upload of `share` does while a game runs.
@@ -2412,12 +2480,21 @@ fn expected_bytes(plan: &ExportPlan) -> u64 {
     u64::try_from(bits / 8).unwrap_or(u64::MAX)
 }
 
+/// `size` against `limit` (bytes), in French and in Mo of 1 MiB, the unit
+/// of the Discord limit of the settings: `10,4 Mo, 10 Mo au plus`.
+fn megabytes(size: u64, limit: u64) -> String {
+    const MIB: f64 = 1024.0 * 1024.0;
+    let size = format!("{:.1}", size as f64 / MIB).replace('.', ",");
+    let limit = format!("{}", (limit as f64 / MIB).round()).replace('.', ",");
+    format!("{size} Mo, {limit} Mo au plus")
+}
+
 /// Discord's file size limit of the settings, in bytes.
 fn discord_limit(share: &ShareConfig) -> u64 {
     u64::from(share.discord_limit_mib) * 1024 * 1024
 }
 
-fn put_for_discord(env: &dyn ShareEnv, what: &ForDiscord) -> Result<(), String> {
+fn put_for_discord(env: &dyn ShareEnv, what: &ForDiscord) -> Result<(), ClipboardRefused> {
     match what {
         ForDiscord::File(file) => env.clipboard_files(std::slice::from_ref(file)),
         ForDiscord::Image(png) => env.clipboard_image(png),

@@ -155,7 +155,7 @@ impl Fireshare {
             return Err(UploadError::Permanent {
                 title: "Adresse du serveur Fireshare invalide (http:// ou https:// attendu)"
                     .to_owned(),
-                detail: "the address must start with http:// or https://".to_owned(),
+                detail: String::new(),
             });
         }
         Ok(Fireshare {
@@ -178,7 +178,7 @@ impl Fireshare {
             return Err(UploadError::Permanent {
                 title: "Ce serveur ne répond pas comme Fireshare (vérifier l'adresse)".to_owned(),
                 detail: format!(
-                    "HTTP {}: the token check did not answer Fireshare's JSON",
+                    "HTTP {} : la réponse n'est pas celle de Fireshare",
                     response.status
                 ),
             });
@@ -295,7 +295,7 @@ impl Fireshare {
         if total > MAX_CHUNKS {
             return Err(UploadError::Permanent {
                 title: "Fichier trop volumineux pour Fireshare".to_owned(),
-                detail: format!("{total} chunks, Fireshare accepts at most {MAX_CHUNKS}"),
+                detail: format!("{total} morceaux, {MAX_CHUNKS} au plus"),
             });
         }
         if resume.check_sum.is_empty() {
@@ -531,7 +531,7 @@ impl Fireshare {
             return Err(PublicError::Other(UploadError::Permanent {
                 title: "Fireshare n'a pas ouvert de session".to_owned(),
                 detail: format!(
-                    "HTTP {}: the login answered without a session cookie",
+                    "HTTP {} : la connexion n'a pas renvoyé de cookie de session",
                     login.status
                 ),
             }));
@@ -616,18 +616,18 @@ fn error_of(response: &Response) -> Option<UploadError> {
 fn outdated(response: &Response) -> UploadError {
     UploadError::Permanent {
         title: "Mettez Fireshare à jour".to_owned(),
-        detail: detail(response, "the upload-token routes are missing"),
+        detail: detail(response, "il n'a pas les routes d'envoi par jeton"),
     }
 }
 
 fn images_refused(response: &Response) -> UploadError {
     UploadError::Permanent {
         title: "Votre Fireshare n'accepte pas les images".to_owned(),
-        detail: detail(response, "the server has no image folder"),
+        detail: detail(response, "le serveur n'a pas de dossier d'images"),
     }
 }
 
-/// `HTTP <status>: <body or explanation>`, cut to 300 characters.
+/// `HTTP <status> : <body or explanation>`, cut to 300 characters.
 fn detail(response: &Response, fallback: &str) -> String {
     let body = response.body.trim();
     let body = if body.is_empty() { fallback } else { body };
@@ -636,7 +636,7 @@ fn detail(response: &Response, fallback: &str) -> String {
         cut.pop();
         cut.push('…');
     }
-    format!("HTTP {}: {cut}", response.status)
+    format!("HTTP {} : {cut}", response.status)
 }
 
 /// `error` with every secret of `secrets` masked.
@@ -670,10 +670,8 @@ fn read_range(path: &Path, offset: u64, size: u64) -> Result<Vec<u8>, UploadErro
 }
 
 fn unreadable(path: &Path, error: &io::Error) -> UploadError {
-    UploadError::Permanent {
-        title: "Fichier à envoyer illisible".to_owned(),
-        detail: format!("{}: {error}", path.display()),
-    }
+    let logged = io::Error::new(error.kind(), format!("{}: {error}", path.display()));
+    crate::http::unreadable(&logged)
 }
 
 /// Waits `delay`, looking at `cancel` every 100 ms at most. `false` when

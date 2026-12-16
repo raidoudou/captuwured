@@ -72,10 +72,15 @@
 {/if}
 
 <style>
+  /* On a narrow window the hotkey chips wrap under the text instead of
+     squeezing it word by word: the text keeps a sensible minimum width. */
   .info {
+    container-type: inline-size;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    column-gap: 12px;
+    row-gap: 6px;
     margin: 14px 32px 0;
     padding: 10px 14px;
     border: 1px solid var(--line);
@@ -124,6 +129,7 @@
   }
 
   .text {
+    flex: 1 1 260px;
     min-width: 0;
   }
 
@@ -141,10 +147,27 @@
   .keys {
     margin-left: auto;
     display: flex;
-    gap: 14px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    column-gap: 14px;
+    row-gap: 4px;
     color: var(--mut);
     font-size: 12.5px;
+  }
+
+  .keys > span {
     white-space: nowrap;
+  }
+
+  /* Too narrow for text and chips on one line: the chips go on their own
+     line, aligned under the text (past the 16 px dot and its 12 px gap). */
+  @container (max-width: 760px) {
+    .keys {
+      flex-basis: 100%;
+      margin-left: 0;
+      padding-left: 28px;
+      justify-content: flex-start;
+    }
   }
 
   .plus {

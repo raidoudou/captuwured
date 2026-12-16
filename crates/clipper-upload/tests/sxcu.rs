@@ -618,3 +618,24 @@ fn a_refused_request_url_never_shows_its_secrets() {
     .unwrap();
     assert_eq!(u.name, "host.example");
 }
+
+#[test]
+fn an_unreachable_server_and_a_broken_sxcu_are_told_in_french() {
+    let temp = tempfile::tempdir().unwrap();
+    let (path, _) = sample_file(temp.path(), "clip.mp4", 64);
+    let u = local(&format!("http://127.0.0.1:{}/up", closed_port()));
+    let error = with_ctl(|ctl| upload(&u, &http(), &path, ctl)).unwrap_err();
+    // From the kind of the error, never the English text of the transport.
+    let shown = error.to_string();
+    assert!(shown.starts_with("Serveur injoignable ("), "{shown}");
+    assert!(
+        !shown.contains("error") && !shown.contains("refused"),
+        "{shown}"
+    );
+
+    let broken = parse_sxcu("{\n  \"RequestURL\": ,\n}").unwrap_err();
+    assert_eq!(
+        broken,
+        "Fichier .sxcu invalide (JSON illisible ligne 2, colonne 17)"
+    );
+}

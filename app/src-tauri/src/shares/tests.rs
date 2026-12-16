@@ -190,6 +190,8 @@ struct TestEnv {
     profiles: Mutex<Vec<GameProfile>>,
     secrets: Mutex<HashMap<String, String>>,
     clipboard: Mutex<Vec<Clip>>,
+    /// The clipboard refuses every copy, so.
+    clipboard_refusal: Mutex<Option<ClipboardRefused>>,
     transport: Arc<FakeTransport>,
     exporter: Mutex<Arc<dyn Exporter>>,
     /// How many copies were started.
@@ -217,6 +219,16 @@ impl ExportEnv for TestEnv {
     }
 }
 
+impl TestEnv {
+    /// `Err` when the clipboard is set to refuse ([`TestEnv::clipboard_refusal`]).
+    fn clipboard_ok(&self) -> Result<(), ClipboardRefused> {
+        match lock(&self.clipboard_refusal).clone() {
+            Some(refusal) => Err(refusal),
+            None => Ok(()),
+        }
+    }
+}
+
 impl ShareEnv for TestEnv {
     fn status(&self) -> EngineStatus {
         lock(&self.status).clone()
@@ -234,17 +246,20 @@ impl ShareEnv for TestEnv {
         lock(&self.secrets).get(key).cloned()
     }
 
-    fn clipboard_text(&self, text: &str) -> Result<(), String> {
+    fn clipboard_text(&self, text: &str) -> Result<(), ClipboardRefused> {
+        self.clipboard_ok()?;
         lock(&self.clipboard).push(Clip::Text(text.to_owned()));
         Ok(())
     }
 
-    fn clipboard_files(&self, files: &[PathBuf]) -> Result<(), String> {
+    fn clipboard_files(&self, files: &[PathBuf]) -> Result<(), ClipboardRefused> {
+        self.clipboard_ok()?;
         lock(&self.clipboard).push(Clip::Files(files.to_vec()));
         Ok(())
     }
 
-    fn clipboard_image(&self, png: &Path) -> Result<(), String> {
+    fn clipboard_image(&self, png: &Path) -> Result<(), ClipboardRefused> {
+        self.clipboard_ok()?;
         lock(&self.clipboard).push(Clip::Image(png.to_path_buf()));
         Ok(())
     }
@@ -355,6 +370,7 @@ fn app_in(dir: &Path) -> Arc<TestEnv> {
         profiles: Mutex::default(),
         secrets: Mutex::new(secrets),
         clipboard: Mutex::default(),
+        clipboard_refusal: Mutex::default(),
         transport: Arc::default(),
         exporter: Mutex::new(exporter),
         copies,
@@ -750,11 +766,10 @@ fn discord_copy_is_indexed_put_on_the_clipboard_and_reused() {
     let id = app.ask("c.mp4", Some("discord"), false);
     let failed = wait_stage(&app, id, ShareStage::Failed);
     assert_eq!(count.load(Ordering::SeqCst), 2, "one more try, not two");
-    assert!(
-        failed
-            .error
-            .unwrap()
-            .starts_with("La copie dépasse la limite de Discord ("),
+    // Its detail in French, in the Mo of the setting.
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("La copie dépasse la limite de Discord (2,0 Mo, 1 Mo au plus)"),
     );
     wait_until("the toast", || {
         app.toasts().last().map(|toast| toast.body.clone())
@@ -795,6 +810,89 @@ fn a_screenshot_over_the_discord_limit_goes_as_a_jpeg_file() {
     assert_eq!(app.clipboard(), [Clip::Files(vec![jpeg.clone()])]);
     // Kept: it is what the clipboard points at.
     assert!(jpeg.is_file());
+}
+
+#[test]
+fn a_refused_clipboard_is_told_without_an_empty_detail() {
+    use crate::commands::share::share_copy_link_impl;
+    let app = app();
+    start(&app);
+    let refuse = |detail: Option<&str>| {
+        *lock(&app.clipboard_refusal) =
+            detail.map(|detail| ClipboardRefused::because(detail.into()));
+    };
+    let refuse_logged = || {
+        *lock(&app.clipboard_refusal) = Some(ClipboardRefused { detail: None });
+    };
+    const WITH_DETAIL: &str = "Le presse-papier n'est pas disponible : accès refusé";
+
+    // A link that could not be copied (`finish`): the share is done all the same.
+    refuse_logged();
+    let media = app.media("a.mp4");
+    let id = app.ask("a.mp4", None, true);
+    let url = wait_stage(&app, id, ShareStage::Done).url.unwrap();
+    wait_until("the toast", || !app.toasts().is_empty());
+    assert_eq!(
+        app.toasts().pop().unwrap(),
+        Toast::info(format!("Partage terminé : {url}"))
+    );
+    // Asked again (`again`), « Copier le lien »: the title alone, no separator.
+    let again = app
+        .queue()
+        .request(&**app, media.id, None, true, false, None);
+    assert_eq!(again, Err(CLIPBOARD_FAILED.to_owned()));
+    assert_eq!(
+        share_copy_link_impl(&**app, media.id),
+        Err(CLIPBOARD_FAILED.to_owned())
+    );
+    // With a detail: after its separator.
+    refuse(Some("accès refusé"));
+    assert_eq!(
+        share_copy_link_impl(&**app, media.id),
+        Err(WITH_DETAIL.to_owned())
+    );
+    let again = app
+        .queue()
+        .request(&**app, media.id, None, true, false, None);
+    assert_eq!(again, Err(WITH_DETAIL.to_owned()));
+
+    // Discord, asked again (`again`, the picture of a screenshot done).
+    refuse(None);
+    let shot = app.media("shot.png");
+    let id = app.ask("shot.png", Some("discord"), true);
+    wait_stage(&app, id, ShareStage::Done);
+    refuse_logged();
+    let again = app
+        .queue()
+        .request(&**app, shot.id, Some("discord"), true, false, None);
+    assert_eq!(again, Err(CLIPBOARD_FAILED.to_owned()));
+
+    // Discord, the copy made (`discord_done`): the share fails, said with
+    // its title alone, or with its detail in brackets.
+    let id = app.ask("b.mp4", Some("discord"), true);
+    let failed = wait_stage(&app, id, ShareStage::Failed);
+    assert_eq!(failed.error.as_deref(), Some(CLIPBOARD_FAILED));
+    wait_until("the toast", || {
+        app.toasts().last().map(|toast| toast.body.clone())
+            == Some(format!("Le partage de b.mp4 a échoué : {CLIPBOARD_FAILED}"))
+    });
+    refuse(Some("accès refusé"));
+    let id = app.ask("c.mp4", Some("discord"), true);
+    let failed = wait_stage(&app, id, ShareStage::Failed);
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("Le presse-papier n'est pas disponible (accès refusé)")
+    );
+}
+
+#[test]
+fn megabytes_are_told_in_french() {
+    assert_eq!(megabytes(2 * MIB, MIB), "2,0 Mo, 1 Mo au plus");
+    // One decimal, rounded; the limit in whole Mo.
+    assert_eq!(megabytes(MIB * 126 / 100, 8 * MIB), "1,3 Mo, 8 Mo au plus");
+    assert_eq!(megabytes(MIB * 104 / 100, 8 * MIB), "1,0 Mo, 8 Mo au plus");
+    assert_eq!(megabytes(10 * MIB + 1, 10 * MIB), "10,0 Mo, 10 Mo au plus");
+    assert_eq!(megabytes(0, 25 * MIB), "0,0 Mo, 25 Mo au plus");
 }
 
 #[test]
@@ -1163,9 +1261,10 @@ fn a_share_whose_source_vanished_fails_cleanly() {
     start(&app);
     let failed = wait_stage(&app, id, ShareStage::Failed);
     let error = failed.error.unwrap();
-    assert!(
-        error.starts_with("Le fichier d'origine est introuvable ("),
-        "{error}"
+    // The detail in French too, from the kind of the error.
+    assert_eq!(
+        error,
+        "Le fichier d'origine est introuvable (fichier introuvable)"
     );
     wait_until("the toast", || !app.toasts().is_empty());
     assert_eq!(
@@ -1186,11 +1285,10 @@ fn a_share_whose_source_vanished_fails_cleanly() {
     std::fs::remove_file(app.media("c.mp4").path).unwrap();
     app.hold_copies.store(false, Ordering::SeqCst);
     let failed = wait_stage(&app, second, ShareStage::Failed);
-    assert!(
-        failed
-            .error
-            .unwrap()
-            .starts_with("Le fichier d'origine est introuvable ("),
+    // The English reason of the export stays in the log.
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("Le fichier d'origine est introuvable")
     );
     assert!(!app.cache(second).exists());
     assert_eq!(app.count("upload c.mp4"), 0);
@@ -2031,7 +2129,7 @@ fn a_discord_share_found_uploading_fails() {
     let failed = wait_stage(&app, id, ShareStage::Failed);
     assert_eq!(
         failed.error.as_deref(),
-        Some("Les réglages de ce partage sont illisibles (nothing to upload to discord)")
+        Some("Les réglages de ce partage sont illisibles")
     );
     assert!(app.transport.calls().is_empty());
     assert_eq!(app.toasts().len(), 1, "told once, not in a loop");
@@ -2387,8 +2485,15 @@ fn a_png_is_decoded_for_the_clipboard_and_made_a_jpeg() {
     png_to_jpeg(&png, &jpeg).unwrap();
     let written = std::fs::read(&jpeg).unwrap();
     assert_eq!(written[..3], [0xff, 0xd8, 0xff], "a JPEG file");
-    assert!(decode_png(&temp.path().join("absent.png")).is_err());
-    assert!(decode_png(&jpeg).is_err());
+    // Why, in French, by the kind of the error.
+    assert_eq!(
+        decode_png(&temp.path().join("absent.png")).unwrap_err(),
+        "fichier introuvable"
+    );
+    assert_eq!(
+        decode_png(&jpeg).unwrap_err(),
+        "Ce fichier n'est pas un PNG lisible."
+    );
 
     // A file whose header claims 100 000 x 100 000 pixels is refused, not
     // given 40 GB.

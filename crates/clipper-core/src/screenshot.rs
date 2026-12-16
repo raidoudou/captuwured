@@ -93,8 +93,7 @@ pub fn bgra_len(width: u32, height: u32) -> Option<usize> {
 /// believed when it asks for gigabytes.
 pub fn decode_png(png: &[u8]) -> Result<BgraImage, CoreError> {
     let failed = |e: &dyn std::fmt::Display| CoreError::Screenshot(format!("PNG decoding: {e}"));
-    let too_large =
-        |width: u32, height: u32| failed(&format!("picture too large ({width}x{height})"));
+    let too_large = |width: u32, height: u32| CoreError::PngTooLarge { width, height };
     // The header first, before the decoder makes anything of it.
     if let Some((width, height)) = png_size(png)
         && bgra_len(width, height).is_none()
@@ -113,7 +112,7 @@ pub fn decode_png(png: &[u8]) -> Result<BgraImage, CoreError> {
         .filter(|&size| size <= len)
         .ok_or_else(|| too_large(width, height))?;
     // No memory for it is an error like another, not the end of the process.
-    let no_memory = |_| failed(&format!("not enough memory for {width}x{height} pixels"));
+    let no_memory = |_| CoreError::OutOfMemory { width, height };
     let mut pixels = Vec::new();
     pixels.try_reserve_exact(size).map_err(no_memory)?;
     pixels.resize(size, 0);
@@ -481,14 +480,17 @@ mod tests {
         // 40 GB of pixels if the header were believed.
         for (width, height) in [(100_000, 100_000), (u32::MAX, u32::MAX), (60_000, 60_000)] {
             match decode_png(&png_header(width, height)) {
-                Err(CoreError::Screenshot(message)) => assert!(
-                    message.contains(&format!("picture too large ({width}x{height})")),
-                    "{message}"
-                ),
+                Err(CoreError::PngTooLarge {
+                    width: w,
+                    height: h,
+                }) => {
+                    assert_eq!((w, h), (width, height));
+                }
                 other => panic!("{width}x{height}: {other:?}"),
             }
         }
-        // A size that is allowed is still decoded: here the data is missing.
+        // A size that is allowed is still decoded: here the data is missing,
+        // an unreadable file, not one too large.
         match decode_png(&png_header(64, 64)) {
             Err(CoreError::Screenshot(message)) => {
                 assert!(!message.contains("too large"), "{message}");
