@@ -36,7 +36,7 @@
     hotkeys: HotkeyConfig
     which: Which
     title: string
-    /// The titles of the four hotkeys.
+    /// The titles of the six hotkeys.
     names: Record<Which, string>
   } = $props()
 

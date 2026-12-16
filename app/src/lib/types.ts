@@ -213,9 +213,6 @@ export interface ProfileOverrides {
   tracks?: Track[]
   mic?: boolean
   voice?: boolean
-  /// How much larger than the screen the enlarged screenshot hotkey takes
-  /// the game (2 to 4).
-  hotsampling_factor?: number
   /// Share every saved clip automatically.
   upload_auto?: boolean
   /// Share every screenshot automatically.
@@ -252,10 +249,12 @@ export interface ShareConfig {
 export interface HotkeyConfig {
   clip: string
   screenshot: string
-  /// A screenshot larger than the screen (hotsampling), at the factor of the
-  /// game's profile.
-  hotsample_screenshot: string
   toggle_buffer: string
+  /// Screenshots 2, 3 or 4 times as large as the screen (hotsampling).
+  /// Empty: no hotkey (only these three may be).
+  hotsample_x2: string
+  hotsample_x3: string
+  hotsample_x4: string
 }
 
 /// `Config`: `config.toml`. Payload of `config-changed`.

@@ -102,15 +102,6 @@ export const FIELDS: readonly { field: Exclude<Field, ShareField>; label: string
       return t('profile.field.voice')
     },
   },
-  {
-    field: 'hotsampling_factor',
-    get label() {
-      return t('profile.field.hotsampling_factor')
-    },
-    get description() {
-      return t('profile.field.hotsampling_factor.description')
-    },
-  },
 ]
 
 /// The « Share » group of the editor, in its order (mockup, section 3).
@@ -291,8 +282,6 @@ export function formatValue<F extends Field>(field: F, value: Required<ProfileOv
       if (tracks.length === 1) return trackLabel(tracks[0])
       return tn('profile.value.tracks', tracks.length)
     }
-    case 'hotsampling_factor':
-      return `×${v}`
     case 'share_destination':
       return destinationLabel(String(v))
     case 'upload_when':

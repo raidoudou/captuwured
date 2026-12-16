@@ -40,7 +40,6 @@
       ? t('settings.recording.buffer.in_memory')
       : t('settings.recording.buffer.estimate', { size: formatBytes(estimate) }),
   )
-  let factors = [2, 3, 4].map((f) => ({ value: f, label: `×${f}` }))
 </script>
 
 <Row
@@ -141,15 +140,6 @@
 
 <Row id="voice" icon="headset" title={t('profile.field.voice')} description={t('settings.recording.voice.description')}>
   <Toggle id="voice" bind:checked={form.voice} />
-</Row>
-
-<Row
-  id="hotsampling-factor" icon="cam"
-  title={t('profile.field.hotsampling_factor')}
-  description={t('profile.field.hotsampling_factor.description')}
-  error={errors.hotsampling_factor}
->
-  <Segmented id="hotsampling-factor" bind:value={form.hotsampling_factor} options={factors} />
 </Row>
 
 <style>

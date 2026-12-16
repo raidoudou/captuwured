@@ -90,11 +90,11 @@ pub enum EngineAction {
     /// Take a screenshot: of the game when its window is in the
     /// foreground, else of the monitor under the cursor. Never enlarged.
     Screenshot,
-    /// Take an enlarged screenshot of the game in the foreground
-    /// (hotsampling, at the factor of its profile; windowed or borderless
+    /// Take a screenshot of the game in the foreground this many times (2,
+    /// 3 or 4) as large as the screen (hotsampling; windowed or borderless
     /// only, a normal one otherwise), else a normal one of the monitor
     /// under the cursor.
-    HotsampleScreenshot,
+    HotsampleScreenshot(u32),
     /// Start or stop the buffer (of the game, or of the desktop).
     ToggleBuffer,
 }
@@ -157,11 +157,13 @@ pub enum EngineEvent {
     Error(String),
 }
 
-/// Ids of the four hotkeys, in [`Config::hotkeys`] order.
+/// Ids of the six hotkeys, in [`Config::hotkeys`] order.
 const HOTKEY_CLIP: u32 = 1;
 const HOTKEY_SCREENSHOT: u32 = 2;
 const HOTKEY_TOGGLE: u32 = 3;
-const HOTKEY_HOTSAMPLE: u32 = 4;
+const HOTKEY_HOTSAMPLE_X2: u32 = 4;
+const HOTKEY_HOTSAMPLE_X3: u32 = 5;
+const HOTKEY_HOTSAMPLE_X4: u32 = 6;
 
 /// Detection poll, profile and recorder checks.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -226,17 +228,32 @@ impl Events {
 
 /// The ids and combinations to register for `hotkeys` ([`Config::hotkeys`]
 /// order): one left empty (`None`) is not registered.
-fn registrations(hotkeys: [Option<Hotkey>; 4]) -> Vec<(u32, Hotkey)> {
+fn registrations(hotkeys: [Option<Hotkey>; 6]) -> Vec<(u32, Hotkey)> {
     [
         HOTKEY_CLIP,
         HOTKEY_SCREENSHOT,
         HOTKEY_TOGGLE,
-        HOTKEY_HOTSAMPLE,
+        HOTKEY_HOTSAMPLE_X2,
+        HOTKEY_HOTSAMPLE_X3,
+        HOTKEY_HOTSAMPLE_X4,
     ]
     .into_iter()
     .zip(hotkeys)
     .filter_map(|(id, hotkey)| hotkey.map(|hotkey| (id, hotkey)))
     .collect()
+}
+
+/// What the hotkey `id` asks for; `None` for an unknown id.
+fn hotkey_action(id: u32) -> Option<EngineAction> {
+    match id {
+        HOTKEY_CLIP => Some(EngineAction::SaveClip),
+        HOTKEY_SCREENSHOT => Some(EngineAction::Screenshot),
+        HOTKEY_TOGGLE => Some(EngineAction::ToggleBuffer),
+        HOTKEY_HOTSAMPLE_X2 => Some(EngineAction::HotsampleScreenshot(2)),
+        HOTKEY_HOTSAMPLE_X3 => Some(EngineAction::HotsampleScreenshot(3)),
+        HOTKEY_HOTSAMPLE_X4 => Some(EngineAction::HotsampleScreenshot(4)),
+        _ => None,
+    }
 }
 
 /// The registered hotkeys and the thread (`clipper-hotkeys-fwd`) that
@@ -249,9 +266,9 @@ struct HotkeyRelay {
 
 impl HotkeyRelay {
     /// Registers `hotkeys` (clip, screenshot, buffer toggle, enlarged
-    /// screenshot). Fails, with nothing left registered, if one of them is
+    /// screenshots). Fails, with nothing left registered, if one of them is
     /// taken.
-    fn spawn(hotkeys: [Option<Hotkey>; 4], requests: Sender<Request>) -> Result<Self, CoreError> {
+    fn spawn(hotkeys: [Option<Hotkey>; 6], requests: Sender<Request>) -> Result<Self, CoreError> {
         let (listener, presses) = HotkeyListener::spawn(registrations(hotkeys))?;
         // Hotkeys and requests reach the engine through one channel. If the
         // thread cannot be spawned, `listener` is dropped: nothing stays
@@ -260,12 +277,8 @@ impl HotkeyRelay {
             .name("clipper-hotkeys-fwd".into())
             .spawn(move || {
                 for id in presses {
-                    let action = match id {
-                        HOTKEY_CLIP => EngineAction::SaveClip,
-                        HOTKEY_SCREENSHOT => EngineAction::Screenshot,
-                        HOTKEY_TOGGLE => EngineAction::ToggleBuffer,
-                        HOTKEY_HOTSAMPLE => EngineAction::HotsampleScreenshot,
-                        _ => continue,
+                    let Some(action) = hotkey_action(id) else {
+                        continue;
                     };
                     if requests.send(Request::Action(action)).is_err() {
                         break;
@@ -294,7 +307,7 @@ impl Drop for HotkeyRelay {
 /// tries again when they were lost.
 struct Hotkeys {
     /// The combinations of the settings in use.
-    set: [Option<Hotkey>; 4],
+    set: [Option<Hotkey>; 6],
     /// `None` while they are not registered: suspended, or lost.
     relay: Option<HotkeyRelay>,
     /// Released on purpose ([`Engine::suspend_hotkeys`]): not wanted.
@@ -308,7 +321,7 @@ impl Hotkeys {
     /// `relay` holds `set`: they are in use. Says so if they were lost.
     fn registered(
         &mut self,
-        set: [Option<Hotkey>; 4],
+        set: [Option<Hotkey>; 6],
         relay: HotkeyRelay,
         requests: &Sender<Request>,
     ) {
@@ -714,7 +727,9 @@ impl Core {
             EngineAction::ToggleBuffer => self.feed(Input::Toggle, Instant::now()),
             EngineAction::SaveClip => self.save_clip(),
             EngineAction::Screenshot => self.screenshot(ShotKind::Normal),
-            EngineAction::HotsampleScreenshot => self.screenshot(ShotKind::Enlarged),
+            EngineAction::HotsampleScreenshot(factor) => {
+                self.screenshot(ShotKind::Enlarged(factor))
+            }
         }
     }
 
@@ -1200,21 +1215,11 @@ impl Core {
             }
             _ => ShotSource::Once(CaptureTarget::Window(game.hwnd)),
         };
-        // The game's profile; the default one should it have none yet.
-        let default_profile;
-        let profile = match &self.game_profile {
-            Some(profile) => profile,
-            None => {
-                default_profile = resolve(&self.config.profile, None);
-                &default_profile
-            }
-        };
-        let hotsample =
-            hotsample_factor(kind, ShotSubject::Game, profile).map(|factor| HotsampleRequest {
-                hwnd: game.hwnd,
-                factor,
-                recorder: game_recorder.map(|running| Arc::clone(&running.recorder)),
-            });
+        let hotsample = hotsample_factor(kind, ShotSubject::Game).map(|factor| HotsampleRequest {
+            hwnd: game.hwnd,
+            factor,
+            recorder: game_recorder.map(|running| Arc::clone(&running.recorder)),
+        });
         common(
             game.name.clone(),
             source,
@@ -1369,16 +1374,54 @@ mod tests {
                 (HOTKEY_CLIP, key("Alt+F10")),
                 (HOTKEY_SCREENSHOT, key("Alt+F1")),
                 (HOTKEY_TOGGLE, key("Alt+F9")),
-                (HOTKEY_HOTSAMPLE, key("Alt+F2")),
+                (HOTKEY_HOTSAMPLE_X2, key("Alt+F2")),
+                (HOTKEY_HOTSAMPLE_X3, key("Alt+F3")),
+                (HOTKEY_HOTSAMPLE_X4, key("Alt+F5")),
             ]
         );
         let mut config = Config::default();
-        config.hotkeys.hotsample_screenshot = String::new();
+        config.hotkeys.hotsample_x2 = String::new();
+        config.hotkeys.hotsample_x4 = String::new();
         let ids: Vec<u32> = registrations(config.hotkeys().unwrap())
             .into_iter()
             .map(|(id, _)| id)
             .collect();
-        assert_eq!(ids, [HOTKEY_CLIP, HOTKEY_SCREENSHOT, HOTKEY_TOGGLE]);
+        assert_eq!(
+            ids,
+            [
+                HOTKEY_CLIP,
+                HOTKEY_SCREENSHOT,
+                HOTKEY_TOGGLE,
+                HOTKEY_HOTSAMPLE_X3
+            ]
+        );
+    }
+
+    #[test]
+    fn each_enlarged_screenshot_hotkey_asks_for_its_factor() {
+        assert_eq!(hotkey_action(HOTKEY_CLIP), Some(EngineAction::SaveClip));
+        assert_eq!(
+            hotkey_action(HOTKEY_SCREENSHOT),
+            Some(EngineAction::Screenshot)
+        );
+        assert_eq!(
+            hotkey_action(HOTKEY_TOGGLE),
+            Some(EngineAction::ToggleBuffer)
+        );
+        assert_eq!(
+            hotkey_action(HOTKEY_HOTSAMPLE_X2),
+            Some(EngineAction::HotsampleScreenshot(2))
+        );
+        assert_eq!(
+            hotkey_action(HOTKEY_HOTSAMPLE_X3),
+            Some(EngineAction::HotsampleScreenshot(3))
+        );
+        assert_eq!(
+            hotkey_action(HOTKEY_HOTSAMPLE_X4),
+            Some(EngineAction::HotsampleScreenshot(4))
+        );
+        assert_eq!(hotkey_action(0), None);
+        assert_eq!(hotkey_action(7), None);
     }
 
     #[test]

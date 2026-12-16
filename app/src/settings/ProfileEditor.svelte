@@ -161,7 +161,6 @@
       ? [{ value: 'av1' as const, label: 'AV1' }]
       : []),
   ])
-  const factors = [2, 3, 4].map((f) => ({ value: f, label: `×${f}` }))
 
   const id = (field: Field) => `${uid}-${field}`
 
@@ -335,13 +334,6 @@
                 </label>
               {/each}
             </div>
-          {:else if field === 'hotsampling_factor'}
-            <Segmented
-              id={id(field)}
-              bind:value={() => draft.overrides.hotsampling_factor ?? 2, (v) => set('hotsampling_factor', v)}
-              options={factors}
-              describedby="{described} {id(field)}-e"
-            />
           {:else if field === 'upload_auto' || field === 'upload_screenshots' || field === 'share_strip_voice'}
             <span class="state" aria-hidden="true">{draft.overrides[field] ? t('common.on') : t('common.off')}</span>
             <input

@@ -168,26 +168,21 @@ describe('BUILTIN', () => {
 })
 
 describe('the hotsampling factor', () => {
-  it('is a line of its own, without the old switch', () => {
-    expect(FIELDS.map((f) => f.field)).not.toContain('hotsampling')
+  it('is no longer a line of the profile (one hotkey per factor)', () => {
+    const fields: string[] = FIELDS.map((f) => f.field)
+    expect(fields).not.toContain('hotsampling')
+    expect(fields).not.toContain('hotsampling_factor')
     expect(BUILTIN).not.toHaveProperty('hotsampling')
-    const factor = FIELDS.find((f) => f.field === 'hotsampling_factor')
-    expect(factor).toEqual({
-      field: 'hotsampling_factor',
-      label: 'Enlarged capture factor',
-      description: 'Used by the enlarged capture key. ×3 and ×4 can crash some games.',
-    })
-    expect(effective('hotsampling_factor', defaults(), {})).toEqual({ value: 2, from: 'default' })
+    expect(BUILTIN).not.toHaveProperty('hotsampling_factor')
   })
 
-  it('follows « Tout personnaliser » and « Tout rétablir »', () => {
+  it('is not in « Tout personnaliser »', () => {
     const base = defaults()
     const fields = [...FIELDS.map((f) => f.field), ...SHARE_FIELDS]
     const every = customizeAll(base, {}, fields)
-    expect(every.hotsampling_factor).toBe(2)
     expect(every).not.toHaveProperty('hotsampling')
-    const changed: ProfileOverrides = { ...every, hotsampling_factor: 4 }
-    const reset = fields.reduce((o, field) => setInherited(o, field), changed)
+    expect(every).not.toHaveProperty('hotsampling_factor')
+    const reset = fields.reduce((o, field) => setInherited(o, field), every)
     expect(reset).toEqual({})
   })
 })
@@ -245,7 +240,6 @@ describe('formatValue', () => {
     expect(formatValue('tracks', ['mic'])).toBe('Mic')
     expect(formatValue('tracks', [])).toBe('No tracks')
     expect(formatValue('mic', false)).toBe('No')
-    expect(formatValue('hotsampling_factor', 3)).toBe('×3')
   })
 
   it('writes each value in French when the app is', () => {

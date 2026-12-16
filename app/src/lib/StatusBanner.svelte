@@ -3,6 +3,7 @@
   import Icon from './Icon.svelte'
   import { formatBufferLength, formatBytes, hotkeyKeys } from './format'
   import { t } from './i18n.svelte'
+  import { HOTSAMPLE_KEYS } from './settingsForm'
   import type { EngineStatus, HotkeyConfig } from './types'
 
   // The state banner under the page title (mockup B): green while the
@@ -24,9 +25,12 @@
       ? [
           { label: t('app.status.key.clip'), keys: hotkeyKeys(hotkeys.clip) },
           { label: t('app.status.key.screenshot'), keys: hotkeyKeys(hotkeys.screenshot) },
-          { label: t('app.status.key.enlarged'), keys: hotkeyKeys(hotkeys.hotsample_screenshot) },
+          ...HOTSAMPLE_KEYS.map(({ key, factor }) => ({
+            label: t('app.status.key.enlarged', { factor }),
+            keys: hotkeyKeys(hotkeys[key]),
+          })),
           { label: t('app.status.key.buffer'), keys: hotkeyKeys(hotkeys.toggle_buffer) },
-          // A hotkey left empty (the enlarged screenshot) is not shown.
+          // A hotkey left empty (an enlarged screenshot) is not shown.
         ].filter((hotkey) => hotkey.keys.length > 0)
       : [],
   )
