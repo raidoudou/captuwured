@@ -4,14 +4,16 @@
 //! ([`AmfSoftEncoder`]), the analysis of a clip ([`analyze`],
 //! [`extract_track`], [`waveform`], [`filmstrip`]), the export of a copy
 //! ([`export`], [`render_audio`], [`Writer`]), the preview proxy
-//! ([`make_proxy`]) and the export of a screenshot in another picture format
-//! ([`export_image`]).
+//! ([`make_proxy`]), the export of a screenshot in another picture format
+//! ([`export_image`]) and the looks ([`look_filter`], [`load_looks`]).
 
 mod audio;
 mod encode;
 mod export;
 pub mod filters;
 mod image;
+mod look;
+mod looks;
 mod model;
 mod mux;
 mod opus;
@@ -26,6 +28,10 @@ pub use encode::AmfSoftEncoder;
 pub use export::export;
 pub use filters::{even, proxy_filter, video_filter};
 pub use image::{ImageFormat, export_image};
+pub use look::{
+    LOOK_INPUT, Look, LookError, LookValues, NEUTRAL_TEMPERATURE, builtin_looks, look_filter,
+};
+pub use looks::{MAX_LOOK_BYTES, delete_look, import_look, load_looks, parse_look, save_look};
 pub use model::{
     AudioEdit, AudioMode, Container, EDIT_STATE_VERSION, EditState, Format, FormatKind,
     MIN_KEPT_MS, Quality, Rect, SourceStamp, TrackGain,

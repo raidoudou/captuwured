@@ -1424,6 +1424,176 @@ mod tests {
         }
     }
 
+    /// `filter` (one of [`video_filter`]'s) with the look `values` before
+    /// it, as an export puts it: converted once into RGB for the chain.
+    fn with_look(values: &crate::LookValues, filter: &str) -> String {
+        let look = crate::look_filter(values).expect("a look that is not neutral");
+        format!("{},{look},{filter}", crate::LOOK_INPUT)
+    }
+
+    /// A look with every slider moved, really run: FFmpeg reads the options
+    /// of each filter, the pictures keep their size and come out BT.709,
+    /// limited range, whatever the source.
+    #[test]
+    fn the_look_graph_runs() {
+        use ff::color::{Range, Space};
+        let look = crate::LookValues {
+            exposure: 0.25,
+            contrast: 0.2,
+            saturation: -0.1,
+            vibrance: 0.3,
+            temperature: 5500.0,
+            sharpness: 0.3,
+            vignette: 0.35,
+            grain: 0.15,
+        };
+        for (width, height, format, space, range) in [
+            (1280, 720, Pixel::YUV420P, Space::BT709, Range::MPEG),
+            (640, 360, Pixel::YUV420P, Space::SMPTE170M, Range::MPEG),
+            (1280, 720, Pixel::YUVJ420P, Space::BT709, Range::JPEG),
+        ] {
+            let filter = with_look(
+                &look,
+                &video_filter(&Format::Original { crop: None }, width, height),
+            );
+            let pictures = (0..3)
+                .map(|pts| {
+                    let mut picture = flat(format, width, height, [120, 110, 150], pts);
+                    picture.set_color_space(space);
+                    picture.set_color_range(range);
+                    picture
+                })
+                .collect();
+            let (size, out) = run(&filter, pictures);
+            assert_eq!(size, (width, height), "{filter}");
+            assert_eq!(out.len(), 3, "{filter}");
+            for picture in &out {
+                assert_eq!(picture.format(), Pixel::NV12);
+                assert_eq!((picture.width(), picture.height()), (width, height));
+                assert_eq!(picture.color_space(), Space::BT709, "{format:?}");
+                assert_eq!(picture.color_range(), Range::MPEG, "{format:?}");
+                // Limited range: no sample out of 16..=235 (luma).
+                let luma = nv12_at(picture, width as usize / 2, height as usize / 2)[0];
+                assert!((16..=235).contains(&luma), "{luma}");
+            }
+        }
+        // Behind a vertical layout as well.
+        let filter = with_look(&look, &video_filter(&Format::VerticalBlur, 1280, 720));
+        let picture = flat(Pixel::YUV420P, 1280, 720, [120, 110, 150], 0);
+        let (size, out) = run(&filter, vec![picture]);
+        assert_eq!(size, (1080, 1920));
+        assert_eq!(out.len(), 1);
+    }
+
+    /// The trip into float RGB and back keeps the colours: a look that
+    /// changes next to nothing gives the colour of the source, whatever its
+    /// matrix, range, depth, or an RGB picture.
+    #[test]
+    fn a_look_keeps_the_colours_it_does_not_change() {
+        use ff::color::{Range, Space};
+        let almost = crate::LookValues {
+            exposure: 0.0001,
+            ..crate::LookValues::default()
+        };
+        let tagged = |mut picture: frame::Video, space, range| {
+            picture.set_color_space(space);
+            picture.set_color_range(range);
+            picture
+        };
+        // A 10-bit 4:2:0 picture of the 8-bit `yuv`.
+        let deep = |yuv: [u8; 3]| {
+            let mut picture = frame::Video::new(Pixel::YUV420P10LE, 1280, 720);
+            for (plane, value) in yuv.into_iter().enumerate() {
+                let word = (u16::from(value) << 2).to_le_bytes();
+                for pair in picture.data_mut(plane).as_chunks_mut::<2>().0 {
+                    pair.copy_from_slice(&word);
+                }
+            }
+            picture.set_pts(Some(0));
+            tagged(picture, Space::BT709, Range::MPEG)
+        };
+        let red_rgb = {
+            let mut picture = frame::Video::new(Pixel::RGB24, 1280, 720);
+            for pixel in picture.data_mut(0).as_chunks_mut::<3>().0 {
+                pixel.copy_from_slice(&[255, 0, 0]);
+            }
+            picture.set_pts(Some(0));
+            picture
+        };
+        let (red_601, red_709) = ([81, 90, 240], [63, 102, 240]);
+        let cases = [
+            (
+                "BT.709 limited",
+                tagged(
+                    flat(Pixel::YUV420P, 1280, 720, red_709, 0),
+                    Space::BT709,
+                    Range::MPEG,
+                ),
+            ),
+            (
+                "BT.601",
+                tagged(
+                    flat(Pixel::YUV420P, 640, 360, red_601, 0),
+                    Space::SMPTE170M,
+                    Range::MPEG,
+                ),
+            ),
+            (
+                "full range",
+                tagged(
+                    flat(Pixel::YUVJ420P, 1280, 720, [54, 99, 255], 0),
+                    Space::BT709,
+                    Range::JPEG,
+                ),
+            ),
+            ("10 bits", deep(red_709)),
+            ("RGB", red_rgb),
+        ];
+        for (what, picture) in cases {
+            let (width, height) = (picture.width(), picture.height());
+            let filter = with_look(
+                &almost,
+                &video_filter(&Format::Original { crop: None }, width, height),
+            );
+            let (_, out) = run(&filter, vec![picture]);
+            let got = nv12_at(&out[0], width as usize / 2, height as usize / 2);
+            assert!(near(got, red_709), "{what}: {got:?}, not {red_709:?}");
+        }
+    }
+
+    /// Pins the direction of the temperature slider: colder is bluer, warmer
+    /// is redder.
+    #[test]
+    fn colder_and_warmer_move_red_and_blue() {
+        // R and B of a BT.709 limited sample, from its Y, Cb and Cr.
+        let red_and_blue = |[y, u, v]: [u8; 3]| {
+            let (y, u, v) = (
+                (f64::from(y) - 16.0) * 255.0 / 219.0,
+                (f64::from(u) - 128.0) * 255.0 / 224.0,
+                (f64::from(v) - 128.0) * 255.0 / 224.0,
+            );
+            (y + 1.5748 * v, y + 1.8556 * u)
+        };
+        let grey = [126, 128, 128];
+        for (temperature, colder) in [(8500.0, true), (4800.0, false)] {
+            let look = crate::LookValues {
+                temperature,
+                ..crate::LookValues::default()
+            };
+            let filter = with_look(
+                &look,
+                &video_filter(&Format::Original { crop: None }, 1280, 720),
+            );
+            let (_, out) = run(&filter, vec![flat(Pixel::YUV420P, 1280, 720, grey, 0)]);
+            let (red, blue) = red_and_blue(nv12_at(&out[0], 640, 360));
+            if colder {
+                assert!(blue > red + 2.0, "{temperature} K: R {red}, B {blue}");
+            } else {
+                assert!(red > blue + 2.0, "{temperature} K: R {red}, B {blue}");
+            }
+        }
+    }
+
     /// Pure red and pure green, BT.709, limited range.
     const RED: [u8; 3] = [63, 102, 240];
     const GREEN: [u8; 3] = [173, 42, 26];
