@@ -564,7 +564,7 @@ impl ShareEnv for AppHandle {
     }
 }
 
-/// Why nothing was put on the clipboard: a French detail (the picture to
+/// Why nothing was put on the clipboard: a detail in the language in use (the picture to
 /// copy could not be read…), or none when only the log knows (the clipboard
 /// itself refused: its English text is logged).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -579,7 +579,7 @@ impl ClipboardRefused {
         ClipboardRefused { detail: None }
     }
 
-    /// `detail`, in French.
+    /// `detail`, in the language in use.
     pub(crate) fn because(detail: String) -> ClipboardRefused {
         ClipboardRefused {
             detail: Some(detail).filter(|detail| !detail.is_empty()),
@@ -596,15 +596,16 @@ impl ClipboardRefused {
     }
 }
 
-/// The reason, in French, of the I/O error `error` about `path` (logged in
-/// English).
+/// The reason of the I/O error `error` about `path`, for the user
+/// ([`clipper_upload::io_reason`]: still French until Task 5), logged in
+/// English.
 fn io_failed(path: &Path, error: &std::io::Error) -> String {
     tracing::warn!("{}: {error}", path.display());
     clipper_upload::io_reason(error.kind()).to_owned()
 }
 
 /// The picture of the PNG file `path`, and the file itself. `Err`: why, in
-/// French, by the kind of the error (a picture too large to decode, no
+/// the language in use, by the kind of the error (a picture too large to decode, no
 /// memory for it, a file that is no PNG), like the export of a screenshot
 /// tells it; the English goes to the log.
 fn decode_png(path: &Path) -> Result<(BgraImage, Vec<u8>), String> {
@@ -623,7 +624,7 @@ fn decode_png(path: &Path) -> Result<(BgraImage, Vec<u8>), String> {
 
 /// Writes the picture of the PNG file `png` as the JPEG file `out`, with
 /// the JPEG encoder of the thumbnails ([`clipper_library::encode_jpeg`]).
-/// `Err`: why, in French ([`decode_png`]).
+/// `Err`: why, in the language in use ([`decode_png`]).
 fn png_to_jpeg(png: &Path, out: &Path) -> Result<(), String> {
     use clipper_core::ffmpeg_next::format::Pixel;
     use clipper_core::ffmpeg_next::{color, frame};
@@ -664,7 +665,7 @@ pub(crate) fn uploaders_dir(paths: &ConfigPaths) -> PathBuf {
 
 /// The uploader `name` (`catbox.moe`: built in; another one: read from
 /// `<settings>\uploaders\<name>.sxcu`), its secrets filled. The error, in
-/// French, holds no secret.
+/// the language in use, holds no secret.
 pub(crate) fn load_uploader(env: &dyn ShareEnv, name: &str) -> Result<Uploader, String> {
     let catbox = sxcu::catbox();
     if name == catbox.name {
@@ -683,7 +684,7 @@ pub(crate) fn load_uploader(env: &dyn ShareEnv, name: &str) -> Result<Uploader, 
     })
 }
 
-/// Why a share fails: a French title and, maybe, a French detail. The
+/// Why a share fails: a title and, maybe, a detail, in the language in use. The
 /// technical text (English) is never shown: it is logged once the failure
 /// is reported ([`Failure::report`], [`Failure::permanent`]), not when it is
 /// made, so a caller that drops it (a check) logs nothing.
@@ -702,7 +703,7 @@ impl Failure {
         }
     }
 
-    /// `detail`: in French.
+    /// `detail`: in the language in use.
     fn with(title: impl Into<String>, detail: impl Into<String>) -> Failure {
         let detail: String = detail.into();
         Failure {
@@ -844,7 +845,7 @@ impl ShareQueue {
     /// copy) is put on the clipboard again. By hand to a ShareX uploader
     /// whose public warning is not accepted: nothing is asked
     /// (`NeedsPublicOk`). Without a destination, to one that is not
-    /// configured: nothing is asked (`NeedsSetup`). `Err`: a French message.
+    /// configured: nothing is asked (`NeedsSetup`). `Err`: a message in the language in use.
     pub(crate) fn request(
         &self,
         env: &dyn ShareEnv,
@@ -1044,7 +1045,7 @@ impl ShareQueue {
     }
 
     /// Starts the failed or cancelled share `share_id` again; one that
-    /// waits for its next try is tried now. `Err`: a French message.
+    /// waits for its next try is tried now. `Err`: a message in the language in use.
     pub fn retry(&self, share_id: i64) -> Result<(), String> {
         let env = self.env().ok_or_else(not_started)?;
         let app = env.app_state();
@@ -2578,7 +2579,7 @@ fn forget_copy(share: &mut Share) {
     share.chunk_key = None;
 }
 
-/// The French part of an upload error, without its technical detail.
+/// The part of an upload error shown to the user, without its technical detail.
 fn title_of(error: &UploadError) -> String {
     match error {
         UploadError::Transient { message, .. } => message.clone(),

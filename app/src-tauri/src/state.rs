@@ -56,7 +56,7 @@ pub struct AppState {
     pub config: Mutex<Result<Config, String>>,
     pub host: EngineHost,
     /// The media index, or why it could not be opened (a message in
-    /// French, ready to be shown): the engine and the notification area
+    /// the language in use, ready to be shown): the engine and the notification area
     /// work without it. Use [`AppState::with_library`].
     pub library: Mutex<Result<Library, String>>,
     /// [`Thumbnailer::get`] blocks: not for the UI thread.

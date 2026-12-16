@@ -95,24 +95,42 @@ pub(crate) fn preset_shown(name: &str) -> String {
         )
 }
 
+/// Whether `name` (case aside, like `clipper_edit` compares names) is that
+/// of the built-in preset `builtin`: its own name, or its name in any
+/// language, a pack's included.
+fn names_builtin(builtin: &Preset, name: &str) -> bool {
+    let name = name.to_lowercase();
+    builtin.name.to_lowercase() == name
+        || i18n::every_text(builtin_preset_key(builtin.format))
+            .iter()
+            .any(|shown| shown.to_lowercase() == name)
+}
+
+/// Whether `name` is a built-in preset's, in any language. A user preset of
+/// such a name would be taken for the built-in one: it is left out
+/// ([`presets`]) and its import refused.
+fn is_builtin_name(name: &str) -> bool {
+    builtin_presets()
+        .iter()
+        .any(|builtin| names_builtin(builtin, name))
+}
+
 /// `name`, sent back by a window, as `clipper_edit` names it: a built-in
-/// preset under its name in any language becomes its own name. The user's
-/// presets cannot take a built-in name (`import_preset` refuses it), but
-/// one named as a built-in preset in another language is taken for it.
+/// preset under its name in any language (case aside) becomes its own name.
+/// No user preset has such a name ([`is_builtin_name`]).
+///
+/// For Task 5: the names `clipper_edit` gives the built-in presets must stay
+/// frozen: saved edits keep them (`EditState::preset`) and must keep
+/// resolving here.
 pub(crate) fn preset_known(name: &str) -> String {
     builtin_presets()
         .into_iter()
-        .find(|builtin| {
-            builtin.name == name
-                || i18n::every_text(builtin_preset_key(builtin.format))
-                    .iter()
-                    .any(|shown| shown == name)
-        })
+        .find(|builtin| names_builtin(builtin, name))
         .map_or_else(|| name.to_owned(), |builtin| builtin.name)
 }
 
 /// `presets` as the window shows them ([`preset_shown`]).
-fn presets_shown(mut presets: Vec<Preset>) -> Vec<Preset> {
+pub(crate) fn presets_shown(mut presets: Vec<Preset>) -> Vec<Preset> {
     for preset in &mut presets {
         preset.name = preset_shown(&preset.name);
     }
@@ -120,7 +138,7 @@ fn presets_shown(mut presets: Vec<Preset>) -> Vec<Preset> {
 }
 
 /// `edit` as the window shows it: its preset by [`preset_shown`].
-fn edit_shown(mut edit: EditState) -> EditState {
+pub(crate) fn edit_shown(mut edit: EditState) -> EditState {
     edit.preset = edit.preset.as_deref().map(preset_shown);
     edit
 }
@@ -237,13 +255,39 @@ fn presets_dir(state: &AppState) -> std::path::PathBuf {
 
 /// The presets an export may use ([`load_presets`]); the files left out are
 /// logged, once per file and reason ([`note_rejected_preset`]): the presets
-/// are read again at every `editor_plan`.
+/// are read again at every `editor_plan`. A user preset named as a built-in
+/// one in any language ([`is_builtin_name`]) is left out too.
 fn presets(state: &AppState) -> Vec<Preset> {
-    let (presets, errors) = load_presets(&presets_dir(state));
+    let dir = presets_dir(state);
+    let (mut presets, errors) = load_presets(&dir);
     for (path, why) in errors {
         note_rejected_preset(&path, &why);
     }
+    let builtins = builtin_presets().len();
+    let own = presets.split_off(builtins.min(presets.len()));
+    for preset in own {
+        if is_builtin_name(&preset.name) {
+            let why = format!("the name \"{}\" is that of a built-in preset", preset.name);
+            note_rejected_preset(&dir, &why);
+        } else {
+            presets.push(preset);
+        }
+    }
     presets
+}
+
+/// The name of the preset file `file` when it is that of a built-in preset
+/// in some language ([`is_builtin_name`]). A file that cannot be read or is
+/// no preset: `None`, `import_preset` says why.
+fn builtin_name_in(file: &Path) -> Option<String> {
+    // `clipper_edit::presets::MAX_PRESET_BYTES`: a larger file is not read.
+    const MAX_BYTES: u64 = 64 * 1024;
+    if std::fs::metadata(file).map_or(true, |meta| meta.len() > MAX_BYTES) {
+        return None;
+    }
+    let text = std::fs::read_to_string(file).ok()?;
+    let preset = clipper_edit::parse_preset(&text).ok()?;
+    is_builtin_name(&preset.name).then_some(preset.name)
 }
 
 /// Says once per process that the preset file `path` is left out for
@@ -580,8 +624,14 @@ pub(crate) fn editor_import_preset_impl(
     picked: Option<&Path>,
 ) -> Result<Vec<Preset>, String> {
     if let Some(file) = picked {
-        import_preset(&presets_dir(state), file)
-            .map_err(|e| titled(&tr("error.editor.preset_not_imported", &[]), e))?;
+        let not_imported = || tr("error.editor.preset_not_imported", &[]);
+        if let Some(name) = builtin_name_in(file) {
+            return Err(titled(
+                &not_imported(),
+                tr("error.editor.preset_name_taken", &[("name", &name)]),
+            ));
+        }
+        import_preset(&presets_dir(state), file).map_err(|e| titled(&not_imported(), e))?;
     }
     Ok(presets_shown(presets(state)))
 }
@@ -1335,6 +1385,52 @@ pub(crate) mod tests {
             editor_plan_impl(&state, id + 100, &edit, "Original").unwrap_err(),
             not_open()
         );
+    }
+
+    #[test]
+    fn a_user_preset_cannot_take_the_name_of_a_built_in_one_in_any_language() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let file = |name: &str| {
+            format!("name = \"{name}\"\nformat = \"vertical_crop\"\nwidth = 720\nheight = 1280\n")
+        };
+        // Written by hand: left out, the built-in preset alone is offered.
+        let dir = state.paths.dir.join("presets");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("crop.toml"), file("Vertical · crop")).unwrap();
+        std::fs::write(dir.join("blur.toml"), file("vertical · FOND FLOU")).unwrap();
+        let view = load(&state, clips[0].id).unwrap();
+        let names: Vec<&str> = view.presets.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Original",
+                "Vertical · crop",
+                "Vertical · blurred background"
+            ]
+        );
+
+        // Imported: refused, not copied.
+        let picked = temp.path().join("picked.toml");
+        std::fs::write(&picked, file("VERTICAL · CROP")).unwrap();
+        assert_eq!(
+            editor_import_preset_impl(&state, Some(&picked)).unwrap_err(),
+            "The preset wasn't imported: the name “VERTICAL · CROP” is already taken"
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        crate::i18n::set_language("fr");
+        std::fs::write(&picked, file("Vertical · blurred background")).unwrap();
+        assert_eq!(
+            editor_import_preset_impl(&state, Some(&picked)).unwrap_err(),
+            "Le préréglage n'a pas été importé : le nom « Vertical · blurred background » est déjà pris"
+        );
+        crate::i18n::set_language("en");
+
+        // A name of another language, any case, is the built-in preset.
+        let blur = clipper_edit::builtin_preset(FormatKind::VerticalBlur).name;
+        assert_eq!(preset_known("Vertical · fond flou"), blur);
+        assert_eq!(preset_known("vertical · BLURRED background"), blur);
+        assert_eq!(preset_known("TikTok"), "TikTok");
     }
 
     const TIKTOK: &str = "name = \"TikTok 60 s\"\nformat = \"vertical_crop\"\nwidth = 720\nheight = 1280\nmax_duration_s = 1\n";

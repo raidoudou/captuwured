@@ -213,7 +213,7 @@ pub enum TokenCheck {
         /// The server takes screenshots.
         images_enabled: bool,
     },
-    /// French, an English detail may follow.
+    /// In the language in use, an English detail may follow.
     Error { message: String },
 }
 
@@ -236,7 +236,7 @@ pub enum LoginCheck {
 pub struct FireshareTest {
     pub token: TokenCheck,
     pub login: LoginCheck,
-    /// Why the login is not `ok` (French), when it was checked.
+    /// Why the login is not `ok` (in the language in use), when it was checked.
     pub message: Option<String>,
 }
 

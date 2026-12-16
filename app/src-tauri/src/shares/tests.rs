@@ -2077,7 +2077,7 @@ fn a_saved_media_is_shared_on_its_own_when_its_profile_asks() {
     assert_eq!(
         app.toasts(),
         [Toast::error(format!(
-            "Automatic upload failed: {}",
+            "Couldn't start the automatic upload: {}",
             fireshare_unset()
         ))]
     );

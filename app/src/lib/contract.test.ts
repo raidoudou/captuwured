@@ -493,7 +493,7 @@ describe('fixtures of the editor', () => {
   it('the built-in presets, one per format', () => {
     for (const preset of fixtures.presets) expectPreset(preset)
     expect(fixtures.presets.map((p) => p.format)).toEqual(FORMAT_KINDS)
-    expect(fixtures.presets.map((p) => p.name)).toEqual(['Original', 'Vertical · rognage', 'Vertical · fond flou'])
+    expect(fixtures.presets.map((p) => p.name)).toEqual(['Original', 'Vertical · crop', 'Vertical · blurred background'])
   })
 
   it('a load overtaken by another clip, told by its code', () => {

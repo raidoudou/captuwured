@@ -665,6 +665,7 @@
   "error.editor.only_clips": "Seuls les clips s'éditent",
   "error.editor.open_failed": "Le clip n'a pas pu être ouvert",
   "error.editor.overtaken": "Un autre clip a été ouvert dans l'éditeur",
+  "error.editor.preset_name_taken": "le nom « {name} » est déjà pris",
   "error.editor.preset_not_imported": "Le préréglage n'a pas été importé",
   "error.editor.proxy_canceled": "La copie d'aperçu a été annulée",
   "error.editor.proxy_failed": "La copie d'aperçu a échoué",

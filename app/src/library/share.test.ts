@@ -294,7 +294,7 @@ describe('stages', () => {
       publishing: 'Making public',
       done: 'Shared',
       failed: 'Failed',
-      cancelled: 'Cancelled',
+      cancelled: 'Canceled',
     }
     for (const [stage, label] of Object.entries(labels)) expect(stageLabel(stage as ShareStage)).toBe(label)
   })
@@ -374,7 +374,7 @@ describe('a line of the « Partages » panel', () => {
       text: "Failed: votre Fireshare n'accepte pas les images",
     })
     expect(shareStatus(share({ stage: 'failed' }))).toEqual({ tone: 'ko', text: 'Failed' })
-    expect(shareStatus(share({ stage: 'cancelled' }))).toEqual({ tone: null, text: 'Cancelled' })
+    expect(shareStatus(share({ stage: 'cancelled' }))).toEqual({ tone: null, text: 'Canceled' })
   })
 })
 

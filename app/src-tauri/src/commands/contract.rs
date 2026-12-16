@@ -163,9 +163,10 @@ fn editor_view() -> EditorView {
                 waveform: vec![0, 12, 180, 255, 96, 40, 8, 0],
             })
             .collect(),
-        state: clip_edit(),
+        // As the window gets them, in English.
+        state: super::editor::edit_shown(clip_edit()),
         warning: None,
-        presets: builtin_presets(),
+        presets: super::editor::presets_shown(builtin_presets()),
     }
 }
 
@@ -478,7 +479,10 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
         // tests of `clipper-edit` (with `kept-ranges.json`).
         ("editor_view", json(editor_view())),
         ("export_plan", json(export_plan())),
-        ("presets", json(builtin_presets())),
+        (
+            "presets",
+            json(super::editor::presets_shown(builtin_presets())),
+        ),
         // The error of a command that tells it by a code (`editor_load`).
         (
             "command_error",

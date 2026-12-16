@@ -275,7 +275,7 @@ describe('sharing the copy', () => {
       open: false,
     })
     expect(shareLine({ ...share, stage: 'failed', error: null }).text).toBe("Couldn't share to Fireshare")
-    expect(shareLine({ ...share, stage: 'cancelled' }).text).toBe('Sharing to Fireshare cancelled')
+    expect(shareLine({ ...share, stage: 'cancelled' }).text).toBe('Sharing to Fireshare canceled')
     // Held until the game ends: said, no bar.
     expect(shareLine({ ...share, progress: 0, waits_for_game: true })).toEqual({
       tone: null,

@@ -93,8 +93,8 @@ pub enum ExportPhase {
     /// The copy is written (`path`), and indexed (`copy_id`) when it could
     /// be.
     Done,
-    /// Nothing was written; `error` says why (in French, an English detail
-    /// after the colon).
+    /// Nothing was written; `error` says why (in the language in use, an
+    /// English detail after the colon).
     Failed,
     /// Nothing was written; nothing to tell.
     Cancelled,
