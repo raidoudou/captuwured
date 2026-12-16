@@ -130,7 +130,7 @@ pub enum LookError {
 }
 
 /// A number as FFmpeg reads it: at most six decimals, no trailing zeros.
-fn number(value: f64) -> String {
+pub(crate) fn number(value: f64) -> String {
     let text = format!("{value:.6}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text == "-0" {

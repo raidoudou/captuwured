@@ -33,8 +33,9 @@ pub use look::{
 };
 pub use looks::{MAX_LOOK_BYTES, delete_look, import_look, load_looks, parse_look, save_look};
 pub use model::{
-    AudioEdit, AudioMode, Container, EDIT_STATE_VERSION, EditState, Format, FormatKind,
-    MIN_KEPT_MS, Quality, Rect, SourceStamp, TrackGain,
+    AudioEdit, AudioMode, Container, EDIT_STATE_VERSION, EditState, FADES_MS, Format, FormatKind,
+    MAX_OVERLAY_TEXT, MAX_OVERLAYS, MIN_KEPT_MS, OVERLAY_FONTS, Overlay, OverlayContent,
+    PieceSpeed, Quality, Rect, SPEEDS, SourceStamp, TrackGain,
 };
 pub use mux::Writer;
 pub use plan::{

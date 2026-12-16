@@ -241,7 +241,12 @@ fn decode_parts(
             .find(|&keyframe| keyframe <= from_us)
             .filter(|&keyframe| keyframe > reached_us)
     };
+    let speed_of = |part: usize| job.speeds.get(part).copied().unwrap_or(1.0);
     let mut pacer = Pacer::new(fps, info.fps, job_slots_us(job));
+    pacer.set_speed(speed_of(0));
+    // The last picture sent, when it is of a slowed part (it is shown again
+    // until the next one), and where its part ends in the copy.
+    let mut held: Option<(frame::Video, i64)> = None;
     let mut picture = frame::Video::empty();
     // The part being read, and where it starts in the copy.
     let mut part = 0;
@@ -255,29 +260,49 @@ fn decode_parts(
     loop {
         cancelled(cancel)?;
         let Some(pts_us) = reader.read(&mut picture)? else {
-            return Ok(());
+            break;
         };
         reached_us = reached_us.max(pts_us);
         let mut moved = false;
         while let Some(&(from_us, to_us)) = job.segments.get(part)
             && pts_us >= to_us
         {
-            offset_us += to_us - from_us;
+            offset_us = offset_us.saturating_add(copy_length(to_us - from_us, speed_of(part)));
             part += 1;
             moved = true;
         }
-        let Some(&(from_us, _)) = job.segments.get(part) else {
-            return Ok(());
+        let Some(&(from_us, to_us)) = job.segments.get(part) else {
+            break;
         };
-        if moved && let Some(keyframe) = keyframe_to_seek(reached_us, from_us) {
-            reader.seek(keyframe)?;
-            reached_us = keyframe;
-            continue;
+        let speed = speed_of(part);
+        if moved {
+            pacer.set_speed(speed);
+            if let Some(keyframe) = keyframe_to_seek(reached_us, from_us) {
+                reader.seek(keyframe)?;
+                reached_us = keyframe;
+                continue;
+            }
         }
         if pts_us < from_us {
             continue;
         }
-        if let Some(slot) = pacer.slot(offset_us + (pts_us - from_us)) {
+        // In the copy, a part lasts its length divided by its speed, and
+        // so does the time of a picture into it.
+        let placed = pacer.place(offset_us.saturating_add(copy_length(pts_us - from_us, speed)));
+        if let Some((last, _)) = &held {
+            for slot in placed.repeat {
+                if pictures.send(Ok((same_picture(last)?, slot))).is_err() {
+                    return Ok(());
+                }
+            }
+        }
+        if let Some(slot) = placed.slot {
+            held = if speed < 1.0 {
+                let end_us = offset_us.saturating_add(copy_length(to_us - from_us, speed));
+                Some((same_picture(&picture)?, end_us))
+            } else {
+                None
+            };
             // A new picture each time: this one leaves for the other thread.
             let decoded = std::mem::replace(&mut picture, frame::Video::empty());
             if pictures.send(Ok((decoded, slot))).is_err() {
@@ -286,6 +311,52 @@ fn decode_parts(
             }
         }
     }
+    // The last picture of a slowed part is shown to the end of its part.
+    if let Some((last, end_us)) = held {
+        for slot in pacer.end(end_us) {
+            if pictures.send(Ok((same_picture(&last)?, slot))).is_err() {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// How long `length_us` of a part played at `speed` lasts in the copy, in
+/// µs; at the speed of the clip, exactly `length_us`.
+fn copy_length(length_us: i64, speed: f64) -> i64 {
+    if speed == 1.0 {
+        length_us
+    } else {
+        // `as` stops at the largest number.
+        (length_us as f64 / speed).round() as i64
+    }
+}
+
+/// `picture` once more: another frame for the same samples (none is
+/// copied), to be given its own slot.
+fn same_picture(picture: &frame::Video) -> Result<frame::Video, EditError> {
+    // SAFETY: `picture` holds a valid frame; `av_frame_clone` gives a new
+    // frame that references its data, or null when memory runs out. The
+    // new frame is owned by the `frame::Video` that wraps it.
+    unsafe {
+        let copy = ffi::av_frame_clone(picture.as_ptr());
+        if copy.is_null() {
+            return Err(EditError::Ffmpeg(
+                "cannot repeat a picture: out of memory".into(),
+            ));
+        }
+        Ok(frame::Video::wrap(copy))
+    }
+}
+
+/// What [`Pacer::place`] says of a picture.
+struct Placed {
+    /// The slots left free before it, in which the picture before it (of a
+    /// slowed part) is shown again; empty otherwise.
+    repeat: std::ops::Range<i64>,
+    /// Its own slot; `None`: there is no slot for it.
+    slot: Option<i64>,
 }
 
 /// Places the pictures of the copy on its grid of `1/fps`.
@@ -302,9 +373,25 @@ fn decode_parts(
 ///
 /// The copy has as many slots as its length says, rounded, and one at least:
 /// a picture past the last one is dropped.
+///
+/// A part may be played at another speed ([`Pacer::set_speed`]); the times
+/// given are those of the copy (the time into the part divided by its
+/// speed). A faster part is a clip of a higher rate: its pictures are
+/// dropped as said above. The pictures of a slower part are more than a slot
+/// apart: each takes the slot nearest to its time, and is shown again in
+/// the slots left free until the next one ([`Pacer::place`]) or the end of
+/// its part ([`Pacer::end`]), so that the copy has a picture in every slot.
 struct Pacer {
     /// Pictures per µs.
     rate: f64,
+    /// Pictures per second of the copy, and of the clip.
+    fps: f64,
+    source_fps: f64,
+    /// Whether the part being placed is slowed.
+    slow: bool,
+    /// Whether the last picture given a slot was of a slowed part: it
+    /// fills the slots left free after it.
+    held: bool,
     /// How early, in slots, a picture has no slot: a whole one, or half a
     /// picture of the clip when it has more pictures than the copy (a
     /// quarter of a slot at least).
@@ -321,6 +408,28 @@ impl Pacer {
     fn new(fps: Rational, source_fps: (i32, i32), length_us: i64) -> Pacer {
         let fps = f64::from(fps.numerator()) / f64::from(fps.denominator());
         let source_fps = f64::from(source_fps.0) / f64::from(source_fps.1);
+        let rate = fps / 1e6;
+        Pacer {
+            rate,
+            fps,
+            source_fps,
+            slow: false,
+            held: false,
+            early: Pacer::early(fps, source_fps, 1.0),
+            // `as` stops at the largest number: a copy without an end has
+            // every slot.
+            slots: ((length_us as f64 * rate).round() as i64).max(1),
+            next: 0,
+        }
+    }
+
+    /// How early, in slots, a picture of a clip of `source_fps` played at
+    /// `speed` has no slot in a copy at `fps`: half a picture of the clip
+    /// as it is played when that gives more pictures than slots, a whole
+    /// slot otherwise. The least it can be (a quarter of a slot, for the
+    /// rate a clip says) is as much shorter as the part is faster: there,
+    /// the pictures really come that often.
+    fn early(fps: f64, source_fps: f64, speed: f64) -> f64 {
         // More pictures than slots: half a picture of the clip, in slots.
         // A clip of the rate of the copy, slower, or of an unknown rate: its
         // pictures are a slot apart, and only a whole slot is too early (a
@@ -328,20 +437,48 @@ impl Pacer {
         // A quarter of a slot at least: a clip of changing rate may say a
         // rate far above the one its pictures come at, and one of them a
         // little early must keep its slot.
-        let early = if source_fps.is_finite() && source_fps > fps {
-            (fps / source_fps / 2.0).max(0.25)
+        let played_fps = source_fps * speed;
+        if played_fps.is_finite() && played_fps > fps {
+            (fps / played_fps / 2.0).max(0.25 / speed.max(1.0))
         } else {
             1.0
-        };
-        let rate = fps / 1e6;
-        Pacer {
-            rate,
-            early,
-            // `as` stops at the largest number: a copy without an end has
-            // every slot.
-            slots: ((length_us as f64 * rate).round() as i64).max(1),
-            next: 0,
         }
+    }
+
+    /// The pictures placed from now on are of a part played at `speed`:
+    /// they come `speed` times as often as the clip says.
+    fn set_speed(&mut self, speed: f64) {
+        self.early = Pacer::early(self.fps, self.source_fps, speed);
+        self.slow = speed < 1.0;
+    }
+
+    /// The slot of the picture shown `at_us` into the copy, and the slots
+    /// before it in which the picture before it is to be shown again.
+    fn place(&mut self, at_us: i64) -> Placed {
+        let free = self.next;
+        let slot = self.slot(at_us);
+        let repeat = match slot {
+            Some(slot) if self.held => free..slot,
+            _ => free..free,
+        };
+        if slot.is_some() {
+            self.held = self.slow;
+        }
+        Placed { repeat, slot }
+    }
+
+    /// The slots in which the last picture is to be shown again, when it
+    /// is of a slowed part that ends `end_us` into the copy: those left to
+    /// the end of its part (and of the copy).
+    fn end(&mut self, end_us: i64) -> std::ops::Range<i64> {
+        if !self.held {
+            return self.next..self.next;
+        }
+        self.held = false;
+        let end = ((end_us as f64 * self.rate).round() as i64).min(self.slots);
+        let free = self.next;
+        self.next = end.max(free);
+        free..self.next
     }
 
     /// The slot of the picture shown `at_us` into the copy; `None`: there is
@@ -352,7 +489,10 @@ impl Pacer {
         if early >= self.early {
             return None;
         }
-        let slot = if early <= -1.0 {
+        let slot = if self.slow {
+            // More than a slot apart: each at the slot nearest to its time.
+            (wanted.round() as i64).max(self.next)
+        } else if early <= -1.0 {
             wanted.round() as i64
         } else {
             self.next
@@ -691,6 +831,8 @@ struct Job<'a> {
     fps: (i32, i32),
     /// The parts of the clip to keep, in µs, in order.
     segments: &'a [(i64, i64)],
+    /// The speed of each part; 1 for a part that has none here.
+    speeds: &'a [f64],
     /// See [`graph_spec`]; of a GIF, [`gif_palette_filter_at`] then
     /// [`gif_filter_at`].
     spec: String,
@@ -876,8 +1018,16 @@ fn job_length_us(job: &Job) -> i64 {
     let duration_us = job.info.duration_us;
     job.segments
         .iter()
-        .map(|&(from, to)| (to.min(duration_us.max(from)) - from).max(0))
+        .zip(job_speeds(job))
+        .map(|(&(from, to), speed)| {
+            copy_length((to.min(duration_us.max(from)) - from).max(0), speed)
+        })
         .sum()
+}
+
+/// The speed of each part `job` keeps.
+fn job_speeds<'a>(job: &'a Job) -> impl Iterator<Item = f64> + 'a {
+    job.speeds.iter().copied().chain(std::iter::repeat(1.0))
 }
 
 /// The length of the parts `job` keeps, in µs, as the cuts give it: what its
@@ -886,9 +1036,12 @@ fn job_length_us(job: &Job) -> i64 {
 /// pictures run out before the slots do, and a job that keeps all of the
 /// clip, to whatever end, has no count.
 fn job_slots_us(job: &Job) -> i64 {
-    job.segments.iter().fold(0i64, |sum, &(from, to)| {
-        sum.saturating_add((to - from).max(0))
-    })
+    job.segments
+        .iter()
+        .zip(job_speeds(job))
+        .fold(0i64, |sum, (&(from, to), speed)| {
+            sum.saturating_add(copy_length((to - from).max(0), speed))
+        })
 }
 
 /// Decodes the pictures of the parts `job` keeps of the clip of `reader` on
@@ -1056,6 +1209,7 @@ pub(crate) fn export_precise(
         info,
         fps: plan.fps,
         segments: &plan.segments_us,
+        speeds: &plan.speeds,
         spec: if gif {
             gif_filter_at(&plan.video_filter, plan.width, plan.height, plan.fps)
         } else {
@@ -1178,6 +1332,7 @@ pub fn make_proxy(
         fps: info.fps,
         // All of it, on its own clock.
         segments: &[(0, i64::MAX)],
+        speeds: &[],
         spec: graph_spec(&proxy_filter(info.width)),
         coding: Coding::Amf {
             codec: Codec::H264,
@@ -1483,6 +1638,180 @@ mod tests {
         let (size, out) = run(&filter, vec![picture]);
         assert_eq!(size, (1080, 1920));
         assert_eq!(out.len(), 1);
+    }
+
+    /// `filter` as an export finishes it: the look and the fades after what
+    /// gives the pictures their size.
+    fn finished_with(
+        filter: &str,
+        look: Option<&crate::LookValues>,
+        fades_ms: (u32, u32),
+        duration_ms: u64,
+    ) -> String {
+        let look = look.and_then(crate::look_filter);
+        crate::filters::finished(
+            filter,
+            &crate::filters::Finish {
+                look: look.as_deref(),
+                fade_in_ms: fades_ms.0,
+                fade_out_ms: fades_ms.1,
+                duration_ms,
+            },
+        )
+    }
+
+    /// The fades, really run, alone and after a look, in every layout: the
+    /// copy starts in black, shows its pictures, and ends in black, at the
+    /// times of the copy.
+    #[test]
+    fn a_fade_starts_and_ends_in_black() {
+        use ff::color::{Range, Space};
+        // Looks whose last filter works on RGB pictures, and on YUV ones.
+        let neutral = crate::LookValues::default();
+        let brighter = crate::LookValues {
+            exposure: 0.0001,
+            ..neutral
+        };
+        let sharper = crate::LookValues {
+            saturation: 0.2,
+            sharpness: 0.3,
+            ..neutral
+        };
+        let black = [16, 128, 128];
+        // (what, format, matrix, range, the grey of the source, as it comes out)
+        let sources = [
+            (
+                "limited",
+                Pixel::YUV420P,
+                Space::BT709,
+                Range::MPEG,
+                126,
+                126,
+            ),
+            ("full", Pixel::YUV420P, Space::BT709, Range::JPEG, 128, 126),
+            ("yuvj", Pixel::YUVJ420P, Space::BT709, Range::JPEG, 128, 126),
+        ];
+        let formats = [
+            Format::Original { crop: None },
+            Format::VerticalCrop { center_x: 0.5 },
+            Format::VerticalBlur,
+        ];
+        for (what, pixel, space, range, grey, grey_out) in sources {
+            for format in formats {
+                for look in [None, Some(&brighter), Some(&sharper)] {
+                    // 1 s at 30 pictures per second, fades of 250 ms.
+                    let filter =
+                        finished_with(&video_filter(&format, 640, 360), look, (250, 250), 1000);
+                    let pictures = (0..30)
+                        .map(|pts| {
+                            let mut picture = flat(pixel, 640, 360, [grey, 128, 128], pts);
+                            picture.set_color_space(space);
+                            picture.set_color_range(range);
+                            picture
+                        })
+                        .collect();
+                    let (_, out) = run(&filter, pictures);
+                    let case = format!("{what}, {format:?}, {look:?}");
+                    assert_eq!(out.len(), 30, "{case}");
+                    let middle = |picture: &frame::Video| {
+                        let (x, y) = (picture.width() as usize / 2, picture.height() as usize / 2);
+                        nv12_at(picture, x, y)
+                    };
+                    // Black at the very start, the picture from 250 ms to
+                    // 750 ms, nearly black at the last picture (the fade
+                    // starts on the first picture from 750 ms on: the last
+                    // one is two steps of 1/7.5 from black).
+                    assert!(
+                        near(middle(&out[0]), black),
+                        "{case}: {:?}",
+                        middle(&out[0])
+                    );
+                    let half = middle(&out[4])[0];
+                    assert!((60..=90).contains(&half), "{case}: {half} at 133 ms");
+                    for slot in [8, 15, 22] {
+                        let got = middle(&out[slot]);
+                        assert!(
+                            near(got, [grey_out, 128, 128]),
+                            "{case}: {got:?} at slot {slot}"
+                        );
+                    }
+                    let last = middle(&out[29]);
+                    assert!(last[0] < 48, "{case}: {last:?} at the end");
+                    assert!(
+                        last[1].abs_diff(128) <= 2 && last[2].abs_diff(128) <= 2,
+                        "{case}: {last:?}"
+                    );
+                    for picture in &out {
+                        assert_eq!(picture.format(), Pixel::NV12, "{case}");
+                        assert_eq!(picture.color_range(), Range::MPEG, "{case}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A GIF with a look and a fade, really run through both passes: the
+    /// palette is the one of the pictures with their look.
+    #[test]
+    fn a_gif_with_a_look_runs_through_both_passes() {
+        let look = crate::LookValues {
+            saturation: -1.0,
+            ..crate::LookValues::default()
+        };
+        let (source, size) = ((1280, 720), (852, 480));
+        let base = crate::filters::lanczos_scaled_to(
+            &video_filter(&Format::Original { crop: None }, source.0, source.1),
+            source,
+            size.0,
+            size.1,
+        );
+        // 40 pictures at 15 a second, the last 500 ms fading to black.
+        let base = finished_with(&base, Some(&look), (0, 500), 2667);
+        let palette = gif_palette_of(&base, source, size);
+        // Black and white: no red nor green in the palette, but greys.
+        let line = palette.stride(0);
+        let colours: Vec<[u8; 4]> = (0..16)
+            .flat_map(|y| {
+                palette.data(0)[y * line..][..64]
+                    .as_chunks::<4>()
+                    .0
+                    .to_vec()
+            })
+            .collect();
+        for colour in &colours {
+            let [b, g, r, alpha] = *colour;
+            // (The colour kept for what is transparent is none of them.)
+            assert!(
+                alpha == 0 || (b.abs_diff(g) <= 12 && g.abs_diff(r) <= 12),
+                "a colour in a black and white GIF: {colour:?}"
+            );
+        }
+        let spec = gif_filter_at(&base, size.0, size.1, (15, 1));
+        let mut first = gif_source(source, 0);
+        let mut graph = Filter::with_palette(&first, Rational(15, 1), &spec, &palette).unwrap();
+        assert_eq!((graph.width, graph.height), size);
+        let mut out = frame::Video::empty();
+        let mut lights = Vec::new();
+        let mut take = |graph: &mut Filter| {
+            while graph.pull(&mut out).unwrap() {
+                assert_eq!(out.format(), Pixel::PAL8);
+                let colours = palette_of(&out);
+                let index = out.data(0)[240 * out.stride(0) + size.0 as usize / 2];
+                lights.push(colours[usize::from(index) * 4 + 1]);
+            }
+        };
+        for slot in 0..40 {
+            let mut picture = gif_source(source, slot);
+            let picture = if slot == 0 { &mut first } else { &mut picture };
+            graph.push(picture).unwrap();
+            take(&mut graph);
+        }
+        graph.finish().unwrap();
+        take(&mut graph);
+        assert_eq!(lights.len(), 40);
+        // Red then green, in greys; black at the end.
+        assert!(lights[10] > 50 && lights[25] > 50, "{lights:?}");
+        assert!(lights[39] < 30, "{lights:?}");
     }
 
     /// The trip into float RGB and back keeps the colours: a look that
@@ -1937,6 +2266,148 @@ mod tests {
             })
             .collect();
         assert_eq!(slots, (0..132).map(Some).collect::<Vec<Option<i64>>>());
+    }
+
+    /// The picture (counted from 0 in its piece, `(piece, picture)`) each
+    /// slot of a copy at `fps` shows, of pieces of a clip of `fps` too:
+    /// `(length of the piece in µs, speed)`. Does what `decode_parts` does
+    /// with a [`Pacer`].
+    fn shown(fps: i32, pieces: &[(i64, f64)]) -> Vec<(usize, i64)> {
+        let length_us = pieces
+            .iter()
+            .map(|&(length_us, speed)| copy_length(length_us, speed))
+            .sum();
+        let mut pacer = Pacer::new(Rational(fps, 1), (fps, 1), length_us);
+        let mut slots: Vec<(usize, i64)> = Vec::new();
+        let fill = |slots: &mut Vec<(usize, i64)>, range: std::ops::Range<i64>, picture| {
+            for slot in range {
+                assert_eq!(slot, slots.len() as i64, "a slot skipped or given twice");
+                slots.push(picture);
+            }
+        };
+        let mut offset_us = 0;
+        let mut held: Option<((usize, i64), i64)> = None;
+        for (piece, &(piece_us, speed)) in pieces.iter().enumerate() {
+            pacer.set_speed(speed);
+            let end_us = offset_us + copy_length(piece_us, speed);
+            for picture in 0.. {
+                // As a clip gives its times: µs, rounded.
+                let pts_us = (picture as f64 * 1e6 / f64::from(fps)).round() as i64;
+                if pts_us >= piece_us {
+                    break;
+                }
+                let placed = pacer.place(offset_us + copy_length(pts_us, speed));
+                if let Some((last, _)) = held {
+                    fill(&mut slots, placed.repeat.clone(), last);
+                } else {
+                    assert!(placed.repeat.is_empty());
+                }
+                if let Some(slot) = placed.slot {
+                    fill(&mut slots, slot..slot + 1, (piece, picture));
+                    held = (speed < 1.0).then_some(((piece, picture), end_us));
+                }
+            }
+            offset_us = end_us;
+        }
+        if let Some((last, end_us)) = held {
+            fill(&mut slots, pacer.end(end_us), last);
+        }
+        slots
+    }
+
+    #[test]
+    fn a_faster_piece_drops_pictures_and_a_slower_one_repeats_them() {
+        // 4 s at twice the speed: 2 s, every other picture.
+        let fast = shown(30, &[(4_000_000, 2.0)]);
+        assert_eq!(fast.len(), 60);
+        let wanted: Vec<(usize, i64)> = (0..60).map(|slot| (0, slot * 2)).collect();
+        assert_eq!(fast, wanted);
+        // At four times: one picture in four.
+        let faster = shown(60, &[(4_000_000, 4.0)]);
+        let wanted: Vec<(usize, i64)> = (0..60).map(|slot| (0, slot * 4)).collect();
+        assert_eq!(faster, wanted);
+        // 2 s at half the speed: 4 s, each picture twice, the last one too.
+        let slow = shown(30, &[(2_000_000, 0.5)]);
+        let wanted: Vec<(usize, i64)> = (0..120).map(|slot| (0, slot / 2)).collect();
+        assert_eq!(slow, wanted);
+        // At a quarter: four times each.
+        let slower = shown(60, &[(1_000_000, 0.25)]);
+        let wanted: Vec<(usize, i64)> = (0..240).map(|slot| (0, slot / 4)).collect();
+        assert_eq!(slower, wanted);
+        // A speed of 1 changes nothing.
+        let same = shown(30, &[(4_400_000, 1.0)]);
+        let wanted: Vec<(usize, i64)> = (0..132).map(|slot| (0, slot)).collect();
+        assert_eq!(same, wanted);
+    }
+
+    #[test]
+    fn every_slot_shows_the_picture_of_its_time() {
+        // Speeds that are not a whole number of pictures too: no slot shows
+        // a picture a whole slot before its time, nor one that the next
+        // picture should have replaced by more than half a slot, and the
+        // pictures never go back.
+        for speed in [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0] {
+            for fps in [30, 60] {
+                let slots = shown(fps, &[(3_000_000, speed)]);
+                let wanted = (3.0 * f64::from(fps) / speed).round() as usize;
+                assert_eq!(slots.len(), wanted, "x{speed} at {fps}");
+                for (slot, &(_, picture)) in slots.iter().enumerate() {
+                    // The time of the picture in the copy, in slots.
+                    let at = picture as f64 / speed;
+                    let late = slot as f64 - at;
+                    assert!(
+                        late > -1.0 && late < (1.0 / speed).max(1.0) + 0.5,
+                        "x{speed} at {fps}: slot {slot} shows picture {picture}"
+                    );
+                }
+                assert!(slots.windows(2).all(|pair| pair[0].1 <= pair[1].1));
+                if speed <= 1.0 {
+                    // Slower: no picture is left out.
+                    let last = slots.last().unwrap().1;
+                    let all: Vec<i64> = (0..=last).collect();
+                    let mut seen: Vec<i64> = slots.iter().map(|&(_, picture)| picture).collect();
+                    seen.dedup();
+                    assert_eq!(seen, all, "x{speed} at {fps}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_piece_starts_where_the_one_before_ends_in_the_copy() {
+        // 2 s at twice the speed (1 s), 1 s at half of it (2 s), 1 s as it
+        // is: 4 s.
+        let slots = shown(30, &[(2_000_000, 2.0), (1_000_000, 0.5), (1_000_000, 1.0)]);
+        assert_eq!(slots.len(), 120);
+        let mut wanted: Vec<(usize, i64)> = (0..30).map(|slot| (0, slot * 2)).collect();
+        wanted.extend((0..60).map(|slot| (1, slot / 2)));
+        wanted.extend((0..30).map(|slot| (2, slot)));
+        assert_eq!(slots, wanted);
+        // A slowed piece at the very end is shown to its end, and no
+        // further than the copy.
+        let slots = shown(30, &[(1_000_000, 1.0), (500_000, 0.25)]);
+        assert_eq!(slots.len(), 90);
+        assert_eq!(slots[29], (0, 29));
+        assert_eq!(slots[30], (1, 0));
+        assert_eq!(slots[89], (1, 14));
+        // Nothing is held after a piece that is not slowed.
+        let mut pacer = Pacer::new(Rational(30, 1), (30, 1), 2_000_000);
+        assert_eq!(pacer.place(0).slot, Some(0));
+        assert!(pacer.end(1_000_000).is_empty());
+        // A hole in a clip at its own speed is left as before: the next
+        // picture jumps to its slot, none is repeated.
+        let placed = pacer.place(500_000);
+        assert_eq!((placed.repeat.is_empty(), placed.slot), (true, Some(15)));
+    }
+
+    #[test]
+    fn the_length_of_a_piece_in_the_copy_follows_its_speed() {
+        assert_eq!(copy_length(4_000_000, 2.0), 2_000_000);
+        assert_eq!(copy_length(4_000_000, 0.25), 16_000_000);
+        assert_eq!(copy_length(1_000_000, 3.0), 333_333);
+        // At its own speed: as it is, to whatever end.
+        assert_eq!(copy_length(i64::MAX, 1.0), i64::MAX);
+        assert_eq!(copy_length(123_457, 1.0), 123_457);
     }
 
     #[test]

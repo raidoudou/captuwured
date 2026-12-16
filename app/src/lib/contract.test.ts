@@ -192,7 +192,29 @@ function expectEditState(state: Loose<EditState>): void {
     quality: true,
     preset: true,
     container: true,
+    look: true,
+    look_name: true,
+    fade_in_ms: true,
+    fade_out_ms: true,
+    normalize: true,
+    speeds: true,
+    overlays: true,
   })
+  expectKeys<EditState['look']>(state.look, {
+    exposure: true,
+    contrast: true,
+    saturation: true,
+    vibrance: true,
+    temperature: true,
+    sharpness: true,
+    vignette: true,
+    grain: true,
+  })
+  for (const piece of state.speeds) expectKeys<EditState['speeds'][number]>(piece, { start_ms: true, speed: true })
+  for (const overlay of state.overlays) {
+    expectKeys<EditState['overlays'][number]>(overlay, { content: true, x: true, y: true, width: true, opacity: true })
+    expect(['text', 'image', 'game_date']).toContain(overlay.content.kind)
+  }
   expect(state.version).toBe(1)
   expect(CONTAINERS).toContain(state.container)
   expectKeys<EditState['source']>(state.source, { bytes: true, mtime_ms: true, duration_ms: true })

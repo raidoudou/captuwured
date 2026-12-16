@@ -1,6 +1,7 @@
 //! FFmpeg filter graphs of the precise export and of the preview proxy. Every
 //! size handed to the encoder is even, and every crop stays inside the image.
 
+use crate::look::{LOOK_INPUT, number};
 use crate::model::{Format, Rect};
 use crate::plan::GIF_FPS;
 
@@ -70,9 +71,97 @@ pub fn scaled_to(filter: &str, from: (u32, u32), width: u32, height: u32) -> Str
     if from == (width, height) {
         return filter.to_string();
     }
+    scaled(filter, &format!("scale={width}:{height}"))
+}
+
+/// [`scaled_to`] with the Lanczos scaler, as a GIF is sized: for a GIF whose
+/// pictures get a look or a fade, which they get at the size of the GIF.
+pub fn lanczos_scaled_to(filter: &str, from: (u32, u32), width: u32, height: u32) -> String {
+    if from == (width, height) {
+        return filter.to_string();
+    }
+    scaled(filter, &format!("scale={width}:{height}:flags=lanczos"))
+}
+
+/// `filter` with `scale` before its SAR and pixel-format tail.
+fn scaled(filter: &str, scale: &str) -> String {
     match filter.strip_suffix(TAIL) {
-        Some(head) => format!("{head}scale={width}:{height},{TAIL}"),
-        None => format!("{filter},scale={width}:{height},{TAIL}"),
+        Some(head) => format!("{head}{scale},{TAIL}"),
+        None => format!("{filter},{scale},{TAIL}"),
+    }
+}
+
+/// What goes before the fades: the `fade` filter takes the black of a YUV
+/// picture for the one of the limited range, whatever its range is, so a
+/// full-range picture is first made limited (its black would be a dark
+/// grey), after a look too (FFmpeg chooses what its last filter gives).
+/// Nothing is converted when the pictures are limited already, or RGB.
+pub const FADE_INPUT: &str = "format=color_ranges=tv";
+
+/// What an export does to its pictures once they have their size: a look
+/// and fades from and to black.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Finish<'a> {
+    /// The filters of the look ([`crate::look_filter`]); `None`: neutral.
+    pub look: Option<&'a str>,
+    /// Length of the fade from black at the start, in ms; 0: none.
+    pub fade_in_ms: u32,
+    /// Length of the fade to black at the end, in ms; 0: none.
+    pub fade_out_ms: u32,
+    /// Length of the copy, in ms: where the fade to black ends.
+    pub duration_ms: u64,
+}
+
+impl Finish<'_> {
+    /// Whether the pictures are changed at all.
+    pub fn changes(&self) -> bool {
+        self.look.is_some() || self.fade_in_ms > 0 || self.fade_out_ms > 0
+    }
+
+    /// The filters: the look (in float RGB, see [`LOOK_INPUT`]), then the
+    /// fades (see [`FADE_INPUT`]). Their times are those of the copy (the graph counts its
+    /// pictures in slots of the copy); a fade is never longer than the copy.
+    fn chain(&self) -> Option<String> {
+        let seconds = |ms: u64| number(ms as f64 / 1000.0);
+        let mut chain = Vec::new();
+        if let Some(look) = self.look {
+            chain.push(format!("{LOOK_INPUT},{look}"));
+        }
+        let fade_in = u64::from(self.fade_in_ms).min(self.duration_ms);
+        let fade_out = u64::from(self.fade_out_ms).min(self.duration_ms);
+        if fade_in > 0 || fade_out > 0 {
+            chain.push(FADE_INPUT.to_string());
+        }
+        if fade_in > 0 {
+            chain.push(format!("fade=t=in:st=0:d={}", seconds(fade_in)));
+        }
+        if fade_out > 0 {
+            chain.push(format!(
+                "fade=t=out:st={}:d={}",
+                seconds(self.duration_ms - fade_out),
+                seconds(fade_out)
+            ));
+        }
+        (!chain.is_empty()).then(|| chain.join(","))
+    }
+}
+
+/// `filter` (one of [`video_filter_to`]'s, scaled or not) with the look and
+/// the fades of `finish`: after everything that gives the pictures their
+/// size, before the SAR and pixel-format tail.
+pub fn finished(filter: &str, finish: &Finish) -> String {
+    let Some(chain) = finish.chain() else {
+        return filter.to_string();
+    };
+    for tail in [TAIL, "format=nv12"] {
+        if let Some(head) = filter.strip_suffix(tail) {
+            return format!("{head}{chain},{tail}");
+        }
+    }
+    if filter.is_empty() {
+        chain
+    } else {
+        format!("{filter},{chain}")
     }
 }
 
@@ -260,6 +349,103 @@ mod tests {
         assert_eq!(
             scaled_to("setsar=1,format=nv12", (1280, 720), 1280, 720),
             "setsar=1,format=nv12"
+        );
+    }
+
+    #[test]
+    fn the_look_and_fades_come_after_the_size_and_before_the_tail() {
+        let finish = Finish {
+            look: Some("exposure=exposure=0.5"),
+            fade_in_ms: 500,
+            fade_out_ms: 1000,
+            duration_ms: 13_000,
+        };
+        let effects = format!(
+            "{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=in:st=0:d=0.5,fade=t=out:st=12:d=1"
+        );
+        let vertical = video_filter(&Format::VerticalCrop { center_x: 0.5 }, 3440, 1440);
+        assert_eq!(
+            finished(&vertical, &finish),
+            format!("crop=810:1440:1314:0,scale=1080:1920,{effects},setsar=1,format=nv12")
+        );
+        // After the scale of a WebM or of a GIF as well.
+        let webm = scaled_to("setsar=1,format=nv12", (3440, 1440), 3456, 1440);
+        assert_eq!(
+            finished(&webm, &finish),
+            format!("scale=3456:1440,{effects},setsar=1,format=nv12")
+        );
+        let gif = lanczos_scaled_to(
+            "crop=1720:720:0:0,setsar=1,format=nv12",
+            (1720, 720),
+            1146,
+            480,
+        );
+        assert_eq!(
+            finished(&gif, &finish),
+            format!(
+                "crop=1720:720:0:0,scale=1146:480:flags=lanczos,{effects},setsar=1,format=nv12"
+            )
+        );
+        assert_eq!(
+            lanczos_scaled_to("setsar=1,format=nv12", (640, 360), 640, 360),
+            "setsar=1,format=nv12"
+        );
+        // Nothing but the tail before them, and the blurred layout, whose
+        // tail is the pixel format alone.
+        assert_eq!(
+            finished("setsar=1,format=nv12", &finish),
+            format!("{effects},setsar=1,format=nv12")
+        );
+        let blur = finished(&video_filter(&Format::VerticalBlur, 3440, 1440), &finish);
+        assert!(
+            blur.ends_with(&format!("[b][f]overlay=0:(H-h)/2,{effects},format=nv12")),
+            "{blur}"
+        );
+        assert_eq!(finished("", &finish), effects);
+        assert_eq!(finished("null", &finish), format!("null,{effects}"));
+
+        // Each alone; times in seconds, to the millisecond.
+        let only = |finish: Finish| finished("setsar=1,format=nv12", &finish);
+        assert_eq!(
+            only(Finish {
+                look: Some("cas=strength=0.3"),
+                ..Finish::default()
+            }),
+            format!("{LOOK_INPUT},cas=strength=0.3,setsar=1,format=nv12")
+        );
+        assert_eq!(
+            only(Finish {
+                fade_in_ms: 250,
+                duration_ms: 90_300,
+                ..Finish::default()
+            }),
+            format!("{FADE_INPUT},fade=t=in:st=0:d=0.25,setsar=1,format=nv12")
+        );
+        assert_eq!(
+            only(Finish {
+                fade_out_ms: 2000,
+                duration_ms: 90_300,
+                ..Finish::default()
+            }),
+            format!("{FADE_INPUT},fade=t=out:st=88.3:d=2,setsar=1,format=nv12")
+        );
+        // Nothing asked: nothing changes.
+        let nothing = Finish {
+            duration_ms: 90_300,
+            ..Finish::default()
+        };
+        assert!(!nothing.changes());
+        assert!(finish.changes());
+        assert_eq!(finished(&vertical, &nothing), vertical);
+        // A copy shorter than its fades: they last as long as it does.
+        assert_eq!(
+            only(Finish {
+                fade_in_ms: 1000,
+                fade_out_ms: 2000,
+                duration_ms: 600,
+                ..Finish::default()
+            }),
+            format!("{FADE_INPUT},fade=t=in:st=0:d=0.6,fade=t=out:st=0:d=0.6,setsar=1,format=nv12")
         );
     }
 

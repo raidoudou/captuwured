@@ -408,6 +408,49 @@ export interface AudioEdit {
 /// `Quality` of an export: packet copy, or re-encoding.
 export type Quality = 'fast' | 'precise'
 
+/// `LookValues`: the sliders of a look, each at its neutral value when it
+/// changes nothing: `exposure` 0 (−2 to 2 stops), `contrast`, `saturation`
+/// and `vibrance` 0 (−1 to 1), `temperature` 6500 (2000 to 12000 K),
+/// `sharpness`, `vignette` and `grain` 0 (0 to 1).
+export interface LookValues {
+  exposure: number
+  contrast: number
+  saturation: number
+  vibrance: number
+  temperature: number
+  sharpness: number
+  vignette: number
+  grain: number
+}
+
+/// `PieceSpeed`: the speed of the piece that starts at `start_ms`
+/// (`start_ms` of the edit or a point of `splits_ms`): 0.25, 0.5, 0.75,
+/// 1.5, 2, 3 or 4. A piece at speed 1 is not listed.
+export interface PieceSpeed {
+  start_ms: number
+  speed: number
+}
+
+/// `OverlayContent`: a text (`font` one of Segoe UI, Segoe UI Black,
+/// Bahnschrift, Consolas, Georgia, Impact; `color` a `#RRGGBB`; at most 200
+/// characters), an image of the overlays folder by its file name, or the
+/// name of the game and the date of the clip.
+export type OverlayContent =
+  | { kind: 'text'; text: string; font: string; bold: boolean; color: string; shadow: boolean }
+  | { kind: 'image'; file: string }
+  | { kind: 'game_date' }
+
+/// `Overlay`: something drawn over the pictures of the copy. `x` and `y`
+/// (0 to 1) are its centre in the output frame, `width` (0.02 to 1) its
+/// width as a share of the frame's, `opacity` goes from 0 to 1.
+export interface Overlay {
+  content: OverlayContent
+  x: number
+  y: number
+  width: number
+  opacity: number
+}
+
 /// `EditState`: everything the user set on one clip (`version` is 1). The
 /// clip from `start_ms` to `end_ms` is split at every point of `splits_ms`;
 /// `removed_ms` lists the starts (`start_ms` or a point) of the pieces
@@ -426,6 +469,20 @@ export interface EditState {
   preset: string | null
   /// The core reads an edit saved before it could be chosen as `mp4`.
   container: Container
+  /// The sliders of the look: what counts. Neutral in an edit saved before
+  /// the looks (as every field below has its default there).
+  look: LookValues
+  /// Name of the look chosen, for the page; `null`: none.
+  look_name: string | null
+  /// Fades from and to black and silence: 0 (none), 250, 500, 1000 or 2000.
+  fade_in_ms: number
+  fade_out_ms: number
+  /// Whether the loudness of the copy is normalised.
+  normalize: boolean
+  /// The pieces played at another speed than 1, sorted by `start_ms`.
+  speeds: PieceSpeed[]
+  /// At most 8.
+  overlays: Overlay[]
 }
 
 /// `Container` of an exported copy: `mp4` (the default, the only one the

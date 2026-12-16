@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use clipper_edit::{
-    Container, EditError, EditState, ExportPlan, Format, FormatKind, Quality, Rect, SourceInfo,
-    SourceStamp, analyze, builtin_preset, export, make_proxy, plan_export,
+    Container, EditError, EditState, ExportPlan, Format, FormatKind, PieceSpeed, Quality, Rect,
+    SourceInfo, SourceStamp, analyze, builtin_preset, export, make_proxy, plan_export,
 };
 use common::{ClipSpec, ffprobe, is_faststart, make_clip, tmp};
 
@@ -311,6 +311,79 @@ fn precise_cuts_are_frame_accurate() {
     assert!(!copied.has_b_frames);
     assert!(!is_faststart(&copy));
     assert_eq!(colours(&copy), "yuv420p,tv,bt709");
+    assert_eq!(decode_errors(&copy), "");
+}
+
+/// The pictures of a copy follow the speed of each piece: dropped in a
+/// faster one, repeated in a slower one, one in every slot of the copy.
+/// (Only the pictures are checked here: the sound is sped up apart.)
+#[test]
+#[ignore = "needs AMD GPU"]
+fn precise_speed_is_frame_accurate() {
+    let frame = 1.0 / 30.0;
+    // A piece of 4 s at twice the speed: 2 s, 60 pictures.
+    let source = clip("precise-speed");
+    let info = analyze(&source).unwrap();
+    let mut state = raw(&info);
+    state.start_ms = 1_000;
+    state.end_ms = 5_000;
+    state.quality = Quality::Precise;
+    state.speeds = vec![PieceSpeed {
+        start_ms: 1_000,
+        speed: 2.0,
+    }];
+    let plan1 = plan(&state, &info, &source);
+    assert_eq!(plan1.segments_us, vec![(1_000_000, 5_000_000)]);
+    assert_eq!(plan1.speeds, [2.0]);
+    assert_eq!(plan1.duration_ms, 2_000);
+    let copy = run(&source, &state, "4 s of the 8 s clip at twice the speed");
+    let probe = ffprobe(&copy);
+    let video = &probe.streams[0];
+    assert_eq!(video.codec_type, "video");
+    assert!(video.start_time_s.abs() <= 0.03, "{video:?}");
+    assert!(
+        (video.duration_s - 2.0).abs() <= frame + 0.001,
+        "video lasts {}",
+        video.duration_s
+    );
+    assert!((video.avg_fps - 30.0).abs() <= 0.2, "fps {}", video.avg_fps);
+    let pictures = count_frames(&copy);
+    assert!((59..=61).contains(&pictures), "{pictures} pictures");
+    assert_eq!(decode_errors(&copy), "");
+
+    // 2 s at twice the speed, 1 s at a quarter of it, 1 s removed, 1 s as
+    // it is: 1 s + 4 s + 1 s, a picture in every slot.
+    let source = clip("precise-speeds");
+    let mut state = raw(&info);
+    state.start_ms = 1_000;
+    state.end_ms = 6_000;
+    state.splits_ms = vec![3_000, 4_000, 5_000];
+    state.removed_ms = vec![4_000];
+    state.quality = Quality::Precise;
+    state.speeds = vec![
+        PieceSpeed {
+            start_ms: 1_000,
+            speed: 2.0,
+        },
+        PieceSpeed {
+            start_ms: 3_000,
+            speed: 0.25,
+        },
+    ];
+    let plan2 = plan(&state, &info, &source);
+    assert_eq!(plan2.speeds, [2.0, 0.25, 1.0]);
+    assert_eq!(plan2.duration_ms, 6_000);
+    let copy = run(&source, &state, "pieces of the 8 s clip at three speeds");
+    let probe = ffprobe(&copy);
+    let video = &probe.streams[0];
+    assert!(
+        (video.duration_s - 6.0).abs() <= frame + 0.001,
+        "video lasts {}",
+        video.duration_s
+    );
+    assert!((video.avg_fps - 30.0).abs() <= 0.2, "fps {}", video.avg_fps);
+    let pictures = count_frames(&copy);
+    assert!((179..=181).contains(&pictures), "{pictures} pictures");
     assert_eq!(decode_errors(&copy), "");
 }
 
