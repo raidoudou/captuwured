@@ -4,8 +4,10 @@
 //! their own at the lowest priority (the decoder starts none), go through
 //! an FFmpeg filter graph that ends in NV12, BT.709, limited range
 //! (what [`AmfSoftEncoder`] says its pictures are), and are encoded by AMF.
-//! An animated GIF is the exception: its graph ends in `pal8` pictures, each
-//! with its palette ([`gif_filter_at`]), encoded in software ([`GifEncoder`]).
+//! An animated GIF is the exception: the clip is read twice, once for the
+//! palette of all its pictures ([`gif_palette`]), once for the pictures, which
+//! its graph ends in `pal8` with that palette ([`gif_filter_at`]), encoded in
+//! software ([`GifEncoder`]). Neither pass keeps the pictures.
 //! Each kept part is read from the keyframe before its start; the pictures
 //! outside the part are decoded and thrown away. In the copy the pictures
 //! follow each other on a grid of `1/fps`.
@@ -13,8 +15,9 @@
 //! The caller chooses the thread (and its priority) of the filters, the
 //! encoder and the writing; FFmpeg starts no thread of its own.
 
-use std::ffi::c_int;
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
@@ -30,7 +33,7 @@ use ffmpeg_next::{
 use crate::audio::{audio_streams, render_audio_with};
 use crate::encode::{AmfSoftEncoder, GifEncoder};
 use crate::export::{Sound, cancelled, out_path};
-use crate::filters::{gif_filter_at, proxy_filter};
+use crate::filters::{GIF_PALETTE_INPUT, gif_filter_at, gif_palette_filter_at, proxy_filter};
 use crate::model::Container;
 use crate::mux::Writer;
 use crate::source::{
@@ -54,6 +57,10 @@ const PROXY_BITRATE_BPS: u64 = 8_000_000;
 /// Share of the progress of a precise export that is the rendering of the
 /// sound, when there is some: the pictures are what takes time.
 const PRECISE_AUDIO_SHARE: f32 = 0.1;
+
+/// Share of the progress of the pictures of a GIF that is its first pass,
+/// the palette: the clip is decoded and filtered twice, once in each pass.
+const GIF_PALETTE_SHARE: f32 = 0.5;
 
 /// Share of the progress of an export without video that is the rendering
 /// of the sound: the rest is only writing.
@@ -321,6 +328,46 @@ impl Pacer {
     }
 }
 
+/// Whether `format` (the format string of a log message of FFmpeg) is the
+/// one `palettegen` warns with each time two colours of its palette are the
+/// same (« Duped color: … »): a line per colour, of no use to anyone, at
+/// every GIF of a picture with few colours.
+fn is_duped_colour(format: &CStr) -> bool {
+    format.to_bytes().starts_with(b"Duped color")
+}
+
+/// The log callback of FFmpeg once a GIF was made: the default one (the
+/// level `clipper_core::init` set still applies), without the duped colours
+/// of `palettegen`. Every other message is logged as before.
+///
+/// # Safety
+///
+/// Called by FFmpeg only, with the arguments of a log callback.
+unsafe extern "C" fn log_but_duped_colours(
+    class: *mut c_void,
+    level: c_int,
+    format: *const c_char,
+    args: ffi::va_list,
+) {
+    // SAFETY: FFmpeg gives the format string of the message, a C string
+    // that lives for the call; the arguments are passed on untouched.
+    unsafe {
+        if !format.is_null() && is_duped_colour(CStr::from_ptr(format)) {
+            return;
+        }
+        ffi::av_log_default_callback(class, level, format, args);
+    }
+}
+
+/// Has FFmpeg leave out the duped colours of `palettegen` from its log (see
+/// [`log_but_duped_colours`]); done once, before the first filter graph.
+fn silence_duped_colours() {
+    static ONCE: Once = Once::new();
+    // SAFETY: the callback is a function of this crate, never unloaded, and
+    // FFmpeg lets the callback be set at any time.
+    ONCE.call_once(|| unsafe { ffi::av_log_set_callback(Some(log_but_duped_colours)) });
+}
+
 /// What a filter graph was built for: the pictures it accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Shape {
@@ -395,7 +442,30 @@ struct Filter {
 impl Filter {
     /// The graph `spec` (see [`graph_spec`]) for pictures like `first`.
     fn new(first: &frame::Video, fps: Rational, spec: &str) -> Result<Filter, EditError> {
+        Filter::build(first, fps, spec, None)
+    }
+
+    /// The graph `spec` of the second pass of a GIF ([`gif_filter_at`]) for
+    /// pictures like `first`, drawn with `palette` (what the first pass
+    /// gave, left to the caller): the palette is given to the graph here,
+    /// once and for all its pictures.
+    fn with_palette(
+        first: &frame::Video,
+        fps: Rational,
+        spec: &str,
+        palette: &frame::Video,
+    ) -> Result<Filter, EditError> {
+        Filter::build(first, fps, spec, Some(palette))
+    }
+
+    fn build(
+        first: &frame::Video,
+        fps: Rational,
+        spec: &str,
+        palette: Option<&frame::Video>,
+    ) -> Result<Filter, EditError> {
         clipper_core::init()?;
+        silence_duped_colours();
         let shape = Shape {
             format: first.format(),
             width: first.width(),
@@ -430,12 +500,59 @@ impl Filter {
         let built = |e| EditError::Ffmpeg(format!("cannot build the filters {spec:?}: {e}"));
         graph.add(&find("buffer")?, "in", &args).map_err(built)?;
         graph.add(&find("buffersink")?, "out", "").map_err(built)?;
+        if let Some(palette) = palette {
+            let format: ffi::AVPixelFormat = palette.format().into();
+            // SAFETY: `palette` holds a valid frame.
+            let (space, range) = unsafe {
+                let raw = palette.as_ptr();
+                ((*raw).colorspace, (*raw).color_range)
+            };
+            // As the first pass tagged it: the graph is told what it gets.
+            let args = format!(
+                "video_size={}x{}:pix_fmt={}:time_base={}/{}:pixel_aspect=1/1:colorspace={}:range={}",
+                palette.width(),
+                palette.height(),
+                format as c_int,
+                fps.denominator(),
+                fps.numerator(),
+                space as c_int,
+                range as c_int,
+            );
+            graph
+                .add(&find("buffer")?, GIF_PALETTE_INPUT, &args)
+                .map_err(built)?;
+        }
         graph
             .output("in", 0)
+            .and_then(|parser| match palette {
+                Some(_) => parser.output(GIF_PALETTE_INPUT, 0),
+                None => Ok(parser),
+            })
             .and_then(|parser| parser.input("out", 0))
             .and_then(|parser| parser.parse(spec))
             .map_err(built)?;
         graph.validate().map_err(built)?;
+        if let Some(palette) = palette {
+            let mut input = graph
+                .get(GIF_PALETTE_INPUT)
+                .ok_or_else(|| invalid("the filters have no input for the palette"))?;
+            // SAFETY: `input` is a configured `buffer` of the graph and
+            // `palette` holds a valid frame, of which the graph takes a
+            // reference of its own: the caller's is left as it is.
+            let given =
+                unsafe { ffi::av_buffersrc_write_frame(input.as_mut_ptr(), palette.as_ptr()) };
+            if given < 0 {
+                return Err(failed("cannot give the palette to the filters")(
+                    ff::Error::from(given),
+                ));
+            }
+            // No other palette follows: `paletteuse` does not wait for one
+            // before it draws a picture.
+            input
+                .source()
+                .flush()
+                .map_err(failed("cannot give the palette to the filters"))?;
+        }
         let sink = graph
             .get("out")
             .ok_or_else(|| invalid("the filters have no output"))?;
@@ -534,7 +651,8 @@ struct Job<'a> {
     fps: (i32, i32),
     /// The parts of the clip to keep, in µs, in order.
     segments: &'a [(i64, i64)],
-    /// See [`graph_spec`]; of a GIF, [`gif_filter_at`].
+    /// See [`graph_spec`]; of a GIF, [`gif_palette_filter_at`] then
+    /// [`gif_filter_at`].
     spec: String,
     coding: Coding,
     /// The size the pictures must have once filtered, when it is known.
@@ -605,6 +723,8 @@ struct Pipeline<'a> {
     fps: Rational,
     /// Length of the copy, in µs.
     total_us: i64,
+    /// Of a GIF: the palette of its pictures ([`gif_palette`]).
+    palette: Option<frame::Video>,
     filter: Option<Filter>,
     filtered: frame::Video,
     output: Option<(Encoder, Writer)>,
@@ -622,7 +742,10 @@ impl Pipeline<'_> {
         picture.set_pts(Some(slot));
         let filter = match &mut self.filter {
             Some(filter) => filter,
-            none => none.insert(Filter::new(picture, self.fps, &self.job.spec)?),
+            none => none.insert(match &self.palette {
+                Some(palette) => Filter::with_palette(picture, self.fps, &self.job.spec, palette)?,
+                None => Filter::new(picture, self.fps, &self.job.spec)?,
+            }),
         };
         filter.push(picture)?;
         self.drain()
@@ -699,42 +822,35 @@ impl Pipeline<'_> {
     }
 }
 
-/// Decodes the pictures of the parts `job` keeps of the clip of `reader`,
-/// filters them, encodes them and writes them to the stream 0 of the file
-/// `create` starts. Returns the file, to be finished.
-fn encode_video(
-    reader: Reader,
-    job: &Job,
-    cancel: &AtomicBool,
-    create: &mut dyn FnMut(StreamParams) -> Result<Writer, EditError>,
-    before: &mut dyn FnMut(&mut Writer, i64, f32) -> Result<(), EditError>,
-) -> Result<Writer, EditError> {
-    let info = job.info;
+/// The frame rate of the copy `job` makes.
+fn job_fps(job: &Job) -> Result<Rational, EditError> {
     let (num, den) = job.fps;
     if num <= 0 || den <= 0 {
         return Err(invalid(format!("invalid frame rate {num}/{den}")));
     }
-    let fps = Rational(num, den);
-    let total_us: i64 = job
-        .segments
-        .iter()
-        .map(|&(from, to)| (to.min(info.duration_us.max(from)) - from).max(0))
-        .sum();
-    let pipeline = Pipeline {
-        job,
-        cancel,
-        fps,
-        total_us,
-        filter: None,
-        filtered: frame::Video::empty(),
-        output: None,
-        create,
-        before,
-        done: 0.0,
-    };
+    Ok(Rational(num, den))
+}
 
-    // Two threads: one of ours, at the lowest priority, decodes (the decoder
-    // starts none of its own); this one filters, encodes and writes.
+/// The length of the copy `job` makes, in µs.
+fn job_length_us(job: &Job) -> i64 {
+    let duration_us = job.info.duration_us;
+    job.segments
+        .iter()
+        .map(|&(from, to)| (to.min(duration_us.max(from)) - from).max(0))
+        .sum()
+}
+
+/// Decodes the pictures of the parts `job` keeps of the clip of `reader` on
+/// a thread of ours, at the lowest priority (the decoder starts none of its
+/// own), and has `consume` take them, with their slots, on this one. At most
+/// [`QUEUE`] pictures wait between the two.
+fn with_pictures<T>(
+    reader: Reader,
+    job: &Job,
+    fps: Rational,
+    cancel: &AtomicBool,
+    consume: impl FnOnce(Receiver<Decoded>) -> Result<T, EditError>,
+) -> Result<T, EditError> {
     std::thread::scope(|scope| {
         let (sender, pictures) = sync_channel::<Decoded>(QUEUE);
         std::thread::Builder::new()
@@ -747,6 +863,91 @@ fn encode_video(
             })?;
         // `pictures` is dropped when this returns, whatever it returns: the
         // decoding thread, if it still runs, then stops at its next picture.
+        consume(pictures)
+    })
+}
+
+/// The first pass of a GIF: decodes the pictures of the parts `job` keeps of
+/// the clip of `reader` and has the graph of `job` ([`gif_palette_filter_at`])
+/// count their colours. Returns the palette of the whole GIF.
+///
+/// No picture is kept: each one is filtered as soon as it is decoded, and
+/// `palettegen` only counts its colours. Nothing is written. `progress` is
+/// told how much of the pass is done (0 to 1, never going back); `cancel` is
+/// checked at every picture.
+fn gif_palette(
+    reader: Reader,
+    job: &Job,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<frame::Video, EditError> {
+    let fps = job_fps(job)?;
+    let total_us = job_length_us(job);
+    with_pictures(reader, job, fps, cancel, |pictures| {
+        let nothing = || invalid("no picture in the kept parts of the clip");
+        let mut filter: Option<Filter> = None;
+        let mut palette = frame::Video::empty();
+        let mut done = 0f32;
+        for decoded in pictures {
+            cancelled(cancel)?;
+            let (mut picture, slot) = decoded?;
+            picture.set_pts(Some(slot));
+            let filter = match &mut filter {
+                Some(filter) => filter,
+                none => none.insert(Filter::new(&picture, fps, &job.spec)?),
+            };
+            filter.push(&mut picture)?;
+            // The graph works when a picture is asked of it: without this,
+            // the pictures given would wait at its door, all of them.
+            if filter.pull(&mut palette)? {
+                return Err(invalid("the palette of the GIF came before its end"));
+            }
+            if total_us > 0 {
+                let end_us = (slot + 1).rescale(fps.invert(), MICROS);
+                done = done.max((end_us as f64 / total_us as f64).clamp(0.0, 1.0) as f32);
+            }
+            progress(done);
+        }
+        cancelled(cancel)?;
+        let filter = filter.as_mut().ok_or_else(nothing)?;
+        filter.finish()?;
+        if !filter.pull(&mut palette)? {
+            return Err(nothing());
+        }
+        Ok(palette)
+    })
+}
+
+/// Decodes the pictures of the parts `job` keeps of the clip of `reader`,
+/// filters them (of a GIF: with `palette`, see [`gif_palette`]), encodes
+/// them and writes them to the stream 0 of the file `create` starts. Returns
+/// the file, to be finished.
+fn encode_video(
+    reader: Reader,
+    job: &Job,
+    palette: Option<frame::Video>,
+    cancel: &AtomicBool,
+    create: &mut dyn FnMut(StreamParams) -> Result<Writer, EditError>,
+    before: &mut dyn FnMut(&mut Writer, i64, f32) -> Result<(), EditError>,
+) -> Result<Writer, EditError> {
+    let fps = job_fps(job)?;
+    let total_us = job_length_us(job);
+    let pipeline = Pipeline {
+        job,
+        cancel,
+        fps,
+        total_us,
+        palette,
+        filter: None,
+        filtered: frame::Video::empty(),
+        output: None,
+        create,
+        before,
+        done: 0.0,
+    };
+
+    // Two threads: one decodes; this one filters, encodes and writes.
+    with_pictures(reader, job, fps, cancel, |pictures| {
         encode_pictures(pictures, pipeline, cancel)
     })
 }
@@ -816,10 +1017,30 @@ pub(crate) fn export_precise(
         },
         size: Some((plan.width, plan.height)),
     };
+    // A GIF is made in two passes over the clip: the palette of all its
+    // pictures, then the pictures drawn with it. Each pass is half of the
+    // progress of the pictures.
+    let video_share = 1.0 - audio_share;
+    let (reader, palette, pass_from, pass_share) = if gif {
+        let colours = Job {
+            spec: gif_palette_filter_at(&plan.video_filter, plan.width, plan.height, plan.fps),
+            ..job
+        };
+        let palette = gif_palette(reader, &colours, cancel, &mut |done| {
+            progress(audio_share + video_share * GIF_PALETTE_SHARE * done)
+        })?;
+        cancelled(cancel)?;
+        let reader = Reader::open(source)?;
+        let share = 1.0 - GIF_PALETTE_SHARE;
+        (reader, Some(palette), GIF_PALETTE_SHARE, share)
+    } else {
+        (reader, None, 0.0, 1.0)
+    };
     let path = out_path(out_dir, plan);
     let mut writer = encode_video(
         reader,
         &job,
+        palette,
         cancel,
         &mut |video| {
             let mut streams = vec![video];
@@ -828,7 +1049,7 @@ pub(crate) fn export_precise(
         },
         &mut |writer, dts_us, done| {
             sound.write_until(writer, dts_us)?;
-            progress(audio_share + (1.0 - audio_share) * done);
+            progress(audio_share + video_share * (pass_from + pass_share * done));
             Ok(())
         },
     )?;
@@ -913,6 +1134,7 @@ pub fn make_proxy(
     let writer = encode_video(
         reader,
         &job,
+        None,
         cancel,
         &mut |video| Writer::create(out, &[video], Container::Mp4, true),
         &mut |_, _, done| {
@@ -1148,13 +1370,53 @@ mod tests {
         }
     }
 
-    /// The graph of a GIF, really run: every picture comes out once, in
-    /// `pal8` with its palette, at its slot, and without waiting for the
-    /// pictures after it (a GIF of minutes must not be held in memory).
-    #[test]
-    fn the_gif_graph_gives_each_picture_as_it_comes() {
-        // (format, source, size of the GIF)
-        let cases = [
+    /// Pure red and pure green, BT.709, limited range.
+    const RED: [u8; 3] = [63, 102, 240];
+    const GREEN: [u8; 3] = [173, 42, 26];
+
+    /// The picture at `slot` of the GIF of the tests: red for 20 pictures,
+    /// then green, its length as a decoder leaves it (ticks of the clip).
+    fn gif_source(source: (u32, u32), slot: i64) -> frame::Video {
+        let colour = if slot < 20 { RED } else { GREEN };
+        let mut picture = flat(Pixel::YUV420P, source.0, source.1, colour, slot);
+        // SAFETY: `picture` holds a valid frame.
+        unsafe { (*picture.as_mut_ptr()).duration = 512 };
+        picture
+    }
+
+    /// The first pass of the GIF of the tests, really run: its palette.
+    /// Nothing comes out before the last picture is in.
+    fn gif_palette_of(base: &str, source: (u32, u32), size: (u32, u32)) -> frame::Video {
+        let spec = gif_palette_filter_at(base, size.0, size.1, (15, 1));
+        let mut first = gif_source(source, 0);
+        let mut graph = Filter::new(&first, Rational(15, 1), &spec).unwrap();
+        let mut palette = frame::Video::empty();
+        for slot in 0..40 {
+            let mut picture = gif_source(source, slot);
+            let picture = if slot == 0 { &mut first } else { &mut picture };
+            graph.push(picture).unwrap();
+            assert!(!graph.pull(&mut palette).unwrap(), "a palette at {slot}");
+        }
+        graph.finish().unwrap();
+        assert!(graph.pull(&mut palette).unwrap(), "no palette");
+        let mut other = frame::Video::empty();
+        assert!(!graph.pull(&mut other).unwrap(), "two palettes");
+        palette
+    }
+
+    /// The 256 colours (`[b, g, r, a]`) of the `pal8` picture `picture`.
+    fn palette_of(picture: &frame::Video) -> Vec<u8> {
+        assert_eq!(picture.format(), Pixel::PAL8);
+        // SAFETY: the second plane of a `pal8` picture is its palette, 256
+        // colours of 4 bytes.
+        unsafe { std::slice::from_raw_parts((*picture.as_ptr()).data[1], 1024) }.to_vec()
+    }
+
+    /// (format, source, size of the GIF)
+    type GifCase = (Format, (u32, u32), (u32, u32));
+
+    fn gif_cases() -> [GifCase; 3] {
+        [
             (Format::Original { crop: None }, (1280, 720), (852, 480)),
             (Format::VerticalBlur, (1280, 720), (270, 480)),
             (
@@ -1162,38 +1424,78 @@ mod tests {
                 (1280, 720),
                 (270, 480),
             ),
-        ];
-        for (format, source, size) in cases {
+        ]
+    }
+
+    /// The first pass of a GIF, really run: one palette for all the
+    /// pictures, given at the end, with the colours of all of them.
+    #[test]
+    fn the_first_pass_of_a_gif_gives_one_palette() {
+        for (format, source, size) in gif_cases() {
             let base = crate::filters::video_filter_to(&format, source.0, source.1, size);
+            let palette = gif_palette_of(&base, source, size);
+            assert_eq!((palette.width(), palette.height()), (16, 16), "{format:?}");
+            // 32 bits a colour, blue first: the red of the first pictures
+            // and the green of the last ones are both in.
+            let line = palette.stride(0);
+            let colours: Vec<[u8; 4]> = (0..16)
+                .flat_map(|y| {
+                    palette.data(0)[y * line..][..64]
+                        .as_chunks::<4>()
+                        .0
+                        .to_vec()
+                })
+                .collect();
+            let has = |wanted: [u8; 3]| {
+                colours
+                    .iter()
+                    .any(|c| (0..3).all(|i| c[i].abs_diff(wanted[i]) <= 12))
+            };
+            assert!(has([0, 0, 255]), "{format:?}: no red in {colours:?}");
+            assert!(has([0, 255, 0]), "{format:?}: no green in {colours:?}");
+        }
+    }
+
+    /// The second pass of a GIF, really run: every picture comes out once,
+    /// in `pal8` with the palette of the first pass, at its slot, and
+    /// without waiting for the pictures after it (a GIF of minutes must not
+    /// be held in memory).
+    #[test]
+    fn the_second_pass_of_a_gif_gives_each_picture_as_it_comes() {
+        for (format, source, size) in gif_cases() {
+            let base = crate::filters::video_filter_to(&format, source.0, source.1, size);
+            let palette = gif_palette_of(&base, source, size);
             let spec = gif_filter_at(&base, size.0, size.1, (15, 1));
-            // Pure red, BT.709.
-            let mut first = flat(Pixel::YUV420P, source.0, source.1, [63, 102, 240], 0);
-            let mut graph = Filter::new(&first, Rational(15, 1), &spec).unwrap();
+            let mut first = gif_source(source, 0);
+            let mut graph = Filter::with_palette(&first, Rational(15, 1), &spec, &palette).unwrap();
             assert_eq!((graph.width, graph.height), size, "{format:?}");
             let mut out = frame::Video::empty();
             let mut given = 0;
+            let mut colours: Option<Vec<u8>> = None;
+            let mut check = |out: &frame::Video, given: i64| {
+                assert_eq!(out.format(), Pixel::PAL8, "{format:?}");
+                assert_eq!((out.width(), out.height()), size, "{format:?}");
+                assert_eq!(out.pts(), Some(given), "{format:?}");
+                // One palette for every picture.
+                let palette = palette_of(out);
+                let colours = colours.get_or_insert_with(|| palette.clone());
+                assert_eq!(*colours, palette, "{format:?}: picture {given}");
+                // The colour of the middle, through the palette: red, then
+                // green.
+                let index = out.data(0)[240 * out.stride(0) + size.0 as usize / 2];
+                let bgra = &palette[usize::from(index) * 4..][..4];
+                let wanted: [u8; 3] = if given < 20 { [0, 0, 255] } else { [0, 255, 0] };
+                assert!(
+                    (0..3).all(|i| bgra[i].abs_diff(wanted[i]) <= 12),
+                    "{format:?}: picture {given} is {bgra:?}"
+                );
+            };
             for slot in 0..40 {
-                let mut picture = flat(Pixel::YUV420P, source.0, source.1, [63, 102, 240], slot);
-                // As a decoder leaves it: a length in the ticks of the clip.
-                // SAFETY: `picture` holds a valid frame.
-                unsafe { (*picture.as_mut_ptr()).duration = 512 };
+                let mut picture = gif_source(source, slot);
                 let picture = if slot == 0 { &mut first } else { &mut picture };
                 graph.push(picture).unwrap();
                 while graph.pull(&mut out).unwrap() {
-                    assert_eq!(out.format(), Pixel::PAL8, "{format:?}");
-                    assert_eq!((out.width(), out.height()), size, "{format:?}");
-                    assert_eq!(out.pts(), Some(given), "{format:?}");
-                    // The colour of the middle, through the palette: red.
-                    let index = out.data(0)[240 * out.stride(0) + size.0 as usize / 2];
-                    // SAFETY: the second plane of a `pal8` picture is its
-                    // palette, 256 colours of 4 bytes.
-                    let palette =
-                        unsafe { std::slice::from_raw_parts((*out.as_ptr()).data[1], 1024) };
-                    let bgra = &palette[usize::from(index) * 4..][..4];
-                    assert!(
-                        bgra[2] >= 245 && bgra[1] <= 10 && bgra[0] <= 10,
-                        "{format:?}: {bgra:?}"
-                    );
+                    check(&out, given);
                     given += 1;
                 }
                 // At most two pictures are inside the graph.
@@ -1201,12 +1503,22 @@ mod tests {
             }
             graph.finish().unwrap();
             while graph.pull(&mut out).unwrap() {
-                assert_eq!(out.pts(), Some(given), "{format:?}");
+                check(&out, given);
                 given += 1;
             }
             // None is repeated at the end.
             assert_eq!(given, 40, "{format:?}");
+            // The palette is still the caller's.
+            assert_eq!((palette.width(), palette.height()), (16, 16));
         }
+    }
+
+    #[test]
+    fn only_the_duped_colours_of_palettegen_are_silenced() {
+        assert!(is_duped_colour(c"Duped color: %08X\n"));
+        assert!(!is_duped_colour(c"Invalid data found: %08X\n"));
+        assert!(!is_duped_colour(c"%s"));
+        assert!(!is_duped_colour(c""));
     }
 
     #[test]
