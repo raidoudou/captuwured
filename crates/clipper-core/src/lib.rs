@@ -53,6 +53,13 @@ pub enum CoreError {
     Hotkey(String),
     #[error("screenshot error: {0}")]
     Screenshot(String),
+    /// A PNG file refused at decoding for its size: over
+    /// [`screenshot::MAX_PNG_PIXELS`], or more data than its size allows.
+    #[error("screenshot error: PNG decoding: picture too large ({width}x{height})")]
+    PngTooLarge { width: u32, height: u32 },
+    /// No memory could be had for a `width` × `height` picture.
+    #[error("not enough memory for {width}x{height} pixels")]
+    OutOfMemory { width: u32, height: u32 },
     /// The clipboard refused a copy (text, files, image).
     #[error("clipboard: {0}")]
     Clipboard(String),

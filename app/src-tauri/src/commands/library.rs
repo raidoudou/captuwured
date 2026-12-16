@@ -417,14 +417,24 @@ pub(crate) fn library_export_image_impl(
                 "export of {} as {format:?} failed: {e}",
                 item.path.display()
             );
-            Err(match e {
-                EditError::Core(CoreError::Screenshot(_)) => {
-                    "Ce fichier n'est pas un PNG lisible.".into()
-                }
-                EditError::TooLarge { .. } => "Cette image est trop grande pour ce format.".into(),
-                other => titled("Impossible d'exporter cette image", other),
-            })
+            Err(export_image_error(e))
         }
+    }
+}
+
+/// What the user is told when the export of a screenshot failed: by the
+/// kind of the error, never by its (English) text.
+fn export_image_error(error: EditError) -> String {
+    match error {
+        EditError::Core(CoreError::PngTooLarge { .. }) => {
+            "Cette image est trop grande pour être ouverte.".into()
+        }
+        EditError::Core(CoreError::OutOfMemory { .. }) => {
+            "Pas assez de mémoire pour ouvrir cette image.".into()
+        }
+        EditError::Core(CoreError::Screenshot(_)) => "Ce fichier n'est pas un PNG lisible.".into(),
+        EditError::TooLarge { .. } => "Cette image est trop grande pour ce format.".into(),
+        other => titled("Impossible d'exporter cette image", other),
     }
 }
 
@@ -1220,6 +1230,29 @@ mod tests {
         assert!(
             gone.starts_with("Impossible d'exporter cette image : "),
             "{gone}"
+        );
+    }
+
+    #[test]
+    fn a_png_refused_at_decoding_says_why() {
+        let core = |error| export_image_error(EditError::Core(error));
+        assert_eq!(
+            core(CoreError::PngTooLarge {
+                width: 70_000,
+                height: 70_000
+            }),
+            "Cette image est trop grande pour être ouverte."
+        );
+        assert_eq!(
+            core(CoreError::OutOfMemory {
+                width: 15_000,
+                height: 15_000
+            }),
+            "Pas assez de mémoire pour ouvrir cette image."
+        );
+        assert_eq!(
+            core(CoreError::Screenshot("PNG decoding: bad chunk".into())),
+            "Ce fichier n'est pas un PNG lisible."
         );
     }
 
