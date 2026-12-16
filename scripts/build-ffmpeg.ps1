@@ -1,4 +1,4 @@
-# Builds the slim FFmpeg of Raidtech Clipper (scripts/ffmpeg/) in a Docker container.
+# Builds the slim FFmpeg of Captuwured (scripts/ffmpeg/) in a Docker container.
 #
 # 1. Downloads the archives of scripts/ffmpeg/sources.txt into third_party/ffmpeg-build/sources
 #    (kept between runs) and checks their SHA-256 before anything is built.

@@ -481,7 +481,7 @@ fn system_notify(app: &AppHandle, title: &str, body: &str) {
 /// wanted once built (another took its place meanwhile) is destroyed.
 fn create(app: &AppHandle, label: &str) {
     let built = WebviewWindowBuilder::new(app, label, WebviewUrl::App("toast.html".into()))
-        .title("Raidtech Clipper : notifications")
+        .title("Captuwured : notifications")
         .inner_size(WIDTH, 100.0)
         .decorations(false)
         .transparent(true)
@@ -988,7 +988,7 @@ mod tests {
         assert_eq!(
             json,
             serde_json::json!([{
-                "id": 1, "title": "Raidtech Clipper : erreur", "body": "boom",
+                "id": 1, "title": "Captuwured : erreur", "body": "boom",
                 "error": true, "item": null, "media": false, "lifetime_ms": 10_000
             }])
         );

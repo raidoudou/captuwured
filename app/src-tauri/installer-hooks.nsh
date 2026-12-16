@@ -19,7 +19,7 @@
 !macroend
 
 ; The template's "Delete app data" box only removes the folders named after the identifier
-; ($APPDATA\com.raidtech.clipper, $LOCALAPPDATA\com.raidtech.clipper: WebView2 data). The app keeps
+; ($APPDATA\com.raidtech.captuwured, $LOCALAPPDATA\com.raidtech.captuwured: WebView2 data). The app keeps
 ; its own data under its product name. On the same condition (box ticked, not an update), remove
 ; the files the app writes there, by name, and nothing else: anything else that sits there (a
 ; library folder chosen by the user, say) is never touched. Each folder goes only if then empty.

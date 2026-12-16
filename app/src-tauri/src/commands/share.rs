@@ -9,7 +9,7 @@
 //! never its value, and no error holds one.
 //!
 //! The uploaders imported are kept, their secrets replaced by placeholders
-//! ([`sxcu::split_secrets`]), in `%APPDATA%\Raidtech Clipper\uploaders\
+//! ([`sxcu::split_secrets`]), in `%APPDATA%\Captuwured\uploaders\
 //! <name>.sxcu` ([`shares::uploaders_dir`]); catbox.moe is built in and never
 //! written there.
 

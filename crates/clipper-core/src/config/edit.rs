@@ -389,7 +389,7 @@ mod tests {
     fn temp_paths() -> (tempfile::TempDir, ConfigPaths) {
         let temp = tempfile::tempdir().unwrap();
         let paths = ConfigPaths {
-            dir: temp.path().join("Raidtech Clipper"),
+            dir: temp.path().join("Captuwured"),
         };
         (temp, paths)
     }

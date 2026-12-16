@@ -1,5 +1,5 @@
 //! The covers of the games: a local image the user picks for the tile of a
-//! game (page Jeux), copied to `%APPDATA%\Raidtech Clipper\covers` as
+//! game (page Jeux), copied to `%APPDATA%\Captuwured\covers` as
 //! `<key>.<ext>`. The key is the name of the game, case ignored (the game is
 //! its folder, and Windows ignores case). Served by the `thumb` protocol
 //! (`cover/<key>-<mtime_ms>`).

@@ -1,11 +1,11 @@
-# Raidtech Clipper : réglages généraux.
+# Captuwured : réglages généraux.
 # Profils par jeu : dossier « profiles » à côté de ce fichier, un fichier par jeu
 # qui ne contient que ce qui change par rapport à [profile]. Exemple :
 #   exe = "StarCitizen.exe"
 #   name = "Star Citizen"
 #   hotsampling_factor = 3
 
-# Dossier des clips et screenshots (défaut : %USERPROFILE%\Videos\Raidtech Clipper).
+# Dossier des clips et screenshots (défaut : %USERPROFILE%\Videos\Captuwured).
 # library_dir = 'D:\Clips'
 
 # Son court quand un clip ou un screenshot est enregistré, ou échoue.

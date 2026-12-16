@@ -137,7 +137,7 @@ let fakeBackend: Backend | undefined
 let loading: Promise<Backend> | undefined
 
 /// What a production page outside the app answers.
-const OUTSIDE_THE_APP = "Raidtech Clipper : cette page ne fonctionne que dans l'application"
+const OUTSIDE_THE_APP = "Captuwured : cette page ne fonctionne que dans l'application"
 
 /// The backend, loaded once. The fake one only exists in development:
 /// `import.meta.env.DEV` is `false` in a production build, so the import of

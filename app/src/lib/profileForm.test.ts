@@ -255,14 +255,14 @@ describe('splitWarning', () => {
   it('finds the file and the reason of a profile ignored', () => {
     const [warning] = (profilesViewFixture as ProfilesView).warnings
     expect(splitWarning(warning)).toEqual({
-      file: 'C:\\Users\\Exemple\\AppData\\Roaming\\Raidtech Clipper\\profiles\\broken.toml',
+      file: 'C:\\Users\\Exemple\\AppData\\Roaming\\Captuwured\\profiles\\broken.toml',
       name: 'broken.toml',
       reason: 'line 2, column 1: unknown field `fsp`; this profile is ignored',
     })
   })
 
   it('gives the whole text when it names no profile file', () => {
-    const text = 'C:\\Users\\Exemple\\AppData\\Roaming\\Raidtech Clipper\\profiles: Access is denied. (os error 5)'
+    const text = 'C:\\Users\\Exemple\\AppData\\Roaming\\Captuwured\\profiles: Access is denied. (os error 5)'
     expect(splitWarning(text)).toEqual({ file: null, name: null, reason: text })
   })
 })

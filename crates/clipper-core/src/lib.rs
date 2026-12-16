@@ -1,10 +1,11 @@
-//! Raidtech Clipper engine: capture, hardware encoding, replay buffer, clip
+//! Captuwured engine: capture, hardware encoding, replay buffer, clip
 //! saving, screenshots (hotsampling included), game detection, settings.
 
 use std::sync::OnceLock;
 
 pub use ffmpeg_next;
 
+pub mod app_dirs;
 pub mod audio;
 pub mod capture;
 pub mod clipboard;

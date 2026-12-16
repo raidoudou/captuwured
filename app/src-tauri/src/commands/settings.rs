@@ -198,15 +198,15 @@ pub(crate) const CONFIG_UNREADABLE: &str =
 /// Refusal of a library folder inside the app's own folders.
 pub(crate) const RESERVED_ROOT: &str = "Ce dossier est réservé à l'application : choisissez un autre emplacement pour la bibliothèque.";
 
-/// The app's own folders: `%APPDATA%\Raidtech Clipper` (settings, profiles,
-/// `uploaders`, index) and `%LOCALAPPDATA%\Raidtech Clipper` (program,
+/// The app's own folders: `%APPDATA%\Captuwured` (settings, profiles,
+/// `uploaders`, index) and `%LOCALAPPDATA%\Captuwured` (program,
 /// thumbnails, logs, `shares`: the share copies, deleted by the app).
 /// The uninstaller clears them when asked to delete the app's data, so the
 /// library never goes there. `config_dir` is the first one.
 pub(crate) fn app_dirs(config_dir: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![config_dir.to_path_buf()];
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        dirs.push(PathBuf::from(local).join("Raidtech Clipper"));
+        dirs.push(PathBuf::from(local).join(clipper_core::app_dirs::APP_DIR_NAME));
     }
     dirs
 }
@@ -1171,7 +1171,7 @@ mod tests {
             // Another spelling of the folder itself.
             PathBuf::from(format!("{}\\", upper.display())),
             config_dir.join("profiles").join("..").join("Clips"),
-            local.join("RAIDTECH CLIPPER").join("Clips"),
+            local.join("CAPTUWURED").join("Clips"),
         ] {
             let host = FakeHost::running();
             let events = Recorder::default();

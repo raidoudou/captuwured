@@ -1,7 +1,7 @@
-# FFmpeg dans Raidtech Clipper
+# FFmpeg dans Captuwured
 
-Raidtech Clipper utilise les bibliothèques de [FFmpeg](https://ffmpeg.org/), liées **dynamiquement** : ce sont les DLL
-installées à côté de `raidtech-clipper.exe` (`avcodec-63.dll`, `avfilter-12.dll`, `avformat-63.dll`, `avutil-61.dll`,
+Captuwured utilise les bibliothèques de [FFmpeg](https://ffmpeg.org/), liées **dynamiquement** : ce sont les DLL
+installées à côté de `captuwured.exe` (`avcodec-63.dll`, `avfilter-12.dll`, `avformat-63.dll`, `avutil-61.dll`,
 `swresample-7.dll`, `swscale-10.dll`).
 
 Le projet les compile lui-même, sans modifier les sources de FFmpeg, en version **réduite** : elles ne contiennent que
@@ -11,7 +11,7 @@ du son, fond flou du format vertical : `split`, `avgblur`, `overlay`, `setsar`).
 MIT, appliqué deux fois) et non `boxblur`, qui exige une build GPL. S'y ajoutent les autres formats d'export : les
 conteneurs Matroska (MKV), WebM et GIF à côté du MP4, l'encodeur audio Opus (libopus) pour le WebM, l'encodeur GIF et
 ses filtres (`fps`, `palettegen`, `paletteuse`), et l'encodeur WebP (libwebp) pour les screenshots. La recette complète
-est dans le dossier `scripts/ffmpeg/` des sources de Raidtech Clipper : `Dockerfile`, `build.sh`, et `sources.txt` qui
+est dans le dossier `scripts/ffmpeg/` des sources de Captuwured : `Dockerfile`, `build.sh`, et `sources.txt` qui
 donne les archives et leurs empreintes. La compilation est reproductible : la même recette redonne des fichiers identiques au bit près.
 
 ## Licences
@@ -51,7 +51,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-La LGPL complète la GNU GPL ; le texte de la GPL v3, licence de Raidtech Clipper, est dans `LICENSE`.
+La LGPL complète la GNU GPL ; le texte de la GPL v3, licence de Captuwured, est dans `LICENSE`.
 
 ## Version exacte
 
@@ -70,7 +70,7 @@ La ligne `configure` exacte et l'empreinte de chaque source sont dans le fichier
 
 ## Sources
 
-Chaque release publique de Raidtech Clipper joint
+Chaque release publique de Captuwured joint
 `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-sources.tar`. Ce fichier contient les archives sources
 exactes (FFmpeg, dav1d, zlib, Opus, libwebp, en-têtes AMF) et la recette de compilation. Sources officielles :
 
@@ -81,7 +81,7 @@ exactes (FFmpeg, dav1d, zlib, Opus, libwebp, en-têtes AMF) et la recette de com
 - libwebp : <https://chromium.googlesource.com/webm/libwebp> ;
 - en-têtes AMF : <https://github.com/GPUOpen-LibrariesAndSDKs/AMF>.
 
-Le code source de Raidtech Clipper (GPL-3.0-or-later) est publié avec le projet.
+Le code source de Captuwured (GPL-3.0-or-later) est publié avec le projet.
 
 ## Remplacer les DLL
 

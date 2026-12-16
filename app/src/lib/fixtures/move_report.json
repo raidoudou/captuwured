@@ -1,13 +1,13 @@
 {
   "failed": [
     [
-      "C:\\Users\\Exemple\\Videos\\Raidtech Clipper\\Star Citizen\\b.mp4",
+      "C:\\Users\\Exemple\\Videos\\Captuwured\\Star Citizen\\b.mp4",
       "There is not enough space on the disk. (os error 112)"
     ]
   ],
   "moved": [
     {
-      "from": "C:\\Users\\Exemple\\Videos\\Raidtech Clipper\\Star Citizen\\a.mp4",
+      "from": "C:\\Users\\Exemple\\Videos\\Captuwured\\Star Citizen\\a.mp4",
       "id": 42,
       "to": "D:\\Clips\\Star Citizen\\a.mp4"
     }

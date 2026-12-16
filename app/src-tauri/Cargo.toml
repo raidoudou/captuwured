@@ -1,6 +1,6 @@
 [package]
-name = "raidtech-clipper"
-description = "Raidtech Clipper: replay buffer for Windows games (tray app, library, settings)"
+name = "captuwured"
+description = "Captuwured: replay buffer for Windows games (tray app, library, settings)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

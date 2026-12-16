@@ -1313,10 +1313,10 @@ mod tests {
 
     #[test]
     fn the_explorer_selects_the_file_or_opens_the_folder() {
-        let path = Path::new(r"C:\Users\Exemple\Videos\Raidtech Clipper\Star Citizen\a b.mp4");
+        let path = Path::new(r"C:\Users\Exemple\Videos\Captuwured\Star Citizen\a b.mp4");
         assert_eq!(
             reveal_argument(path, true),
-            r#"/select,"C:\Users\Exemple\Videos\Raidtech Clipper\Star Citizen\a b.mp4""#
+            r#"/select,"C:\Users\Exemple\Videos\Captuwured\Star Citizen\a b.mp4""#
         );
         assert_eq!(
             reveal_argument(Path::new(r"D:\Clips"), false),

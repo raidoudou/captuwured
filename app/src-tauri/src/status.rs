@@ -11,7 +11,7 @@ use clipper_core::settings::Codec;
 use serde::Serialize;
 
 /// Title of the toasts that are not about a saved file.
-const APP_TITLE: &str = "Raidtech Clipper";
+const APP_TITLE: &str = "Captuwured";
 
 /// End of the engine's warning `"<n> engine events dropped"` (its event
 /// queue was full).
@@ -146,7 +146,7 @@ impl Toast {
     pub fn error(message: impl Into<String>) -> Toast {
         Toast {
             error: true,
-            ..Toast::new("Raidtech Clipper : erreur", message)
+            ..Toast::new("Captuwured : erreur", message)
         }
     }
 
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn a_saved_clip_is_announced_with_its_name_and_rounded_length() {
-        let path = r"C:\Videos\Raidtech Clipper\Bureau\Bureau 2026-12-13 10-00-00.mp4";
+        let path = r"C:\Videos\Captuwured\Bureau\Bureau 2026-12-13 10-00-00.mp4";
         let event = clip_saved(path, 119_600_000);
         assert_eq!(
             toast_for(&event),
@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn a_saved_screenshot_is_announced_with_its_name() {
-        let path = r"C:\Videos\Raidtech Clipper\Bureau\Bureau 2026-12-13 10-00-00.png";
+        let path = r"C:\Videos\Captuwured\Bureau\Bureau 2026-12-13 10-00-00.png";
         assert_eq!(
             toast_for(&screenshot_saved(path, false)),
             media_toast(
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(
             toast_for(&EngineEvent::Error("recorder: device lost".into())),
             Some(Toast {
-                title: "Raidtech Clipper : erreur".into(),
+                title: "Captuwured : erreur".into(),
                 body: "recorder: device lost".into(),
                 error: true,
                 media: None,
@@ -364,15 +364,15 @@ mod tests {
         let warning = |m: &str| toast_for(&EngineEvent::Warning(m.into()));
         assert_eq!(
             warning(NO_BUFFER),
-            toast("Raidtech Clipper", "Aucun buffer en cours")
+            toast("Captuwured", "Aucun buffer en cours")
         );
         assert_eq!(
             warning(SHOT_BUSY),
-            toast("Raidtech Clipper", "Screenshot déjà en cours")
+            toast("Captuwured", "Screenshot déjà en cours")
         );
         assert_eq!(
             warning(HDR_WARNING),
-            toast("Raidtech Clipper", "HDR non pris en charge en V1")
+            toast("Captuwured", "HDR non pris en charge en V1")
         );
     }
 
@@ -381,14 +381,14 @@ mod tests {
         // The error that precedes it is an `Error`, hence a toast too.
         assert_eq!(
             toast_for(&EngineEvent::Warning(HOTKEYS_BACK.into())),
-            toast("Raidtech Clipper", "Les raccourcis sont de nouveau actifs")
+            toast("Captuwured", "Les raccourcis sont de nouveau actifs")
         );
     }
 
     #[test]
     fn a_hotkey_without_ctrl_alt_or_win_asks_to_be_changed() {
         let toast = toast_for(&EngineEvent::Warning(format!("{HOTKEY_ALONE}Shift+S"))).unwrap();
-        assert_eq!(toast.title, "Raidtech Clipper");
+        assert_eq!(toast.title, "Captuwured");
         assert!(toast.body.contains("« Shift+S »"), "{}", toast.body);
         assert!(toast.body.contains("Réglages"), "{}", toast.body);
     }
@@ -547,24 +547,21 @@ mod tests {
     #[test]
     fn the_tooltip_tells_the_state() {
         let mut status = EngineStatus::default();
-        assert_eq!(tray_tooltip(&status), "Raidtech Clipper — moteur arrêté");
+        assert_eq!(tray_tooltip(&status), "Captuwured — moteur arrêté");
         status.error = Some("config.toml: line 3, column 7: invalid key".into());
         assert_eq!(
             tray_tooltip(&status),
-            "Raidtech Clipper — moteur arrêté : config.toml: line 3, column 7: invalid key"
+            "Captuwured — moteur arrêté : config.toml: line 3, column 7: invalid key"
         );
         status = EngineStatus {
             running: true,
             ..EngineStatus::default()
         };
-        assert_eq!(
-            tray_tooltip(&status),
-            "Raidtech Clipper — en attente d'un jeu"
-        );
+        assert_eq!(tray_tooltip(&status), "Captuwured — en attente d'un jeu");
         status.apply(&buffer_started("Star Citizen"));
         assert_eq!(
             tray_tooltip(&status),
-            "Raidtech Clipper — buffer : Star Citizen, 120 s"
+            "Captuwured — buffer : Star Citizen, 120 s"
         );
     }
 
@@ -579,7 +576,7 @@ mod tests {
         assert_eq!(tooltip.encode_utf16().count(), 127);
         assert!(tooltip.chars().count() <= 127);
         assert!(tooltip.ends_with('é'), "{tooltip}");
-        assert!(tooltip.starts_with("Raidtech Clipper — buffer : é"));
+        assert!(tooltip.starts_with("Captuwured — buffer : é"));
     }
 
     #[test]
@@ -591,7 +588,7 @@ mod tests {
         };
         status.apply(&buffer_started(&"🎮".repeat(100)));
         let tooltip = tray_tooltip(&status);
-        let prefix = "Raidtech Clipper — buffer : ".encode_utf16().count();
+        let prefix = "Captuwured — buffer : ".encode_utf16().count();
         assert_eq!(prefix % 2, 0, "the case this test is about");
         assert_eq!(tooltip.encode_utf16().count(), 126);
         assert!(tooltip.ends_with('🎮'));
@@ -599,12 +596,12 @@ mod tests {
 
     #[test]
     fn the_saved_file_is_the_path_of_the_event() {
-        let path = r"C:\Videos\Raidtech Clipper\Bureau\Bureau 2026-12-13 10-00-00.mp4";
+        let path = r"C:\Videos\Captuwured\Bureau\Bureau 2026-12-13 10-00-00.mp4";
         assert_eq!(
             media_path(&clip_saved(path, 1_000_000)),
             Some(Path::new(path))
         );
-        let shot = r"C:\Videos\Raidtech Clipper\Bureau\Bureau 2026-12-13 10-00-00.png";
+        let shot = r"C:\Videos\Captuwured\Bureau\Bureau 2026-12-13 10-00-00.png";
         assert_eq!(
             media_path(&screenshot_saved(shot, true)),
             Some(Path::new(shot))

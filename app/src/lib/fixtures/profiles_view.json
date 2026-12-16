@@ -2,7 +2,7 @@
   "profiles": [
     {
       "exe": "StarCitizen.exe",
-      "file": "C:\\Users\\Exemple\\AppData\\Roaming\\Raidtech Clipper\\profiles\\StarCitizen.toml",
+      "file": "C:\\Users\\Exemple\\AppData\\Roaming\\Captuwured\\profiles\\StarCitizen.toml",
       "name": "Star Citizen",
       "overrides": {
         "bitrate_mbps": 80,
@@ -14,6 +14,6 @@
     }
   ],
   "warnings": [
-    "C:\\Users\\Exemple\\AppData\\Roaming\\Raidtech Clipper\\profiles\\broken.toml: line 2, column 1: unknown field `fsp`; this profile is ignored"
+    "C:\\Users\\Exemple\\AppData\\Roaming\\Captuwured\\profiles\\broken.toml: line 2, column 1: unknown field `fsp`; this profile is ignored"
   ]
 }

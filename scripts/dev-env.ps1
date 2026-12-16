@@ -1,4 +1,4 @@
-# Prepares the current PowerShell session for building and running Raidtech Clipper.
+# Prepares the current PowerShell session for building and running Captuwured.
 # Usage (dot-source it): . .\scripts\dev-env.ps1
 # Dot-sourced: errors go through Write-Error + return, never exit (it would close the session).
 $root = Split-Path -Parent $PSScriptRoot

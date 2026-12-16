@@ -1,5 +1,5 @@
 # Writes app/src-tauri/licenses/THIRD-PARTY.txt: the licences of the third-party code shipped in
-# the installer, i.e. the Rust crates compiled into raidtech-clipper.exe (normal dependencies,
+# the installer, i.e. the Rust crates compiled into captuwured.exe (normal dependencies,
 # Windows x64, workspace crates excluded) and the npm packages bundled into the front end (read from
 # the source maps of a throwaway Vite build). FFmpeg is covered separately (FFMPEG.md).
 # Nothing is downloaded: cargo runs with --locked --offline and npm packages come from app/node_modules.
@@ -56,7 +56,7 @@ $nodes = @{}
 foreach ($n in $meta.resolve.nodes) { $nodes[$n.id] = $n }
 $members = [System.Collections.Generic.HashSet[string]]::new([string[]]$meta.workspace_members)
 
-$appId = ($meta.packages | Where-Object name -eq "raidtech-clipper").id
+$appId = ($meta.packages | Where-Object name -eq "captuwured").id
 $seen = [System.Collections.Generic.HashSet[string]]::new()
 $queue = [System.Collections.Generic.Queue[string]]::new()
 $queue.Enqueue($appId)
@@ -163,12 +163,12 @@ foreach ($name in $npmNames) {
 $components = $components | Sort-Object Kind, Name, { [string]$_.Version }
 $sb = [System.Text.StringBuilder]::new()
 $line = "=" * 78
-[void]$sb.AppendLine("Raidtech Clipper : licences des composants tiers")
+[void]$sb.AppendLine("Captuwured : licences des composants tiers")
 [void]$sb.AppendLine("Généré par scripts/third-party-licenses.ps1 (ne pas modifier à la main).")
 [void]$sb.AppendLine("")
-[void]$sb.AppendLine("Raidtech Clipper est sous GPL-3.0-or-later (LICENSE). FFmpeg, chargé en DLL, est décrit")
+[void]$sb.AppendLine("Captuwured est sous GPL-3.0-or-later (LICENSE). FFmpeg, chargé en DLL, est décrit")
 [void]$sb.AppendLine("dans FFMPEG.md (LGPL-2.1-or-later, avec dav1d, zlib, Opus, libwebp et les en-têtes AMF). Ce fichier liste les crates Rust")
-[void]$sb.AppendLine("compilées dans raidtech-clipper.exe et les paquets npm inclus dans l'interface, puis le")
+[void]$sb.AppendLine("compilées dans captuwured.exe et les paquets npm inclus dans l'interface, puis le")
 [void]$sb.AppendLine("texte de leurs licences (chaque texte identique n'est donné qu'une fois).")
 
 foreach ($kind in @(@("crate", "Crates Rust"), @("npm", "Paquets npm"))) {

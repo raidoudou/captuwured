@@ -37,7 +37,7 @@ fn unique_stem() -> String {
 fn test_file(dir: &Path) -> (PathBuf, String) {
     let stem = unique_stem();
     let path = dir.join(format!("{stem}.txt"));
-    std::fs::write(&path, b"Raidtech Clipper recycle bin test").unwrap();
+    std::fs::write(&path, b"Captuwured recycle bin test").unwrap();
     (path, stem)
 }
 
@@ -145,7 +145,7 @@ fn a_locked_file_is_kept_and_the_others_still_go() {
     drop(handle);
     assert_eq!(
         std::fs::read(&locked).unwrap(),
-        b"Raidtech Clipper recycle bin test"
+        b"Captuwured recycle bin test"
     );
     assert_eq!(in_recycle_bin(&first_stem), 1);
     assert_eq!(in_recycle_bin(&locked_stem), 0);

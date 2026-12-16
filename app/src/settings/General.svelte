@@ -84,7 +84,7 @@
   {/snippet}
 </Row>
 
-<Row id="autostart" icon="power" title="Démarrer avec Windows" description="Raidtech Clipper démarre réduit dans la zone de notification.">
+<Row id="autostart" icon="power" title="Démarrer avec Windows" description="Captuwured démarre réduit dans la zone de notification.">
   <Toggle id="autostart" bind:checked={form.autostart} />
 </Row>
 

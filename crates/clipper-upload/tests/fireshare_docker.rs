@@ -62,10 +62,10 @@ fn a_real_fireshare_takes_a_clip_and_makes_it_public() {
     assert!(!info.username.is_empty());
 
     let dir = tempfile::tempdir().unwrap();
-    let clip = dir.path().join("Raidtech Clipper test.mp4");
+    let clip = dir.path().join("Captuwured test.mp4");
     make_clip(&clip);
     let meta = UploadMeta {
-        title: "Raidtech Clipper test".to_owned(),
+        title: "Captuwured test".to_owned(),
         game: None,
         last_modified_ms: 1_765_000_000_000,
         image: false,

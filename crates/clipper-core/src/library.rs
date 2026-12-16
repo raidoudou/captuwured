@@ -23,7 +23,7 @@ const FALLBACK_NAME: &str = "Jeu";
 /// Longest name, in characters (keeps paths well under the NTFS component limit).
 const MAX_NAME_CHARS: usize = 80;
 
-/// `%USERPROFILE%\Videos\Raidtech Clipper`.
+/// `%USERPROFILE%\Videos\Captuwured` (see [`library_dir_in`]).
 pub fn default_library_dir() -> Result<PathBuf, CoreError> {
     let profile = std::env::var_os("USERPROFILE").ok_or_else(|| {
         CoreError::Io(std::io::Error::new(
@@ -31,9 +31,22 @@ pub fn default_library_dir() -> Result<PathBuf, CoreError> {
             "USERPROFILE is not set",
         ))
     })?;
-    Ok(PathBuf::from(profile)
-        .join("Videos")
-        .join("Raidtech Clipper"))
+    Ok(library_dir_in(&PathBuf::from(profile).join("Videos")))
+}
+
+/// The default library in the `videos` folder: `Captuwured`, unless it is
+/// not there and the one of the app's former name, `Raidtech Clipper`, is.
+/// That one is kept, not moved: the index holds the files' full paths. The
+/// fallback lasts only while `Captuwured` is missing: as soon as that folder
+/// exists (made by hand, say), the default library is it again.
+pub fn library_dir_in(videos: &Path) -> PathBuf {
+    let current = videos.join(crate::app_dirs::APP_DIR_NAME);
+    let legacy = videos.join(crate::app_dirs::LEGACY_APP_DIR_NAME);
+    if !current.exists() && legacy.is_dir() {
+        legacy
+    } else {
+        current
+    }
 }
 
 /// Names Windows reserves for devices, whatever the case and the extension.
@@ -253,11 +266,35 @@ mod tests {
     #[test]
     fn the_default_library_is_in_the_videos_folder() {
         let dir = default_library_dir().unwrap();
-        assert!(
-            dir.ends_with(r"Videos\Raidtech Clipper"),
-            "{}",
-            dir.display()
-        );
+        let videos = dir.parent().unwrap();
+        assert!(videos.ends_with("Videos"), "{}", dir.display());
+        assert_eq!(dir, library_dir_in(videos));
+    }
+
+    #[test]
+    fn the_default_library_is_named_after_the_app() {
+        let videos = tempfile::tempdir().unwrap();
+        let current = videos.path().join("Captuwured");
+        assert_eq!(library_dir_in(videos.path()), current);
+        // Not created by asking.
+        assert!(!current.exists());
+
+        std::fs::create_dir(&current).unwrap();
+        assert_eq!(library_dir_in(videos.path()), current);
+    }
+
+    #[test]
+    fn the_library_of_the_former_name_is_kept_while_alone() {
+        let videos = tempfile::tempdir().unwrap();
+        let legacy = videos.path().join("Raidtech Clipper");
+        let current = videos.path().join("Captuwured");
+        std::fs::create_dir(&legacy).unwrap();
+        assert_eq!(library_dir_in(videos.path()), legacy);
+        assert!(legacy.exists() && !current.exists(), "nothing is moved");
+
+        // Once the new one is there, it wins.
+        std::fs::create_dir(&current).unwrap();
+        assert_eq!(library_dir_in(videos.path()), current);
     }
 
     #[test]

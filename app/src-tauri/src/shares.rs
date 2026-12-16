@@ -530,11 +530,13 @@ fn png_to_jpeg(png: &Path, out: &Path) -> Result<(), String> {
     std::fs::write(out, jpeg).map_err(|e| format!("{}: {e}", out.display()))
 }
 
-/// `%LOCALAPPDATA%\Raidtech Clipper\shares`: the share copies, one folder
+/// `%LOCALAPPDATA%\Captuwured\shares`: the share copies, one folder
 /// per share.
 pub fn default_shares_dir() -> Result<PathBuf, String> {
     let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
-    Ok(PathBuf::from(local).join("Raidtech Clipper").join("shares"))
+    Ok(PathBuf::from(local)
+        .join(clipper_core::app_dirs::APP_DIR_NAME)
+        .join("shares"))
 }
 
 /// `<settings>\uploaders`: the ShareX uploaders imported, one

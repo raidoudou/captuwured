@@ -447,6 +447,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "captuwured"
+version = "0.1.0"
+dependencies = [
+ "clipper-core",
+ "clipper-edit",
+ "clipper-library",
+ "clipper-upload",
+ "getrandom 0.3.4",
+ "png",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-dialog",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tempfile",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "cargo-platform"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3048,32 +3074,6 @@ name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
-
-[[package]]
-name = "raidtech-clipper"
-version = "0.1.0"
-dependencies = [
- "clipper-core",
- "clipper-edit",
- "clipper-library",
- "clipper-upload",
- "getrandom 0.3.4",
- "png",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-dialog",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "tempfile",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "windows 0.101.0",
-]
 
 [[package]]
 name = "rand"

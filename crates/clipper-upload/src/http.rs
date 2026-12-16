@@ -37,7 +37,7 @@ const MASK: &str = "***";
 /// Shortest value [`redact`] masks, in bytes.
 const MIN_SECRET: usize = 4;
 
-const USER_AGENT: &str = concat!("RaidtechClipper/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("Captuwured/", env!("CARGO_PKG_VERSION"));
 
 /// What steers a body while it is sent.
 pub struct Control<'a> {
@@ -482,7 +482,7 @@ fn truncate(text: &str, max: usize) -> String {
 fn boundary() -> String {
     // The keys of a `RandomState` are the randomness std offers.
     let random = || RandomState::new().build_hasher().finish();
-    format!("----RaidtechClipper{:016x}{:016x}", random(), random())
+    format!("----Captuwured{:016x}{:016x}", random(), random())
 }
 
 /// The head of a file part, down to the blank line.

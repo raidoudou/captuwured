@@ -52,8 +52,8 @@ const DETECT_INTERVAL: Duration = Duration::from_secs(1);
 #[derive(Parser)]
 #[command(
     version,
-    about = "Raidtech Clipper: records the screen and saves the last seconds on a hotkey",
-    long_about = "Raidtech Clipper: records the screen and saves the last seconds on a hotkey.\n\n\
+    about = "Captuwured: records the screen and saves the last seconds on a hotkey",
+    long_about = "Captuwured: records the screen and saves the last seconds on a hotkey.\n\n\
                   Without a subcommand, records a monitor or a window with the options below \
                   (Alt+F10 saves a clip). The daemon subcommand detects games and records them \
                   with their profile.",
@@ -109,7 +109,7 @@ enum GamesCommand {
 /// Where the settings are read from.
 #[derive(clap::Args)]
 struct ConfigDirArg {
-    /// Settings folder (config.toml and profiles\) [default: %APPDATA%\Raidtech Clipper].
+    /// Settings folder (config.toml and profiles\) [default: %APPDATA%\Captuwured].
     #[arg(long, value_name = "DIR")]
     config_dir: Option<PathBuf>,
 }
@@ -184,7 +184,7 @@ struct RecordArgs {
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=1000))]
     bitrate_mbps: Option<u64>,
     /// Library root: clips go into <DIR>\<name>\, <name> being the window
-    /// title or Bureau for a monitor [default: %USERPROFILE%\Videos\Raidtech Clipper].
+    /// title or Bureau for a monitor [default: %USERPROFILE%\Videos\Captuwured].
     #[arg(long, value_name = "DIR")]
     out: Option<PathBuf>,
     /// Hotkey that saves a clip.
@@ -276,6 +276,16 @@ fn main() -> ExitCode {
         )
         .with_writer(std::io::stderr)
         .init();
+    // The folders of the app's former name take the new one, before any
+    // settings file is read.
+    let migrated = clipper_core::app_dirs::migrate_legacy_dirs();
+    for done in migrated.results() {
+        eprintln!("app folder: {done}");
+    }
+    if let Some(message) = migration_error(&migrated, cli.config_dir_given()) {
+        eprintln!("error: {message}");
+        return ExitCode::FAILURE;
+    }
     // Physical pixels everywhere (window sizes, detection, hotsampling),
     // before any window exists.
     init_dpi_awareness();
@@ -290,6 +300,36 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+impl Cli {
+    /// Whether the settings are read from a `--config-dir` given on the
+    /// command line rather than from `%APPDATA%`.
+    fn config_dir_given(&self) -> bool {
+        let config = match &self.command {
+            Some(Command::Daemon(args)) => &args.config,
+            Some(Command::Detect(args)) => &args.config,
+            Some(Command::Games {
+                command: GamesCommand::List { config } | GamesCommand::Add { config, .. },
+            }) => config,
+            Some(Command::Screenshot(_)) | None => return false,
+        };
+        config.config_dir.is_some()
+    }
+}
+
+/// Why the CLI must stop after the move of the old folders: the settings
+/// folder of the app's former name could not be taken over, and the
+/// settings would be read from (or written to) a new, empty one. Not when
+/// the settings come from a `--config-dir`.
+fn migration_error(
+    migrated: &clipper_core::app_dirs::LegacyMigration,
+    config_dir_given: bool,
+) -> Option<&'static str> {
+    (!config_dir_given && migrated.settings_left_behind()).then_some(
+        "the settings folder of Raidtech Clipper could not be moved to Captuwured \
+         (see above); close Raidtech Clipper and run this again, or pass --config-dir <DIR>",
+    )
 }
 
 fn run_command(command: Command) -> Result<ExitCode, String> {
@@ -1144,6 +1184,51 @@ mod tests {
     }
 
     #[test]
+    fn a_given_config_dir_is_recognized_for_each_command() {
+        for argv in [
+            &["daemon", "--config-dir", "D:\\cfg"][..],
+            &["detect", "--config-dir", "D:\\cfg"],
+            &["games", "list", "--config-dir", "D:\\cfg"],
+            &["games", "add", "a.exe", "--config-dir", "D:\\cfg"],
+        ] {
+            assert!(cli(argv).unwrap().config_dir_given(), "{argv:?}");
+        }
+        for argv in [
+            &["daemon"][..],
+            &["detect"],
+            &["games", "list"],
+            &["screenshot"],
+            &[],
+        ] {
+            assert!(!cli(argv).unwrap().config_dir_given(), "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn settings_not_taken_over_stop_the_cli() {
+        use clipper_core::app_dirs::{DirMigration, LegacyMigration};
+        let failed = DirMigration::Failed {
+            from: PathBuf::from(r"C:\x\Raidtech Clipper"),
+            to: PathBuf::from(r"C:\x\Captuwured"),
+            error: "in use".into(),
+        };
+        let roaming = LegacyMigration {
+            roaming: Some(failed.clone()),
+            local: None,
+        };
+        let message = migration_error(&roaming, false).expect("an error");
+        assert!(message.contains("close Raidtech Clipper"), "{message}");
+        assert_eq!(migration_error(&roaming, true), None, "--config-dir");
+
+        let local = LegacyMigration {
+            roaming: None,
+            local: Some(failed),
+        };
+        assert_eq!(migration_error(&local, false), None, "caches only");
+        assert_eq!(migration_error(&LegacyMigration::default(), false), None);
+    }
+
+    #[test]
     fn daemon_takes_a_config_dir() {
         match cli(&["daemon", "--config-dir", r"D:\cfg"]).unwrap().command {
             Some(Command::Daemon(daemon)) => {
@@ -1198,7 +1283,7 @@ mod tests {
     #[test]
     fn games_add_creates_the_profile_in_the_config_dir() {
         let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path().join("Raidtech Clipper");
+        let dir = temp.path().join("Captuwured");
         let dir_arg = dir.to_str().unwrap();
         let parsed = cli(&[
             "games",

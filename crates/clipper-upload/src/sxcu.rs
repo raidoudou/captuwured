@@ -1,4 +1,4 @@
-//! ShareX custom uploaders (`.sxcu`): the subset Raidtech Clipper runs, the
+//! ShareX custom uploaders (`.sxcu`): the subset Captuwured runs, the
 //! split of their secrets out of the saved file, and the upload itself.
 //!
 //! Supported (see <https://getsharex.com/docs/custom-uploader>):

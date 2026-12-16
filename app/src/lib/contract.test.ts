@@ -1,6 +1,6 @@
 // The contract between the core and the front: the fixtures are written by
 // the Rust test `commands::contract` (`UPDATE_FIXTURES=1 cargo test -p
-// raidtech-clipper`) from the Rust types serialized. Here they are checked
+// captuwured`) from the Rust types serialized. Here they are checked
 // against `types.ts`: their shape at type level (`npm run check` and the
 // Vitest transform), the values of the unions at run time.
 

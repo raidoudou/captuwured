@@ -1,4 +1,4 @@
-//! Raidtech Clipper app: one Tauri process that lives in the notification
+//! Captuwured app: one Tauri process that lives in the notification
 //! area, owns the capture engine ([`host`]), tells clips and screenshots
 //! with toasts, and opens the library, settings and editor windows on demand
 //! ([`windows`]). With no window open, only the engine works.
@@ -44,7 +44,7 @@ const EXPORT_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 const SHARES_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Title of the message box of an app that cannot start.
-const FATAL_TITLE: &str = "Raidtech Clipper ne peut pas démarrer";
+const FATAL_TITLE: &str = "Captuwured ne peut pas démarrer";
 
 /// Whether `args` are those of a launch at Windows startup.
 fn is_autostart<S: AsRef<str>>(args: impl IntoIterator<Item = S>) -> bool {
@@ -106,8 +106,17 @@ pub(crate) fn restart_engine(app: &AppHandle) {
 /// (the index, a window, the engine) is told in a toast instead and the
 /// rest goes on.
 fn setup(app: &AppHandle) -> Result<(), String> {
+    // Before anything opens a file in the app's folders (the log is in one
+    // of them): those of the app's former name take the new one.
+    let migrated = clipper_core::app_dirs::migrate_legacy_dirs();
     logging::init();
-    tracing::info!("Raidtech Clipper {} starting", env!("CARGO_PKG_VERSION"));
+    tracing::info!("Captuwured {} starting", env!("CARGO_PKG_VERSION"));
+    log_migration(&migrated);
+    // Nothing is created in the new settings folder while the old one
+    // could not be taken over.
+    if let Some(message) = migration_blocks_start(&migrated) {
+        return Err(message.into());
+    }
     clipper_core::init().map_err(|e| format!("FFmpeg : {e}"))?;
     let autostart = is_autostart(std::env::args());
 
@@ -205,6 +214,36 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         windows::open_or_report(app, Some(page));
     }
     Ok(())
+}
+
+/// Told when the settings of the app's former name could not be taken
+/// over (its folder in use, by that app still running most likely).
+const SETTINGS_LEFT_BEHIND: &str =
+    "Fermez Raidtech Clipper, puis relancez Captuwured : ses réglages n'ont pas pu être repris.";
+
+/// What the move of the folders of the app's former name did, in the log.
+fn log_migration(migrated: &clipper_core::app_dirs::LegacyMigration) {
+    use clipper_core::app_dirs::DirMigration;
+    for done in migrated.results() {
+        match done {
+            DirMigration::Moved { .. } => tracing::info!("app folder: {done}"),
+            DirMigration::BothExist { .. }
+            | DirMigration::Installed { .. }
+            | DirMigration::Failed { .. } => tracing::warn!("app folder: {done}"),
+        }
+    }
+}
+
+/// Why the app must not start after the move of the old folders: the
+/// settings folder of the former name is still there and was not taken
+/// over (a new, empty one would hide it for good). A cache folder that
+/// stays behind only goes to the log.
+fn migration_blocks_start(
+    migrated: &clipper_core::app_dirs::LegacyMigration,
+) -> Option<&'static str> {
+    migrated
+        .settings_left_behind()
+        .then_some(SETTINGS_LEFT_BEHIND)
 }
 
 /// The page the window opens on at start: the settings when `config.toml`
@@ -365,6 +404,50 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clipper_core::app_dirs::{DirMigration, LegacyMigration};
+    use std::path::PathBuf;
+
+    fn failed() -> DirMigration {
+        DirMigration::Failed {
+            from: PathBuf::from(r"C:\x\Raidtech Clipper"),
+            to: PathBuf::from(r"C:\x\Captuwured"),
+            error: "in use".into(),
+        }
+    }
+
+    #[test]
+    fn settings_not_taken_over_stop_the_start() {
+        let migrated = LegacyMigration {
+            roaming: Some(failed()),
+            local: None,
+        };
+        assert_eq!(
+            migration_blocks_start(&migrated),
+            Some(
+                "Fermez Raidtech Clipper, puis relancez Captuwured : ses réglages n'ont pas pu être repris."
+            )
+        );
+    }
+
+    #[test]
+    fn caches_left_behind_do_not_stop_the_start() {
+        let local_only = LegacyMigration {
+            roaming: None,
+            local: Some(failed()),
+        };
+        assert_eq!(migration_blocks_start(&local_only), None);
+        let installed = LegacyMigration {
+            roaming: Some(DirMigration::Moved {
+                from: PathBuf::from("a"),
+                to: PathBuf::from("b"),
+            }),
+            local: Some(DirMigration::Installed {
+                legacy: PathBuf::from("c"),
+            }),
+        };
+        assert_eq!(migration_blocks_start(&installed), None);
+        assert_eq!(migration_blocks_start(&LegacyMigration::default()), None);
+    }
 
     #[test]
     fn a_broken_config_opens_on_the_settings() {

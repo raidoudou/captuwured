@@ -1023,7 +1023,7 @@ mod tests {
             [
                 "tray buffer=false",
                 "status pending=false",
-                "toast Raidtech Clipper : erreur"
+                "toast Captuwured : erreur"
             ]
         );
         assert_eq!(
@@ -1264,7 +1264,7 @@ mod tests {
             [
                 "tray buffer=false",
                 "status pending=false",
-                "toast Raidtech Clipper"
+                "toast Captuwured"
             ]
         );
     }
