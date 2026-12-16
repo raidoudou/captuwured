@@ -1,6 +1,6 @@
 //! Settings files: `config.toml` (general settings and the default profile
 //! `[profile]`) and one `profiles\<exe>.toml` per game, all in
-//! `%APPDATA%\Raidtech Clipper`.
+//! `%APPDATA%\Captuwured`.
 //!
 //! Every structure read refuses unknown keys, so that a typo (`fsp = 60`) is
 //! reported instead of silently ignored. An invalid `config.toml` is an
@@ -24,9 +24,6 @@ use profile::{Bitrate, ProfileOverrides, Resolution};
 /// [`Config::default`].
 pub const DEFAULT_CONFIG: &str = include_str!("default.toml");
 
-/// Name of the settings folder in `%APPDATA%`.
-const APP_DIR_NAME: &str = "Raidtech Clipper";
-
 /// Where the settings files are. `dir` can be any folder (tests, a
 /// `--config-dir` option); [`ConfigPaths::default_dir`] is the real one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +32,7 @@ pub struct ConfigPaths {
 }
 
 impl ConfigPaths {
-    /// `%APPDATA%\Raidtech Clipper`.
+    /// `%APPDATA%\Captuwured`.
     pub fn default_dir() -> Result<Self, CoreError> {
         let appdata = std::env::var_os("APPDATA").ok_or_else(|| {
             CoreError::Io(std::io::Error::new(
@@ -44,7 +41,7 @@ impl ConfigPaths {
             ))
         })?;
         Ok(ConfigPaths {
-            dir: PathBuf::from(appdata).join(APP_DIR_NAME),
+            dir: PathBuf::from(appdata).join(crate::app_dirs::APP_DIR_NAME),
         })
     }
 
@@ -491,7 +488,7 @@ mod tests {
     fn temp_paths() -> (tempfile::TempDir, ConfigPaths) {
         let temp = tempfile::tempdir().unwrap();
         let paths = ConfigPaths {
-            dir: temp.path().join("Raidtech Clipper"),
+            dir: temp.path().join("Captuwured"),
         };
         (temp, paths)
     }
@@ -598,7 +595,7 @@ mod tests {
         assert_eq!(paths.config_file(), PathBuf::from(r"C:\cfg\config.toml"));
         assert_eq!(paths.profiles_dir(), PathBuf::from(r"C:\cfg\profiles"));
         let real = ConfigPaths::default_dir().unwrap();
-        assert!(real.dir.ends_with("Raidtech Clipper"), "{real:?}");
+        assert!(real.dir.ends_with("Captuwured"), "{real:?}");
     }
 
     #[test]
