@@ -129,11 +129,13 @@ function checkHotkeys(hotkeys: HotkeyConfig): void {
     ['clip', hotkeys.clip],
     ['screenshot', hotkeys.screenshot],
     ['toggle_buffer', hotkeys.toggle_buffer],
-    ['hotsample_screenshot', hotkeys.hotsample_screenshot],
+    ['hotsample_x2', hotkeys.hotsample_x2],
+    ['hotsample_x3', hotkeys.hotsample_x3],
+    ['hotsample_x4', hotkeys.hotsample_x4],
   ]
   named.forEach(([key, text], i) => {
-    // Left empty, the enlarged screenshot has no hotkey (that one only).
-    if (!text.trim() && key === 'hotsample_screenshot') return
+    // Left empty, an enlarged screenshot has no hotkey (those three only).
+    if (!text.trim() && key.startsWith('hotsample_')) return
     if (!text.trim()) throw `config.toml: [hotkeys] ${key}: empty hotkey`
     const other = named.slice(0, i).find(([, t]) => t.trim() && t.toLowerCase() === text.toLowerCase())
     if (other) throw `config.toml: [hotkeys] ${key}: "${text}" is already the ${other[0]} hotkey`

@@ -5,6 +5,7 @@ import settingsViewFixture from './fixtures/settings_view.json'
 import {
   DEFAULT_PROFILE,
   FPS_CHOICES,
+  HOTSAMPLE_KEYS,
   RESOLUTIONS,
   TRACKS,
   addExclusion,
@@ -12,6 +13,7 @@ import {
   fromForm,
   hotkeyText,
   isDirty,
+  isHotsampleKey,
   rebase,
   toForm,
   validate,
@@ -103,43 +105,55 @@ describe('toForm / fromForm', () => {
     expect(fromForm(back, config).profile.bitrate_mbps).toBe('auto')
   })
 
-  it('carry the four hotkeys, the enlarged screenshot on Alt+F2 by default', () => {
+  it('carry the six hotkeys, the enlarged screenshots on Alt+F2, Alt+F3, Alt+F5 by default', () => {
     const config = defaults()
     const form = toForm(config)
     expect(form.hotkeys).toEqual({
       clip: 'Alt+F10',
       screenshot: 'Alt+F1',
-      hotsample_screenshot: 'Alt+F2',
       toggle_buffer: 'Alt+F9',
+      hotsample_x2: 'Alt+F2',
+      hotsample_x3: 'Alt+F3',
+      hotsample_x4: 'Alt+F5',
     })
-    form.hotkeys.hotsample_screenshot = 'Ctrl+F2'
-    expect(fromForm(form, config).hotkeys.hotsample_screenshot).toBe('Ctrl+F2')
+    form.hotkeys.hotsample_x3 = 'Ctrl+F3'
+    expect(fromForm(form, config).hotkeys.hotsample_x3).toBe('Ctrl+F3')
     expect(isDirty(form, toForm(config))).toBe(true)
+  })
+
+  it('know the factor of each enlarged screenshot hotkey', () => {
+    expect(HOTSAMPLE_KEYS).toEqual([
+      { key: 'hotsample_x2', factor: 2 },
+      { key: 'hotsample_x3', factor: 3 },
+      { key: 'hotsample_x4', factor: 4 },
+    ])
+    expect(isHotsampleKey('hotsample_x4')).toBe(true)
+    expect(isHotsampleKey('screenshot')).toBe(false)
   })
 
   it('keep an enlarged screenshot without hotkey (empty)', () => {
     const config = defaults()
-    config.hotkeys.hotsample_screenshot = ''
+    config.hotkeys.hotsample_x4 = ''
     const form = toForm(config)
-    expect(form.hotkeys.hotsample_screenshot).toBe('')
+    expect(form.hotkeys.hotsample_x4).toBe('')
     expect(fromForm(form, config)).toEqual(config)
     expect(isDirty(form, toForm(config))).toBe(false)
-    form.hotkeys.hotsample_screenshot = 'Ctrl+F2'
+    form.hotkeys.hotsample_x4 = 'Ctrl+F5'
     expect(isDirty(form, toForm(config))).toBe(true)
-    expect(hotkeyText(form.hotkeys, 'hotsample_screenshot')).toBe('Ctrl+F2')
-    expect(hotkeyText(config.hotkeys, 'hotsample_screenshot')).toBe('None')
+    expect(hotkeyText(form.hotkeys, 'hotsample_x4')).toBe('Ctrl+F5')
+    expect(hotkeyText(config.hotkeys, 'hotsample_x4')).toBe('None')
   })
 
-  it('no longer carry a hotsampling switch, only its factor', () => {
+  it('no longer carry a hotsampling switch or factor', () => {
     const config = defaults()
     const form = toForm(config)
     expect(form).not.toHaveProperty('hotsampling')
-    expect(form.hotsampling_factor).toBe(2)
-    form.hotsampling_factor = 3
+    expect(form).not.toHaveProperty('hotsampling_factor')
     const written = fromForm(form, config)
-    expect(written.profile.hotsampling_factor).toBe(3)
     expect(written.profile).not.toHaveProperty('hotsampling')
+    expect(written.profile).not.toHaveProperty('hotsampling_factor')
     expect(DEFAULT_PROFILE).not.toHaveProperty('hotsampling')
+    expect(DEFAULT_PROFILE).not.toHaveProperty('hotsampling_factor')
   })
 
   it('carry the settings out of `Config` aside', () => {
@@ -183,7 +197,7 @@ describe('rebase', () => {
     const changed = defaults()
     changed.feedback_sound = false
     changed.hotkeys.screenshot = 'Alt+F3'
-    changed.hotkeys.hotsample_screenshot = 'Alt+F4'
+    changed.hotkeys.hotsample_x3 = 'Alt+F7'
     changed.profile.buffer_seconds = 300
     changed.ui.theme = 'dark'
     const after = toForm(changed)
@@ -193,8 +207,10 @@ describe('rebase', () => {
     expect(next.hotkeys).toEqual({
       clip: 'Ctrl+K',
       screenshot: 'Alt+F3',
-      hotsample_screenshot: 'Alt+F4',
       toggle_buffer: 'Alt+F9',
+      hotsample_x2: 'Alt+F2',
+      hotsample_x3: 'Alt+F7',
+      hotsample_x4: 'Alt+F5',
     })
     expect(next.tracks.map((t) => t.on)).toEqual([true, false, true, true, true])
     expect(next.exclude).toEqual(['obs64.exe'])
@@ -284,20 +300,18 @@ describe('validate', () => {
 
 describe('validateOverrides', () => {
   it('has the bounds of `ProfileOverrides::validate`', () => {
-    expect(validateOverrides({ buffer_seconds: 1, fps: 240, bitrate_mbps: 1000, hotsampling_factor: 4 })).toEqual({})
-    expect(validateOverrides({ buffer_seconds: 3600, fps: 1, bitrate_mbps: 1, hotsampling_factor: 2 })).toEqual({})
-    expect(validateOverrides({ buffer_seconds: 0, fps: 241, bitrate_mbps: 1001, hotsampling_factor: 5 })).toEqual({
+    expect(validateOverrides({ buffer_seconds: 1, fps: 240, bitrate_mbps: 1000 })).toEqual({})
+    expect(validateOverrides({ buffer_seconds: 3600, fps: 1, bitrate_mbps: 1 })).toEqual({})
+    expect(validateOverrides({ buffer_seconds: 0, fps: 241, bitrate_mbps: 1001 })).toEqual({
       buffer_seconds: 'Between 1 and 3600 seconds.',
       fps: 'Between 1 and 240 frames per second.',
       bitrate_mbps: 'Between 1 and 1000 Mbit/s.',
-      hotsampling_factor: 'A factor from 2 to 4.',
     })
   })
 
   it('checks only the keys a profile sets', () => {
     expect(validateOverrides({})).toEqual({})
     expect(validateOverrides({ bitrate_mbps: 'auto' })).toEqual({})
-    expect(validateOverrides({ hotsampling_factor: 1 })).toEqual({ hotsampling_factor: 'A factor from 2 to 4.' })
   })
 })
 
@@ -370,13 +384,12 @@ describe('FPS_CHOICES', () => {
 describe('the texts of the settings in French', () => {
   it('say the checks and the warnings as before', () => {
     speak('fr')
-    expect(validateOverrides({ buffer_seconds: 0, hotsampling_factor: 5 })).toEqual({
+    expect(validateOverrides({ buffer_seconds: 0 })).toEqual({
       buffer_seconds: 'Entre 1 et 3600 secondes.',
-      hotsampling_factor: 'Un facteur de 2 à 4.',
     })
     expect(estimateWarning(2.46e9)).toBe('Le buffer occupera environ 2,5 Go de mémoire')
-    const hotkeys = { ...defaults().hotkeys, hotsample_screenshot: '' }
-    expect(hotkeyText(hotkeys, 'hotsample_screenshot')).toBe('Aucun')
+    const hotkeys = { ...defaults().hotkeys, hotsample_x2: '' }
+    expect(hotkeyText(hotkeys, 'hotsample_x2')).toBe('Aucun')
     expect(addExclusion(['a.exe'], 'A.EXE')).toEqual({ error: 'A.EXE est déjà dans la liste.' })
   })
 

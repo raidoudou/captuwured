@@ -38,14 +38,27 @@ export const DEFAULT_PROFILE = {
   buffer_seconds: 120,
   codec: 'hevc',
   fps: 60,
-  hotsampling_factor: 2,
   mic: true,
   resolution: 'native',
   tracks: TRACKS.map((x) => x.track),
   voice: true,
 } as const satisfies ProfileOverrides
 
-/// A hotkey as the settings show it: its combination, or « None » for the
+/// The enlarged screenshot hotkeys and their factor, in `Config::hotkeys`
+/// order.
+export const HOTSAMPLE_KEYS = [
+  { key: 'hotsample_x2', factor: 2 },
+  { key: 'hotsample_x3', factor: 3 },
+  { key: 'hotsample_x4', factor: 4 },
+] as const satisfies readonly { key: keyof HotkeyConfig; factor: number }[]
+
+/// Whether `which` is an enlarged screenshot hotkey: one that may be left
+/// empty.
+export function isHotsampleKey(which: keyof HotkeyConfig): boolean {
+  return HOTSAMPLE_KEYS.some((x) => x.key === which)
+}
+
+/// A hotkey as the settings show it: its combination, or « None » for an
 /// enlarged screenshot left without one (empty; the others always have one).
 export function hotkeyText(hotkeys: HotkeyConfig, which: keyof HotkeyConfig): string {
   return hotkeys[which].trim() || t('settings.hotkeys.none')
@@ -111,8 +124,6 @@ export interface SettingsForm {
   tracks: { track: Track; on: boolean }[]
   mic: boolean
   voice: boolean
-  /// For the enlarged screenshot hotkey.
-  hotsampling_factor: number
   /// Executables never taken for a game.
   exclude: string[]
   /// Partage: `[share]` and the default Fireshare visibility. No secret.
@@ -140,7 +151,6 @@ export function toForm(config: Config, autostart = false): SettingsForm {
     tracks: TRACKS.map((x) => ({ track: x.track, on: p.tracks.includes(x.track) })),
     mic: p.mic,
     voice: p.voice,
-    hotsampling_factor: p.hotsampling_factor,
     exclude: [...config.detection.exclude],
     share: toShareForm(config),
   }
@@ -164,7 +174,6 @@ export function fromForm(form: SettingsForm, base: Config): Config {
     'codec',
     'mic',
     'voice',
-    'hotsampling_factor',
   ] as const
   for (const key of keys) {
     if (form[key] !== before[key]) Object.assign(profile, { [key]: form[key] })
@@ -226,7 +235,6 @@ const BOUNDS = {
   buffer_seconds: [1, 3600, () => t('settings.error.buffer_seconds', { min: 1, max: 3600 })],
   fps: [1, 240, () => t('settings.error.fps', { min: 1, max: 240 })],
   bitrate_mbps: [1, 1000, () => t('settings.error.bitrate', { min: 1, max: 1000 })],
-  hotsampling_factor: [2, 4, () => t('settings.error.hotsampling_factor', { min: 2, max: 4 })],
 } as const
 
 /// The checks of `ProfileOverrides::validate` (same bounds), in the language
@@ -251,7 +259,6 @@ export function validate(form: SettingsForm): Record<string, string> {
       buffer_seconds: form.buffer_seconds,
       fps: form.fps,
       bitrate_mbps: form.bitrateAuto ? 'auto' : form.bitrateMbps,
-      hotsampling_factor: form.hotsampling_factor,
     }),
   }
 }
