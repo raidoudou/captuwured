@@ -204,12 +204,12 @@ describe('httpWarning', () => {
 
 describe('Discord limits', () => {
   it('are the choices of the plan, the free one first', () => {
-    expect(DISCORD_LIMITS).toEqual([20, 50, 100, 500])
+    expect(DISCORD_LIMITS).toEqual([20, 50, 100, 950])
     expect(discordLimitOptions(50)).toEqual([
       { value: 20, label: 'Free (20 MiB)' },
       { value: 50, label: '50 MiB (Nitro Basic, boost level 2)' },
       { value: 100, label: '100 MiB (boost level 3)' },
-      { value: 500, label: '500 MiB (Nitro)' },
+      { value: 950, label: '950 MiB (Nitro)' },
     ])
   })
 
@@ -219,7 +219,7 @@ describe('Discord limits', () => {
       '25 MiB',
       '50 MiB (Nitro Basic, boost level 2)',
       '100 MiB (boost level 3)',
-      '500 MiB (Nitro)',
+      '950 MiB (Nitro)',
     ])
   })
 
@@ -230,7 +230,7 @@ describe('Discord limits', () => {
       '25 Mio',
       '50 Mio (Nitro Basic, boost niveau 2)',
       '100 Mio (boost niveau 3)',
-      '500 Mio (Nitro)',
+      '950 Mio (Nitro)',
     ])
     expect(validateShare({ ...toShareForm(defaults()), discord_limit_mib: 0, upload_limit_mbps: 0.05 })).toEqual({
       discord_limit_mib: 'Entre 1 et 2048 Mio.',

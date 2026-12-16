@@ -112,8 +112,11 @@ function urlError(url: string): string | null {
 /// network in clear.
 export const httpWarning = (url: string) => url.trim().toLowerCase().startsWith('http://')
 
-/// The Discord limits offered, in MiB (verified on docs.discord.com, Task 7).
-export const DISCORD_LIMITS: readonly number[] = [20, 50, 100, 500]
+/// The Discord limits offered, in MiB (docs.discord.com, Task 7). Nitro is
+/// 1 GB: 950 MiB keeps the copy under it whether Discord counts 10^9 bytes
+/// or 2^30.
+export const NITRO_LIMIT_MIB = 950
+export const DISCORD_LIMITS: readonly number[] = [20, 50, 100, NITRO_LIMIT_MIB]
 
 /// `size` MiB, as the language writes it (`20 MiB`, `20 Mio`).
 const mib = (size: number) => t('shares.size.mib', { size: formatNumber(size) })
@@ -124,7 +127,7 @@ function discordLimitLabel(value: number): string {
   if (value === 20) return t('shares.discord_limit.free', { size })
   if (value === 50) return t('shares.discord_limit.basic', { size })
   if (value === 100) return t('shares.discord_limit.boost3', { size })
-  if (value === 500) return t('shares.discord_limit.nitro', { size })
+  if (value === NITRO_LIMIT_MIB) return t('shares.discord_limit.nitro', { size })
   return size
 }
 
