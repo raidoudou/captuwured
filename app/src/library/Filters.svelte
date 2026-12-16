@@ -4,6 +4,8 @@
   import Icon from '../lib/Icon.svelte'
   import Select from '../lib/Select.svelte'
   import type { DatePreset, FilterState, SortKey } from '../lib/filters'
+  import { formatNumber, t } from '../lib/i18n.svelte'
+  import { gameLabel } from '../games/tiles'
   import type { GameCount, MediaKind } from '../lib/types'
 
   // The command bar (mockup B): Jeu, Type, Date, Tri, and `end` on the
@@ -24,56 +26,63 @@
     end?: Snippet
   } = $props()
 
-  const KINDS: { value: MediaKind | null; label: string }[] = [
-    { value: null, label: 'Clips et screenshots' },
-    { value: 'clip', label: 'Clips' },
-    { value: 'screenshot', label: 'Screenshots' },
-  ]
-  const DATES: { value: DatePreset; label: string }[] = [
-    { value: 'all', label: 'Toutes' },
-    { value: 'today', label: "Aujourd'hui" },
-    { value: '7d', label: '7 derniers jours' },
-    { value: '30d', label: '30 derniers jours' },
-    { value: 'custom', label: 'Période…' },
-  ]
-  const SORTS: { value: SortKey; label: string }[] = [
-    { value: 'newest', label: 'Plus récents' },
-    { value: 'oldest', label: 'Plus anciens' },
-    { value: 'largest', label: 'Plus gros' },
-    { value: 'smallest', label: 'Plus petits' },
-    { value: 'longest', label: 'Plus longs' },
-    { value: 'shortest', label: 'Plus courts' },
-    { value: 'name', label: 'Nom (A → Z)' },
-    { value: 'name-desc', label: 'Nom (Z → A)' },
-  ]
+  let kinds: { value: MediaKind | null; label: string }[] = $derived([
+    { value: null, label: t('library.filter.kind.all') },
+    { value: 'clip', label: t('library.filter.kind.clips') },
+    { value: 'screenshot', label: t('library.filter.kind.screenshots') },
+  ])
+  let dates: { value: DatePreset; label: string }[] = $derived([
+    { value: 'all', label: t('library.filter.date.all') },
+    { value: 'today', label: t('library.filter.date.today') },
+    { value: '7d', label: t('library.filter.date.7d') },
+    { value: '30d', label: t('library.filter.date.30d') },
+    { value: 'custom', label: t('library.filter.date.custom') },
+  ])
+  let sorts: { value: SortKey; label: string }[] = $derived([
+    { value: 'newest', label: t('library.sort.newest') },
+    { value: 'oldest', label: t('library.sort.oldest') },
+    { value: 'largest', label: t('library.sort.largest') },
+    { value: 'smallest', label: t('library.sort.smallest') },
+    { value: 'longest', label: t('library.sort.longest') },
+    { value: 'shortest', label: t('library.sort.shortest') },
+    { value: 'name', label: t('library.sort.name') },
+    { value: 'name-desc', label: t('library.sort.name_desc') },
+  ])
 
-  /// « Tous », then the games; the filter may name a game that has no
+  /// « All », then the games; the filter may name a game that has no
   /// media left.
   let gameOptions = $derived([
-    { value: null as string | null, label: 'Tous' },
-    ...games.map((g) => ({ value: g.game as string | null, label: `${g.game} (${g.count})` })),
-    ...(filters.game && !games.some((g) => g.game === filters.game) ? [{ value: filters.game, label: `${filters.game} (0)` }] : []),
+    { value: null as string | null, label: t('library.filter.game.all') },
+    ...games.map((g) => ({ value: g.game as string | null, label: `${gameLabel(g.game)} (${formatNumber(g.count)})` })),
+    ...(filters.game && !games.some((g) => g.game === filters.game)
+      ? [{ value: filters.game, label: `${gameLabel(filters.game)} (${formatNumber(0)})` }]
+      : []),
   ])
 </script>
 
 <div class="cmd">
   {#if !hideGame}
-    <Select label="Jeu" bind:value={filters.game} options={gameOptions} display={filters.game ?? 'Tous'}>
-      {#snippet lead()}<span class="lbl">Jeu</span>{/snippet}
+    <Select
+      label={t('library.filter.game')}
+      bind:value={filters.game}
+      options={gameOptions}
+      display={filters.game ? gameLabel(filters.game) : t('library.filter.game.all')}
+    >
+      {#snippet lead()}<span class="lbl">{t('library.filter.game')}</span>{/snippet}
     </Select>
   {/if}
-  <Select label="Type" bind:value={filters.kind} options={KINDS}>
-    {#snippet lead()}<span class="lbl">Type</span>{/snippet}
+  <Select label={t('library.filter.kind')} bind:value={filters.kind} options={kinds}>
+    {#snippet lead()}<span class="lbl">{t('library.filter.kind')}</span>{/snippet}
   </Select>
-  <Select label="Date" bind:value={filters.date} options={DATES}>
-    {#snippet lead()}<span class="lbl">Date</span>{/snippet}
+  <Select label={t('library.filter.date')} bind:value={filters.date} options={dates}>
+    {#snippet lead()}<span class="lbl">{t('library.filter.date')}</span>{/snippet}
   </Select>
   {#if filters.date === 'custom'}
-    <input class="day" type="date" bind:value={filters.from} max={filters.to || undefined} aria-label="Du" />
-    <span class="to">au</span>
-    <input class="day" type="date" bind:value={filters.to} min={filters.from || undefined} aria-label="Au" />
+    <input class="day" type="date" bind:value={filters.from} max={filters.to || undefined} aria-label={t('library.filter.date.from')} />
+    <span class="to">{t('library.filter.date.to')}</span>
+    <input class="day" type="date" bind:value={filters.to} min={filters.from || undefined} aria-label={t('library.filter.date.until')} />
   {/if}
-  <Select label="Tri" bind:value={sort} options={SORTS}>
+  <Select label={t('library.sort')} bind:value={sort} options={sorts}>
     {#snippet lead()}<Icon name="sort" size={14} />{/snippet}
   </Select>
   <span class="end">{@render end?.()}</span>

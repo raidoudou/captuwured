@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 
 import * as api from './api'
 import assignResult from './fixtures/assign_result.json'
+import commandError from './fixtures/command_error.json'
 import config from './fixtures/config.json'
 import deleteResult from './fixtures/delete_result.json'
 import editState from './fixtures/edit-state.json'
@@ -16,6 +17,7 @@ import exportPlan from './fixtures/export_plan.json'
 import gameTiles from './fixtures/game_tiles.json'
 import engineStatus from './fixtures/engine_status.json'
 import gameCount from './fixtures/game_count.json'
+import languageView from './fixtures/language_view.json'
 import libraryChange from './fixtures/library_change.json'
 import mediaItem from './fixtures/media_item.json'
 import moveProgress from './fixtures/move_progress.json'
@@ -34,6 +36,7 @@ import { MOCK_MEDIA_COUNT } from './mock'
 import type {
   AssignResult,
   AudioCodec,
+  CommandError,
   AudioMode,
   Codec,
   Config,
@@ -48,6 +51,8 @@ import type {
   FormatKind,
   HotkeyConfig,
   GameCount,
+  LanguageChoice,
+  LanguageView,
   GameTile,
   LibraryChange,
   MediaItem,
@@ -90,6 +95,7 @@ type Loose<T> = T extends string
 // fixture fails `npm run check`.
 const fixtures = {
   assignResult: assignResult satisfies Loose<AssignResult>,
+  commandError: commandError satisfies Loose<CommandError>,
   config: config satisfies Loose<Config>,
   deleteResult: deleteResult satisfies Loose<DeleteResult>,
   // Written by the tests of `clipper-edit`, not by `commands::contract`.
@@ -99,6 +105,7 @@ const fixtures = {
   exportPlan: exportPlan satisfies Loose<ExportPlan>,
   engineStatus: engineStatus satisfies Loose<EngineStatus>,
   gameCount: gameCount satisfies Loose<GameCount[]>,
+  languageView: languageView satisfies Loose<LanguageView>,
   libraryChange: libraryChange satisfies Loose<LibraryChange>,
   mediaItem: mediaItem satisfies Loose<MediaItem>,
   moveProgress: moveProgress satisfies Loose<MoveProgress>,
@@ -261,8 +268,19 @@ describe('fixtures of the core', () => {
     expect(profile.bitrate_mbps).toBe('auto')
     expect(profile.tracks).toEqual(['mix', 'game', 'voice', 'mic', 'gvm'])
     expect(view.config.ui.theme).toBe('system')
+    expect(view.config.ui.language).toBe('system')
     expect(view.config.library_dir).toBeNull()
     expect(view.error).toBeNull()
+  })
+
+  it('the language and its catalog (language_get, language-changed)', () => {
+    const view = fixtures.languageView
+    expectKeys<LanguageView>(view, { code: true, system: true, languages: true, catalog: true, fallback: true })
+    for (const choice of view.languages) expectKeys<LanguageChoice>(choice, { code: true, name: true })
+    expect(view.languages.map((l) => l.code)).toEqual(['en', 'fr'])
+    for (const texts of [view.catalog, view.fallback]) {
+      for (const text of Object.values(texts)) expect(typeof text).toBe('string')
+    }
   })
 
   it('the settings sent with config-changed', () => {
@@ -475,7 +493,16 @@ describe('fixtures of the editor', () => {
   it('the built-in presets, one per format', () => {
     for (const preset of fixtures.presets) expectPreset(preset)
     expect(fixtures.presets.map((p) => p.format)).toEqual(FORMAT_KINDS)
-    expect(fixtures.presets.map((p) => p.name)).toEqual(['Original', 'Vertical · rognage', 'Vertical · fond flou'])
+    expect(fixtures.presets.map((p) => p.name)).toEqual(['Original', 'Vertical · crop', 'Vertical · blurred background'])
+  })
+
+  it('a load overtaken by another clip, told by its code', () => {
+    expectKeys<CommandError>(fixtures.commandError, { code: true, message: true })
+    expect(api.errorCode(fixtures.commandError)).toBe(api.EDITOR_OVERTAKEN)
+    expect(api.errorText(fixtures.commandError)).toBe('Another clip was opened in the Editor')
+    // A plain error: its text, no code.
+    expect(api.errorCode('boom')).toBeNull()
+    expect(api.errorText('boom')).toBe('boom')
   })
 
   it('the plan of an export', () => {
@@ -550,8 +577,11 @@ describe('outside Tauri, the fake backend answers', () => {
     const items = await api.libraryList()
     const clip = items.find((i) => i.kind === 'clip')!
     const shot = items.find((i) => i.kind === 'screenshot')!
-    await expect(api.editorLoad(shot.id)).rejects.toBe("Seuls les clips s'éditent")
-    await expect(api.editorLoad(-1)).rejects.toBe("Ce média n'est plus dans la bibliothèque")
+    await expect(api.editorLoad(shot.id)).rejects.toEqual({ code: null, message: 'Only clips can be edited' })
+    await expect(api.editorLoad(-1)).rejects.toEqual({
+      code: null,
+      message: 'This media is no longer in the library',
+    })
 
     const view = await api.editorLoad(clip.id)
     expect(view.item).toEqual(clip)
@@ -562,7 +592,7 @@ describe('outside Tauri, the fake backend answers', () => {
     const plan = await api.editorPlan(clip.id, cut, 'Original')
     expect(plan.duration_ms).toBe(clip.duration_ms! - 2000)
     expect(plan.quality).toBe('precise')
-    await expect(api.editorPlan(clip.id, cut, 'Inconnu')).rejects.toBe('Préréglage inconnu : Inconnu')
+    await expect(api.editorPlan(clip.id, cut, 'Inconnu')).rejects.toBe('Unknown preset: Inconnu')
     expect(await api.editorReset(clip.id)).toEqual(view.state)
     expect((await api.editorLoad(clip.id)).state).toEqual(view.state)
 
@@ -592,9 +622,9 @@ describe('outside Tauri, the fake backend answers', () => {
     await api.shareRetry(started.share_id!)
     expect(seen.at(-1)?.stage).toBe('pending')
     unlisten()
-    await expect(api.shareRetry(-1)).rejects.toBe("Ce partage n'existe plus")
+    await expect(api.shareRetry(-1)).rejects.toBe('This share no longer exists')
     expect((await api.editorShare(clip.id)).kind).toBe('queued')
-    await expect(api.shareStart(-1)).rejects.toBe("Ce média n'est plus dans la bibliothèque")
+    await expect(api.shareStart(-1)).rejects.toBe('This media is no longer in the library')
     // Fireshare, its visibility chosen when sharing.
     const other = items.find((i) => i.kind === 'clip' && i.id !== clip.id && i.upload_status === 'none')!
     const publicSeen: ShareItem[] = []
@@ -605,7 +635,7 @@ describe('outside Tauri, the fake backend answers', () => {
 
     const shared = items.find((i) => i.share_url !== null)!
     expect(await api.shareCopyLink(shared.id)).toBe(shared.share_url)
-    await expect(api.shareCopyLink(clip.id)).rejects.toBe("Ce média n'a pas encore de lien")
+    await expect(api.shareCopyLink(clip.id)).rejects.toBe('This media has no link yet')
 
     const destinations = await api.shareDestinations(null)
     expect(destinations.map((d) => d.id)).toEqual(['fireshare', 'discord', 'sxcu:catbox.moe', 'sxcu:Zipline'])
@@ -616,7 +646,7 @@ describe('outside Tauri, the fake backend answers', () => {
     await api.shareSetSecret('fireshare/password', 'x')
     expect((await api.shareSettings()).fireshare_password_set).toBe(true)
     await expect(api.shareSetSecret('uploader/Zipline/Format', 'x')).rejects.toBe(
-      'Secret inconnu : uploader/Zipline/Format',
+      'Unknown secret: uploader/Zipline/Format',
     )
     const test = await api.shareTestFireshare()
     expect(test.token.status).toBe('ok')
@@ -628,7 +658,7 @@ describe('outside Tauri, the fake backend answers', () => {
     expect((await api.sharePreviewSxcu('C:\\catbox.moe.sxcu')).builtin).toBe(true)
     const imported = await api.shareImportSxcu(path!)
     expect(imported.name).toBe('Zipline')
-    await expect(api.shareImportSxcu('C:\\catbox.moe.sxcu')).rejects.toMatch('déjà fourni')
+    await expect(api.shareImportSxcu('C:\\catbox.moe.sxcu')).rejects.toMatch('already built into the app')
     const configs: Config[] = []
     const unlistenConfig = await api.onConfigChanged((c) => configs.push(c))
     expect(await api.shareStart(clip.id, 'sxcu:Zipline')).toEqual({
@@ -645,7 +675,7 @@ describe('outside Tauri, the fake backend answers', () => {
     unlistenConfig()
     expect(configs.at(-1)?.share.public_ok).toEqual(['catbox.moe'])
     expect((await api.shareSettings()).uploaders).toEqual([])
-    await expect(api.shareRemoveUploader('Zipline')).rejects.toMatch("n'est pas importé")
+    await expect(api.shareRemoveUploader('Zipline')).rejects.toMatch("isn't imported")
 
     // Clearing: the failed and cancelled ones, then every share over; the
     // open ones stay. `shares-cleared` only when something went.
@@ -692,7 +722,7 @@ describe('outside Tauri, the fake backend answers', () => {
       api.hotkeysCheck({ clip: '', screenshot: 'Alt+F1', hotsample_screenshot: '', toggle_buffer: 'Alt+F9' }),
     ).rejects.toMatch('clip')
     await expect(api.profileSave({ exe: 'None.exe', name: null, overrides: {}, file: '' })).rejects.toBe(
-      'Aucun profil pour None.exe',
+      'No profile for None.exe',
     )
     const profile = await api.profileAdd('C:\\Games\\Game.exe', 'Le Jeu')
     expect(profile.exe).toBe('Game.exe')

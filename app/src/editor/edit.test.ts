@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import keptRangesCases from '../lib/fixtures/kept-ranges.json'
+import { speak } from '../lib/testLanguage'
 import type { EditState } from '../lib/types'
 import {
   History,
@@ -220,10 +221,22 @@ describe('format names', () => {
   it('labels the format of the preview', () => {
     expect(formatTag({ kind: 'original', crop: null }, 3440, 1440)).toBe('Original 21:9')
     expect(formatTag({ kind: 'original', crop: { x: 0, y: 0, w: 1920, h: 1080 } }, 3440, 1440)).toBe(
-      'Original · rogné 16:9',
+      'Original · cropped 16:9',
     )
-    expect(formatTag({ kind: 'vertical_crop', center_x: 0.5 }, 3440, 1440)).toBe('Vertical 9:16 · rognage')
-    expect(formatTag({ kind: 'vertical_blur' }, 3440, 1440)).toBe('Vertical 9:16 · fond flou')
+    expect(formatTag({ kind: 'vertical_crop', center_x: 0.5 }, 3440, 1440)).toBe('Vertical 9:16 · crop')
+    expect(formatTag({ kind: 'vertical_blur' }, 3440, 1440)).toBe('Vertical 9:16 · blurred background')
+  })
+
+  it('labels the format of the preview in French', () => {
+    speak('fr')
+    try {
+      expect(formatTag({ kind: 'original', crop: { x: 0, y: 0, w: 1920, h: 1080 } }, 3440, 1440)).toBe(
+        'Original · rogné 16:9',
+      )
+      expect(formatTag({ kind: 'vertical_blur' }, 3440, 1440)).toBe('Vertical 9:16 · fond flou')
+    } finally {
+      speak('en')
+    }
   })
 })
 

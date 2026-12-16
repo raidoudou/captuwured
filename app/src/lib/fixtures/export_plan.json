@@ -19,7 +19,7 @@
           1.0
         ]
       ],
-      "title": "Jeu",
+      "title": "Game",
       "track": "game"
     },
     {
@@ -30,7 +30,7 @@
           1.0
         ]
       ],
-      "title": "Micro",
+      "title": "Mic",
       "track": "mic"
     }
   ],
@@ -40,7 +40,7 @@
   "duration_ms": 71000,
   "fast_allowed": true,
   "faststart": false,
-  "file_stem": "Star Citizen 2026-12-12 21-04-33 (édité)",
+  "file_stem": "Star Citizen 2026-12-12 21-04-33 (edited)",
   "has_video": true,
   "height": 1440,
   "quality": "fast",
@@ -59,7 +59,7 @@
   "video_bitrate_bps": 50000000,
   "video_filter": "",
   "warnings": [
-    "1 passage retiré est trop court pour l'export rapide : il sera gardé. Choisissez Précis pour le retirer."
+    "1 removed passage is too short for the fast export: it will be kept. Choose Precise to remove it."
   ],
   "width": 3440
 }

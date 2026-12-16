@@ -2,16 +2,17 @@
   import { tick } from 'svelte'
 
   import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n.svelte'
 
   // A secret (Fireshare token or password, header of an uploader): only
-  // « Enregistré » or not is shown, never the value, which the core never
-  // gives back. « Remplacer » opens an empty password field; once saved, the
+  // « Saved » or not is shown, never the value, which the core never
+  // gives back. « Replace » opens an empty password field; once saved, the
   // field is emptied. The value only goes to `onsave`: never kept, logged
   // nor shown.
   let {
     id,
     set,
-    savedLabel = 'Enregistré',
+    savedLabel,
     label,
     describedby,
     onsave,
@@ -22,13 +23,14 @@
     id: string
     /// Saved in the Windows Credential Manager.
     set: boolean
+    /// What « saved » says; « Saved » by default.
     savedLabel?: string
     /// The name of the field (`aria-label`), for a row that has others.
     label?: string
     /// Ids that describe the field (its row's description and error): only ids that exist.
     describedby?: string
     onsave: (value: string) => Promise<void>
-    /// `Effacer`; none: no such button.
+    /// `Clear`; none: no such button.
     onclear?: () => Promise<void>
     onerror: (message: string | null) => void
   } = $props()
@@ -98,29 +100,30 @@
     disabled={busy}
     onkeydown={keydown}
   />
-  <button class="btn sm pri" disabled={busy || value === ''} aria-busy={busy} onclick={save}>Enregistrer</button>
-  <button class="btn sm ghost" disabled={busy} onclick={() => void close()}>Annuler</button>
+  <button class="btn sm pri" disabled={busy || value === ''} aria-busy={busy} onclick={save}>{t('settings.save')}</button>
+  <button class="btn sm ghost" disabled={busy} onclick={() => void close()}>{t('common.cancel')}</button>
 {:else}
+  {@const action = set ? t('settings.secret.replace') : t('settings.secret.fill')}
   {#if set}
-    <span class="saved"><Icon name="check" size={13} />{savedLabel}</span>
+    <span class="saved"><Icon name="check" size={13} />{savedLabel ?? t('settings.secret.saved')}</span>
   {:else}
-    <span class="unset">Non enregistré</span>
+    <span class="unset">{t('settings.secret.unset')}</span>
   {/if}
   <button
     {id}
     class="btn sm"
     disabled={busy}
-    aria-label={label ? `${set ? 'Remplacer' : 'Renseigner'} : ${label}` : undefined}
+    aria-label={label ? t('settings.secret.action_label', { action, label }) : undefined}
     aria-describedby={describedby}
-    onclick={() => void open()}>{set ? 'Remplacer' : 'Renseigner'}</button
+    onclick={() => void open()}>{action}</button
   >
   {#if set && onclear}
     {@const clear = onclear}
     <button
       class="btn sm ghost"
       disabled={busy}
-      aria-label={label ? `Effacer : ${label}` : undefined}
-      onclick={() => void run(clear)}>Effacer</button
+      aria-label={label ? t('settings.secret.action_label', { action: t('settings.secret.clear'), label }) : undefined}
+      onclick={() => void run(clear)}>{t('settings.secret.clear')}</button
     >
   {/if}
 {/if}

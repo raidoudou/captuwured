@@ -56,7 +56,7 @@ pub struct AppState {
     pub config: Mutex<Result<Config, String>>,
     pub host: EngineHost,
     /// The media index, or why it could not be opened (a message in
-    /// French, ready to be shown): the engine and the notification area
+    /// the language in use, ready to be shown): the engine and the notification area
     /// work without it. Use [`AppState::with_library`].
     pub library: Mutex<Result<Library, String>>,
     /// [`Thumbnailer::get`] blocks: not for the UI thread.
@@ -148,7 +148,7 @@ pub fn library_root(config: Option<&Config>) -> Result<PathBuf, CoreError> {
 
 /// What the user is told when the index cannot be opened.
 pub fn library_unavailable(error: &LibraryError) -> String {
-    format!("La bibliothèque n'a pas pu être ouverte : {error}")
+    crate::commands::titled(&crate::i18n::tr("error.library.open", &[]), error)
 }
 
 impl AppState {
@@ -213,7 +213,9 @@ impl AppState {
         &self,
         done: Result<Option<RescanReport>, LibraryError>,
     ) -> Result<Option<RescanReport>, String> {
-        let report = done.map_err(|e| format!("La bibliothèque n'a pas pu être relue : {e}"))?;
+        let report = done.map_err(|e| {
+            crate::commands::titled(&crate::i18n::tr("error.library.rescan", &[]), e)
+        })?;
         if let Some(report) = &report {
             for id in &report.removed {
                 self.thumbs.forget(*id);
@@ -337,12 +339,12 @@ mod tests {
     }
 
     #[test]
-    fn a_library_that_did_not_open_says_so_in_french() {
+    fn a_library_that_did_not_open_says_so() {
         let temp = tempfile::tempdir().unwrap();
         let message = library_unavailable(&LibraryError::NotFound(3));
         assert_eq!(
             message,
-            "La bibliothèque n'a pas pu être ouverte : no media with id 3"
+            "The library couldn't be opened: no media with id 3"
         );
         let state = state(Err(message.clone()), temp.path().join("thumbs"));
         assert_eq!(

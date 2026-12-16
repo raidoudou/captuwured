@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import configFixture from './fixtures/config.json'
 import settingsViewFixture from './fixtures/settings_view.json'
 import {
   DEFAULT_PROFILE,
   FPS_CHOICES,
+  RESOLUTIONS,
+  TRACKS,
   addExclusion,
   estimateWarning,
   fromForm,
@@ -14,10 +16,14 @@ import {
   toForm,
   validate,
   validateOverrides,
+  trackTitle,
   withLibraryDir,
   type SettingsForm,
 } from './settingsForm'
+import { speak } from './testLanguage'
 import type { Config, SettingsView } from './types'
+
+afterEach(() => speak('en'))
 
 /// `Config::default()`, as `settings_get` sends it (contract fixture).
 const defaults = () => structuredClone((settingsViewFixture as SettingsView).config!)
@@ -36,6 +42,17 @@ describe('toForm / fromForm', () => {
     expect(form.codec).toBe('av1')
     expect(form.theme).toBe('dark')
     expect(fromForm(form, config)).toEqual(config)
+  })
+
+  it('carry the language, System by default', () => {
+    const config = defaults()
+    expect(toForm(config).language).toBe('system')
+    config.ui.language = 'fr'
+    const form = toForm(config)
+    expect(form.language).toBe('fr')
+    expect(fromForm(form, config)).toEqual(config)
+    form.language = 'en'
+    expect(fromForm(form, config).ui).toEqual({ theme: 'system', language: 'en' })
   })
 
   it('give back a config with other values untouched', () => {
@@ -62,7 +79,7 @@ describe('toForm / fromForm', () => {
 
   it('expose the five tracks in the order of `Track::ALL`, with their titles', () => {
     const form = toForm(defaults())
-    expect(form.tracks.map((t) => t.title)).toEqual(['Mix', 'Jeu', 'Voix', 'Micro', 'Jeu + Voix + Micro'])
+    expect(form.tracks.map((t) => trackTitle(t.track))).toEqual(['Mix', 'Game', 'Voice', 'Mic', 'Game + Voice + Mic'])
     expect(form.tracks.map((t) => t.track)).toEqual(['mix', 'game', 'voice', 'mic', 'gvm'])
     expect(form.tracks.every((t) => t.on)).toBe(true)
   })
@@ -110,7 +127,7 @@ describe('toForm / fromForm', () => {
     form.hotkeys.hotsample_screenshot = 'Ctrl+F2'
     expect(isDirty(form, toForm(config))).toBe(true)
     expect(hotkeyText(form.hotkeys, 'hotsample_screenshot')).toBe('Ctrl+F2')
-    expect(hotkeyText(config.hotkeys, 'hotsample_screenshot')).toBe('Aucun')
+    expect(hotkeyText(config.hotkeys, 'hotsample_screenshot')).toBe('None')
   })
 
   it('no longer carry a hotsampling switch, only its factor', () => {
@@ -139,7 +156,7 @@ describe('DEFAULT_PROFILE', () => {
 })
 
 describe('withLibraryDir', () => {
-  it('leaves « Déplacer les fichiers existants » unticked when only the folder changes', () => {
+  it('leaves « Move existing files » unticked when only the folder changes', () => {
     const config = defaults()
     const saved = toForm(config)
     const form = withLibraryDir(saved, 'D:\\Clips')
@@ -244,8 +261,8 @@ describe('validate', () => {
     form.buffer_seconds = 3601
     const errors = validate(form)
     expect(Object.keys(errors).sort()).toEqual(['buffer_seconds', 'fps'])
-    expect(errors.buffer_seconds).toBe('Entre 1 et 3600 secondes.')
-    expect(errors.fps).toBe('Entre 1 et 240 images par seconde.')
+    expect(errors.buffer_seconds).toBe('Between 1 and 3600 seconds.')
+    expect(errors.fps).toBe('Between 1 and 240 frames per second.')
   })
 
   it('checks the bitrate only when it is not auto', () => {
@@ -253,7 +270,7 @@ describe('validate', () => {
     form.bitrateMbps = 0
     expect(validate(form)).toEqual({})
     form.bitrateAuto = false
-    expect(validate(form)).toEqual({ bitrate_mbps: 'Entre 1 et 1000 Mbit/s.' })
+    expect(validate(form)).toEqual({ bitrate_mbps: 'Between 1 and 1000 Mbit/s.' })
   })
 
   it('refuses an empty or decimal number', () => {
@@ -270,24 +287,24 @@ describe('validateOverrides', () => {
     expect(validateOverrides({ buffer_seconds: 1, fps: 240, bitrate_mbps: 1000, hotsampling_factor: 4 })).toEqual({})
     expect(validateOverrides({ buffer_seconds: 3600, fps: 1, bitrate_mbps: 1, hotsampling_factor: 2 })).toEqual({})
     expect(validateOverrides({ buffer_seconds: 0, fps: 241, bitrate_mbps: 1001, hotsampling_factor: 5 })).toEqual({
-      buffer_seconds: 'Entre 1 et 3600 secondes.',
-      fps: 'Entre 1 et 240 images par seconde.',
-      bitrate_mbps: 'Entre 1 et 1000 Mbit/s.',
-      hotsampling_factor: 'Un facteur de 2 à 4.',
+      buffer_seconds: 'Between 1 and 3600 seconds.',
+      fps: 'Between 1 and 240 frames per second.',
+      bitrate_mbps: 'Between 1 and 1000 Mbit/s.',
+      hotsampling_factor: 'A factor from 2 to 4.',
     })
   })
 
   it('checks only the keys a profile sets', () => {
     expect(validateOverrides({})).toEqual({})
     expect(validateOverrides({ bitrate_mbps: 'auto' })).toEqual({})
-    expect(validateOverrides({ hotsampling_factor: 1 })).toEqual({ hotsampling_factor: 'Un facteur de 2 à 4.' })
+    expect(validateOverrides({ hotsampling_factor: 1 })).toEqual({ hotsampling_factor: 'A factor from 2 to 4.' })
   })
 })
 
 describe('estimateWarning', () => {
   it('warns above 2 Go', () => {
-    expect(estimateWarning(3e9)).toBe('Le buffer occupera environ 3 Go de mémoire')
-    expect(estimateWarning(2.46e9)).toBe('Le buffer occupera environ 2,5 Go de mémoire')
+    expect(estimateWarning(3e9)).toBe('The buffer will use about 3 GB of memory')
+    expect(estimateWarning(2.46e9)).toBe('The buffer will use about 2.5 GB of memory')
   })
 
   it('says nothing up to 2 Go', () => {
@@ -309,7 +326,7 @@ describe('the share settings in the form', () => {
     expect(written.share).toEqual({ ...config.share, discord_limit_mib: 100 })
     expect(written.profile).toEqual({ ...config.profile, fireshare_public: true })
     form.share.fireshare_url = 'clips.example.com'
-    expect(validate(form)).toEqual({ fireshare_url: 'Une adresse en https:// (ou http://).' })
+    expect(validate(form)).toEqual({ fireshare_url: 'An address starting with https:// (or http://).' })
   })
 
   it('are rebased field by field', () => {
@@ -335,7 +352,7 @@ describe('addExclusion', () => {
   })
 
   it('refuses a duplicate whatever the case', () => {
-    expect(addExclusion(['OBS64.exe'], 'D:/obs/obs64.EXE')).toEqual({ error: 'obs64.EXE est déjà dans la liste.' })
+    expect(addExclusion(['OBS64.exe'], 'D:/obs/obs64.EXE')).toEqual({ error: 'obs64.EXE is already in the list.' })
   })
 
   it('refuses an empty name', () => {
@@ -347,5 +364,27 @@ describe('addExclusion', () => {
 describe('FPS_CHOICES', () => {
   it('offers 90 between 60 and 120', () => {
     expect(FPS_CHOICES).toEqual([30, 60, 90, 120, 144, 180])
+  })
+})
+
+describe('the texts of the settings in French', () => {
+  it('say the checks and the warnings as before', () => {
+    speak('fr')
+    expect(validateOverrides({ buffer_seconds: 0, hotsampling_factor: 5 })).toEqual({
+      buffer_seconds: 'Entre 1 et 3600 secondes.',
+      hotsampling_factor: 'Un facteur de 2 à 4.',
+    })
+    expect(estimateWarning(2.46e9)).toBe('Le buffer occupera environ 2,5 Go de mémoire')
+    const hotkeys = { ...defaults().hotkeys, hotsample_screenshot: '' }
+    expect(hotkeyText(hotkeys, 'hotsample_screenshot')).toBe('Aucun')
+    expect(addExclusion(['a.exe'], 'A.EXE')).toEqual({ error: 'A.EXE est déjà dans la liste.' })
+  })
+
+  it('follow a change of language in the constant tables', () => {
+    expect(RESOLUTIONS[0].label).toBe("Native (the screen's)")
+    expect(TRACKS.map((x) => x.title)).toEqual(['Mix', 'Game', 'Voice', 'Mic', 'Game + Voice + Mic'])
+    speak('fr')
+    expect(RESOLUTIONS[0].label).toBe("Native (celle de l'écran)")
+    expect(TRACKS.map((x) => x.title)).toEqual(['Mix', 'Jeu', 'Voix', 'Micro', 'Jeu + Voix + Micro'])
   })
 })

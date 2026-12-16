@@ -9,7 +9,11 @@ pub mod edit_protocol;
 pub mod editor;
 pub mod exe_icons;
 pub mod exports;
+// No French literal left in the code (the catalogs hold it).
+#[cfg(test)]
+mod french_guard;
 pub mod host;
+pub mod i18n;
 pub mod icons;
 pub mod logging;
 pub mod protocol;
@@ -19,6 +23,7 @@ pub mod status;
 pub mod toasts;
 pub mod tray;
 pub mod windows;
+pub(crate) mod words;
 
 use std::sync::Mutex;
 
@@ -28,6 +33,7 @@ use clipper_core::config::{ConfigPaths, load_config};
 use clipper_library::{Library, Thumbnailer, default_thumbs_dir};
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
+use commands::titled;
 use host::{EngineHost, notify};
 use state::{AppState, LIBRARY_CHANGED, LibraryChange, library_root, library_unavailable};
 use status::Toast;
@@ -42,9 +48,6 @@ const EXPORT_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 /// How long the shares are waited for when the app exits (an upload that
 /// is cut goes on at the next launch).
 const SHARES_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// Title of the message box of an app that cannot start.
-const FATAL_TITLE: &str = "Captuwured ne peut pas démarrer";
 
 /// Whether `args` are those of a launch at Windows startup.
 fn is_autostart<S: AsRef<str>>(args: impl IntoIterator<Item = S>) -> bool {
@@ -64,13 +67,14 @@ pub(crate) fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
 /// process ends.
 fn fatal(message: &str) -> ! {
     tracing::error!("cannot start: {message}");
+    let title = i18n::tr("fatal.title", &[]);
     // SAFETY: both strings are valid, NUL-terminated HSTRINGs that outlive
     // the call; no owner window.
     unsafe {
         MessageBoxW(
             None,
             &HSTRING::from(message),
-            &HSTRING::from(FATAL_TITLE),
+            &HSTRING::from(title),
             MB_OK | MB_ICONERROR,
         );
     }
@@ -113,17 +117,35 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     tracing::info!("Captuwured {} starting", env!("CARGO_PKG_VERSION"));
     log_migration(&migrated);
     // Nothing is created in the new settings folder while the old one
-    // could not be taken over.
-    if let Some(message) = migration_blocks_start(&migrated) {
-        return Err(message.into());
+    // could not be taken over. Told in the language of Windows: the
+    // settings are not read.
+    if migration_blocked(&migrated) {
+        i18n::apply(clipper_core::config::LANGUAGE_SYSTEM);
+        return Err(i18n::tr("fatal.legacy_settings", &[]));
     }
-    clipper_core::init().map_err(|e| format!("FFmpeg : {e}"))?;
     let autostart = is_autostart(std::env::args());
 
-    let paths = ConfigPaths::default_dir().map_err(|e| format!("Dossier des réglages : {e}"))?;
+    let paths = ConfigPaths::default_dir().map_err(|e| {
+        i18n::apply(clipper_core::config::LANGUAGE_SYSTEM);
+        titled(&i18n::tr("fatal.settings_folder", &[]), e)
+    })?;
     let config = load_config(&paths).map_err(|e| e.to_string());
+    // Before anything is shown: the language packs, then the language of
+    // the settings (that of Windows when they cannot be read).
+    i18n::init(&paths.dir.join(i18n::PACKS_DIR));
+    let language = config
+        .as_ref()
+        .map_or(clipper_core::config::LANGUAGE_SYSTEM, |c| c.ui.language.as_str());
+    i18n::apply(language);
+    tracing::info!(
+        "language {} (setting \"{language}\", Windows {:?})",
+        i18n::language(),
+        i18n::windows_ui_language()
+    );
+    // After the language: its failure is told in it.
+    clipper_core::init().map_err(|e| titled("FFmpeg", e))?;
     let root = library_root(config.as_ref().ok())
-        .map_err(|e| format!("Dossier de la bibliothèque : {e}"))?;
+        .map_err(|e| titled(&i18n::tr("fatal.library_folder", &[]), e))?;
     // Set by hand in config.toml (the settings window refuses it): the
     // uninstaller's « delete app data » leaves the clips, but the user should
     // move them.
@@ -138,13 +160,14 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     let library =
         Library::open(&paths.dir.join("library.db"), root).map_err(|e| library_unavailable(&e));
     let library_error = library.as_ref().err().cloned();
-    let thumbs_dir = default_thumbs_dir().map_err(|e| format!("Dossier des miniatures : {e}"))?;
-    let editor_dir =
-        editor::default_editor_dir().map_err(|e| format!("Dossier de l'éditeur : {e}"))?;
+    let thumbs_dir =
+        default_thumbs_dir().map_err(|e| titled(&i18n::tr("fatal.thumbnails_folder", &[]), e))?;
+    let editor_dir = editor::default_editor_dir()
+        .map_err(|e| titled(&i18n::tr("fatal.editor_folder", &[]), e))?;
     // What an editor that was not closed (crash, power cut) left behind.
     editor::clean_leftovers(&editor_dir);
-    let shares_dir =
-        shares::default_shares_dir().map_err(|e| format!("Dossier des partages : {e}"))?;
+    let shares_dir = shares::default_shares_dir()
+        .map_err(|e| titled(&i18n::tr("fatal.shares_folder", &[]), e))?;
     app.manage(AppState {
         paths: paths.clone(),
         config: Mutex::new(config.clone()),
@@ -166,7 +189,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
 
     tray::create(app, &state.host.status(), &state.host.hotkeys())
-        .map_err(|e| format!("Zone de notification : {e}"))?;
+        .map_err(|e| titled(&i18n::tr("fatal.tray", &[]), e))?;
     icons::watch(app);
     if let Some(message) = &library_error {
         tracing::error!("{message}");
@@ -216,11 +239,6 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Told when the settings of the app's former name could not be taken
-/// over (its folder in use, by that app still running most likely).
-const SETTINGS_LEFT_BEHIND: &str =
-    "Fermez Raidtech Clipper, puis relancez Captuwured : ses réglages n'ont pas pu être repris.";
-
 /// What the move of the folders of the app's former name did, in the log.
 fn log_migration(migrated: &clipper_core::app_dirs::LegacyMigration) {
     use clipper_core::app_dirs::DirMigration;
@@ -234,16 +252,13 @@ fn log_migration(migrated: &clipper_core::app_dirs::LegacyMigration) {
     }
 }
 
-/// Why the app must not start after the move of the old folders: the
+/// Whether the app must not start after the move of the old folders: the
 /// settings folder of the former name is still there and was not taken
-/// over (a new, empty one would hide it for good). A cache folder that
-/// stays behind only goes to the log.
-fn migration_blocks_start(
-    migrated: &clipper_core::app_dirs::LegacyMigration,
-) -> Option<&'static str> {
-    migrated
-        .settings_left_behind()
-        .then_some(SETTINGS_LEFT_BEHIND)
+/// over (its folder in use, by that app still running most likely; a new,
+/// empty one would hide it for good). The user is told `fatal.legacy_settings`.
+/// A cache folder that stays behind only goes to the log.
+fn migration_blocked(migrated: &clipper_core::app_dirs::LegacyMigration) -> bool {
+    migrated.settings_left_behind()
 }
 
 /// The page the window opens on at start: the settings when `config.toml`
@@ -331,6 +346,7 @@ pub fn run() {
             commands::settings::profile_save,
             commands::settings::profile_delete,
             commands::settings::hotkeys_check,
+            commands::settings::language_get,
             commands::engine::hotkeys_suspend,
             commands::engine::engine_request,
             commands::engine::engine_status,
@@ -421,11 +437,15 @@ mod tests {
             roaming: Some(failed()),
             local: None,
         };
+        assert!(migration_blocked(&migrated));
         assert_eq!(
-            migration_blocks_start(&migrated),
-            Some(
-                "Fermez Raidtech Clipper, puis relancez Captuwured : ses réglages n'ont pas pu être repris."
-            )
+            i18n::tr("fatal.legacy_settings", &[]),
+            "Close Raidtech Clipper, then start Captuwured again: its settings could not be carried over."
+        );
+        i18n::set_language("fr");
+        assert_eq!(
+            i18n::tr("fatal.legacy_settings", &[]),
+            "Fermez Raidtech Clipper, puis relancez Captuwured : ses réglages n'ont pas pu être repris."
         );
     }
 
@@ -435,7 +455,7 @@ mod tests {
             roaming: None,
             local: Some(failed()),
         };
-        assert_eq!(migration_blocks_start(&local_only), None);
+        assert!(!migration_blocked(&local_only));
         let installed = LegacyMigration {
             roaming: Some(DirMigration::Moved {
                 from: PathBuf::from("a"),
@@ -445,8 +465,8 @@ mod tests {
                 legacy: PathBuf::from("c"),
             }),
         };
-        assert_eq!(migration_blocks_start(&installed), None);
-        assert_eq!(migration_blocks_start(&LegacyMigration::default()), None);
+        assert!(!migration_blocked(&installed));
+        assert!(!migration_blocked(&LegacyMigration::default()));
     }
 
     #[test]

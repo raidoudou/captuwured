@@ -1,9 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   formatBufferLength,
   formatBytes,
-  formatCount,
   formatDuration,
   formatResolution,
   formatTakenAt,
@@ -12,6 +11,9 @@ import {
   stem,
   stripExtension,
 } from './format'
+import { spaces, speak } from './testLanguage'
+
+afterEach(() => speak('en'))
 
 describe('formatDuration', () => {
   it('writes minutes and seconds', () => {
@@ -31,64 +33,75 @@ describe('formatDuration', () => {
 })
 
 describe('formatBytes', () => {
-  it('uses powers of 1 000 and a decimal comma', () => {
-    expect(formatBytes(12_300_000)).toBe('12,3 Mo')
-    expect(formatBytes(1_200_000_000)).toBe('1,2 Go')
-    expect(formatBytes(850_000)).toBe('850 ko')
-    expect(formatBytes(750_000_000)).toBe('750 Mo')
+  it('uses powers of 1 000 and one decimal', () => {
+    expect(formatBytes(12_300_000)).toBe('12.3 MB')
+    expect(formatBytes(1_200_000_000)).toBe('1.2 GB')
+    expect(formatBytes(850_000)).toBe('850 kB')
+    expect(formatBytes(750_000_000)).toBe('750 MB')
   })
 
   it('writes small sizes in bytes', () => {
-    expect(formatBytes(0)).toBe('0 o')
-    expect(formatBytes(999)).toBe('999 o')
+    expect(formatBytes(0)).toBe('0 B')
+    expect(formatBytes(999)).toBe('999 B')
   })
 
   it('drops a decimal that is zero', () => {
-    expect(formatBytes(2_000_000)).toBe('2 Mo')
+    expect(formatBytes(2_000_000)).toBe('2 MB')
   })
 
   it('goes to the next unit when rounding reaches 1 000', () => {
-    expect(formatBytes(999_999)).toBe('1 Mo')
-    expect(formatBytes(999_960_000)).toBe('1 Go')
+    expect(formatBytes(999_999)).toBe('1 MB')
+    expect(formatBytes(999_960_000)).toBe('1 GB')
   })
 
   it('goes up to terabytes', () => {
+    expect(formatBytes(1_500_000_000_000)).toBe('1.5 TB')
+  })
+
+  it('writes French units with a decimal comma', () => {
+    speak('fr')
+    expect(formatBytes(12_300_000)).toBe('12,3 Mo')
+    expect(formatBytes(850_000)).toBe('850 ko')
+    expect(formatBytes(999)).toBe('999 o')
     expect(formatBytes(1_500_000_000_000)).toBe('1,5 To')
   })
 })
 
 describe('formatTakenAt', () => {
   it('writes the day, the short month, the year and the time', () => {
-    expect(formatTakenAt('2026-12-12 21:04:33')).toBe('12 déc. 2026 · 21:04')
-    expect(formatTakenAt('2026-03-07 09:04:05')).toBe('7 mars 2026 · 09:04')
-    expect(formatTakenAt('2026-08-01 00:00:00')).toBe('1 août 2026 · 00:00')
+    expect(spaces(formatTakenAt('2026-12-12 21:04:33'))).toBe('Dec 12, 2026 · 9:04 PM')
+    expect(spaces(formatTakenAt('2026-03-07 09:04:05'))).toBe('Mar 7, 2026 · 9:04 AM')
+    expect(spaces(formatTakenAt('2026-08-01 00:00:00'))).toBe('Aug 1, 2026 · 12:00 AM')
   })
 
   it('leaves out the current year when given it', () => {
+    expect(spaces(formatTakenAt('2026-12-12 21:04:33', 2026))).toBe('Dec 12 · 9:04 PM')
+    expect(spaces(formatTakenAt('2025-12-12 21:04:33', 2026))).toBe('Dec 12, 2025 · 9:04 PM')
+  })
+
+  it('writes French dates as before', () => {
+    speak('fr')
+    expect(formatTakenAt('2026-12-12 21:04:33')).toBe('12 déc. 2026 · 21:04')
+    expect(formatTakenAt('2026-03-07 09:04:05')).toBe('7 mars 2026 · 09:04')
+    expect(formatTakenAt('2026-08-01 00:00:00')).toBe('1 août 2026 · 00:00')
     expect(formatTakenAt('2026-12-12 21:04:33', 2026)).toBe('12 déc. · 21:04')
-    expect(formatTakenAt('2025-12-12 21:04:33', 2026)).toBe('12 déc. 2025 · 21:04')
+  })
+
+  it('follows a change of language', () => {
+    expect(spaces(formatTakenAt('2026-12-12 21:04:33', 2026))).toBe('Dec 12 · 9:04 PM')
+    speak('fr')
+    expect(formatTakenAt('2026-12-12 21:04:33', 2026)).toBe('12 déc. · 21:04')
   })
 
   it('gives back what it cannot read', () => {
-    expect(formatTakenAt('hier')).toBe('hier')
+    expect(formatTakenAt('yesterday')).toBe('yesterday')
+    expect(formatTakenAt('2026-13-01 10:00:00')).toBe('2026-13-01 10:00:00')
   })
 })
 
 describe('formatResolution', () => {
   it('writes width × height', () => {
     expect(formatResolution(3440, 1440)).toBe('3440×1440')
-  })
-})
-
-describe('formatCount', () => {
-  it('agrees the word with the number', () => {
-    expect(formatCount(0, 'élément', 'éléments')).toBe('0 élément')
-    expect(formatCount(1, 'élément', 'éléments')).toBe('1 élément')
-    expect(formatCount(2, 'élément', 'éléments')).toBe('2 éléments')
-  })
-
-  it('groups thousands with a narrow space', () => {
-    expect(formatCount(5000, 'élément', 'éléments')).toBe('5 000 éléments')
   })
 })
 

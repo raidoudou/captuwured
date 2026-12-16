@@ -16,7 +16,7 @@ use clipper_upload::fireshare::{
     ChunkState, Fireshare, ID_PREFIX_BYTES, PublicError, UploadMeta, UploadOutcome, image_id,
     video_id,
 };
-use clipper_upload::{Control, Http, Throttle, UploadError};
+use clipper_upload::{Control, Http, HttpStatus, Problem, Throttle, UploadError};
 use multipart::{field, fields, text};
 use server::{Reply, Server};
 
@@ -535,11 +535,9 @@ fn wait_link_gives_up_after_max() {
 
     assert!(started.elapsed() < Duration::from_secs(3));
     assert!(error.is_transient(), "{error:?}");
-    assert!(
-        error
-            .to_string()
-            .contains("Fireshare n'a pas encore publié la vidéo"),
-        "{error}"
+    assert_eq!(
+        error.problem(),
+        Some(&Problem::NotPublished { image: false })
     );
     assert!(!server.requests().is_empty());
 }
@@ -576,12 +574,13 @@ fn an_image_uses_image_id_and_a_503_is_explained() {
     let error = with_ctl(|ctl| fireshare.upload(&http(), &path, &image, &mut state("s", 0), ctl))
         .unwrap_err();
 
-    match error {
-        UploadError::Permanent { title, .. } => {
-            assert_eq!(title, "Votre Fireshare n'accepte pas les images")
-        }
-        other => panic!("{other:?}"),
-    }
+    assert_eq!(
+        error,
+        UploadError::Permanent(Problem::ImagesRefused(HttpStatus {
+            code: 503,
+            body: "IMAGE_DIRECTORY is not configured.".into()
+        }))
+    );
     let fields = fields(&server.requests()[0]);
     assert_eq!(
         field(&fields, "file").unwrap().file_name.as_deref(),
@@ -601,16 +600,22 @@ fn an_old_fireshare_says_update() {
     let error =
         with_ctl(|ctl| fireshare.upload(&http(), &path, &meta(None), &mut state("s", 0), ctl))
             .unwrap_err();
-    match error {
-        UploadError::Permanent { title, .. } => assert_eq!(title, "Mettez Fireshare à jour"),
-        other => panic!("{other:?}"),
-    }
+    assert_eq!(
+        error,
+        UploadError::Permanent(Problem::FireshareOutdated(HttpStatus {
+            code: 404,
+            body: "Not Found".into()
+        }))
+    );
 
     let error = fireshare.check(&http()).unwrap_err();
-    match error {
-        UploadError::Permanent { title, .. } => assert_eq!(title, "Mettez Fireshare à jour"),
-        other => panic!("{other:?}"),
-    }
+    assert!(
+        matches!(
+            error,
+            UploadError::Permanent(Problem::FireshareOutdated(HttpStatus { code: 404, .. }))
+        ),
+        "{error:?}"
+    );
 }
 
 #[test]

@@ -40,7 +40,7 @@
       "format": "vertical_crop",
       "height": 1920,
       "max_duration_s": null,
-      "name": "Vertical · rognage",
+      "name": "Vertical · crop",
       "video_bitrate_bps": null,
       "width": 1080
     },
@@ -50,7 +50,7 @@
       "format": "vertical_blur",
       "height": 1920,
       "max_duration_s": null,
-      "name": "Vertical · fond flou",
+      "name": "Vertical · blurred background",
       "video_bitrate_bps": null,
       "width": 1080
     }

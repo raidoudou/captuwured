@@ -15,10 +15,11 @@
     shareSettings,
     type Unlisten,
   } from '../lib/api'
+  import { t } from '../lib/i18n.svelte'
   import { displayName, findProfile, sameOverrides } from '../lib/profileForm'
   import type { EngineStatus, GameProfile, GameTile, ProfileOverrides, ShareConfig } from '../lib/types'
   import ProfileEditor, { type ProfileDraft } from '../settings/ProfileEditor.svelte'
-  import { isDesktop } from './tiles'
+  import { gameLabel, isDesktop } from './tiles'
 
   // The tab Profil of the page of a game: its profile (`ProfileEditor`), or,
   // without one, the way to make it. Saved on its own, as in the settings:
@@ -148,7 +149,7 @@
   async function create() {
     createError = null
     try {
-      const exe = await pickExe(`Exécutable de ${tile.game}`)
+      const exe = await pickExe(t('games.pick_exe_of', { game: gameLabel(tile.game) }))
       if (!exe) return
       creating = true
       // Named after the folder: the tile finds its profile whatever the
@@ -174,14 +175,14 @@
     {#if loadError}
       <div class="msg danger" role="alert">
         <Icon name="warn" size={14} />
-        <span class="grow"><b>Le profil n'est pas disponible.</b> <span class="detail">{loadError}</span></span>
-        <button class="btn" onclick={load}>Réessayer</button>
+        <span class="grow"><b>{t('games.profile.unavailable')}</b> <span class="detail">{loadError}</span></span>
+        <button class="btn" onclick={load}>{t('common.retry')}</button>
       </div>
     {:else if !profiles}
-      <p class="muted" role="status">Lecture du profil…</p>
+      <p class="muted" role="status">{t('games.profile.loading')}</p>
     {:else if profile && draft}
       <p class="lead">
-        Ce que ce jeu change du profil par défaut (Réglages, Enregistrement) ; le reste en hérite.
+        {t('games.profile.lead')}
       </p>
       <ProfileEditor
         uid="game-profile"
@@ -204,19 +205,16 @@
     {:else if isDesktop(tile.game)}
       <div class="none">
         <Icon name="monitor" size={32} weight={1.2} />
-        <h2 class="display">Le bureau suit le profil par défaut.</h2>
-        <p>Ce qui s'enregistre hors d'un jeu prend les réglages d'Enregistrement.</p>
+        <h2 class="display">{t('games.profile.desktop.title')}</h2>
+        <p>{t('games.profile.desktop.text')}</p>
       </div>
     {:else}
       <div class="none">
         <Icon name="gear" size={32} weight={1.2} />
-        <h2 class="display">Ce jeu n'a pas encore de profil.</h2>
-        <p>
-          Il prend le profil par défaut. Un profil se crée tout seul quand le jeu est détecté ; vous pouvez aussi
-          choisir son exécutable.
-        </p>
+        <h2 class="display">{t('games.profile.none.title')}</h2>
+        <p>{t('games.profile.none.text')}</p>
         <button class="btn pri" disabled={creating} aria-busy={creating} onclick={create}
-          ><Icon name="folder" size={14} />{creating ? 'Création…' : 'Créer le profil…'}</button
+          ><Icon name="folder" size={14} />{creating ? t('games.profile.creating') : t('games.profile.create')}</button
         >
         <p class="err" aria-live="polite">{#if createError}<Icon name="warn" size={13} />{createError}{/if}</p>
       </div>
@@ -236,14 +234,13 @@
     aria-labelledby="gpdel-t"
     aria-describedby="gpdel-d"
   >
-    <h2 id="gpdel-t" class="display">Supprimer le profil de {displayName(target)} ?</h2>
+    <h2 id="gpdel-t" class="display">{t('games.profile.delete.title', { game: displayName(target) })}</h2>
     <p id="gpdel-d">
-      Le fichier va dans la corbeille de Windows ; vous pourrez l'y restaurer. Le jeu reprend le profil par défaut, et
-      un nouveau profil vide sera créé à sa prochaine détection.
+      {t('games.profile.delete.text')}
     </p>
     <div class="actions">
-      <button class="btn danger" disabled={deleting} onclick={remove}>Mettre à la corbeille</button>
-      <button class="btn" data-cancel onclick={() => (confirming = false)}>Annuler</button>
+      <button class="btn danger" disabled={deleting} onclick={remove}>{t('library.action.delete')}</button>
+      <button class="btn" data-cancel onclick={() => (confirming = false)}>{t('common.cancel')}</button>
     </div>
   </dialog>
 {/if}

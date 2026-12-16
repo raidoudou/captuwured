@@ -157,6 +157,6 @@ fn an_unknown_id_is_kept() {
     assert!(report.moved.is_empty());
     assert_eq!(
         report.kept,
-        vec![(9999, "no media with id 9999".to_string())]
+        vec![(9999, clipper_library::AssignKept::NotFound)]
     );
 }

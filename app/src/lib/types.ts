@@ -269,7 +269,29 @@ export interface Config {
   /// The default profile, inherited by every game.
   profile: ProfileOverrides
   share: ShareConfig
-  ui: { theme: Theme }
+  /// `language`: `system` (that of Windows) or a code (`en`, `fr`, a pack's).
+  ui: { theme: Theme; language: string }
+}
+
+/// `LanguageChoice`: a language of the Settings list.
+export interface LanguageChoice {
+  code: string
+  /// Its own name (`English`, `Français`).
+  name: string
+}
+
+/// `LanguageView` of `language_get`; payload of `language-changed`.
+export interface LanguageView {
+  /// The language in use.
+  code: string
+  /// The language `system` stands for now.
+  system: string
+  /// English, French, then the packs.
+  languages: LanguageChoice[]
+  /// The texts of `code`, by key.
+  catalog: Record<string, string>
+  /// The English texts, for the keys `catalog` lacks.
+  fallback: Record<string, string>
 }
 
 /// `SettingsView` of `settings_get` / `settings_save` / `settings_reset`.
@@ -483,6 +505,15 @@ export interface TrackView {
   url: string
   /// 1 000 levels from 0 to 255 over the length of the clip.
   waveform: number[]
+}
+
+/// `CommandError`: the error of a command that says what happened by a code
+/// (`editor_load`), with its text in the language in use. Other commands
+/// fail with the text alone.
+export interface CommandError {
+  /// `null`: a plain error, to show.
+  code: string | null
+  message: string
 }
 
 /// `EditorView` of `editor_load`. The URLs (`edit` protocol) are those of

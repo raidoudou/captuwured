@@ -3,14 +3,21 @@
 // `verticalFrame` and `fitCrop` are those of `clipper-edit/src/filters.rs`
 // (even sizes, inside the image), so what is drawn is what is exported.
 
+import { t } from '../lib/i18n.svelte'
 import type { Rect } from '../lib/types'
 
 /// The smallest crop, in pixels of the clip.
 export const MIN_CROP = 64
 
-/// The proportions offered by « Rogner… » (`null`: free).
-export const ASPECTS: { label: string; ratio: number | null }[] = [
-  { label: 'Libre', ratio: null },
+/// The proportions offered by « Crop… » (`null`: free). « Free » is a
+/// getter: in the language in use.
+export const ASPECTS: readonly { readonly label: string; readonly ratio: number | null }[] = [
+  {
+    get label() {
+      return t('editor.crop.free')
+    },
+    ratio: null,
+  },
   { label: '16:9', ratio: 16 / 9 },
   { label: '4:3', ratio: 4 / 3 },
   { label: '1:1', ratio: 1 },

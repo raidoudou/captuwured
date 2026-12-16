@@ -26,10 +26,21 @@ pub enum ShareAudio {
     StripVoice,
 }
 
-/// Why a share copy cannot be made: a French message for the user.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct ShareRefusal(pub String);
+/// Why a share copy cannot be made; the app tells the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ShareRefusal {
+    /// The clip has no duration that can be read.
+    #[error("the clip has no readable duration")]
+    NoDuration,
+    /// Too long for Discord even at the lowest tier: to be cut in the
+    /// editor, or shared to Fireshare.
+    #[error("too long for Discord")]
+    TooLongForDiscord,
+    /// The voice and the microphone cannot be left out: the clip has no
+    /// Game track (to be shared from the editor).
+    #[error("no game track to share without the voice")]
+    NoGameTrack,
+}
 
 /// Highest height of a share copy, and of a Discord copy of the first tier.
 const MAX_HEIGHT: u32 = 1080;
@@ -50,11 +61,6 @@ const DISCORD_1080_BPS: u64 = 2_500_000;
 /// Lowest video bitrate of a Discord copy at most 720 high, 30 fps; below,
 /// the clip is refused.
 const DISCORD_720_BPS: u64 = 1_000_000;
-
-const TOO_LONG_FOR_DISCORD: &str =
-    "Trop long pour Discord, coupez-le dans l'éditeur ou partagez vers Fireshare";
-const NO_DURATION: &str = "Ce clip n'a pas de durée lisible : impossible de le partager.";
-const NO_GAME_TRACK: &str = "Impossible de retirer la voix et le micro : ce clip n'a pas de piste Jeu. Partagez-le depuis l'éditeur pour choisir le son.";
 
 /// The plan of the share copy `copy` of the whole clip `info`, named after
 /// `source_stem` (the name of the clip without extension): precise, H.264,
@@ -81,7 +87,7 @@ pub fn share_plan(
     rate_scale: f32,
 ) -> Result<ExportPlan, ShareRefusal> {
     if info.duration_us <= 0 {
-        return Err(ShareRefusal(NO_DURATION.into()));
+        return Err(ShareRefusal::NoDuration);
     }
     let duration_us = info.duration_us;
     let source = audio_source(info, audio)?;
@@ -101,7 +107,7 @@ pub fn share_plan(
             } else if tier >= DISCORD_720_BPS {
                 (720, 30)
             } else {
-                return Err(ShareRefusal(TOO_LONG_FOR_DISCORD.into()));
+                return Err(ShareRefusal::TooLongForDiscord);
             };
             Some((room, max_height, max_fps))
         }
@@ -182,9 +188,7 @@ fn audio_source(info: &SourceInfo, audio: ShareAudio) -> Result<Option<usize>, S
         ShareAudio::Default => Ok(find(Track::Mix)
             .or(info.gvm_stream)
             .or_else(|| find(Track::Game))),
-        ShareAudio::StripVoice => find(Track::Game)
-            .map(Some)
-            .ok_or_else(|| ShareRefusal(NO_GAME_TRACK.into())),
+        ShareAudio::StripVoice => find(Track::Game).map(Some).ok_or(ShareRefusal::NoGameTrack),
     }
 }
 
@@ -412,11 +416,7 @@ mod tests {
     fn a_clip_too_long_for_discord_is_refused() {
         // 5 minutes at 10 MiB.
         let refused = discord(&info(1920, 1080, 300, &recording()), 10 * MIB).unwrap_err();
-        assert_eq!(
-            refused.0,
-            "Trop long pour Discord, coupez-le dans l'éditeur ou partagez vers Fireshare"
-        );
-        assert_eq!(refused.to_string(), refused.0);
+        assert_eq!(refused, ShareRefusal::TooLongForDiscord);
     }
 
     #[test]
@@ -472,7 +472,6 @@ mod tests {
 
     #[test]
     fn strip_voice_without_a_game_track_is_refused() {
-        let message = "Impossible de retirer la voix et le micro : ce clip n'a pas de piste Jeu. Partagez-le depuis l'éditeur pour choisir le son.";
         for tracks in [
             vec![(MIX, Track::Mix), (VOICE, Track::Voice)],
             vec![(GVM, Track::GameVoiceMic)],
@@ -492,7 +491,7 @@ mod tests {
                     1.0,
                 )
                 .unwrap_err();
-                assert_eq!(refused.0, message, "{tracks:?} {copy:?}");
+                assert_eq!(refused, ShareRefusal::NoGameTrack, "{tracks:?} {copy:?}");
             }
         }
     }
@@ -500,7 +499,7 @@ mod tests {
     #[test]
     fn discord_stem_replaces_other_suffixes() {
         assert_eq!(
-            discord_stem("Jeu 2026-12-13 21-04-00 (édité) (2)"),
+            discord_stem("Jeu 2026-12-13 21-04-00 (edited) (2)"),
             "Jeu 2026-12-13 21-04-00 (Discord)"
         );
         assert_eq!(
@@ -589,10 +588,7 @@ mod tests {
                 1.0,
             )
             .unwrap_err();
-            assert_eq!(
-                refused.0,
-                "Ce clip n'a pas de durée lisible : impossible de le partager."
-            );
+            assert_eq!(refused, ShareRefusal::NoDuration);
             let mut negative = info(1920, 1080, 10, &recording());
             negative.duration_us = -1;
             assert!(
@@ -606,8 +602,8 @@ mod tests {
     fn export_stems_drop_the_discord_suffix() {
         use crate::model::FormatKind;
         assert_eq!(
-            crate::export_stem("X (Discord)", FormatKind::Original),
-            "X (édité)"
+            crate::export_stem("X (Discord)", FormatKind::Original, "edited"),
+            "X (edited)"
         );
         assert_eq!(crate::DISCORD, " (Discord)");
     }

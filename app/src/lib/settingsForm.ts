@@ -3,17 +3,32 @@
 // `[profile]` left out, an AV1 codec, a value the form does not show) stays
 // as it was.
 
+import { formatNumber, t } from './i18n.svelte'
 import { applyShareForm, rebaseShare, toShareForm, validateShare, type ShareForm } from './shareForm'
 import type { Codec, Config, HotkeyConfig, ProfileOverrides, Resolution, Theme, Track } from './types'
 
+/// A track and its title in the language in use (a getter: it follows a
+/// change of language).
+const track = (id: Track, title: () => string): { readonly track: Track; readonly title: string } => ({
+  track: id,
+  get title() {
+    return title()
+  },
+})
+
 /// `Track::ALL` with the titles of `Track::title`, in MP4 order.
-export const TRACKS: readonly { track: Track; title: string }[] = [
-  { track: 'mix', title: 'Mix' },
-  { track: 'game', title: 'Jeu' },
-  { track: 'voice', title: 'Voix' },
-  { track: 'mic', title: 'Micro' },
-  { track: 'gvm', title: 'Jeu + Voix + Micro' },
+export const TRACKS: readonly { readonly track: Track; readonly title: string }[] = [
+  track('mix', () => t('profile.track.mix')),
+  track('game', () => t('profile.track.game')),
+  track('voice', () => t('profile.track.voice')),
+  track('mic', () => t('profile.track.mic')),
+  track('gvm', () => t('profile.track.gvm')),
 ]
+
+/// The title of a track, in the language in use.
+export function trackTitle(id: Track): string {
+  return TRACKS.find((x) => x.track === id)?.title ?? id
+}
 
 /// The values of `Profile::builtin()` (the `[profile]` of the model, checked
 /// against the contract fixture): shown for a key `[profile]` leaves out.
@@ -26,14 +41,14 @@ export const DEFAULT_PROFILE = {
   hotsampling_factor: 2,
   mic: true,
   resolution: 'native',
-  tracks: TRACKS.map((t) => t.track),
+  tracks: TRACKS.map((x) => x.track),
   voice: true,
 } as const satisfies ProfileOverrides
 
-/// A hotkey as the settings show it: its combination, or « Aucun » for the
+/// A hotkey as the settings show it: its combination, or « None » for the
 /// enlarged screenshot left without one (empty; the others always have one).
 export function hotkeyText(hotkeys: HotkeyConfig, which: keyof HotkeyConfig): string {
-  return hotkeys[which].trim() || 'Aucun'
+  return hotkeys[which].trim() || t('settings.hotkeys.none')
 }
 
 /// The bitrate shown when « Auto » is turned off and none was set.
@@ -47,13 +62,20 @@ export const FPS_CHOICES = [30, 60, 90, 120, 144, 180]
 /// name alone), or why not: empty, or already there whatever the case.
 export function addExclusion(exclude: readonly string[], path: string): { list: string[] } | { error: string } {
   const exe = path.trim().split(/[\\/]/).pop()!.trim()
-  if (!exe) return { error: "Aucun nom d'exécutable." }
-  if (exclude.some((x) => x.toLowerCase() === exe.toLowerCase())) return { error: `${exe} est déjà dans la liste.` }
+  if (!exe) return { error: t('settings.detection.error.no_name') }
+  if (exclude.some((x) => x.toLowerCase() === exe.toLowerCase()))
+    return { error: t('settings.detection.error.already', { exe }) }
   return { list: [...exclude, exe] }
 }
 
-export const RESOLUTIONS: readonly { value: Resolution; label: string }[] = [
-  { value: 'native', label: "Native (celle de l'écran)" },
+/// The resolutions offered; « Native » is a getter, in the language in use.
+export const RESOLUTIONS: readonly { readonly value: Resolution; readonly label: string }[] = [
+  {
+    value: 'native',
+    get label() {
+      return t('settings.recording.resolution.native')
+    },
+  },
   { value: '2160p', label: '2160p' },
   { value: '1440p', label: '1440p' },
   { value: '1080p', label: '1080p' },
@@ -66,6 +88,8 @@ export const RESOLUTIONS: readonly { value: Resolution; label: string }[] = [
 /// `settings_save` beside the `Config`.
 export interface SettingsForm {
   theme: Theme
+  /// `system` or a language code (`en`, `fr`, a pack's).
+  language: string
   /// `null`: the default folder.
   library_dir: string | null
   autostart: boolean
@@ -82,7 +106,9 @@ export interface SettingsForm {
   bitrateAuto: boolean
   bitrateMbps: number
   codec: Codec
-  tracks: { track: Track; title: string; on: boolean }[]
+  /// The title of a track is `trackTitle(track)`: not kept in the form, so
+  /// that it follows the language.
+  tracks: { track: Track; on: boolean }[]
   mic: boolean
   voice: boolean
   /// For the enlarged screenshot hotkey.
@@ -97,6 +123,7 @@ export function toForm(config: Config, autostart = false): SettingsForm {
   const p = { ...DEFAULT_PROFILE, ...config.profile }
   return {
     theme: config.ui.theme,
+    language: config.ui.language,
     library_dir: config.library_dir,
     autostart,
     moveFiles: false,
@@ -110,7 +137,7 @@ export function toForm(config: Config, autostart = false): SettingsForm {
     bitrateAuto: p.bitrate_mbps === 'auto',
     bitrateMbps: p.bitrate_mbps === 'auto' ? DEFAULT_MBPS : p.bitrate_mbps,
     codec: p.codec,
-    tracks: TRACKS.map((t) => ({ ...t, on: p.tracks.includes(t.track) })),
+    tracks: TRACKS.map((x) => ({ track: x.track, on: p.tracks.includes(x.track) })),
     mic: p.mic,
     voice: p.voice,
     hotsampling_factor: p.hotsampling_factor,
@@ -153,7 +180,7 @@ export function fromForm(form: SettingsForm, base: Config): Config {
     hotkeys: { ...form.hotkeys },
     screenshots: { ...base.screenshots, clipboard: form.clipboard },
     detection: { ...base.detection, exclude: [...form.exclude] },
-    ui: { ...base.ui, theme: form.theme },
+    ui: { ...base.ui, theme: form.theme, language: form.language },
   }
 }
 
@@ -193,23 +220,25 @@ export function isDirty(form: SettingsForm, saved: SettingsForm): boolean {
   return comparable(form) !== comparable(saved)
 }
 
+/// The bounds of `ProfileOverrides::validate`, and the text that says them
+/// (called when the check runs: in the language in use).
 const BOUNDS = {
-  buffer_seconds: [1, 3600, 'Entre 1 et 3600 secondes.'],
-  fps: [1, 240, 'Entre 1 et 240 images par seconde.'],
-  bitrate_mbps: [1, 1000, 'Entre 1 et 1000 Mbit/s.'],
-  hotsampling_factor: [2, 4, 'Un facteur de 2 à 4.'],
+  buffer_seconds: [1, 3600, () => t('settings.error.buffer_seconds', { min: 1, max: 3600 })],
+  fps: [1, 240, () => t('settings.error.fps', { min: 1, max: 240 })],
+  bitrate_mbps: [1, 1000, () => t('settings.error.bitrate', { min: 1, max: 1000 })],
+  hotsampling_factor: [2, 4, () => t('settings.error.hotsampling_factor', { min: 2, max: 4 })],
 } as const
 
-/// The checks of `ProfileOverrides::validate` (same bounds), in French, by
-/// key: only the keys `o` sets are checked. For the default profile here and
-/// the game profiles.
+/// The checks of `ProfileOverrides::validate` (same bounds), in the language
+/// in use, by key: only the keys `o` sets are checked. For the default
+/// profile here and the game profiles.
 export function validateOverrides(o: Partial<ProfileOverrides>): Record<string, string> {
   const errors: Record<string, string> = {}
   for (const [key, [min, max, message]] of Object.entries(BOUNDS)) {
     if (!(key in o)) continue
     const value = o[key as keyof typeof BOUNDS]
     if (value === 'auto') continue
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) errors[key] = message
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) errors[key] = message()
   }
   return errors
 }
@@ -230,10 +259,9 @@ export function validate(form: SettingsForm): Record<string, string> {
 /// Above this, the memory of the buffer is worth a warning.
 const LARGE_BUFFER_BYTES = 2e9
 
-/// `Le buffer occupera environ 3 Go de mémoire` above 2 Go (powers of 1 000,
-/// as `formatBytes`); `null` up to there.
+/// `The buffer will use about 2.5 GB of memory` above 2 GB (powers of
+/// 1 000, as `formatBytes`); `null` up to there.
 export function estimateWarning(bytes: number): string | null {
   if (bytes <= LARGE_BUFFER_BYTES) return null
-  const gigabytes = String(Math.round(bytes / 1e8) / 10).replace('.', ',')
-  return `Le buffer occupera environ ${gigabytes} Go de mémoire`
+  return t('settings.recording.buffer.large', { size: formatNumber(Math.round(bytes / 1e8) / 10) })
 }

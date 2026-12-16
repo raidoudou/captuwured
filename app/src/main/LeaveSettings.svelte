@@ -1,13 +1,20 @@
 <script lang="ts">
   import { onMount } from 'svelte'
 
+  import { t } from '../lib/i18n.svelte'
+
   // Another page asked while the settings (or the profile of a game) have
   // changes not saved. `text`: what would be lost.
   let {
-    text = 'Vos modifications des réglages seront perdues.',
+    text,
     onleave,
     onclose,
-  }: { text?: string; onleave: () => void; onclose: () => void } = $props()
+  }: {
+    /// What would be lost; the settings' changes by default.
+    text?: string
+    onleave: () => void
+    onclose: () => void
+  } = $props()
 
   let dialog: HTMLDialogElement
   let cancel: HTMLButtonElement
@@ -26,17 +33,17 @@
   aria-labelledby="leave-title"
   aria-describedby="leave-text"
 >
-  <h2 id="leave-title" class="display">Quitter sans enregistrer ?</h2>
-  <p id="leave-text">{text}</p>
+  <h2 id="leave-title" class="display">{t('app.leave.title')}</h2>
+  <p id="leave-text">{text ?? t('app.leave.settings')}</p>
   <div class="actions">
     <button
       class="btn danger"
       onclick={() => {
         leave = true
         dialog.close()
-      }}>Quitter</button
+      }}>{t('app.leave.confirm')}</button
     >
-    <button class="btn" bind:this={cancel} onclick={() => dialog.close()}>Annuler</button>
+    <button class="btn" bind:this={cancel} onclick={() => dialog.close()}>{t('common.cancel')}</button>
   </div>
 </dialog>
 

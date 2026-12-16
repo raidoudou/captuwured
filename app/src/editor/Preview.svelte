@@ -2,6 +2,7 @@
   import { onMount, type Snippet } from 'svelte'
 
   import { editorProxy, onEditorProxyProgress, type Unlisten } from '../lib/api'
+  import { formatNumber, t } from '../lib/i18n.svelte'
   import type { EditFormat, EditorView } from '../lib/types'
   import { formatTag } from './edit'
   import type { Player } from './player'
@@ -73,7 +74,7 @@
       proxy = 'ready'
       src = url
     } catch (e) {
-      if (!gone) failure = `La vidéo ne peut pas être lue dans cette fenêtre. ${String(e)}`
+      if (!gone) failure = t('editor.preview.unplayable', { error: String(e) })
     } finally {
       unlisten?.()
     }
@@ -81,7 +82,7 @@
 
   function onError(): void {
     if (proxy === 'none') void useProxy()
-    else if (proxy === 'ready') failure = 'La copie d’aperçu ne peut pas être lue dans cette fenêtre.'
+    else if (proxy === 'ready') failure = t('editor.preview.proxy_unplayable')
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -145,9 +146,9 @@
     <div class="message" role="alert">{failure}</div>
   {:else if proxy === 'making'}
     <div class="message" role="status">
-      <span>Préparation d’une copie d’aperçu que cette fenêtre peut lire…</span>
-      <progress max="1" value={progress} aria-label="Copie d’aperçu"></progress>
-      <span class="pct">{Math.round(progress * 100)} %</span>
+      <span>{t('editor.preview.making')}</span>
+      <progress max="1" value={progress} aria-label={t('editor.preview.proxy')}></progress>
+      <span class="pct">{formatNumber(Math.round(progress * 100) / 100, { style: 'percent' })}</span>
     </div>
   {/if}
 </div>

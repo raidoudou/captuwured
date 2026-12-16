@@ -4,16 +4,17 @@
 // or set for this game; what is sent back is the profile's own keys only.
 
 import { formatBufferLength, stem } from './format'
-import { DEFAULT_PROFILE, TRACKS } from './settingsForm'
+import { formatNumber, t, tn } from './i18n.svelte'
+import { DEFAULT_PROFILE } from './settingsForm'
 import { destinationLabel, publicWarning } from './shareForm'
-import type { GameProfile, ProfileOverrides, UploadWhen } from './types'
+import type { GameProfile, ProfileOverrides, Track, UploadWhen } from './types'
 
 /// A key of a profile.
 export type Field = keyof ProfileOverrides
 
 /// Where the value of a key comes from: the game profile, or the default
 /// (`[profile]`, or the built-in value when `[profile]` leaves it out too).
-export type Provenance = 'jeu' | 'défaut'
+export type Provenance = 'game' | 'default'
 
 /// The share keys (Plan 6), which `Config::default()` leaves out. The editor
 /// shows them in their own group (`SHARE_ROWS`).
@@ -42,51 +43,145 @@ export const BUILTIN: Required<Omit<ProfileOverrides, 'share_destination'>> &
   share_strip_voice: false,
 }
 
+// The labels below are getters: read in a template or a `$derived`, they
+// follow a change of language (a text computed at module load would not).
+
 /// The keys the editor shows, in its order.
 export const FIELDS: readonly { field: Exclude<Field, ShareField>; label: string; description?: string }[] = [
-  { field: 'auto_buffer', label: 'Buffer automatique' },
-  { field: 'buffer_seconds', label: 'Durée du buffer' },
-  { field: 'resolution', label: 'Résolution' },
-  { field: 'fps', label: 'Images par seconde' },
-  { field: 'bitrate_mbps', label: 'Débit' },
-  { field: 'codec', label: 'Codec' },
-  { field: 'tracks', label: 'Pistes audio' },
-  { field: 'mic', label: 'Micro' },
-  { field: 'voice', label: 'Voix' },
+  {
+    field: 'auto_buffer',
+    get label() {
+      return t('profile.field.auto_buffer')
+    },
+  },
+  {
+    field: 'buffer_seconds',
+    get label() {
+      return t('profile.field.buffer_seconds')
+    },
+  },
+  {
+    field: 'resolution',
+    get label() {
+      return t('profile.field.resolution')
+    },
+  },
+  {
+    field: 'fps',
+    get label() {
+      return t('profile.field.fps')
+    },
+  },
+  {
+    field: 'bitrate_mbps',
+    get label() {
+      return t('profile.field.bitrate')
+    },
+  },
+  {
+    field: 'codec',
+    get label() {
+      return t('profile.field.codec')
+    },
+  },
+  {
+    field: 'tracks',
+    get label() {
+      return t('profile.field.tracks')
+    },
+  },
+  {
+    field: 'mic',
+    get label() {
+      return t('profile.field.mic')
+    },
+  },
+  {
+    field: 'voice',
+    get label() {
+      return t('profile.field.voice')
+    },
+  },
   {
     field: 'hotsampling_factor',
-    label: 'Facteur de la capture agrandie',
-    description: 'Utilisé par la touche de capture agrandie. ×3 et ×4 peuvent faire planter certains jeux.',
+    get label() {
+      return t('profile.field.hotsampling_factor')
+    },
+    get description() {
+      return t('profile.field.hotsampling_factor.description')
+    },
   },
 ]
 
-/// The « Partage » group of the editor, in its order (mockup, section 3).
+/// The « Share » group of the editor, in its order (mockup, section 3).
 export const SHARE_ROWS: readonly { field: ShareField; label: string; description?: string }[] = [
   {
     field: 'upload_auto',
-    label: 'Envoyer chaque clip automatiquement',
-    description: 'Le lien arrive dans le presse-papier sans autre geste.',
+    get label() {
+      return t('profile.field.upload_auto')
+    },
+    get description() {
+      return t('profile.field.upload_auto.description')
+    },
   },
-  { field: 'upload_screenshots', label: 'Envoyer chaque capture automatiquement' },
-  { field: 'share_destination', label: 'Destination' },
+  {
+    field: 'upload_screenshots',
+    get label() {
+      return t('profile.field.upload_screenshots')
+    },
+  },
+  {
+    field: 'share_destination',
+    get label() {
+      return t('profile.field.share_destination')
+    },
+  },
   {
     field: 'upload_when',
-    label: "Moment de l'envoi pendant la partie",
-    description: '« Débit limité » protège votre ping.',
+    get label() {
+      return t('profile.field.upload_when')
+    },
+    get description() {
+      return t('profile.field.upload_when.description')
+    },
   },
-  { field: 'fireshare_public', label: 'Visibilité sur Fireshare' },
+  {
+    field: 'fireshare_public',
+    get label() {
+      return t('profile.field.fireshare_public')
+    },
+  },
   {
     field: 'share_strip_voice',
-    label: 'Retirer ma voix et mon micro',
-    description: 'La copie envoyée garde seulement le son du jeu.',
+    get label() {
+      return t('profile.field.share_strip_voice')
+    },
+    get description() {
+      return t('profile.field.share_strip_voice.description')
+    },
   },
 ]
 
-/// The choices of « Moment de l'envoi pendant la partie ».
+/// The choices of « When to upload during a game ».
 export const UPLOAD_WHEN: readonly { value: UploadWhen; label: string }[] = [
-  { value: 'limited', label: 'Débit limité' },
-  { value: 'after_game', label: 'Après la partie' },
-  { value: 'now', label: 'Tout de suite' },
+  {
+    value: 'limited',
+    get label() {
+      return t('profile.upload_when.limited')
+    },
+  },
+  {
+    value: 'after_game',
+    get label() {
+      return t('profile.upload_when.after_game')
+    },
+  },
+  {
+    value: 'now',
+    get label() {
+      return t('profile.upload_when.now')
+    },
+  },
 ]
 
 /// `[profile]` as the games inherit it: its destination, else that of
@@ -116,9 +211,9 @@ export function effective<F extends Field>(
   game: ProfileOverrides,
 ): { value: Required<ProfileOverrides>[F]; from: Provenance } {
   const own = game[field]
-  if (own !== undefined) return { value: own as Required<ProfileOverrides>[F], from: 'jeu' }
+  if (own !== undefined) return { value: own as Required<ProfileOverrides>[F], from: 'game' }
   const inherited = base[field]
-  return { value: (inherited ?? BUILTIN[field]) as Required<ProfileOverrides>[F], from: 'défaut' }
+  return { value: (inherited ?? BUILTIN[field]) as Required<ProfileOverrides>[F], from: 'default' }
 }
 
 /// `game` without `field`: inherited again.
@@ -157,27 +252,44 @@ export function sameOverrides(a: ProfileOverrides, b: ProfileOverrides): boolean
 }
 
 const CODECS = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1' } as const
-const yesNo = (on: boolean) => (on ? 'Oui' : 'Non')
+const yesNo = (on: boolean) => (on ? t('common.yes') : t('common.no'))
 
-/// A value, in French (`60 i/s`, `3 min`, `Auto`).
+/// The name of an audio track.
+export function trackLabel(track: Track): string {
+  switch (track) {
+    case 'mix':
+      return t('profile.track.mix')
+    case 'game':
+      return t('profile.track.game')
+    case 'voice':
+      return t('profile.track.voice')
+    case 'mic':
+      return t('profile.track.mic')
+    case 'gvm':
+      return t('profile.track.gvm')
+  }
+  return track
+}
+
+/// A value, in the language in use (`60 fps`, `3 min`, `Auto`).
 export function formatValue<F extends Field>(field: F, value: Required<ProfileOverrides>[F]): string {
   const v = value as Required<ProfileOverrides>[Field]
   switch (field) {
     case 'buffer_seconds':
       return formatBufferLength(v as number)
     case 'resolution':
-      return v === 'native' ? 'Native' : String(v)
+      return v === 'native' ? t('profile.value.native') : String(v)
     case 'fps':
-      return `${v} i/s`
+      return t('profile.value.fps', { fps: formatNumber(v as number) })
     case 'bitrate_mbps':
-      return v === 'auto' ? 'Auto' : `${v} Mbit/s`
+      return v === 'auto' ? t('profile.value.auto') : t('profile.value.mbps', { rate: formatNumber(v as number) })
     case 'codec':
       return CODECS[v as keyof typeof CODECS] ?? String(v)
     case 'tracks': {
       const tracks = v as ProfileOverrides['tracks'] & object
-      if (tracks.length === 0) return 'Aucune piste'
-      if (tracks.length === 1) return TRACKS.find((t) => t.track === tracks[0])?.title ?? tracks[0]
-      return `${tracks.length} pistes`
+      if (tracks.length === 0) return t('profile.value.no_track')
+      if (tracks.length === 1) return trackLabel(tracks[0])
+      return tn('profile.value.tracks', tracks.length)
     }
     case 'hotsampling_factor':
       return `×${v}`
@@ -186,7 +298,7 @@ export function formatValue<F extends Field>(field: F, value: Required<ProfileOv
     case 'upload_when':
       return UPLOAD_WHEN.find((w) => w.value === v)?.label ?? String(v)
     case 'fireshare_public':
-      return v ? 'Publique' : 'Privée'
+      return v ? t('profile.value.public') : t('profile.value.private')
     default:
       return yesNo(v as boolean)
   }

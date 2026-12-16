@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import settingsViewFixture from './fixtures/settings_view.json'
 import shareSettingsFixture from './fixtures/share_settings.json'
@@ -21,7 +21,10 @@ import {
   type ShareForm,
 } from './shareForm'
 import sxcuPreviewFixture from './fixtures/sxcu_preview.json'
+import { speak } from './testLanguage'
 import type { Config, SettingsView, ShareSettingsView, SxcuPreview, UploaderView } from './types'
+
+afterEach(() => speak('en'))
 
 /// `Config::default()`, as `settings_get` sends it (contract fixture).
 const defaults = () => structuredClone((settingsViewFixture as SettingsView).config!)
@@ -159,11 +162,11 @@ describe('validateShare', () => {
   it('refuses an address without http(s), without a host, with a user or with spaces', () => {
     const form = toShareForm(defaults())
     const cases: [string, string][] = [
-      ['clips.example.com', 'Une adresse en https:// (ou http://).'],
-      ['ftp://clips.example.com', 'Une adresse en https:// (ou http://).'],
-      ['https://', "Il manque le nom du serveur après https://."],
-      ['https://admin:pass@clips.example.com', "Sans identifiant ni mot de passe dans l'adresse."],
-      ['https://clips.example.com/a b', "L'adresse ne doit pas contenir d'espace."],
+      ['clips.example.com', 'An address starting with https:// (or http://).'],
+      ['ftp://clips.example.com', 'An address starting with https:// (or http://).'],
+      ['https://', 'The server name is missing after https://.'],
+      ['https://admin:pass@clips.example.com', 'No user name or password in the address.'],
+      ['https://clips.example.com/a b', "The address can't contain spaces."],
     ]
     for (const [url, message] of cases) {
       expect(validateShare({ ...form, fireshare_url: url })).toEqual({ fireshare_url: message })
@@ -175,14 +178,14 @@ describe('validateShare', () => {
     expect(validateShare({ ...form, discord_limit_mib: 1, upload_limit_mbps: 0.1 })).toEqual({})
     expect(validateShare({ ...form, discord_limit_mib: 2048, upload_limit_mbps: 1000 })).toEqual({})
     expect(validateShare({ ...form, discord_limit_mib: 0, upload_limit_mbps: 0.05 })).toEqual({
-      discord_limit_mib: 'Entre 1 et 2048 Mio.',
-      upload_limit_mbps: 'Entre 0,1 et 1000 Mo/s.',
+      discord_limit_mib: 'Between 1 and 2048 MiB.',
+      upload_limit_mbps: 'Between 0.1 and 1000 MB/s.',
     })
     expect(
       validateShare({ ...form, discord_limit_mib: 20.5, upload_limit_mbps: null as unknown as number }),
     ).toEqual({
-      discord_limit_mib: 'Entre 1 et 2048 Mio.',
-      upload_limit_mbps: 'Entre 0,1 et 1000 Mo/s.',
+      discord_limit_mib: 'Between 1 and 2048 MiB.',
+      upload_limit_mbps: 'Between 0.1 and 1000 MB/s.',
     })
   })
 })
@@ -201,16 +204,27 @@ describe('httpWarning', () => {
 
 describe('Discord limits', () => {
   it('are the choices of the plan, the free one first', () => {
-    expect(DISCORD_LIMITS).toEqual([
-      { value: 20, label: 'Gratuit (20 Mio)' },
-      { value: 50, label: '50 Mio (Nitro Basic, boost niveau 2)' },
-      { value: 100, label: '100 Mio (boost niveau 3)' },
-      { value: 500, label: '500 Mio (Nitro)' },
+    expect(DISCORD_LIMITS).toEqual([20, 50, 100, 500])
+    expect(discordLimitOptions(50)).toEqual([
+      { value: 20, label: 'Free (20 MiB)' },
+      { value: 50, label: '50 MiB (Nitro Basic, boost level 2)' },
+      { value: 100, label: '100 MiB (boost level 3)' },
+      { value: 500, label: '500 MiB (Nitro)' },
     ])
   })
 
   it('add the value of the file when it is another one', () => {
-    expect(discordLimitOptions(50)).toEqual(DISCORD_LIMITS)
+    expect(discordLimitOptions(25).map((o) => o.label)).toEqual([
+      'Free (20 MiB)',
+      '25 MiB',
+      '50 MiB (Nitro Basic, boost level 2)',
+      '100 MiB (boost level 3)',
+      '500 MiB (Nitro)',
+    ])
+  })
+
+  it('are said in French when the app is', () => {
+    speak('fr')
     expect(discordLimitOptions(25).map((o) => o.label)).toEqual([
       'Gratuit (20 Mio)',
       '25 Mio',
@@ -218,20 +232,24 @@ describe('Discord limits', () => {
       '100 Mio (boost niveau 3)',
       '500 Mio (Nitro)',
     ])
+    expect(validateShare({ ...toShareForm(defaults()), discord_limit_mib: 0, upload_limit_mbps: 0.05 })).toEqual({
+      discord_limit_mib: 'Entre 1 et 2048 Mio.',
+      upload_limit_mbps: 'Entre 0,1 et 1000 Mo/s.',
+    })
   })
 })
 
 describe('destinations', () => {
-  it('have their French names', () => {
+  it('have their names', () => {
     expect(destinationLabel('fireshare')).toBe('Fireshare')
-    expect(destinationLabel('discord')).toBe('Copier pour Discord')
+    expect(destinationLabel('discord')).toBe('Copy for Discord')
     expect(destinationLabel('sxcu:catbox.moe')).toBe('catbox.moe')
   })
 
   it('are Fireshare, Discord, catbox.moe, then the uploaders imported', () => {
     expect(destinationOptions(['Zipline', 'aaa'], 'fireshare')).toEqual([
       { value: 'fireshare', label: 'Fireshare' },
-      { value: 'discord', label: 'Copier pour Discord' },
+      { value: 'discord', label: 'Copy for Discord' },
       { value: 'sxcu:catbox.moe', label: 'catbox.moe' },
       { value: 'sxcu:Zipline', label: 'Zipline' },
       { value: 'sxcu:aaa', label: 'aaa' },
@@ -241,7 +259,7 @@ describe('destinations', () => {
   it('keep an uploader removed since, said as such', () => {
     expect(destinationOptions([], 'sxcu:Zipline').at(-1)).toEqual({
       value: 'sxcu:Zipline',
-      label: 'Zipline (introuvable)',
+      label: 'Zipline (not found)',
     })
   })
 })
@@ -273,6 +291,18 @@ describe('previewLines', () => {
 
   it('say where it sends and which secrets go to Windows, by name', () => {
     expect(previewLines(preview())).toEqual({
+      where: 'POST https://zipline.example.com · form (multipart)',
+      secrets: '1 secret (Authorization) will go to Windows Credential Manager, never to a file.',
+      warning: null,
+    })
+    expect(previewLines({ ...preview(), secrets: ['a', 'b'] }).secrets).toBe(
+      '2 secrets (a, b) will go to Windows Credential Manager, never to a file.',
+    )
+  })
+
+  it('are said in French when the app is', () => {
+    speak('fr')
+    expect(previewLines(preview())).toEqual({
       where: 'POST https://zipline.example.com · formulaire (multipart)',
       secrets:
         "1 secret (Authorization) ira dans le Gestionnaire d'identification de Windows, jamais dans un fichier.",
@@ -282,14 +312,14 @@ describe('previewLines', () => {
 
   it('warn of a replacement, and refuse the name of catbox.moe', () => {
     expect(previewLines({ ...preview(), replaces: true }).warning).toBe(
-      "L'uploader Zipline déjà importé sera remplacé, avec ses secrets.",
+      'The uploader Zipline, already imported, will be replaced along with its secrets.',
     )
     expect(previewLines({ ...preview(), name: 'catbox.moe', builtin: true }).warning).toMatch(
-      /^catbox\.moe est déjà fourni par l'application/,
+      /^catbox\.moe is already built into the app/,
     )
     expect(previewLines({ ...preview(), secrets: [], body: 'binary', method: 'PUT' })).toMatchObject({
-      where: 'PUT https://zipline.example.com · fichier brut',
-      secrets: 'Aucun secret.',
+      where: 'PUT https://zipline.example.com · raw file',
+      secrets: 'No secrets.',
     })
   })
 })

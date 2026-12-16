@@ -43,7 +43,7 @@ mod thumbs;
 
 use std::path::PathBuf;
 
-pub use assign::{AssignReport, reassigned_name};
+pub use assign::{AssignKept, AssignReport, reassigned_name};
 pub use db::{Library, ProbeCache, RescanPlan};
 pub use model::{
     GameCount, LibraryQuery, MediaItem, MediaKind, RescanReport, Share, ShareStage, UploadStatus,

@@ -32,6 +32,7 @@ use super::share::{ShareSettingsView, ShareStartResult, SxcuPreview, UploaderVie
 use crate::covers::Cover;
 use crate::exe_icons::ExeIcon;
 use crate::exports::{ExportEvent, ExportPhase};
+use crate::i18n::{LanguageChoice, LanguageView};
 use crate::shares::{ShareItem, ShareRequest};
 use crate::state::LibraryChange;
 use crate::status::{BufferStatus, EngineStatus};
@@ -162,16 +163,17 @@ fn editor_view() -> EditorView {
                 waveform: vec![0, 12, 180, 255, 96, 40, 8, 0],
             })
             .collect(),
-        state: clip_edit(),
+        // As the window gets them, in English.
+        state: super::editor::edit_shown(clip_edit()),
         warning: None,
-        presets: builtin_presets(),
+        presets: super::editor::presets_shown(builtin_presets()),
     }
 }
 
 /// What `editor_plan` answers for a fast export of [`clip`] in MKV cut from
 /// 12,5 s to 100 s, with a passage of half a second removed (too short for
 /// the fast mode) and another of 17 s.
-fn export_plan() -> clipper_edit::ExportPlan {
+fn export_plan() -> super::editor::PlanView {
     let mut edit = clip_edit();
     edit.container = clipper_edit::Container::Mkv;
     edit.start_ms = 12_500;
@@ -183,7 +185,9 @@ fn export_plan() -> clipper_edit::ExportPlan {
         &clip_info(),
         &builtin_preset(FormatKind::Original),
         "Star Citizen 2026-12-12 21-04-33",
+        "edited",
     )
+    .map(super::editor::PlanView::of)
     .unwrap()
 }
 
@@ -347,6 +351,34 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
             }),
         ),
         ("config", json(custom)),
+        // Fixed texts, not the catalogs: they grow with every string.
+        (
+            "language_view",
+            json(LanguageView {
+                code: "fr".into(),
+                system: "fr".into(),
+                languages: vec![
+                    LanguageChoice {
+                        code: "en".into(),
+                        name: "English".into(),
+                    },
+                    LanguageChoice {
+                        code: "fr".into(),
+                        name: "Français".into(),
+                    },
+                ],
+                catalog: [
+                    ("tray.quit".to_string(), "Quitter".to_string()),
+                    ("common.clip_count.one".into(), "{count} clip".into()),
+                ]
+                .into(),
+                fallback: [
+                    ("tray.quit".to_string(), "Quit".to_string()),
+                    ("tray.settings".into(), "Settings…".into()),
+                ]
+                .into(),
+            }),
+        ),
         (
             "profiles_view",
             json(ProfilesView {
@@ -449,7 +481,18 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
         // tests of `clipper-edit` (with `kept-ranges.json`).
         ("editor_view", json(editor_view())),
         ("export_plan", json(export_plan())),
-        ("presets", json(builtin_presets())),
+        (
+            "presets",
+            json(super::editor::presets_shown(builtin_presets())),
+        ),
+        // The error of a command that tells it by a code (`editor_load`).
+        (
+            "command_error",
+            json(super::CommandError::coded(
+                super::editor::EDITOR_OVERTAKEN,
+                crate::i18n::tr("error.editor.overtaken", &[]),
+            )),
+        ),
         // The shares.
         ("share_item", json(share_done())),
         ("share_event", json(share_uploading())),
@@ -533,6 +576,7 @@ fn the_values_the_front_relies_on() {
         })
     );
     assert_eq!(all["settings_view"]["config"]["ui"]["theme"], "system");
+    assert_eq!(all["settings_view"]["config"]["ui"]["language"], "system");
     assert_eq!(all["media_item"]["kind"], "clip");
     // A tuple of Rust: an array of two in JSON.
     assert!(all["move_report"]["failed"][0][1].is_string());
@@ -574,8 +618,12 @@ fn the_values_the_front_relies_on() {
     assert_eq!(plan["removals_dropped"], 1);
     assert_eq!(plan["warnings"].as_array().unwrap().len(), 1);
     assert_eq!(
+        plan["warnings"][0],
+        "1 removed passage is too short for the fast export: it will be kept. Choose Precise to remove it."
+    );
+    assert_eq!(
         plan["file_stem"],
-        "Star Citizen 2026-12-12 21-04-33 (édité)"
+        "Star Citizen 2026-12-12 21-04-33 (edited)"
     );
     assert_eq!(plan["audio"][0]["sources"], serde_json::json!([[1, 1.0]]));
     assert_eq!(plan["audio"][0]["default"], true);

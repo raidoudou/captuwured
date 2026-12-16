@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
+  import { formatNumber, t } from '../lib/i18n.svelte'
   import type { ExportEvent, ShareItem } from '../lib/types'
   import { refusal, shareLine, shareOffer } from './exporting'
 
@@ -55,7 +56,7 @@
   let percent = $derived(Math.round(Math.min(1, Math.max(0, event.progress)) * 100))
   /// The file name of the copy, once done.
   let file = $derived(event.path ? event.path.slice(event.path.lastIndexOf('\\') + 1) : null)
-  let label = $derived(name ? `Export de « ${name} »` : 'Export en cours')
+  let label = $derived(name ? t('editor.status.exporting_name', { name }) : t('editor.status.exporting'))
   /// A copy done that the library does not index: its folder is opened instead.
   let unindexed = $derived(event.phase === 'done' && event.copy_id === null ? event.path : null)
 
@@ -65,7 +66,7 @@
     try {
       await onpause()
     } catch (e) {
-      problem = refusal('Le buffer n’a pas été mis en pause', e)
+      problem = refusal(t('editor.status.error.pause'), e)
     } finally {
       pausing = false
     }
@@ -85,7 +86,7 @@
     try {
       await onreveal(path)
     } catch (e) {
-      problem = refusal('Le dossier n’a pas été ouvert', e)
+      problem = refusal(t('editor.status.error.reveal'), e)
     }
   }
 
@@ -94,7 +95,7 @@
     try {
       await onshare(id)
     } catch (e) {
-      problem = refusal('Le partage n’a pas été lancé', e)
+      problem = refusal(t('editor.status.error.share'), e)
     }
   }
 
@@ -103,7 +104,7 @@
     try {
       await onsharecancel(id)
     } catch (e) {
-      problem = refusal('Le partage n’a pas été annulé', e)
+      problem = refusal(t('editor.status.error.share_cancel'), e)
     }
   }
 </script>
@@ -116,34 +117,38 @@
 >
   {#if event.phase === 'waiting'}
     <Icon name="info" />
-    <span class="text"><b>En attente :</b> le replay buffer utilise l’encodeur.</span>
-    <button class="btn sm" disabled={pausing} onclick={pause}>Mettre le buffer en pause</button>
-    <button class="btn sm" onclick={oncancel}>Annuler</button>
+    <span class="text"><b>{t('editor.status.waiting')}</b> {t('editor.status.waiting_why')}</span>
+    <button class="btn sm" disabled={pausing} onclick={pause}>{t('editor.status.pause_buffer')}</button>
+    <button class="btn sm" onclick={oncancel}>{t('common.cancel')}</button>
   {:else if event.phase === 'running'}
     <span class="text">{label}</span>
-    <progress max="100" value={percent} aria-label="Progression de l’export"></progress>
-    <span class="pct">{percent} %</span>
-    <button class="btn sm" onclick={oncancel}>Annuler</button>
+    <progress max="100" value={percent} aria-label={t('editor.status.progress')}></progress>
+    <span class="pct">{formatNumber(percent / 100, { style: 'percent' })}</span>
+    <button class="btn sm" onclick={oncancel}>{t('common.cancel')}</button>
   {:else if event.phase === 'done'}
     <span class="ok"><Icon name="check" /></span>
-    <span class="text"><b>Copie exportée</b>{#if file}&nbsp;: {file}{/if}</span>
+    <span class="text"
+      ><b>{t('editor.status.done')}</b>{#if file}{t('common.colon')}{file}{/if}</span
+    >
     {#if offer !== null}
       {@const id = offer}
-      <button class="btn sm ghost" onclick={() => show(id)}>Afficher dans la bibliothèque</button>
-      <button class="btn sm pri" disabled={shareBusy} onclick={() => shareCopy(id)}><Icon name="share" size={14} />Partager</button>
+      <button class="btn sm ghost" onclick={() => show(id)}>{t('shares.show_in_library')}</button>
+      <button class="btn sm pri" disabled={shareBusy} onclick={() => shareCopy(id)}
+        ><Icon name="share" size={14} />{t('library.action.share')}</button
+      >
     {:else if unindexed !== null}
       {@const path = unindexed}
-      <button class="btn sm ghost" onclick={() => reveal(path)}>Ouvrir le dossier</button>
+      <button class="btn sm ghost" onclick={() => reveal(path)}>{t('library.action.reveal')}</button>
     {/if}
-    <button class="btn ghost x" aria-label="Fermer" onclick={ondismiss}><Icon name="x" size={14} /></button>
+    <button class="btn ghost x" aria-label={t('common.close')} onclick={ondismiss}><Icon name="x" size={14} /></button>
   {:else if event.phase === 'failed'}
     <Icon name="warn" />
-    <span class="text">{event.error ?? 'L’export a échoué.'}</span>
-    <button class="btn ghost x" aria-label="Fermer" onclick={ondismiss}><Icon name="x" size={14} /></button>
+    <span class="text">{event.error ?? t('editor.status.failed')}</span>
+    <button class="btn ghost x" aria-label={t('common.close')} onclick={ondismiss}><Icon name="x" size={14} /></button>
   {:else}
     <Icon name="info" />
-    <span class="text">Export annulé : aucun fichier n’a été écrit.</span>
-    <button class="btn ghost x" aria-label="Fermer" onclick={ondismiss}><Icon name="x" size={14} /></button>
+    <span class="text">{t('editor.status.cancelled')}</span>
+    <button class="btn ghost x" aria-label={t('common.close')} onclick={ondismiss}><Icon name="x" size={14} /></button>
   {/if}
 </div>
 {#if offer !== null && (shareInfo || line)}
@@ -167,10 +172,10 @@
       {/if}
       <span class="text" title={line.text}>{line.text}</span>
       {#if line.progress !== null}
-        <progress max="100" value={Math.round(line.progress * 100)} aria-label="Progression du partage"></progress>
+        <progress max="100" value={Math.round(line.progress * 100)} aria-label={t('editor.status.share_progress')}></progress>
       {/if}
       {#if line.open}
-        <button class="btn sm ghost" onclick={() => cancelShare(shareId)}>Annuler</button>
+        <button class="btn sm ghost" onclick={() => cancelShare(shareId)}>{t('common.cancel')}</button>
       {/if}
     {/if}
   </div>

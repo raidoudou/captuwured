@@ -10,9 +10,14 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
 
+// `i18n.svelte` imports this module too: `t` is only called inside
+// functions, never while the modules load.
+import { t } from './i18n.svelte'
+
 import type {
   AppNavigate,
   AssignResult,
+  CommandError,
   Config,
   Cover,
   DeleteResult,
@@ -30,6 +35,7 @@ import type {
   GameTile,
   HotkeyConfig,
   ImageFormat,
+  LanguageView,
   LibraryChange,
   LibraryQuery,
   LibraryRescan,
@@ -104,7 +110,7 @@ const tauriBackend: Backend = {
       directory: false,
       multiple: false,
       title,
-      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+      filters: [{ name: t('app.picker.images'), extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
     })
     return typeof picked === 'string' ? picked : null
   },
@@ -118,7 +124,7 @@ const tauriBackend: Backend = {
       directory: false,
       multiple: false,
       title,
-      filters: [{ name: 'Programmes', extensions: ['exe'] }],
+      filters: [{ name: t('app.picker.programs'), extensions: ['exe'] }],
     })
     return typeof picked === 'string' ? picked : null
   },
@@ -127,7 +133,7 @@ const tauriBackend: Backend = {
       directory: false,
       multiple: false,
       title,
-      filters: [{ name: 'Uploaders ShareX', extensions: ['sxcu'] }],
+      filters: [{ name: t('app.picker.sxcu'), extensions: ['sxcu'] }],
     })
     return typeof picked === 'string' ? picked : null
   },
@@ -136,8 +142,9 @@ const tauriBackend: Backend = {
 let fakeBackend: Backend | undefined
 let loading: Promise<Backend> | undefined
 
-/// What a production page outside the app answers.
-const OUTSIDE_THE_APP = "Captuwured : cette page ne fonctionne que dans l'application"
+/// What a production page outside the app answers (read when asked: in the
+/// language in use, English outside the app).
+const outsideTheApp = () => t('app.outside')
 
 /// The backend, loaded once. The fake one only exists in development:
 /// `import.meta.env.DEV` is `false` in a production build, so the import of
@@ -148,11 +155,30 @@ function backend(): Promise<Backend> {
     loading ??= import('./mock').then((mock) => (fakeBackend = mock.mockBackend))
     return loading
   }
-  return Promise.reject(OUTSIDE_THE_APP)
+  return Promise.reject(outsideTheApp())
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return (await backend()).invoke<T>(command, args)
+}
+
+/// Code of an `editor_load` overtaken by « Éditer » on another clip: not an
+/// error, the load of that clip is the one that counts.
+export const EDITOR_OVERTAKEN = 'editor_overtaken'
+
+function isCommandError(e: unknown): e is CommandError {
+  return typeof e === 'object' && e !== null && 'message' in e && 'code' in e
+}
+
+/// The code of the error `e` of a command: `null` when it has none (a
+/// plain message).
+export function errorCode(e: unknown): string | null {
+  return isCommandError(e) ? e.code : null
+}
+
+/// The text of the error `e` of a command, to show.
+export function errorText(e: unknown): string {
+  return isCommandError(e) ? e.message : String(e)
 }
 
 async function on<T>(event: string, callback: (payload: T) => void): Promise<Unlisten> {
@@ -214,6 +240,9 @@ export const settingsReload = () => call<SettingsView>('settings_reload')
 export const bufferEstimate = (profile: ProfileOverrides, game: ProfileOverrides | null = null) =>
   call<number>('buffer_estimate', { profile, game })
 export const openConfigFile = () => call<void>('open_config_file')
+/// The language in use, its catalog (English behind it) and the languages
+/// to choose from.
+export const languageGet = () => call<LanguageView>('language_get')
 
 // Game profiles.
 
@@ -379,6 +408,10 @@ export const onLibraryChanged = (callback: (change: LibraryChange) => void) =>
   on<LibraryChange>('library-changed', callback)
 export const onConfigChanged = (callback: (config: Config) => void) =>
   on<Config>('config-changed', callback)
+/// The language of the app changed (Settings, `config.toml` read again):
+/// its catalog. Followed by `startLanguage` of `i18n.svelte.ts`.
+export const onLanguageChanged = (callback: (view: LanguageView) => void) =>
+  on<LanguageView>('language-changed', callback)
 export const onMoveProgress = (callback: (progress: MoveProgress) => void) =>
   on<MoveProgress>('library-move-progress', callback)
 export const onMoveDone = (callback: (report: MoveReport) => void) =>

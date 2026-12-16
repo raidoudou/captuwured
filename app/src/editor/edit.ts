@@ -8,6 +8,7 @@
 // value is not a number…) gives back the very state it was given: callers
 // compare with `===` to know nothing changed.
 
+import { t } from '../lib/i18n.svelte'
 import type { AudioEdit, AudioMode, EditFormat, EditState, Quality, Track, TrackGain } from '../lib/types'
 
 /// What must stay of a clip, as `MIN_KEPT_MS` of the core.
@@ -214,17 +215,17 @@ export function aspectName(width: number, height: number): string {
   return near ? near[0] : `${width}×${height}`
 }
 
-/// The label of the preview: `Original 21:9`, `Vertical 9:16 · rognage`…
+/// The label of the preview: `Original 21:9`, `Vertical 9:16 · crop`…
 export function formatTag(format: EditFormat, width: number, height: number): string {
   switch (format.kind) {
     case 'original':
       return format.crop
-        ? `Original · rogné ${aspectName(format.crop.w, format.crop.h)}`
-        : `Original ${aspectName(width, height)}`.trim()
+        ? t('editor.format.tag.cropped', { aspect: aspectName(format.crop.w, format.crop.h) })
+        : t('editor.format.tag.original', { aspect: aspectName(width, height) }).trim()
     case 'vertical_crop':
-      return 'Vertical 9:16 · rognage'
+      return t('editor.format.tag.vertical_crop')
     case 'vertical_blur':
-      return 'Vertical 9:16 · fond flou'
+      return t('editor.format.tag.vertical_blur')
   }
 }
 

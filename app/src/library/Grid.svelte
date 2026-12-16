@@ -3,7 +3,9 @@
 
   import Icon from '../lib/Icon.svelte'
   import type { GameGroup, SortKey } from '../lib/filters'
-  import { formatBytes, formatCount } from '../lib/format'
+  import { formatBytes } from '../lib/format'
+  import { t, tn } from '../lib/i18n.svelte'
+  import { gameLabel } from '../games/tiles'
   import type { MediaItem } from '../lib/types'
   import MediaCard from './MediaCard.svelte'
   import MediaRow from './MediaRow.svelte'
@@ -63,14 +65,29 @@
 
   let scroller: HTMLDivElement
 
-  const COLUMNS: { key: SortColumn | null; label: string }[] = [
-    { key: 'name', label: 'Nom' },
-    { key: 'date', label: 'Date' },
-    { key: 'duration', label: 'Durée' },
-    { key: null, label: 'Résolution' },
-    { key: 'size', label: 'Taille' },
-    { key: null, label: 'Partage' },
-  ]
+  let columnList: { key: SortColumn | null; label: string }[] = $derived([
+    { key: 'name', label: t('library.column.name') },
+    { key: 'date', label: t('library.column.date') },
+    { key: 'duration', label: t('library.column.duration') },
+    { key: null, label: t('library.column.resolution') },
+    { key: 'size', label: t('library.column.size') },
+    { key: null, label: t('library.column.share') },
+  ])
+
+  /// The tooltip of a sortable column: one whole sentence per column, so a
+  /// language never has to change the case of a column name.
+  function sortTitle(key: SortColumn): string {
+    switch (key) {
+      case 'name':
+        return t('library.column.sort_by_name')
+      case 'date':
+        return t('library.column.sort_by_date')
+      case 'duration':
+        return t('library.column.sort_by_duration')
+      case 'size':
+        return t('library.column.sort_by_size')
+    }
+  }
 
   // Ctrl + wheel resizes instead of scrolling (a listener that is not
   // passive, to stop the scroll). A touchpad sends many small deltas: one
@@ -116,13 +133,13 @@
   {#if view.mode === 'details'}
     <div class="heads">
       <span></span><span></span>
-      {#each COLUMNS as column (column.label)}
+      {#each columnList as column (column.label)}
         {#if column.key}
           {@const key = column.key}
           {@const way = columnSort(sort, key)}
-          <button class="head" class:on={way !== 'none'} title="Trier par {column.label.toLowerCase()}" onclick={() => onsort(sortByColumn(sort, key))}
+          <button class="head" class:on={way !== 'none'} title={sortTitle(key)} onclick={() => onsort(sortByColumn(sort, key))}
             >{column.label}{#if way !== 'none'}<Icon name={way === 'ascending' ? 'chevu' : 'chev'} size={12} /><span class="sr"
-                >, {way === 'ascending' ? 'croissant' : 'décroissant'}</span
+                >, {way === 'ascending' ? t('library.column.ascending') : t('library.column.descending')}</span
               >{/if}</button
           >
         {:else}
@@ -137,12 +154,13 @@
       <h2 class="gh">
         <button class="fold" aria-expanded={!folded.has(group.game)} onclick={() => onfold(group.game)}>
           <Icon name={folded.has(group.game) ? 'chevr' : 'chev'} size={14} />
-          <span class="display">{group.game}</span>
+          <span class="display">{gameLabel(group.game)}</span>
         </button>
-        <span class="meta">{formatCount(group.count, 'élément', 'éléments')}, {formatBytes(group.bytes)}</span>
+        <span class="meta">{tn('library.item_count', group.count)}, {formatBytes(group.bytes)}</span>
         {#if onprofile}
-          <button class="btn ghost prof" aria-label="Profil de {group.game}" title="Profil de {group.game}" onclick={() => onprofile(group.game)}
-            ><Icon name="gear" size={14} />Profil</button
+          {@const profileOf = t('library.group.profile_of', { game: gameLabel(group.game) })}
+          <button class="btn ghost prof" aria-label={profileOf} title={profileOf} onclick={() => onprofile(group.game)}
+            ><Icon name="gear" size={14} />{t('library.group.profile')}</button
           >
         {/if}
       </h2>
@@ -150,7 +168,7 @@
         <!-- A click beside the cards clears the selection (Escape does it from the keyboard). -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
         {#if view.mode === 'grid'}
-          <div class="grid" role="group" aria-label={group.game} onclick={(e) => e.target === e.currentTarget && onclear()}>
+          <div class="grid" role="group" aria-label={gameLabel(group.game)} onclick={(e) => e.target === e.currentTarget && onclear()}>
             {#each group.items as item (item.id)}
               <MediaCard
                 {item}
@@ -166,7 +184,7 @@
             {/each}
           </div>
         {:else}
-          <div class="rows" role="group" aria-label={group.game}>
+          <div class="rows" role="group" aria-label={gameLabel(group.game)}>
             {#each group.items as item (item.id)}
               <MediaRow
                 {item}

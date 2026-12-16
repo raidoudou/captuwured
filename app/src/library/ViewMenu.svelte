@@ -2,7 +2,8 @@
   import { tick } from 'svelte'
 
   import Icon, { type IconName } from '../lib/Icon.svelte'
-  import { PRESETS, SLIDER_MAX, fromSlider, step, toSlider, viewLabel, type View } from './view'
+  import { t } from '../lib/i18n.svelte'
+  import { PRESETS, SLIDER_MAX, fromSlider, presetLabel, step, toSlider, viewLabel, type View } from './view'
 
   // « Affichage »: the button of the command bar names the view; its panel
   // has the slider (top: the largest cards; bottom: the list, then the
@@ -16,9 +17,9 @@
   const icon = (v: View): IconName => (v.mode === 'grid' ? 'tiles' : v.mode)
 
   let stops = $derived([
-    ...PRESETS.map((p) => ({ label: p.label, to: { mode: 'grid', size: p.size } as View })),
-    { label: 'Liste', to: { mode: 'list', size: view.size } as View },
-    { label: 'Détails', to: { mode: 'details', size: view.size } as View },
+    ...PRESETS.map((p) => ({ label: presetLabel(p.preset), to: { mode: 'grid', size: p.size } as View })),
+    { label: t('library.view.list'), to: { mode: 'list', size: view.size } as View },
+    { label: t('library.view.details'), to: { mode: 'details', size: view.size } as View },
   ])
   let current = $derived(viewLabel(view))
 
@@ -62,12 +63,12 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="view" bind:this={root} onkeydown={keydown}>
-  <button class="dd" aria-expanded={open} aria-controls="view-panel" title="Affichage (Ctrl + molette)" onclick={toggle}>
+  <button class="dd" aria-expanded={open} aria-controls="view-panel" title={t('library.view.button')} onclick={toggle}>
     <Icon name={icon(view)} size={14} />{current}<Icon name="chev" size={12} />
   </button>
   {#if open}
     <!-- A panel anchored to its button, not modal: Escape and a click elsewhere close it. -->
-    <div class="panel" id="view-panel" role="group" aria-label="Affichage">
+    <div class="panel" id="view-panel" role="group" aria-label={t('library.view.title')}>
       <div class="stops">
         {#each stops as stop (stop.label)}
           {@const at = toSlider(stop.to) / SLIDER_MAX}
@@ -87,7 +88,7 @@
         min="0"
         max={SLIDER_MAX}
         step="1"
-        aria-label="Taille de l'affichage"
+        aria-label={t('library.view.size')}
         aria-valuetext={current}
         value={toSlider(view)}
         oninput={(e) => {

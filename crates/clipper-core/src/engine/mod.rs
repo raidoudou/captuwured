@@ -52,7 +52,7 @@ use crate::game::{
     window_title,
 };
 use crate::hotkey::{Hotkey, HotkeyListener};
-use crate::library::{DESKTOP_NAME, default_library_dir, media_dir};
+use crate::library::{default_library_dir, desktop_name, media_dir};
 use crate::mux::ClipInfo;
 use crate::recorder::Recorder;
 use crate::screenshot::ScreenshotInfo;
@@ -1050,12 +1050,13 @@ impl Core {
                     audio,
                 )
                 .map_err(StartError::fatal)?;
+                let desktop = desktop_name(&self.library);
                 self.started(
                     recorder,
                     &profile,
-                    format!("{DESKTOP_NAME} (monitor {monitor})"),
+                    format!("{desktop} (monitor {monitor})"),
                     Captured::Desktop,
-                    DESKTOP_NAME.to_string(),
+                    desktop.to_string(),
                     Some(monitor),
                 );
                 Ok(())
@@ -1181,7 +1182,7 @@ impl Core {
         let Some(game) = game else {
             let monitor = monitor_or_primary(monitor_under_cursor());
             return common(
-                DESKTOP_NAME.to_string(),
+                desktop_name(&self.library).to_string(),
                 ShotSource::Once(CaptureTarget::Monitor(monitor)),
                 None,
                 Some(monitor),

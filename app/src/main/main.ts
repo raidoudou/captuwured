@@ -2,6 +2,7 @@ import { mount } from 'svelte'
 
 import '../lib/theme.css'
 import { onConfigChanged, settingsGet } from '../lib/api'
+import { startLanguage } from '../lib/i18n.svelte'
 import { startTheme } from '../lib/theme'
 import Shell from './Shell.svelte'
 
@@ -14,5 +15,7 @@ const setting = await settingsGet()
   .catch(() => 'system' as const)
 theme.set(setting)
 void onConfigChanged((config) => theme.set(config.ui.theme))
+// The texts in the language of the app from the first render, then live.
+await startLanguage()
 
 export default mount(Shell, { target: document.getElementById('app')!, props: { theme } })

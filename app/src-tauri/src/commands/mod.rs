@@ -3,9 +3,11 @@
 //!
 //! Every command is `async` and does its work on Tauri's blocking pool
 //! ([`blocking`]): a command without `async` runs on the UI thread, and
-//! most of these wait for a lock, the disk or the engine. Errors are French
-//! messages, ready to be shown (an English detail of the engine or of
-//! Windows may follow a colon).
+//! most of these wait for a lock, the disk or the engine. Errors are
+//! messages in the language in use ([`crate::i18n`]), ready to be shown (an
+//! English detail of the engine or of Windows may follow a colon); a window
+//! that must tell one error from the others gets a [`CommandError`] and
+//! tests its `code`, never its text.
 //!
 //! The JSON forms are the Rust structures serialized; `app/src/lib/types.ts`
 //! copies them, and the contract test of this module keeps the copies in
@@ -24,6 +26,8 @@ mod contract;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
+
+use crate::i18n::tr;
 
 /// Name of the event that carries the [`clipper_core::config::Config`]
 /// saved.
@@ -64,18 +68,58 @@ pub(crate) fn send(events: &dyn Events, event: &str, payload: &impl Serialize) {
 }
 
 /// Runs `work` on Tauri's blocking pool and returns what it returns.
-pub(crate) async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T, E>(
     app: AppHandle,
-    work: impl FnOnce(&AppHandle) -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
+    work: impl FnOnce(&AppHandle) -> Result<T, E> + Send + 'static,
+) -> Result<T, E>
+where
+    T: Send + 'static,
+    E: From<String> + Send + 'static,
+{
     tauri::async_runtime::spawn_blocking(move || work(&app))
         .await
-        .map_err(|e| format!("La commande a été interrompue : {e}"))?
+        .map_err(|e| E::from(titled(&tr("error.command_interrupted", &[]), e)))?
 }
 
-/// `error` under the French `title`.
+/// `error` under `title`, both in the language in use (`Title: error`).
 pub(crate) fn titled(title: &str, error: impl std::fmt::Display) -> String {
-    format!("{title} : {error}")
+    tr(
+        "error.with_detail",
+        &[("title", &title), ("detail", &error)],
+    )
+}
+
+/// The error of a command whose window must tell some errors apart: a
+/// stable `code` (never translated, `null` for any other error) and the
+/// text to show. The other commands answer the text alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CommandError {
+    pub code: Option<&'static str>,
+    pub message: String,
+}
+
+impl CommandError {
+    pub(crate) fn coded(code: &'static str, message: String) -> CommandError {
+        CommandError {
+            code: Some(code),
+            message,
+        }
+    }
+}
+
+impl From<String> for CommandError {
+    fn from(message: String) -> CommandError {
+        CommandError {
+            code: None,
+            message,
+        }
+    }
+}
+
+impl std::fmt::Display for CommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
 }
 
 #[cfg(test)]

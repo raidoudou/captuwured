@@ -189,7 +189,10 @@ pub fn open_or_report(app: &AppHandle, page: Option<Page>) {
         tracing::error!("window not opened: {e}");
         notify(
             app,
-            Toast::error(format!("La fenêtre n'a pas pu être ouverte : {e}")),
+            Toast::error(crate::commands::titled(
+                &crate::i18n::tr("error.window_not_opened", &[]),
+                e,
+            )),
         );
     }
 }
@@ -396,7 +399,10 @@ mod tests {
             "core:window:allow-start-dragging",
             "core:window:allow-close",
         ] {
-            assert!(permissions.contains(&serde_json::json!(permission)), "{permission}");
+            assert!(
+                permissions.contains(&serde_json::json!(permission)),
+                "{permission}"
+            );
         }
     }
 }

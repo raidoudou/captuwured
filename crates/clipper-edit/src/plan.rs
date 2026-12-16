@@ -2,6 +2,7 @@
 //! alone. The front shows it as is (fast-mode cuts, warnings) and never moves
 //! cuts to keyframes itself.
 
+use clipper_core::library::{EDITED_WORD, is_edited_word};
 use clipper_core::settings::{Codec, Track};
 use serde::Serialize;
 
@@ -17,8 +18,18 @@ pub const GIF_FPS: i32 = 15;
 /// Length of an animated GIF beyond which the plan warns, in seconds.
 pub const GIF_WARN_S: u64 = 30;
 
-const LONG_GIF: &str = "Un GIF de plus de 30 s est très lourd : préférez un clip plus court.";
-const SILENT: &str = "Ce clip n'a pas de son.";
+/// What an export plan warns of; the app puts it into words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanWarning {
+    /// Removed passages the fast export keeps anyway: too short for it
+    /// (how many; at least 1).
+    RemovalsKept(u32),
+    /// Longer than the preset's limit (`max_duration_s`, in seconds): the
+    /// platform may refuse the copy.
+    LongerThan(u32),
+    /// An animated GIF longer than [`GIF_WARN_S`]: a very heavy file.
+    LongGif,
+}
 
 /// What the export needs to know of its source (read by the clip analysis).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -90,7 +101,9 @@ pub struct ExportPlan {
     pub faststart: bool,
     /// File name of the copy, without ` (2)` and without extension.
     pub file_stem: String,
-    pub warnings: Vec<String>,
+    /// Not sent as is: the app sends them in words.
+    #[serde(skip)]
+    pub warnings: Vec<PlanWarning>,
 }
 
 /// Codec of the audio tracks of a copy: AAC, Opus in a WebM.
@@ -118,12 +131,14 @@ pub struct OutTrack {
 
 /// The plan of the export of `state` (validated first) from `info`, with
 /// `preset` (one of `state`'s format). `source_stem`: name of the original
-/// without extension.
+/// without extension; `edited`: the word of the suffix of an edited copy in
+/// the language in use ([`export_stem`]).
 pub fn plan_export(
     state: &EditState,
     info: &SourceInfo,
     preset: &Preset,
     source_stem: &str,
+    edited: &str,
 ) -> Result<ExportPlan, EditError> {
     let state = state.clone().validate()?;
     let kind = state.format.kind();
@@ -163,15 +178,8 @@ pub fn plan_export(
     } else {
         (exact.clone(), 0)
     };
-    if removals_dropped == 1 {
-        warnings.push(
-            "1 passage retiré est trop court pour l'export rapide : il sera gardé. Choisissez Précis pour le retirer."
-                .to_string(),
-        );
-    } else if removals_dropped > 1 {
-        warnings.push(format!(
-            "{removals_dropped} passages retirés sont trop courts pour l'export rapide : ils seront gardés. Choisissez Précis pour les retirer."
-        ));
+    if removals_dropped > 0 {
+        warnings.push(PlanWarning::RemovalsKept(removals_dropped));
     }
     let start_extra_ms = match (exact.first(), segments_us.first()) {
         (Some(asked), Some(written)) => ((asked.0 - written.0).max(0) / 1000) as u64,
@@ -270,12 +278,10 @@ pub fn plan_export(
     if let Some(max) = preset.max_duration_s
         && duration_ms > u64::from(max) * 1000
     {
-        warnings.push(format!(
-            "Plus long que {max} s : la plateforme refusera peut-être la copie."
-        ));
+        warnings.push(PlanWarning::LongerThan(max));
     }
     if container == Container::Gif && duration_ms > GIF_WARN_S * 1000 {
-        warnings.push(LONG_GIF.to_string());
+        warnings.push(PlanWarning::LongGif);
     }
     let mix_only = vertical || preset.audio == PresetAudio::MixOnly;
     let audio = if container == Container::Gif {
@@ -284,7 +290,7 @@ pub fn plan_export(
         out_tracks(&state, info, mix_only)
     };
     if container == Container::M4a && audio.is_empty() {
-        return Err(EditError::Invalid(SILENT.into()));
+        return Err(EditError::Silent);
     }
 
     Ok(ExportPlan {
@@ -313,7 +319,7 @@ pub fn plan_export(
             Container::M4a => true,
             Container::Mkv | Container::Webm | Container::Gif => false,
         },
-        file_stem: export_stem(source_stem, kind),
+        file_stem: export_stem(source_stem, kind, edited),
         warnings,
     })
 }
@@ -421,35 +427,54 @@ fn out_tracks(state: &EditState, info: &SourceInfo, mix_only: bool) -> Vec<OutTr
     tracks
 }
 
-const EDITED: &str = " (édité)";
 const VERTICAL: &str = " (vertical)";
 /// Suffix of the name of the Discord copy of a clip.
 pub const DISCORD: &str = " (Discord)";
 
 /// Name of a copy of `source_stem` in format `kind`, without ` (2)` and
-/// without extension: `<name> (édité)` or `<name> (vertical)`. A copy of a
-/// copy (a Discord copy too) is named after the original (no nesting).
-pub fn export_stem(source_stem: &str, kind: FormatKind) -> String {
-    let suffix = if kind.is_vertical() { VERTICAL } else { EDITED };
-    format!("{}{suffix}", original_stem(source_stem))
+/// without extension: `<name> (<edited>)` or `<name> (vertical)`, where
+/// `edited` is the word of the language in use (`edited`, `édité`; an empty
+/// one is [`EDITED_WORD`]). A copy of a copy (a Discord copy too) is named
+/// after the original (no nesting), whatever the language its suffix is in.
+/// The names already on disk are never changed.
+pub fn export_stem(source_stem: &str, kind: FormatKind, edited: &str) -> String {
+    let original = original_stem(source_stem, edited);
+    if kind.is_vertical() {
+        return format!("{original}{VERTICAL}");
+    }
+    let edited = if edited.trim().is_empty() {
+        EDITED_WORD
+    } else {
+        edited.trim()
+    };
+    format!("{original} ({edited})")
 }
 
 /// Name of the Discord copy of `source_stem`, without ` (2)` and without
 /// extension: `<name> (Discord)`, named after the original as
 /// [`export_stem`].
 pub fn discord_stem(source_stem: &str) -> String {
-    format!("{}{DISCORD}", original_stem(source_stem))
+    format!("{}{DISCORD}", original_stem(source_stem, ""))
 }
 
 /// `stem` without the suffixes of the copies (and their ` (2)`): the name
-/// of the original.
-fn original_stem(mut stem: &str) -> &str {
+/// of the original. An edited copy's suffix is known in English, in French
+/// ([`is_edited_word`]) and as `edited`.
+fn original_stem<'a>(mut stem: &'a str, edited: &str) -> &'a str {
+    let edited = edited.trim();
     loop {
         let unnumbered = strip_number(stem);
-        match [EDITED, VERTICAL, DISCORD]
+        let copy = [VERTICAL, DISCORD]
             .into_iter()
             .find_map(|suffix| unnumbered.strip_suffix(suffix))
-        {
+            .or_else(|| {
+                let inner = unnumbered.strip_suffix(')')?;
+                let open = inner.rfind(" (")?;
+                let word = &inner[open + 2..];
+                (is_edited_word(word) || (!edited.is_empty() && word == edited))
+                    .then(|| &inner[..open])
+            });
+        match copy {
             Some(original) => stem = original,
             None => return stem,
         }
@@ -517,7 +542,14 @@ mod tests {
 
     fn plan(state: &EditState, info: &SourceInfo) -> ExportPlan {
         let preset = builtin_preset(state.format.kind());
-        plan_export(state, info, &preset, "Star Citizen 2026-12-12 21-14-03").unwrap()
+        plan_export(
+            state,
+            info,
+            &preset,
+            "Star Citizen 2026-12-12 21-14-03",
+            "edited",
+        )
+        .unwrap()
     }
 
     fn cuts(quality: Quality) -> EditState {
@@ -553,7 +585,7 @@ mod tests {
         assert_eq!((plan.width, plan.height), (3440, 1440));
         assert_eq!(plan.video_filter, "");
         assert!(!plan.faststart);
-        assert_eq!(plan.file_stem, "Star Citizen 2026-12-12 21-14-03 (édité)");
+        assert_eq!(plan.file_stem, "Star Citizen 2026-12-12 21-14-03 (edited)");
     }
 
     #[test]
@@ -579,12 +611,7 @@ mod tests {
         assert_eq!(fast.segments_us, vec![(0, 20_000_000)]);
         assert_eq!(fast.removals_dropped, 1);
         assert_eq!(fast.duration_ms, 20_000);
-        assert_eq!(
-            fast.warnings,
-            vec![
-                "1 passage retiré est trop court pour l'export rapide : il sera gardé. Choisissez Précis pour le retirer."
-            ]
-        );
+        assert_eq!(fast.warnings, [PlanWarning::RemovalsKept(1)]);
         // Two of them: the plural.
         let two = state(
             120_000,
@@ -595,12 +622,7 @@ mod tests {
         );
         let fast = plan(&two, &info);
         assert_eq!(fast.removals_dropped, 2);
-        assert_eq!(
-            fast.warnings,
-            vec![
-                "2 passages retirés sont trop courts pour l'export rapide : ils seront gardés. Choisissez Précis pour les retirer."
-            ]
-        );
+        assert_eq!(fast.warnings, [PlanWarning::RemovalsKept(2)]);
         // In precise mode, nothing is dropped.
         let mut precise = two;
         precise.quality = Quality::Precise;
@@ -680,9 +702,9 @@ mod tests {
             tracks(&plan1),
             vec![
                 ("Mix", vec![(MIX, 0.5)], true),
-                ("Jeu", vec![(GAME, 1.0)], false),
-                ("Voix", vec![(VOICE, 1.0)], false),
-                ("Micro", vec![(MIC, 1.0)], false),
+                ("Game", vec![(GAME, 1.0)], false),
+                ("Voice", vec![(VOICE, 1.0)], false),
+                ("Mic", vec![(MIC, 1.0)], false),
             ]
         );
 
@@ -695,9 +717,9 @@ mod tests {
             tracks(&plan2),
             vec![
                 ("Mix", vec![(GAME, 1.5), (VOICE, 0.0), (MIC, 0.25)], true),
-                ("Jeu", vec![(GAME, 1.5)], false),
-                ("Voix", vec![(VOICE, 0.0)], false),
-                ("Micro", vec![(MIC, 0.25)], false),
+                ("Game", vec![(GAME, 1.5)], false),
+                ("Voice", vec![(VOICE, 0.0)], false),
+                ("Mic", vec![(MIC, 0.25)], false),
             ]
         );
         assert_eq!(plan2.audio[0].track, Track::Mix);
@@ -711,8 +733,8 @@ mod tests {
             tracks(&plan3),
             vec![
                 ("Mix", vec![(GAME, 1.5), (MIC, 0.25)], true),
-                ("Jeu", vec![(GAME, 1.5)], false),
-                ("Micro", vec![(MIC, 0.25)], false),
+                ("Game", vec![(GAME, 1.5)], false),
+                ("Mic", vec![(MIC, 0.25)], false),
             ]
         );
 
@@ -767,8 +789,14 @@ mod tests {
     fn invalid_states_and_presets_are_refused() {
         let state = state(120_000, 0, 120_000, &[60_000], &[0, 60_000]);
         assert!(matches!(
-            plan_export(&state, &info(), &builtin_preset(FormatKind::Original), "x"),
-            Err(EditError::Invalid(_))
+            plan_export(
+                &state,
+                &info(),
+                &builtin_preset(FormatKind::Original),
+                "x",
+                "edited"
+            ),
+            Err(EditError::TooShort)
         ));
         let state = cuts(Quality::Fast);
         assert!(matches!(
@@ -776,7 +804,8 @@ mod tests {
                 &state,
                 &info(),
                 &builtin_preset(FormatKind::VerticalBlur),
-                "x"
+                "x",
+                "edited"
             ),
             Err(EditError::Invalid(_))
         ));
@@ -792,19 +821,16 @@ mod tests {
             ..builtin_preset(FormatKind::VerticalBlur)
         };
         // 35.6 s + 54.7 s kept.
-        let long = plan_export(&state, &info(), &preset(60), "x").unwrap();
-        assert_eq!(
-            long.warnings,
-            ["Plus long que 60 s : la plateforme refusera peut-être la copie."]
-        );
-        let fits = plan_export(&state, &info(), &preset(91), "x").unwrap();
+        let long = plan_export(&state, &info(), &preset(60), "x", "edited").unwrap();
+        assert_eq!(long.warnings, [PlanWarning::LongerThan(60)]);
+        let fits = plan_export(&state, &info(), &preset(91), "x", "edited").unwrap();
         assert!(fits.warnings.is_empty());
         // Exactly the limit: no warning.
         let mut exact = state.clone();
         exact.start_ms = 60_000;
         exact.splits_ms.clear();
         exact.removed_ms.clear();
-        let at = plan_export(&exact, &info(), &preset(60), "x").unwrap();
+        let at = plan_export(&exact, &info(), &preset(60), "x", "edited").unwrap();
         assert_eq!(at.duration_ms, 60_000);
         assert!(at.warnings.is_empty());
         // Fast mode: the length written (cuts moved to keyframes) counts.
@@ -813,7 +839,7 @@ mod tests {
             max_duration_s: Some(91),
             ..builtin_preset(FormatKind::Original)
         };
-        let fast = plan_export(&cuts(Quality::Fast), &info(), &original, "x").unwrap();
+        let fast = plan_export(&cuts(Quality::Fast), &info(), &original, "x", "edited").unwrap();
         assert_eq!(fast.quality, Quality::Fast);
         assert_eq!(fast.duration_ms, 91_000);
         assert!(fast.warnings.is_empty());
@@ -821,11 +847,8 @@ mod tests {
             max_duration_s: Some(90),
             ..original
         };
-        let fast = plan_export(&cuts(Quality::Fast), &info(), &shorter, "x").unwrap();
-        assert_eq!(
-            fast.warnings,
-            ["Plus long que 90 s : la plateforme refusera peut-être la copie."]
-        );
+        let fast = plan_export(&cuts(Quality::Fast), &info(), &shorter, "x", "edited").unwrap();
+        assert_eq!(fast.warnings, [PlanWarning::LongerThan(90)]);
     }
 
     #[test]
@@ -840,7 +863,14 @@ mod tests {
         };
         let mut state = cuts(Quality::Fast);
         state.format = Format::VerticalCrop { center_x: 0.5 };
-        let crop = plan_export(&state, &info(), &preset(FormatKind::VerticalCrop), "x").unwrap();
+        let crop = plan_export(
+            &state,
+            &info(),
+            &preset(FormatKind::VerticalCrop),
+            "x",
+            "edited",
+        )
+        .unwrap();
         assert_eq!((crop.width, crop.height), (720, 1280));
         assert_eq!(crop.codec, Codec::Hevc);
         assert_eq!(crop.video_bitrate_bps, 6_000_000);
@@ -849,7 +879,14 @@ mod tests {
             "crop=810:1440:1314:0,scale=720:1280,setsar=1,format=nv12"
         );
         state.format = Format::VerticalBlur;
-        let blur = plan_export(&state, &info(), &preset(FormatKind::VerticalBlur), "x").unwrap();
+        let blur = plan_export(
+            &state,
+            &info(),
+            &preset(FormatKind::VerticalBlur),
+            "x",
+            "edited",
+        )
+        .unwrap();
         assert_eq!((blur.width, blur.height), (720, 1280));
         assert_eq!(
             blur.video_filter,
@@ -861,7 +898,9 @@ mod tests {
             ..preset(FormatKind::VerticalBlur)
         };
         assert_eq!(
-            plan_export(&state, &info(), &same, "x").unwrap().codec,
+            plan_export(&state, &info(), &same, "x", "edited")
+                .unwrap()
+                .codec,
             Codec::Hevc
         );
     }
@@ -1014,10 +1053,7 @@ mod tests {
         state.end_ms = GIF_WARN_S * 1000;
         assert!(plan(&state, &info()).warnings.is_empty());
         state.end_ms = GIF_WARN_S * 1000 + 1;
-        assert_eq!(
-            plan(&state, &info()).warnings,
-            ["Un GIF de plus de 30 s est très lourd : préférez un clip plus court."]
-        );
+        assert_eq!(plan(&state, &info()).warnings, [PlanWarning::LongGif]);
     }
 
     #[test]
@@ -1043,44 +1079,77 @@ mod tests {
         silent.tracks.clear();
         let state = in_container(Container::M4a, Quality::Fast);
         let preset = builtin_preset(FormatKind::Original);
-        match plan_export(&state, &silent, &preset, "x") {
-            Err(EditError::Invalid(message)) => assert_eq!(message, "Ce clip n'a pas de son."),
-            other => panic!("expected Invalid, got {other:?}"),
+        match plan_export(&state, &silent, &preset, "x", "edited") {
+            Err(EditError::Silent) => {}
+            other => panic!("expected Silent, got {other:?}"),
         }
         // A clip without Mix still has sound: its Mix is recomputed.
         let mut no_mix = info();
         no_mix.tracks.retain(|t| t.track != Track::Mix);
-        assert!(plan_export(&state, &no_mix, &preset, "x").is_ok());
+        assert!(plan_export(&state, &no_mix, &preset, "x", "edited").is_ok());
     }
 
     #[test]
     fn export_stems() {
+        let stem = |source, kind| export_stem(source, kind, "edited");
         assert_eq!(
-            export_stem("Star Citizen 2026-12-12 21-14-03", FormatKind::Original),
-            "Star Citizen 2026-12-12 21-14-03 (édité)"
+            stem("Star Citizen 2026-12-12 21-14-03", FormatKind::Original),
+            "Star Citizen 2026-12-12 21-14-03 (edited)"
         );
         assert_eq!(
-            export_stem("Star Citizen 2026-12-12 21-14-03", FormatKind::VerticalBlur),
+            stem("Star Citizen 2026-12-12 21-14-03", FormatKind::VerticalBlur),
             "Star Citizen 2026-12-12 21-14-03 (vertical)"
         );
         assert_eq!(
-            export_stem("Star Citizen 2026-12-12 21-14-03", FormatKind::VerticalCrop),
+            stem("Star Citizen 2026-12-12 21-14-03", FormatKind::VerticalCrop),
             "Star Citizen 2026-12-12 21-14-03 (vertical)"
         );
-        assert_eq!(export_stem("X (édité)", FormatKind::Original), "X (édité)");
+        assert_eq!(stem("X (edited)", FormatKind::Original), "X (edited)");
+        assert_eq!(stem("X (edited) (2)", FormatKind::Original), "X (edited)");
+        assert_eq!(stem("X (vertical)", FormatKind::Original), "X (edited)");
         assert_eq!(
-            export_stem("X (édité) (2)", FormatKind::Original),
-            "X (édité)"
-        );
-        assert_eq!(
-            export_stem("X (vertical)", FormatKind::Original),
-            "X (édité)"
-        );
-        assert_eq!(
-            export_stem("X (édité) (3)", FormatKind::VerticalCrop),
+            stem("X (edited) (3)", FormatKind::VerticalCrop),
             "X (vertical)"
         );
         // A number that is not a copy's is part of the name.
-        assert_eq!(export_stem("X (2)", FormatKind::Original), "X (2) (édité)");
+        assert_eq!(stem("X (2)", FormatKind::Original), "X (2) (edited)");
+        // No word given: English.
+        assert_eq!(export_stem("X", FormatKind::Original, " "), "X (edited)");
+    }
+
+    #[test]
+    fn an_edited_copy_takes_the_word_of_the_language_and_knows_the_others() {
+        // In French: the French word.
+        assert_eq!(
+            export_stem("X 2026-12-12 21-14-03", FormatKind::Original, "édité"),
+            "X 2026-12-12 21-14-03 (édité)"
+        );
+        // A copy of a copy made in the other language: named after the
+        // original, in the language in use.
+        assert_eq!(
+            export_stem("X (édité) (2)", FormatKind::Original, "edited"),
+            "X (edited)"
+        );
+        assert_eq!(
+            export_stem("X (edited)", FormatKind::Original, "édité"),
+            "X (édité)"
+        );
+        // The word of a language pack is known while it is in use.
+        assert_eq!(
+            export_stem("X (bearbeitet)", FormatKind::Original, "bearbeitet"),
+            "X (bearbeitet)"
+        );
+        assert_eq!(discord_stem("X (édité) (2)"), "X (Discord)");
+        assert_eq!(discord_stem("X (edited)"), "X (Discord)");
+        // The plan names its copy with the word it is given.
+        let plan = plan_export(
+            &cuts(Quality::Fast),
+            &info(),
+            &builtin_preset(FormatKind::Original),
+            "X",
+            "édité",
+        )
+        .unwrap();
+        assert_eq!(plan.file_stem, "X (édité)");
     }
 }

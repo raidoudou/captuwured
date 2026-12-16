@@ -100,8 +100,20 @@ impl Track {
         Track::GameVoiceMic,
     ];
 
-    /// Title of the MP4 track.
+    /// Title of the MP4 track, in the files written now.
     pub fn title(self) -> &'static str {
+        match self {
+            Track::Mix => "Mix",
+            Track::Game => "Game",
+            Track::Voice => "Voice",
+            Track::Mic => "Mic",
+            Track::GameVoiceMic => "Game + Voice + Mic",
+        }
+    }
+
+    /// Title of the MP4 track in the files written while the app named the
+    /// tracks in French.
+    fn legacy_title(self) -> &'static str {
         match self {
             Track::Mix => "Mix",
             Track::Game => "Jeu",
@@ -109,6 +121,15 @@ impl Track {
             Track::Mic => "Micro",
             Track::GameVoiceMic => "Jeu + Voix + Micro",
         }
+    }
+
+    /// The track an MP4 track title names: the title of [`Track::title`] or
+    /// the former French one, exact case, spaces around ignored.
+    pub fn from_title(title: &str) -> Option<Track> {
+        let title = title.trim();
+        Track::ALL
+            .into_iter()
+            .find(|track| track.title() == title || track.legacy_title() == title)
     }
 
     /// AAC bitrate: 192 kbit/s for the mix, 160 kbit/s for the others.
@@ -265,8 +286,23 @@ mod tests {
         let titles: Vec<_> = Track::ALL.iter().map(|t| t.title()).collect();
         assert_eq!(
             titles,
-            ["Mix", "Jeu", "Voix", "Micro", "Jeu + Voix + Micro"]
+            ["Mix", "Game", "Voice", "Mic", "Game + Voice + Mic"]
         );
+        // The clips recorded before keep their French titles: still known.
+        for (title, track) in [
+            ("Game", Track::Game),
+            ("Jeu", Track::Game),
+            (" Voix ", Track::Voice),
+            ("Micro", Track::Mic),
+            ("Mic", Track::Mic),
+            ("Jeu + Voix + Micro", Track::GameVoiceMic),
+            ("Game + Voice + Mic", Track::GameVoiceMic),
+            ("Mix", Track::Mix),
+        ] {
+            assert_eq!(Track::from_title(title), Some(track), "{title}");
+        }
+        assert_eq!(Track::from_title("jeu"), None);
+        assert_eq!(Track::from_title("Commentary"), None);
         let bitrates: Vec<_> = Track::ALL.iter().map(|t| t.bitrate_bps()).collect();
         assert_eq!(bitrates, [192_000, 160_000, 160_000, 160_000, 160_000]);
     }

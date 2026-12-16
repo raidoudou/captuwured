@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte'
 
   import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n.svelte'
   import { editorOpen, libraryOpen, libraryReveal, libraryShow, thumbUrl } from '../lib/api'
   import type { ShownToast } from '../lib/types'
 
@@ -100,7 +101,7 @@
       <strong>{card.title}</strong>
       <span class="body" title={card.body}>{card.body}</span>
     </div>
-    <button class="close" aria-label="Fermer la notification" onclick={() => ondismiss(card.id)}>
+    <button class="close" aria-label={t('app.toast.close')} onclick={() => ondismiss(card.id)}>
       <Icon name="x" size={12} />
     </button>
   </header>
@@ -108,28 +109,28 @@
   {#if card.media}
     <div class="media">
       {#if item}
-        <button class="thumb" aria-label="Afficher dans la bibliothèque" onclick={() => act(() => libraryShow(item.id))}>
+        <button class="thumb" aria-label={t('shares.show_in_library')} onclick={() => act(() => libraryShow(item.id))}>
           <img src={thumbUrl(item)} alt="" />
         </button>
         <div class="actions">
-          <button aria-label="Ouvrir" title="Ouvrir" onclick={() => act(() => libraryOpen(item.id))}>
+          <button aria-label={t('library.action.open')} title={t('library.action.open')} onclick={() => act(() => libraryOpen(item.id))}>
             <Icon name="open" size={16} />
           </button>
           {#if item.kind === 'clip'}
-            <button aria-label="Éditer" title="Éditer" onclick={() => act(() => editorOpen(item.id))}>
+            <button aria-label={t('library.action.edit')} title={t('library.action.edit')} onclick={() => act(() => editorOpen(item.id))}>
               <Icon name="scissors" size={16} />
             </button>
           {/if}
           <button
-            aria-label="Afficher dans la bibliothèque"
-            title="Afficher dans la bibliothèque"
+            aria-label={t('shares.show_in_library')}
+            title={t('shares.show_in_library')}
             onclick={() => act(() => libraryShow(item.id))}
           >
             <Icon name="lib" size={16} />
           </button>
           <button
-            aria-label="Afficher dans l'explorateur"
-            title="Afficher dans l'explorateur"
+            aria-label={t('app.toast.reveal')}
+            title={t('app.toast.reveal')}
             onclick={() => act(() => libraryReveal(item.id))}
           >
             <Icon name="folder" size={16} />

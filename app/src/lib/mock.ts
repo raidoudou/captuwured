@@ -6,6 +6,8 @@
 // Development data, not style: the colors of the fake thumbnails are the
 // only colors of the front outside `theme.css`.
 
+import enCatalog from '../../locales/en.json'
+import frCatalog from '../../locales/fr.json'
 import { keptMs, keptRanges } from '../editor/edit'
 import type { Backend, Unlisten } from './api'
 import editorViewFixture from './fixtures/editor_view.json'
@@ -34,6 +36,7 @@ import type {
   GameProfile,
   GameTile,
   HotkeyConfig,
+  LanguageView,
   LibraryQuery,
   LibraryRescan,
   MediaItem,
@@ -61,8 +64,8 @@ import type {
 /// Number of media of the fake library.
 export const MOCK_MEDIA_COUNT = 5000
 
-const GAMES = ['Star Citizen', 'Elden Ring', 'Cyberpunk 2077', 'Helldivers 2', 'Bureau']
-const LIBRARY_DIR = 'C:\\Users\\Exemple\\Videos\\Captuwured'
+const GAMES = ['Star Citizen', 'Elden Ring', 'Cyberpunk 2077', 'Helldivers 2', 'Desktop']
+const LIBRARY_DIR = 'C:\\Users\\Example\\Videos\\Captuwured'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -140,7 +143,8 @@ function checkHotkeys(hotkeys: HotkeyConfig): void {
 const clone = <T>(value: T): T => structuredClone(value)
 
 // For the visual review, from the address of the page:
-// `?theme=light|dark|system` the theme of `config.toml`, `?media=N` the
+// `?theme=light|dark|system` the theme of `config.toml`, `?lang=en|fr`
+// its language (default: that of the browser), `?media=N` the
 // size of the library (`0`: empty), `?rescan=skipped|missing` a library
 // that is moving or whose folder is missing.
 // The settings page: `?config=broken` an unreadable `config.toml` (fixed by
@@ -157,6 +161,7 @@ const clone = <T>(value: T): T => structuredClone(value)
 // served by Vite in place of the clip's (to see the frames over a picture).
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
 const theme = params.get('theme')
+const languageParam = params.get('lang')
 const mediaCount = Number(params.get('media') ?? MOCK_MEDIA_COUNT)
 const rescanCase = params.get('rescan')
 const brokenConfig = params.get('config') === 'broken'
@@ -174,6 +179,7 @@ const editorVideo = params.get('video')
 const media = generateMedia(Number.isInteger(mediaCount) && mediaCount >= 0 ? mediaCount : MOCK_MEDIA_COUNT)
 let settings = clone(settingsViewFixture as SettingsView)
 if (settings.config && (theme === 'light' || theme === 'dark' || theme === 'system')) settings.config.ui.theme = theme
+if (settings.config && languageParam) settings.config.ui.language = languageParam
 if (brokenConfig) {
   settings = {
     ...settings,
@@ -188,7 +194,7 @@ profiles.profiles.push({
   exe: 'Hades.exe',
   name: null,
   overrides: {},
-  file: 'C:\\Users\\Exemple\\AppData\\Roaming\\Captuwured\\profiles\\Hades.toml',
+  file: 'C:\\Users\\Example\\AppData\\Roaming\\Captuwured\\profiles\\Hades.toml',
 })
 const status = clone(engineStatusFixture as EngineStatus)
 
@@ -227,9 +233,42 @@ function emit(event: string, payload: unknown): void {
   listeners.get(event)?.forEach((callback) => callback(clone(payload)))
 }
 
+/// The catalogs built in the app (no packs here).
+const CATALOGS: Record<string, Record<string, string>> = { en: enCatalog, fr: frCatalog }
+
+const withoutMeta = (catalog: Record<string, string>) =>
+  Object.fromEntries(Object.entries(catalog).filter(([key]) => !key.startsWith('_')))
+
+/// What `language_get` answers: `system` is the language of the browser
+/// when the app has it, as the app follows Windows.
+function languageView(): LanguageView {
+  const browser = (typeof navigator === 'undefined' ? 'en' : navigator.language).split('-')[0].toLowerCase()
+  const system = browser in CATALOGS ? browser : 'en'
+  const setting = settings.config?.ui.language ?? 'system'
+  const code = setting === 'system' ? system : setting in CATALOGS ? setting : 'en'
+  return {
+    code,
+    system,
+    languages: Object.entries(CATALOGS).map(([code, catalog]) => ({ code, name: catalog._language })),
+    catalog: withoutMeta(CATALOGS[code]),
+    fallback: withoutMeta(enCatalog),
+  }
+}
+
+/// The language the windows were last given.
+let shownLanguage: string | null = null
+
+/// As the app: `language-changed` when the settings change the language.
+function followLanguage(): void {
+  const view = languageView()
+  if (view.code === shownLanguage) return
+  shownLanguage = view.code
+  emit('language-changed', view)
+}
+
 function findProfile(exe: string): GameProfile {
   const found = profiles.profiles.find((p) => p.exe.toLowerCase() === exe.toLowerCase())
-  if (!found) throw `Aucun profil pour ${exe}`
+  if (!found) throw `No profile for ${exe}`
   return found
 }
 
@@ -297,8 +336,8 @@ const IMPORTED: Preset = {
 /// The clip `id`, as `editor_open` and `editor_load` find it.
 function editedClip(id: unknown): MediaItem {
   const item = media.find((m) => m.id === id)
-  if (!item) throw "Ce média n'est plus dans la bibliothèque"
-  if (item.kind !== 'clip') throw "Seuls les clips s'éditent"
+  if (!item) throw "This media is no longer in the library"
+  if (item.kind !== 'clip') throw "Only clips can be edited"
   return item
 }
 
@@ -365,7 +404,7 @@ function fakeTracks(): TrackView[] {
 /// `plan_export`; the video filter and bitrates are the fixture's.
 function fakePlan(item: MediaItem, state: EditState, presetName: string): ExportPlan {
   const preset = presets.find((p) => p.name === presetName)
-  if (!preset) throw `Préréglage inconnu : ${presetName}`
+  if (!preset) throw `Unknown preset: ${presetName}`
   if (preset.format !== state.format.kind) {
     throw `invalid edit: preset "${preset.name}" is for ${preset.format}, not ${state.format.kind}`
   }
@@ -385,9 +424,9 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
   const dropped = kept.length - merged.length
   const warnings: string[] =
     dropped === 1
-      ? ["1 passage retiré est trop court pour l'export rapide : il sera gardé. Choisissez Précis pour le retirer."]
+      ? ["1 removed part is too short for the fast export: it will be kept. Choose Precise to remove it."]
       : dropped > 1
-        ? [`${dropped} passages retirés sont trop courts pour l'export rapide : ils seront gardés. Choisissez Précis pour les retirer.`]
+        ? [`${dropped} removed parts are too short for the fast export: they will be kept. Choose Precise to remove them.`]
         : []
   const start_extra_ms = merged.length > 0 ? state.start_ms - merged[0][0] : 0
   const base = clone(exportPlanFixture as unknown as ExportPlan)
@@ -396,10 +435,10 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
   const stem = item.name.replace(/\.[^.]*$/, '')
   const duration_ms = fast ? merged.reduce((sum, [from, to]) => sum + to - from, 0) : keptMs(state)
   if (preset.max_duration_s !== null && duration_ms > preset.max_duration_s * 1000) {
-    warnings.push(`Plus long que ${preset.max_duration_s} s : la plateforme refusera peut-être la copie.`)
+    warnings.push(`Longer than ${preset.max_duration_s} s: the platform may refuse the copy.`)
   }
   if (container === 'gif' && duration_ms > 30_000) {
-    warnings.push('Un GIF de plus de 30 s est très lourd : préférez un clip plus court.')
+    warnings.push('A GIF longer than 30 s is very heavy: prefer a shorter clip.')
   }
   let width = vertical ? (preset.width ?? 1080) : (crop?.w ?? item.width ?? base.width)
   let height = vertical ? (preset.height ?? 1920) : (crop?.h ?? item.height ?? base.height)
@@ -420,7 +459,7 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
   const present = fakeTracks().map((t) => t.track)
   const tracks = base.audio.filter((t) => present.includes(t.track))
   const audio = container === 'gif' ? [] : vertical ? tracks.slice(0, 1) : tracks
-  if (container === 'm4a' && audio.length === 0) throw "Ce clip n'a pas de son."
+  if (container === 'm4a' && audio.length === 0) throw "This clip has no sound."
   return {
     ...base,
     quality: fast ? 'fast' : 'precise',
@@ -438,7 +477,7 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
     has_video: container !== 'm4a',
     container,
     faststart: container === 'm4a' || (vertical && container === 'mp4'),
-    file_stem: `${stem} (${vertical ? 'vertical' : 'édité'})`,
+    file_stem: `${stem} (${vertical ? 'vertical' : 'edited'})`,
     warnings,
   }
 }
@@ -479,7 +518,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   library_set_cover: (args): Cover => {
     const game = String(args.game)
-    if (!/\.(png|jpe?g|webp)$/i.test(String(args.path))) throw 'Choisissez une image PNG, JPEG ou WebP.'
+    if (!/\.(png|jpe?g|webp)$/i.test(String(args.path))) throw 'Choose a PNG, JPEG or WebP image.'
     const cover = { key: game.toLowerCase(), mtime_ms: Date.now() }
     covers.set(game.toLowerCase(), cover)
     return cover
@@ -489,9 +528,9 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   library_rename: (args): MediaItem => {
     const item = media.find((m) => m.id === args.id)
-    if (!item) throw "Ce média n'est plus dans la bibliothèque"
+    if (!item) throw "This media is no longer in the library"
     const name = String(args.name).trim()
-    if (!name) throw "Ce nom n'est pas valide"
+    if (!name) throw "This name isn't valid"
     const ext = item.name.slice(item.name.lastIndexOf('.'))
     item.name = name + ext
     item.path = item.path.slice(0, item.path.lastIndexOf('\\') + 1) + item.name
@@ -505,14 +544,14 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   library_assign_game: (args): AssignResult => {
     const game = String(args.game).trim()
-    if (!game) throw "Ce nom de jeu n'est pas valide"
+    if (!game) throw "This game name isn't valid"
     const folder = media.find((m) => m.game.toLowerCase() === game.toLowerCase())?.game ?? game
     const moved: MediaItem[] = []
     const kept: AssignResult['kept'] = []
     for (const id of args.ids as number[]) {
       const item = media.find((m) => m.id === id)
       if (!item) {
-        kept.push({ id, reason: "ce média n'est plus dans la bibliothèque" })
+        kept.push({ id, reason: "this media is no longer in the library" })
         continue
       }
       const prefix = `${item.game} `
@@ -529,8 +568,8 @@ const commands: Record<string, (args: Args) => unknown> = {
   library_reveal_path: () => undefined,
   library_export_image: (args): string => {
     const item = media.find((m) => m.id === args.id)
-    if (!item) throw "Ce média n'est plus dans la bibliothèque"
-    if (item.kind !== 'screenshot') throw "Seuls les screenshots s'exportent en image."
+    if (!item) throw "This media is no longer in the library"
+    if (item.kind !== 'screenshot') throw "Only screenshots can be exported as images."
     const ext = args.format === 'webp' ? 'webp' : 'jpg'
     return `${item.path.slice(0, item.path.lastIndexOf('.'))}.${ext}`
   },
@@ -546,18 +585,23 @@ const commands: Record<string, (args: Args) => unknown> = {
     skipped: rescanCase === 'skipped',
   }),
   settings_get: () => settings,
+  language_get: (): LanguageView => {
+    const view = languageView()
+    shownLanguage = view.code
+    return view
+  },
   settings_save: async (args): Promise<SettingsView> => {
     // As long as the engine takes to answer.
     await new Promise((resolve) => setTimeout(resolve, 600))
-    if (!settings.config) throw "config.toml n'est pas lisible : réinitialisez-le ou ouvrez le fichier"
-    if (settings.stale) throw "config.toml a été modifié en dehors de l'application : cliquez sur Recharger"
+    if (!settings.config) throw "config.toml can't be read: reset it or open the file"
+    if (settings.stale) throw "config.toml was changed outside the app: click Reload"
     const config = args.config as Config
     const from = settings.library_dir
     const to = config.library_dir ?? LIBRARY_DIR
     const relocating = to.toLowerCase() !== from.toLowerCase()
-    if (relocating && moving) throw 'Un déplacement de la bibliothèque est en cours'
+    if (relocating && moving) throw 'The library is being moved'
     if (refuseSave) {
-      throw `Les réglages n'ont pas été appliqués : hotkey ${config.hotkeys.clip} is already registered by another program`
+      throw `The settings weren't applied: hotkey ${config.hotkeys.clip} is already registered by another program`
     }
     if (status.buffer && JSON.stringify(config.profile) !== JSON.stringify(settings.config.profile)) {
       status.pending_settings = true
@@ -566,12 +610,14 @@ const commands: Record<string, (args: Args) => unknown> = {
     // `[share]` changed in the window: `share_settings` reads it from then on.
     if (JSON.stringify(config.share) !== JSON.stringify(settings.config.share)) shareSettings.config = clone(config.share)
     settings = { ...settings, config, autostart: Boolean(args.autostart), library_dir: to }
+    followLanguage()
     emit('config-changed', config)
     if (relocating && args.moveFiles) fakeMove(from, to)
     return settings
   },
   settings_reset: (): SettingsView => {
     settings = clone(settingsViewFixture as SettingsView)
+    followLanguage()
     emit('config-changed', settings.config)
     return settings
   },
@@ -581,6 +627,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     const changedByHand = settings.stale
     settings = clone(settingsViewFixture as SettingsView)
     if (changedByHand && settings.config) settings.config.hotkeys.clip = 'Ctrl+Shift+F10'
+    followLanguage()
     emit('config-changed', settings.config)
     return settings
   },
@@ -594,14 +641,14 @@ const commands: Record<string, (args: Args) => unknown> = {
   profile_add: (args): GameProfile => {
     const exe = String(args.exe).split(/[\\/]/).pop()!.trim()
     if (profiles.profiles.some((p) => p.exe.toLowerCase() === exe.toLowerCase())) {
-      throw `Le profil n'a pas été créé : ${exe} already has a profile`
+      throw `The profile wasn't created: ${exe} already has a profile`
     }
     const stem = exe.replace(/\.exe$/i, '')
     const profile: GameProfile = {
       exe,
       name: (args.name as string | null) || null,
       overrides: {},
-      file: `C:\\Users\\Exemple\\AppData\\Roaming\\Captuwured\\profiles\\${stem}.toml`,
+      file: `C:\\Users\\Example\\AppData\\Roaming\\Captuwured\\profiles\\${stem}.toml`,
     }
     profiles.profiles.push(profile)
     return profile
@@ -625,7 +672,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   profile_delete: async (args) => {
     await new Promise((resolve) => setTimeout(resolve, 300))
     const found = findProfile(String(args.exe))
-    if (refuseDelete) throw "Le profil n'a pas été supprimé : the file is open in another program"
+    if (refuseDelete) throw "The profile wasn't deleted: the file is open in another program"
     profiles.profiles.splice(profiles.profiles.indexOf(found), 1)
   },
   hotkeys_check: (args) => checkHotkeys(args.hotkeys as HotkeyConfig),
@@ -635,7 +682,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   running_programs: (): RunningProgram[] => {
     const programs = [
       { exe: 'StarCitizen.exe', title: 'Star Citizen' },
-      { exe: 'Discord.exe', title: '#général - Discord' },
+      { exe: 'Discord.exe', title: '#general - Discord' },
       { exe: 'ShareX.exe', title: 'ShareX 17.0' },
       { exe: 'Spotify.exe', title: 'Spotify Premium' },
     ]
@@ -661,7 +708,13 @@ const commands: Record<string, (args: Args) => unknown> = {
     if (editorPending === (args.id as number | null)) editorPending = null
   },
   editor_load: async (args): Promise<EditorView> => {
-    const item = editedClip(args.id)
+    // As the app: a `CommandError`, with no code for a plain error.
+    let item: MediaItem
+    try {
+      item = editedClip(args.id)
+    } catch (message) {
+      throw { code: null, message: String(message) }
+    }
     await new Promise((resolve) => setTimeout(resolve, 300))
     return {
       ...clone(editorViewFixture as unknown as EditorView),
@@ -678,7 +731,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   editor_save: (args) => {
     const state = args.state as EditState
-    if (keptMs(state) < 100) throw 'Il faut garder au moins 100 ms du clip'
+    if (keptMs(state) < 100) throw 'Keep at least 100 ms of the clip'
     edits.set(editedClip(args.id).id, clone(state))
   },
   editor_reset: (args): EditState => {
@@ -689,7 +742,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   editor_plan: (args): ExportPlan => fakePlan(editedClip(args.id), args.state as EditState, String(args.preset)),
   editor_import_preset: (): Preset[] => {
     if (presets.some((p) => p.name.toLowerCase() === IMPORTED.name.toLowerCase())) {
-      throw `Le préréglage n'a pas été importé : le nom « ${IMPORTED.name} » est déjà pris`
+      throw `The preset wasn't imported: the name “${IMPORTED.name}” is already taken`
     }
     presets.push(clone(IMPORTED))
     return clone(presets)
@@ -705,8 +758,8 @@ const commands: Record<string, (args: Args) => unknown> = {
   editor_export: (args) => {
     const item = editedClip(args.id)
     const name = String(args.name).replace(/[<>:"/\\|?*]/g, '').trim()
-    if (!name || /^[. ]*$/.test(name)) throw "Ce nom n'est pas valide"
-    if (exporting) throw 'Un export est déjà en cours'
+    if (!name || /^[. ]*$/.test(name)) throw "This name isn't valid"
+    if (exporting) throw 'An export is already running'
     const state = args.state as EditState
     fakePlan(item, state, String(args.preset))
     // As the app: ` (2)`… when the name is taken in the folder of the clip.
@@ -730,7 +783,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   library_show: (args) => {
     const item = media.find((m) => m.id === args.id)
-    if (!item) throw "Ce média n'est plus dans la bibliothèque"
+    if (!item) throw "This media is no longer in the library"
     navigate('library')
     emit('library-select', { id: item.id })
   },
@@ -743,7 +796,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     return [
       {
         id: 1,
-        title: 'Captuwured : erreur',
+        title: 'Captuwured: error',
         body: 'recorder: device lost',
         error: true,
         item: null,
@@ -752,7 +805,7 @@ const commands: Record<string, (args: Args) => unknown> = {
       },
       {
         id: 2,
-        title: 'Screenshot enregistré',
+        title: 'Screenshot saved',
         body: shot?.name ?? '',
         error: false,
         item: shot,
@@ -761,7 +814,7 @@ const commands: Record<string, (args: Args) => unknown> = {
       },
       {
         id: 3,
-        title: 'Clip enregistré',
+        title: 'Clip saved',
         body: `${clip?.name ?? ''} · 120 s`,
         error: false,
         item: clip,
@@ -782,7 +835,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   share_retry: (args) => {
     const share = shares.find((s) => s.id === args.shareId)
-    if (!share) throw "Ce partage n'existe plus"
+    if (!share) throw "This share no longer exists"
     if (share.stage === 'failed' || share.stage === 'cancelled') runShare(share)
     else if (OPEN_STAGES.includes(share.stage)) updateShare(share, { next_try_ms: null })
   },
@@ -793,7 +846,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     // disk): `history` every share over, `unavailable` the failed and
     // cancelled ones; an open share always stays.
     const which = args.which
-    if (which !== 'history' && which !== 'unavailable') throw `Effacement inconnu : ${String(which)}`
+    if (which !== 'history' && which !== 'unavailable') throw `Unknown clear: ${String(which)}`
     const gone = (s: ShareItem) =>
       which === 'history' ? !OPEN_STAGES.includes(s.stage) : s.stage === 'failed' || s.stage === 'cancelled'
     const ids = shares.filter(gone).map((s) => s.id)
@@ -805,7 +858,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     const item = mediaById(args.id)
     const done = shares.filter((s) => s.media_id === item.id && s.stage === 'done' && s.url)
     const url = done.at(-1)?.url ?? item.share_url
-    if (!url) throw "Ce média n'a pas encore de lien"
+    if (!url) throw "This media has no link yet"
     return url
   },
   share_destinations: (args): ShareDestination[] => {
@@ -839,7 +892,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     else {
       const [, name, field] = key.match(/^uploader\/([^/]+)\/(.+)$/) ?? []
       const uploader = shareSettings.uploaders.find((u) => u.name === name)
-      if (!uploader?.secrets.includes(field)) throw `Secret inconnu : ${key}`
+      if (!uploader?.secrets.includes(field)) throw `Unknown secret: ${key}`
       if (set) uploaderSecrets.add(key)
       else uploaderSecrets.delete(key)
     }
@@ -848,9 +901,9 @@ const commands: Record<string, (args: Args) => unknown> = {
     await new Promise((resolve) => setTimeout(resolve, 500))
     const share = shareConfig()
     const token: FireshareTest['token'] = !share.fireshare_url
-      ? { status: 'error', message: "Renseignez l'adresse du serveur Fireshare" }
+      ? { status: 'error', message: "Enter the address of the Fireshare server" }
       : !shareSettings.fireshare_token_set
-        ? { status: 'error', message: 'Aucun jeton Fireshare enregistré' }
+        ? { status: 'error', message: 'No Fireshare token saved' }
         : { status: 'ok', username: share.fireshare_user ?? 'admin', images_enabled: true }
     const login = share.fireshare_url && share.fireshare_user && shareSettings.fireshare_password_set ? 'ok' : 'skipped'
     return { token, login, message: null }
@@ -871,7 +924,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   share_import_sxcu: (args): UploaderView => {
     const name = String(args.path).split(/[\\/]/).pop()!.replace(/\.sxcu$/i, '')
     if (name.toLowerCase() === 'catbox.moe') {
-      throw "L'uploader n'a pas été importé : catbox.moe est déjà fourni par l'application (changez le champ Name du fichier .sxcu pour l'importer sous un autre nom)"
+      throw "The uploader wasn't imported: catbox.moe is already built into the app (change the Name field of the .sxcu file to import it under another name)"
     }
     const uploader: UploaderView = {
       name,
@@ -889,7 +942,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   share_remove_uploader: (args) => {
     const name = String(args.name)
     if (!shareSettings.uploaders.some((u) => u.name === name)) {
-      throw `L'uploader n'a pas été retiré : ${name} n'est pas importé`
+      throw `The uploader wasn't removed: ${name} isn't imported`
     }
     forgetPublicOk(name)
     shareSettings.uploaders = shareSettings.uploaders.filter((u) => u.name !== name)
@@ -898,7 +951,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   share_accept_public: (args) => {
     const name = String(args.name)
     if (name !== 'catbox.moe' && !shareSettings.uploaders.some((u) => u.name === name)) {
-      throw `L'uploader ${name} n'est pas configuré`
+      throw `The uploader ${name} isn't set up`
     }
     const share = shareConfig()
     if (share.public_ok.includes(name)) return
@@ -949,7 +1002,7 @@ const runs = new Map<number, number>()
 
 function mediaById(id: unknown): MediaItem {
   const item = media.find((m) => m.id === id)
-  if (!item) throw "Ce média n'est plus dans la bibliothèque"
+  if (!item) throw "This media is no longer in the library"
   return item
 }
 
@@ -1070,7 +1123,7 @@ function fakeExport(item: MediaItem, name: string, ext: Container, precise: bool
         tell({
           phase: 'failed',
           progress: 0.5,
-          error: `L'export de ${name}.${ext} a échoué : the source file is gone (os error 2)`,
+          error: `The export of ${name}.${ext} failed: the source file is gone (os error 2)`,
         })
         return
       }
@@ -1127,7 +1180,7 @@ function mockThumbUrl(item: MediaItem): string {
 export const mockBackend: Backend = {
   async invoke<T>(command: string, args: Args = {}): Promise<T> {
     const run = commands[command]
-    if (!run) throw `Commande inconnue du faux backend : ${command}`
+    if (!run) throw `Unknown command of the fake backend: ${command}`
     return clone(await run(args)) as T
   },
   async listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten> {
@@ -1142,18 +1195,18 @@ export const mockBackend: Backend = {
   exeIconUrl: mockExeIconUrl,
   /// No dialog in a browser: always the same image.
   async pickImage(): Promise<string | null> {
-    return 'D:\\Images\\jaquette.png'
+    return 'D:\\Pictures\\cover.png'
   },
   /// No dialog in a browser: always the same folder.
   async pickFolder(): Promise<string | null> {
-    return 'D:\\Vidéos\\Captuwured'
+    return 'D:\\Videos\\Captuwured'
   },
   /// No dialog in a browser: always the same game.
   async pickExe(): Promise<string | null> {
-    return 'D:\\Jeux\\Helldivers 2\\bin\\helldivers2.exe'
+    return 'D:\\Games\\Helldivers 2\\bin\\helldivers2.exe'
   },
   /// No dialog in a browser: always the same uploader.
   async pickSxcu(): Promise<string | null> {
-    return 'D:\\Téléchargements\\Zipline.sxcu'
+    return 'D:\\Downloads\\Zipline.sxcu'
   },
 }

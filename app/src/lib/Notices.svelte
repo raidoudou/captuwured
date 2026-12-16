@@ -19,6 +19,7 @@
 
 <script lang="ts">
   import Icon from './Icon.svelte'
+  import { t } from './i18n.svelte'
 
   let { notices }: { notices: Notice[] } = $props()
 </script>
@@ -40,7 +41,7 @@
       <button class="btn" onclick={notice.action.run}>{notice.action.label}</button>
     {/if}
     {#if notice.dismiss}
-      <button class="btn ghost close" aria-label="Fermer" onclick={notice.dismiss}><Icon name="x" size={14} /></button>
+      <button class="btn ghost close" aria-label={t('common.close')} onclick={notice.dismiss}><Icon name="x" size={14} /></button>
     {/if}
   </div>
 {/each}

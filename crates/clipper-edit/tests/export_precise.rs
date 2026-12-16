@@ -94,7 +94,14 @@ fn cuts(info: &SourceInfo) -> EditState {
 
 fn plan(state: &EditState, info: &SourceInfo, source: &Path) -> ExportPlan {
     let stem = source.file_stem().unwrap().to_str().unwrap();
-    let plan = plan_export(state, info, &builtin_preset(state.format.kind()), stem).unwrap();
+    let plan = plan_export(
+        state,
+        info,
+        &builtin_preset(state.format.kind()),
+        stem,
+        "edited",
+    )
+    .unwrap();
     assert_eq!(plan.quality, Quality::Precise);
     plan
 }
@@ -261,10 +268,10 @@ fn precise_cuts_are_frame_accurate() {
         vec![(1_400_000, 3_000_000), (5_200_000, 8_000_000)]
     );
     let copy = run(&source, &state, "precise export of the 8 s 1280x720 clip");
-    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).mp4")));
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (edited).mp4")));
     assert_eq!(
         files(source.parent().unwrap()),
-        vec![format!("{STEM} (édité).mp4"), format!("{STEM}.mp4")]
+        vec![format!("{STEM} (edited).mp4"), format!("{STEM}.mp4")]
     );
 
     let frame = 1.0 / 30.0;
@@ -289,7 +296,7 @@ fn precise_cuts_are_frame_accurate() {
         .iter()
         .map(|s| s.title.as_str())
         .collect();
-    assert_eq!(titles, ["Mix", "Jeu", "Voix", "Micro"]);
+    assert_eq!(titles, ["Mix", "Game", "Voice", "Mic"]);
     for stream in &probe.streams {
         assert!(stream.start_time_s.abs() <= 0.03, "{stream:?}");
         assert!((stream.duration_s - 4.4).abs() <= 0.05, "{stream:?}");
@@ -318,10 +325,10 @@ fn a_precise_export_to_mkv_is_a_matroska_file() {
     assert_eq!(plan.container, Container::Mkv);
     assert_eq!(plan.duration_ms, 4_400);
     let copy = run(&source, &state, "precise export to MKV of the 8 s clip");
-    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).mkv")));
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (edited).mkv")));
     assert_eq!(
         files(source.parent().unwrap()),
-        vec![format!("{STEM} (édité).mkv"), format!("{STEM}.mp4")]
+        vec![format!("{STEM} (edited).mkv"), format!("{STEM}.mp4")]
     );
     // A Matroska file: its EBML header, and what `ffprobe` says of it.
     let bytes = std::fs::read(&copy).unwrap();
@@ -351,9 +358,9 @@ fn a_precise_export_to_mkv_is_a_matroska_file() {
         [
             ("video", "h264", "", true),
             ("audio", "aac", "Mix", true),
-            ("audio", "aac", "Jeu", false),
-            ("audio", "aac", "Voix", false),
-            ("audio", "aac", "Micro", false),
+            ("audio", "aac", "Game", false),
+            ("audio", "aac", "Voice", false),
+            ("audio", "aac", "Mic", false),
         ]
     );
     let video = &probe.streams[0];
@@ -392,7 +399,7 @@ fn original_crop_keeps_the_crop_size() {
         }),
     };
     let copy = run(&source, &state, "cropped export of the 8 s 1280x720 clip");
-    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).mp4")));
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (edited).mp4")));
     let probe = ffprobe(&copy);
     let video = &probe.streams[0];
     assert_eq!(video.codec_name, "h264");

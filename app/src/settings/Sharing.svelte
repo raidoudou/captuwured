@@ -23,6 +23,7 @@
     publicWarning,
     type ShareForm,
   } from '../lib/shareForm'
+  import { t, tn } from '../lib/i18n.svelte'
   import type { FireshareTest, SecretKey, ShareSettingsView, SxcuPreview, UploaderView } from '../lib/types'
   import Select from '../lib/Select.svelte'
   import Row from './Row.svelte'
@@ -56,10 +57,10 @@
     onchanged: () => void
   } = $props()
 
-  const VISIBILITY = [
-    { value: 'private', label: 'Privée' },
-    { value: 'public', label: 'Publique' },
-  ] as const
+  let visibility = $derived([
+    { value: 'private', label: t('profile.value.private') },
+    { value: 'public', label: t('profile.value.public') },
+  ] as const)
 
   let uploaders = $derived(view?.uploaders ?? [])
   let destinations = $derived(destinationOptions(uploaders.map((u) => u.name), form.default_destination))
@@ -150,7 +151,7 @@
     importing = true
     try {
       const outcome = await importSxcu({
-        pick: () => pickSxcu('Importer un uploader ShareX (.sxcu)'),
+        pick: () => pickSxcu(t('settings.sharing.import.pick')),
         preview: sharePreviewSxcu,
         confirm: (preview, path) => new Promise<boolean>((resolve) => (pending = { path, preview, resolve })),
         import: shareImportSxcu,
@@ -191,11 +192,10 @@
 
   function secretsText(uploader: UploaderView): string {
     const count = uploader.secrets.length
-    if (count === 0) return 'aucun secret'
+    if (count === 0) return t('settings.sharing.secrets.none')
     const missing = missingSecrets(uploader)
-    if (missing.length) return `${missing.length > 1 ? 'secrets' : 'secret'} à renseigner (${missing.join(', ')})`
-    const names = uploader.secrets.join(', ')
-    return `${count} ${count > 1 ? 'secrets enregistrés' : 'secret enregistré'} (${names})`
+    if (missing.length) return tn('settings.sharing.secrets.missing', missing.length, { names: missing.join(', ') })
+    return tn('settings.sharing.secrets.saved', count, { names: uploader.secrets.join(', ') })
   }
 
   // A modal dialog, « Annuler » focused: Enter must not act by mistake.
@@ -208,15 +208,15 @@
 {#if viewError}
   <div class="msg danger" role="alert">
     <Icon name="warn" size={14} />
-    <span class="grow"><b>Les secrets et les uploaders ne sont pas disponibles.</b> <span class="detail">{viewError}</span></span>
-    <button class="btn" onclick={onchanged}>Réessayer</button>
+    <span class="grow"><b>{t('settings.sharing.unavailable')}</b> <span class="detail">{viewError}</span></span>
+    <button class="btn" onclick={onchanged}>{t('common.retry')}</button>
   </div>
 {/if}
 
 <Row
   id="share-dest" icon="share"
-  title="Destination par défaut"
-  description="Utilisée par « Partager » et l'envoi automatique ; chaque jeu peut la changer."
+  title={t('settings.sharing.destination.title')}
+  description={t('settings.sharing.destination.description')}
   error={destinationError}
 >
   <Select
@@ -230,7 +230,12 @@
 </Row>
 
 <h3 class="grp">Fireshare</h3>
-<Row id="share-url" icon="globe" title="Adresse du serveur" description="Exemple : https://clips.exemple.fr" error={errors.fireshare_url}>
+<Row
+  id="share-url" icon="globe"
+  title={t('settings.sharing.url.title')}
+  description={t('settings.sharing.url.description')}
+  error={errors.fireshare_url}
+>
   <input
     id="share-url"
     class="fld url"
@@ -238,7 +243,7 @@
     inputmode="url"
     spellcheck="false"
     autocomplete="off"
-    placeholder="https://clips.exemple.fr"
+    placeholder={t('settings.sharing.url.placeholder')}
     bind:value={form.fireshare_url}
     aria-invalid={!!errors.fireshare_url}
     aria-describedby="share-url-d share-url-e{httpWarning(form.fireshare_url) ? ' share-url-w' : ''}"
@@ -247,7 +252,7 @@
     {#if httpWarning(form.fireshare_url)}
       <div class="warn" id="share-url-w">
         <Icon name="warn" size={13} />
-        Adresse en http:// : le jeton et le mot de passe passeront en clair sur le réseau. À réserver à un réseau local.
+        {t('settings.sharing.url.http_warning')}
       </div>
     {/if}
   {/snippet}
@@ -255,8 +260,8 @@
 
 <Row
   id="share-token" icon="key"
-  title="Jeton d'envoi"
-  description="Dans Fireshare : Settings › Security › Upload Tokens."
+  title={t('settings.sharing.token.title')}
+  description={t('settings.sharing.token.description')}
   error={secretErrors.token}
 >
   <SecretField
@@ -271,8 +276,8 @@
 
 <Row
   id="share-user" icon="person"
-  title="Compte (pour rendre les vidéos publiques)"
-  description="Facultatif. Sans compte, les vidéos restent privées : le lien marche quand même."
+  title={t('settings.sharing.account.title')}
+  description={t('settings.sharing.account.description')}
   error={secretErrors.password}
 >
   <input
@@ -280,16 +285,16 @@
     class="fld user"
     spellcheck="false"
     autocomplete="off"
-    placeholder="Identifiant"
+    placeholder={t('settings.sharing.account.user')}
     bind:value={form.fireshare_user}
     aria-describedby="share-user-d share-user-e"
   />
   <SecretField
     id="share-password"
     describedby="share-user-d share-user-e"
-    label="Mot de passe Fireshare"
+    label={t('settings.sharing.account.password')}
     set={view?.fireshare_password_set ?? false}
-    savedLabel="Mot de passe enregistré"
+    savedLabel={t('settings.sharing.account.password_saved')}
     onsave={(value) => setSecret('fireshare/password', value)}
     onclear={() => setSecret('fireshare/password', null)}
     onerror={(message) => (secretErrors.password = message)}
@@ -298,63 +303,66 @@
 
 <Row
   id="share-public" icon="eye"
-  title="Visibilité par défaut"
-  description="Privée : absente de la page d'accueil de votre Fireshare, visible avec le lien."
+  title={t('settings.sharing.visibility.title')}
+  description={t('settings.sharing.visibility.description')}
 >
   <Segmented
     id="share-public"
     bind:value={() => (form.fireshare_public ? 'public' : 'private'), (v) => (form.fireshare_public = v === 'public')}
-    options={VISIBILITY}
+    options={visibility}
   />
 </Row>
 
 <Row
   id="share-test" icon="plug"
-  title="Tester la connexion"
-  description={untested
-    ? "Enregistrez d'abord l'adresse et le compte : le test utilise les réglages enregistrés."
-    : 'Vérifie le jeton, puis la connexion du compte, avec les réglages enregistrés.'}
+  title={t('settings.sharing.test.title')}
+  description={untested ? t('settings.sharing.test.untested') : t('settings.sharing.test.description')}
   error={testError}
 >
   <button id="share-test" class="btn" disabled={testing || untested} aria-busy={testing} aria-describedby="share-test-d share-test-e share-test-r" onclick={runTest}>
-    {testing ? 'Test…' : 'Tester'}
+    {testing ? t('settings.sharing.test.testing') : t('settings.sharing.test.button')}
   </button>
   {#snippet below()}
     <div class="test" id="share-test-r" aria-live="polite">
       {#if test}
         {#if test.token.status === 'ok'}
           <span class="ok">
-            <Icon name="check" size={13} />Jeton accepté (utilisateur {test.token.username}) · {test.token.images_enabled
-              ? 'images acceptées'
-              : 'images refusées : les captures ne partiront pas vers Fireshare'}
+            <Icon name="check" size={13} />{t('settings.sharing.test.token_ok', { user: test.token.username })} · {test.token
+              .images_enabled
+              ? t('settings.sharing.test.images_on')
+              : t('settings.sharing.test.images_off')}
           </span>
         {:else}
           <span class="ko"><Icon name="warn" size={13} />{test.token.message}</span>
         {/if}
         {#if test.login === 'ok'}
-          <span class="ok"><Icon name="check" size={13} />Connexion du compte réussie</span>
+          <span class="ok"><Icon name="check" size={13} />{t('settings.sharing.test.login_ok')}</span>
         {:else if test.login === 'mfa'}
           <span class="ko">
-            <Icon name="warn" size={13} />Double authentification active : les vidéos resteront privées.{#if test.message}
+            <Icon name="warn" size={13} />{t('settings.sharing.test.login_mfa')}{#if test.message}
               {' '}{test.message}{/if}
           </span>
         {:else if test.login === 'bad'}
-          <span class="ko"><Icon name="warn" size={13} />Connexion du compte refusée{test.message ? ` : ${test.message}` : ''}</span>
+          <span class="ko"
+            ><Icon name="warn" size={13} />{test.message
+              ? t('settings.sharing.test.login_bad_why', { message: test.message })
+              : t('settings.sharing.test.login_bad')}</span
+          >
         {:else if test.login === 'error'}
-          <span class="ko"><Icon name="warn" size={13} />{test.message ?? 'La connexion du compte a échoué'}</span>
+          <span class="ko"><Icon name="warn" size={13} />{test.message ?? t('settings.sharing.test.login_error')}</span>
         {:else}
-          <span>Pas de compte ni de mot de passe enregistrés : les vidéos resteront privées.</span>
+          <span>{t('settings.sharing.test.no_account')}</span>
         {/if}
       {/if}
     </div>
   {/snippet}
 </Row>
 
-<h3 class="grp">Copier pour Discord</h3>
+<h3 class="grp">{t('shares.destination.discord')}</h3>
 <Row
   id="share-discord" icon="file"
-  title="Taille maximale d'un fichier"
-  description="Suivant votre compte Discord ou le boost du serveur."
+  title={t('settings.sharing.discord.title')}
+  description={t('settings.sharing.discord.description')}
   error={errors.discord_limit_mib}
 >
   <Select
@@ -367,11 +375,11 @@
   />
 </Row>
 
-<h3 class="grp">Pendant que vous jouez</h3>
+<h3 class="grp">{t('settings.sharing.playing')}</h3>
 <Row
   id="share-cap" icon="gauge"
-  title="Débit maximal des envois"
-  description="Pour les jeux réglés sur « Débit limité ». Hors jeu, l'envoi va à pleine vitesse."
+  title={t('settings.sharing.cap.title')}
+  description={t('settings.sharing.cap.description')}
   error={errors.upload_limit_mbps}
 >
   <input
@@ -385,16 +393,18 @@
     aria-invalid={!!errors.upload_limit_mbps}
     aria-describedby="share-cap-d share-cap-e"
   />
-  <span class="unit">Mo/s</span>
+  <span class="unit">{t('settings.sharing.cap.unit')}</span>
 </Row>
 
-<h3 class="grp">Autres hébergeurs (format ShareX)</h3>
+<h3 class="grp">{t('settings.sharing.hosts')}</h3>
 <div class="line">
   <div class="text">
     <span class="title">catbox.moe</span>
-    <span class="desc">Intégré · envoi anonyme, fichier public · 200 Mo au plus</span>
+    <span class="desc">{t('settings.sharing.catbox.description')}</span>
   </div>
-  <span class="note">{publicOk.includes(CATBOX.slice(5)) ? 'Avertissement accepté' : 'Avertissement au premier envoi'}</span>
+  <span class="note"
+    >{publicOk.includes(CATBOX.slice(5)) ? t('settings.sharing.catbox.accepted') : t('settings.sharing.catbox.ask')}</span
+  >
 </div>
 {#each uploaders as uploader, u (uploader.name)}
   {@const missing = missingSecrets(uploader).length > 0}
@@ -403,8 +413,13 @@
       <span class="title">{uploader.name}</span>
       <span class="desc">{uploader.url} · {secretsText(uploader)}</span>
     </div>
-    <button class="btn sm ghost" aria-label="Supprimer l'uploader {uploader.name}" onclick={() => (removing = uploader)}>
-      Supprimer
+    <!-- ui-craft-detect-ignore-rule: dark-pattern/destructive-no-confirm (opens the confirmation dialog below) -->
+    <button
+      class="btn sm ghost"
+      aria-label={t('settings.sharing.uploader.remove_label', { name: uploader.name })}
+      onclick={() => (removing = uploader)}
+    >
+      {t('settings.sharing.uploader.remove')}
     </button>
     {#if uploader.secrets.length}
       <div class="secrets">
@@ -415,7 +430,7 @@
             <span class="field" id="{fid}-n">{field}</span>
             <SecretField
               id={fid}
-              label="{field} de {uploader.name}"
+              label={t('settings.sharing.uploader.secret_label', { field, name: uploader.name })}
               describedby="{fid}-n {fid}-e"
               set={uploader.secrets_saved.includes(field)}
               onsave={(value) => setSecret(key, value)}
@@ -430,16 +445,21 @@
     {/if}
   </div>
 {/each}
-<Row id="share-import" icon="import" title="Importer un uploader" description="Importer un fichier .sxcu exporté de ShareX ou fourni par l'hébergeur." error={importError ?? removeError}>
+<Row
+  id="share-import" icon="import"
+  title={t('settings.sharing.import.title')}
+  description={t('settings.sharing.import.description')}
+  error={importError ?? removeError}
+>
   <button id="share-import" class="btn" bind:this={importButton} disabled={importing} aria-busy={importing} onclick={browse}>
-    {importing ? 'Import…' : 'Importer un .sxcu…'}
+    {importing ? t('settings.sharing.import.importing') : t('settings.sharing.import.button')}
   </button>
   {#snippet below()}
     {#if imported}
       <div class="done" role="status">
         <Icon name="check" size={13} />
         <span>
-          {imported.name} importé · {imported.url} · {secretsText(imported)}. Il est proposé parmi les destinations.
+          {t('settings.sharing.import.done', { name: imported.name, url: imported.url, secrets: secretsText(imported) })}
         </span>
       </div>
     {/if}
@@ -459,29 +479,33 @@
     aria-describedby="sxcu-d"
   >
     <h2 id="sxcu-t" class="display">
-      {preview.builtin ? `${fileName(path)} ne peut pas être importé` : `Importer ${preview.name} ?`}
+      {preview.builtin
+        ? t('settings.sharing.import.cannot', { file: fileName(path) })
+        : t('settings.sharing.import.ask', { name: preview.name })}
     </h2>
     <div id="sxcu-d">
       <p class="path">{path}</p>
       <dl>
-        <dt>Envoi</dt>
+        <dt>{t('settings.sharing.import.where')}</dt>
         <dd>{lines.where}</dd>
-        <dt>Secrets</dt>
+        <dt>{t('settings.sharing.import.secrets')}</dt>
         <dd>{lines.secrets}</dd>
       </dl>
       {#if lines.warning}
         <p class="dwarn"><Icon name="warn" size={13} />{lines.warning}</p>
       {/if}
       {#if !preview.builtin}
-        <p>L'hébergeur devient une destination de partage. Ses fichiers seront publics : l'avertissement sera demandé au premier envoi.</p>
+        <p>{t('settings.sharing.import.note')}</p>
       {/if}
     </div>
     <div class="actions">
       {#if preview.builtin}
-        <button class="btn" data-cancel onclick={() => closeImport(false)}>Fermer</button>
+        <button class="btn" data-cancel onclick={() => closeImport(false)}>{t('common.close')}</button>
       {:else}
-        <button class="btn pri" onclick={() => closeImport(true)}>Importer {preview.name}</button>
-        <button class="btn" data-cancel onclick={() => closeImport(false)}>Annuler</button>
+        <button class="btn pri" onclick={() => closeImport(true)}>
+          {t('settings.sharing.import.confirm', { name: preview.name })}
+        </button>
+        <button class="btn" data-cancel onclick={() => closeImport(false)}>{t('common.cancel')}</button>
       {/if}
     </div>
   </dialog>
@@ -498,15 +522,14 @@
     aria-labelledby="sxcu-del-t"
     aria-describedby="sxcu-del-d"
   >
-    <h2 id="sxcu-del-t" class="display">Supprimer l'uploader {target.name} ?</h2>
-    <p id="sxcu-del-d">
-      Son fichier et ses secrets sont effacés. Les partages déjà faits gardent leur lien ; pour l'utiliser de nouveau, il
-      faudra importer le .sxcu une autre fois.
-    </p>
+    <h2 id="sxcu-del-t" class="display">{t('settings.sharing.remove.title', { name: target.name })}</h2>
+    <p id="sxcu-del-d">{t('settings.sharing.remove.text')}</p>
     <div class="actions">
       <!-- ui-craft-detect-ignore-rule: dark-pattern/destructive-no-confirm (this is the confirmation dialog) -->
-      <button class="btn danger" onclick={() => remove(target)}>Supprimer {target.name}</button>
-      <button class="btn" data-cancel onclick={() => (removing = null)}>Annuler</button>
+      <button class="btn danger" onclick={() => remove(target)}>
+        {t('settings.sharing.remove.confirm', { name: target.name })}
+      </button>
+      <button class="btn" data-cancel onclick={() => (removing = null)}>{t('common.cancel')}</button>
     </div>
   </dialog>
 {/if}
@@ -515,9 +538,9 @@
   {@const ask = asking}
   <ConfirmPublic
     name={ask.name}
-    title="Envoyer vers {ask.name} ?"
-    confirmLabel="J'ai compris, utiliser {ask.name}"
-    note="Chaque jeu sans destination à lui partagera là-bas, envoi automatique compris."
+    title={t('profile.public.title', { name: ask.name })}
+    confirmLabel={t('profile.public.confirm', { name: ask.name })}
+    note={t('settings.sharing.public.note')}
     onconfirm={() => ask.resolve(true)}
     onclose={() => {
       ask.resolve(false)

@@ -19,8 +19,20 @@ use crate::scan::same_path;
 pub struct AssignReport {
     /// The media now in the game (those already there included), as indexed.
     pub moved: Vec<MediaItem>,
-    /// The media left where they were, with the reason (English).
-    pub kept: Vec<(i64, String)>,
+    /// The media left where they were, with the reason.
+    pub kept: Vec<(i64, AssignKept)>,
+}
+
+/// Why a media was left where it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssignKept {
+    /// No media of that id in the index.
+    NotFound,
+    /// Its file is in no folder.
+    NoFolder,
+    /// The index could not be read, or the file could not be moved: the
+    /// system's message (English).
+    Failed(String),
 }
 
 /// The name of `file_name` once in `new_game` (see the module).
@@ -45,8 +57,8 @@ pub fn reassigned_name(file_name: &str, old_game: &str, new_game: &str) -> Strin
     format!("{new_game}{rest}{extension}")
 }
 
-/// ` YYYY-MM-DD HH-MM-SS` then any of ` (édité)`, ` (vertical)`,
-/// ` (Discord)`, ` (n)`.
+/// ` YYYY-MM-DD HH-MM-SS` then any of ` (edited)` (or the French
+/// ` (édité)`), ` (vertical)`, ` (Discord)`, ` (n)`.
 fn is_default_tail(rest: &str) -> bool {
     const PATTERN: &[u8] = b" 0000-00-00 00-00-00";
     let bytes = rest.as_bytes();
@@ -66,7 +78,8 @@ fn is_default_tail(rest: &str) -> bool {
             return false;
         };
         let inner = &suffixes[2..2 + inner_end];
-        let known = matches!(inner, "édité" | "vertical" | "Discord")
+        let known = clipper_core::library::is_edited_word(inner)
+            || matches!(inner, "vertical" | "Discord")
             || (!inner.is_empty() && inner.bytes().all(|b| b.is_ascii_digit()));
         if !known {
             return false;
@@ -94,13 +107,17 @@ impl Library {
         for &id in ids {
             let item = match self.get(id) {
                 Ok(item) => item,
+                Err(LibraryError::NotFound(_)) => {
+                    report.kept.push((id, AssignKept::NotFound));
+                    continue;
+                }
                 Err(e) => {
-                    report.kept.push((id, e.to_string()));
+                    report.kept.push((id, AssignKept::Failed(e.to_string())));
                     continue;
                 }
             };
             let Some(from_dir) = item.path.parent().map(Path::to_path_buf) else {
-                report.kept.push((id, "not in a game folder".into()));
+                report.kept.push((id, AssignKept::NoFolder));
                 continue;
             };
             if same_path(&from_dir, &dir) {
@@ -128,7 +145,7 @@ impl Library {
                         item.path.display(),
                         dir.display()
                     );
-                    report.kept.push((id, e.to_string()));
+                    report.kept.push((id, AssignKept::Failed(e.to_string())));
                 }
             }
         }
@@ -176,6 +193,14 @@ mod tests {
                 "Jeu X"
             ),
             "Jeu X 2026-12-14 10-00-00 (édité) (2).mp4"
+        );
+        assert_eq!(
+            reassigned_name(
+                "Desktop 2026-12-14 10-00-00 (edited) (2).mp4",
+                "Desktop",
+                "Jeu X"
+            ),
+            "Jeu X 2026-12-14 10-00-00 (edited) (2).mp4"
         );
         assert_eq!(
             reassigned_name(

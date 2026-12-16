@@ -25,18 +25,48 @@ pub const PREFIX: &str = "Captuwured/";
 pub const LEGACY_PREFIX: &str = "Raidtech Clipper/";
 
 /// Most bytes of a value, in UTF-16 (`CRED_MAX_CREDENTIAL_BLOB_SIZE`).
-const MAX_VALUE_BYTES: usize = 2560;
+pub const MAX_VALUE_BYTES: usize = 2560;
+
+/// What was being done with a secret when Windows refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretAction {
+    Save,
+    Read,
+    Delete,
+}
+
+/// Why a secret could not be saved, read or deleted (the app says it). It
+/// names the key, never the value.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SecretError {
+    /// Longer than [`MAX_VALUE_BYTES`] in UTF-16.
+    #[error("secret too long: {MAX_VALUE_BYTES} bytes at most (in UTF-16)")]
+    TooLong,
+    /// Stored by something else, not text: its content is not shown.
+    #[error("the secret {0} of the Windows Credential Manager is unreadable")]
+    Unreadable(String),
+    /// An empty key, or one with a NUL.
+    #[error("invalid secret name")]
+    InvalidKey,
+    /// Windows refused: the system's message (English).
+    #[error("cannot {action:?} the secret {key} in the Windows Credential Manager ({error})")]
+    Refused {
+        action: SecretAction,
+        key: String,
+        error: String,
+    },
+}
 
 /// Stores `value` under `key`, replacing what was there. It stays on this
 /// computer (`CRED_PERSIST_LOCAL_MACHINE`: never roamed to another one).
-pub fn set(key: &str, value: &str) -> Result<(), String> {
+pub fn set(key: &str, value: &str) -> Result<(), SecretError> {
     set_at(PREFIX, key, value)
 }
 
 /// The value stored under `key`, `None` when there is none. One found only
 /// under [`LEGACY_PREFIX`] moves to [`PREFIX`]; a move that fails is tried
 /// again at the next read, and the value is returned all the same.
-pub fn get(key: &str) -> Result<Option<String>, String> {
+pub fn get(key: &str) -> Result<Option<String>, SecretError> {
     if let Some(value) = get_at(PREFIX, key)? {
         return Ok(Some(value));
     }
@@ -53,7 +83,7 @@ pub fn get(key: &str) -> Result<Option<String>, String> {
 /// Forgets the value stored under `key`, under the app's former name too
 /// (else it would come back at the next read). Not an error when there is
 /// none.
-pub fn delete(key: &str) -> Result<(), String> {
+pub fn delete(key: &str) -> Result<(), SecretError> {
     delete_at(PREFIX, key)?;
     delete_at(LEGACY_PREFIX, key)
 }
@@ -64,11 +94,11 @@ pub fn has(key: &str) -> bool {
 }
 
 /// [`set`] under the target name `prefix` + `key`.
-fn set_at(prefix: &str, key: &str, value: &str) -> Result<(), String> {
+fn set_at(prefix: &str, key: &str, value: &str) -> Result<(), SecretError> {
     let mut target = target_name(prefix, key)?;
     let mut blob: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
     if blob.len() > MAX_VALUE_BYTES {
-        return Err("Secret trop long : 2 560 octets au plus (en UTF-16)".into());
+        return Err(SecretError::TooLong);
     }
     let credential = CREDENTIALW {
         Type: CRED_TYPE_GENERIC,
@@ -81,11 +111,11 @@ fn set_at(prefix: &str, key: &str, value: &str) -> Result<(), String> {
     // SAFETY: `credential` points to `target` (NUL-terminated) and to the
     // `blob.len()` bytes of `blob`, both alive during the call, which only
     // reads them.
-    unsafe { CredWriteW(&credential, 0) }.map_err(|e| failure("enregistrer", key, &e))
+    unsafe { CredWriteW(&credential, 0) }.map_err(|e| failure(SecretAction::Save, key, &e))
 }
 
 /// The value stored under the target name `prefix` + `key`.
-fn get_at(prefix: &str, key: &str) -> Result<Option<String>, String> {
+fn get_at(prefix: &str, key: &str) -> Result<Option<String>, SecretError> {
     let target = target_name(prefix, key)?;
     let mut credential: *mut CREDENTIALW = std::ptr::null_mut();
     // SAFETY: `target` is NUL-terminated and alive during the call;
@@ -101,7 +131,7 @@ fn get_at(prefix: &str, key: &str) -> Result<Option<String>, String> {
     match read {
         Ok(()) => {}
         Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => return Ok(None),
-        Err(e) => return Err(failure("lire", key, &e)),
+        Err(e) => return Err(failure(SecretAction::Read, key, &e)),
     }
     let found = Found(credential);
     // SAFETY: a successful `CredReadW` returns a valid `CREDENTIALW` whose
@@ -122,28 +152,26 @@ fn get_at(prefix: &str, key: &str) -> Result<Option<String>, String> {
     match String::from_utf16(&wide) {
         Ok(value) if rest.is_empty() => Ok(Some(value)),
         // Written by something else: the content is not shown.
-        _ => Err(format!(
-            "Le secret « {key} » du Gestionnaire d'identification Windows est illisible"
-        )),
+        _ => Err(SecretError::Unreadable(key.to_owned())),
     }
 }
 
 /// Deletes the target name `prefix` + `key`. Not an error when there is
 /// none.
-fn delete_at(prefix: &str, key: &str) -> Result<(), String> {
+fn delete_at(prefix: &str, key: &str) -> Result<(), SecretError> {
     let target = target_name(prefix, key)?;
     // SAFETY: `target` is NUL-terminated and alive during the call.
     match unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) } {
         Ok(()) => Ok(()),
         Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => Ok(()),
-        Err(e) => Err(failure("supprimer", key, &e)),
+        Err(e) => Err(failure(SecretAction::Delete, key, &e)),
     }
 }
 
 /// The target name of `key` under `prefix`, in UTF-16 with its NUL.
-fn target_name(prefix: &str, key: &str) -> Result<Vec<u16>, String> {
+fn target_name(prefix: &str, key: &str) -> Result<Vec<u16>, SecretError> {
     if key.is_empty() || key.contains('\0') {
-        return Err("Nom de secret invalide".into());
+        return Err(SecretError::InvalidKey);
     }
     Ok(format!("{prefix}{key}")
         .encode_utf16()
@@ -153,10 +181,12 @@ fn target_name(prefix: &str, key: &str) -> Result<Vec<u16>, String> {
 
 /// The message of a refusal by Windows: the key and the system error, never
 /// the value.
-fn failure(action: &str, key: &str, error: &windows::core::Error) -> String {
-    format!(
-        "Impossible de {action} le secret « {key} » dans le Gestionnaire d'identification Windows ({error})"
-    )
+fn failure(action: SecretAction, key: &str, error: &windows::core::Error) -> SecretError {
+    SecretError::Refused {
+        action,
+        key: key.to_owned(),
+        error: error.to_string(),
+    }
 }
 
 /// A credential returned by `CredReadW`, released on drop.
@@ -291,7 +321,7 @@ mod tests {
         // 1 281 UTF-16 units: 2 562 bytes.
         let too_long = "x".repeat(MAX_VALUE_BYTES / 2 + 1);
         let error = set(&key.0, &too_long).unwrap_err();
-        assert_eq!(error, "Secret trop long : 2 560 octets au plus (en UTF-16)");
+        assert_eq!(error, SecretError::TooLong);
         assert!(!has(&key.0), "nothing is stored");
 
         // Right at the limit; an emoji counts for 4 bytes.
@@ -304,7 +334,8 @@ mod tests {
     fn an_invalid_key_is_refused_without_the_value() {
         for key in ["", "a\0b"] {
             let error = set(key, "hunter2-value").unwrap_err();
-            assert!(!error.contains("hunter2-value"), "{error}");
+            assert_eq!(error, SecretError::InvalidKey);
+            assert!(!error.to_string().contains("hunter2-value"), "{error}");
             assert!(get(key).is_err());
             assert!(delete(key).is_err());
             assert!(!has(key));

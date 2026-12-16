@@ -3,6 +3,7 @@
 
   import Icon from '../lib/Icon.svelte'
   import { openPage, profilesList } from '../lib/api'
+  import { t } from '../lib/i18n.svelte'
   import { effective, splitWarning } from '../lib/profileForm'
   import type { ProfileOverrides, ProfilesView } from '../lib/types'
 
@@ -24,6 +25,11 @@
   let navError = $state<string | null>(null)
 
   let warnings = $derived((view?.warnings ?? []).map(splitWarning))
+  /// The text around the name of the folder, shown apart.
+  let problems = $derived.by(() => {
+    const [before, after = ''] = t('settings.profiles.problems.text', { folder: '\u0000' }).split('\u0000')
+    return [before, after]
+  })
 
   async function load() {
     try {
@@ -47,8 +53,8 @@
 {#if loadError}
   <div class="msg danger" role="alert">
     <Icon name="warn" size={14} />
-    <span class="grow"><b>Les profils ne sont pas disponibles.</b> <span class="detail">{loadError}</span></span>
-    <button class="btn" onclick={load}>Réessayer</button>
+    <span class="grow"><b>{t('settings.profiles.unavailable')}</b> <span class="detail">{loadError}</span></span>
+    <button class="btn" onclick={load}>{t('common.retry')}</button>
   </div>
 {/if}
 
@@ -56,13 +62,13 @@
   <div class="msg danger" role="alert">
     <Icon name="warn" size={14} />
     <span class="grow">
-      <b>Problèmes dans les fichiers de profil.</b>
-      Corrigez-les dans le dossier <span class="mono">profiles</span> ; les fichiers sont relus tout seuls.
+      <b>{t('settings.profiles.problems.title')}</b>
+      {problems[0]}<span class="mono">profiles</span>{problems[1]}
       <ul>
         {#each warnings as warning, i (i)}
           <li>
-            {#if warning.name}<span class="name" title={warning.file}>{warning.name}</span> : {/if}<span class="detail"
-              >{warning.reason}</span
+            {#if warning.name}<span class="name" title={warning.file}>{warning.name}</span>{t('common.colon')}{/if}<span
+              class="detail">{warning.reason}</span
             >
           </li>
         {/each}
@@ -72,24 +78,26 @@
 {/if}
 
 <div class="gm">
-  <span class="ini" aria-hidden="true">DF</span>
+  <span class="ini" aria-hidden="true">{t('settings.profiles.default.initials')}</span>
   <span class="who">
-    <span class="name">Profil par défaut</span>
-    <span class="exe">Base de tous les jeux, dans Enregistrement</span>
+    <span class="name">{t('settings.profiles.default.name')}</span>
+    <span class="exe">{t('settings.profiles.default.where')}</span>
   </span>
-  <span class="none">Hérité par chaque jeu</span>
-  <span class="state">{effective('auto_buffer', base, {}).value ? 'Buffer auto' : 'Buffer manuel'}</span>
-  <button class="btn ghost" onclick={ondefault}>Modifier</button>
+  <span class="none">{t('settings.profiles.default.inherited')}</span>
+  <span class="state"
+    >{effective('auto_buffer', base, {}).value
+      ? t('settings.profiles.default.auto')
+      : t('settings.profiles.default.manual')}</span
+  >
+  <button class="btn ghost" onclick={ondefault}>{t('settings.profiles.default.edit')}</button>
 </div>
 
 <div class="games">
   <span class="who">
-    <span class="title">Les réglages de chaque jeu se font dans Jeux.</span>
-    <span class="desc"
-      >Un profil se crée tout seul quand un jeu est détecté ; sa page, onglet Profil, change ce qui doit l'être.</span
-    >
+    <span class="title">{t('settings.profiles.games.title')}</span>
+    <span class="desc">{t('settings.profiles.games.text')}</span>
   </span>
-  <button class="btn" onclick={openGames}><Icon name="game" size={14} />Ouvrir Jeux</button>
+  <button class="btn" onclick={openGames}><Icon name="game" size={14} />{t('settings.profiles.games.open')}</button>
 </div>
 {#if navError}<p class="err" role="alert"><Icon name="warn" size={13} />{navError}</p>{/if}
 

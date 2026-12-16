@@ -732,7 +732,7 @@ mod tests {
         let plan = plan_tracks(&Track::ALL, &env());
         assert_eq!(
             titles(&plan),
-            ["Mix", "Jeu", "Voix", "Micro", "Jeu + Voix + Micro"]
+            ["Mix", "Game", "Voice", "Mic", "Game + Voice + Mic"]
         );
         assert_eq!(indices(&plan), [1, 2, 3, 4, 5]);
         assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
@@ -766,11 +766,11 @@ mod tests {
                 ..env()
             },
         );
-        assert_eq!(titles(&plan), ["Mix", "Voix", "Micro"]);
+        assert_eq!(titles(&plan), ["Mix", "Voice", "Mic"]);
         // The tracks after a missing one move up: indices stay contiguous.
         assert_eq!(indices(&plan), [1, 2, 3]);
         assert_eq!(plan.warnings.len(), 2, "{:?}", plan.warnings);
-        assert!(plan.warnings[0].contains("Jeu"), "{:?}", plan.warnings);
+        assert!(plan.warnings[0].contains("Game"), "{:?}", plan.warnings);
     }
 
     #[test]
@@ -783,7 +783,7 @@ mod tests {
                 ..env()
             },
         );
-        assert_eq!(titles(&plan), ["Mix", "Jeu", "Jeu + Voix + Micro"]);
+        assert_eq!(titles(&plan), ["Mix", "Game", "Game + Voice + Mic"]);
         assert_eq!(indices(&plan), [1, 2, 3]);
         assert_eq!(plan.warnings.len(), 2, "{:?}", plan.warnings);
         use AudioSource::*;
@@ -810,7 +810,7 @@ mod tests {
     fn wanted_tracks_come_out_in_mp4_order_once() {
         let wanted = [Track::Mic, Track::Mix, Track::Mic, Track::Game];
         let plan = plan_tracks(&wanted, &env());
-        assert_eq!(titles(&plan), ["Mix", "Jeu", "Micro"]);
+        assert_eq!(titles(&plan), ["Mix", "Game", "Mic"]);
         assert_eq!(indices(&plan), [1, 2, 3]);
         assert!(plan_tracks(&[], &env()).warnings.is_empty());
         assert!(plan_tracks(&[], &env()).tracks.is_empty());
@@ -854,7 +854,10 @@ mod tests {
             ..AudioSettings::default()
         };
         let plan = plan_for(&audio, Some(GAME), &EverySource);
-        assert_eq!(titles(&plan), ["Mix", "Jeu", "Voix", "Jeu + Voix + Micro"]);
+        assert_eq!(
+            titles(&plan),
+            ["Mix", "Game", "Voice", "Game + Voice + Mic"]
+        );
         assert!(!plan.sources.contains(&AudioSource::Microphone));
         assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
     }
@@ -866,7 +869,7 @@ mod tests {
             ..AudioSettings::default()
         };
         let plan = plan_for(&audio, Some(GAME), &EverySource);
-        assert_eq!(titles(&plan), ["Mix", "Jeu", "Micro", "Jeu + Voix + Micro"]);
+        assert_eq!(titles(&plan), ["Mix", "Game", "Mic", "Game + Voice + Mic"]);
         use AudioSource::*;
         assert!(!plan.sources.contains(&ProcessTree(DISCORD)));
         assert_eq!(sources_of(&plan, 3), [ProcessTree(GAME), Microphone]);
@@ -1120,7 +1123,7 @@ mod tests {
             summary,
             [
                 (StreamKind::Audio(1), "Mix".to_owned(), true),
-                (StreamKind::Audio(2), "Micro".to_owned(), false)
+                (StreamKind::Audio(2), "Mic".to_owned(), false)
             ]
         );
     }

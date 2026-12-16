@@ -8,14 +8,22 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::commands::titled;
+use crate::i18n::tr;
+
 /// Images accepted, by extension (lower case).
 const EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
 /// Largest image accepted.
 pub(crate) const MAX_BYTES: u64 = 10 * 1024 * 1024;
 
-const NOT_AN_IMAGE: &str = "Choisissez une image PNG, JPEG ou WebP.";
-const TOO_BIG: &str = "Cette image dépasse 10 Mo.";
+fn not_an_image() -> String {
+    tr("error.cover.not_an_image", &[])
+}
+
+fn too_big() -> String {
+    tr("error.cover.too_big", &[])
+}
 
 /// The cover of a game, as the page addresses it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -66,11 +74,11 @@ pub(crate) fn set_cover(dir: &Path, game: &str, source: &Path) -> Result<Cover, 
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .filter(|e| mime_of(e).is_some())
-        .ok_or(NOT_AN_IMAGE)?;
-    let failed = |e: std::io::Error| format!("L'image n'a pas été copiée : {e}");
+        .ok_or_else(not_an_image)?;
+    let failed = |e: std::io::Error| titled(&tr("error.cover.not_copied", &[]), e);
     let bytes = std::fs::metadata(source).map_err(failed)?.len();
     if bytes > MAX_BYTES {
-        return Err(TOO_BIG.into());
+        return Err(too_big());
     }
     std::fs::create_dir_all(dir).map_err(failed)?;
     let key = cover_key(game);
@@ -107,7 +115,7 @@ pub(crate) fn set_cover(dir: &Path, game: &str, source: &Path) -> Result<Cover, 
 /// The cover of `game` is removed (the tile shows its latest media again).
 pub(crate) fn clear_cover(dir: &Path, game: &str) -> Result<(), String> {
     for copy in copies(dir, &cover_key(game)) {
-        std::fs::remove_file(copy).map_err(|e| format!("L'image n'a pas été retirée : {e}"))?;
+        std::fs::remove_file(copy).map_err(|e| titled(&tr("error.cover.not_removed", &[]), e))?;
     }
     Ok(())
 }
@@ -205,14 +213,22 @@ mod tests {
         let gif = image(temp.path(), "a.gif", b"gif");
         assert_eq!(
             set_cover(&covers, "Elden Ring", &gif).unwrap_err(),
-            NOT_AN_IMAGE
+            not_an_image()
         );
         let big = temp.path().join("big.png");
         std::fs::File::create(&big)
             .unwrap()
             .set_len(MAX_BYTES + 1)
             .unwrap();
-        assert_eq!(set_cover(&covers, "Elden Ring", &big).unwrap_err(), TOO_BIG);
+        assert_eq!(
+            set_cover(&covers, "Elden Ring", &big).unwrap_err(),
+            "This image is over 10 MB."
+        );
+        crate::i18n::set_language("fr");
+        assert_eq!(
+            set_cover(&covers, "Elden Ring", &big).unwrap_err(),
+            "Cette image dépasse 10 Mo."
+        );
         assert_eq!(cover_of(&covers, "Elden Ring"), None);
         assert!(set_cover(&covers, "Elden Ring", &temp.path().join("missing.png")).is_err());
     }

@@ -1,0 +1,22 @@
+{
+  "catalog": {
+    "common.clip_count.one": "{count} clip",
+    "tray.quit": "Quitter"
+  },
+  "code": "fr",
+  "fallback": {
+    "tray.quit": "Quit",
+    "tray.settings": "Settings…"
+  },
+  "languages": [
+    {
+      "code": "en",
+      "name": "English"
+    },
+    {
+      "code": "fr",
+      "name": "Français"
+    }
+  ],
+  "system": "fr"
+}

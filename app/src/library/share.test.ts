@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
+import { spaces, speak } from '../lib/testLanguage'
 import type { Config, ShareDestination, ShareItem, ShareStage, ShareStartResult } from '../lib/types'
 import {
   badgeFor,
@@ -63,10 +64,10 @@ const dest = (id: string, label: string, change: Partial<ShareDestination> = {})
 })
 
 /// `HH:MM` of `ms`, local time (as the panel shows it).
-const hhmm = (ms: number) => {
-  const d = new Date(ms)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
+/// The time of `ms` as the language in use writes it (`9:04 PM`, `21:04`).
+const hhmm = (ms: number, code = 'en') => new Intl.DateTimeFormat(code, { timeStyle: 'short' }).format(new Date(ms))
+
+afterEach(() => speak('en'))
 
 describe('P', () => {
   it('shares the media selected alone, a clip or a screenshot', () => {
@@ -99,11 +100,11 @@ describe('the « Partager vers… » menu', () => {
     dest('sxcu:Zipline', 'Zipline'),
   ]
 
-  it('lists every configured destination, Discord as « Copier pour Discord », Fireshare public or private', () => {
+  it('lists every configured destination, Discord as « Copy for Discord », Fireshare public or private', () => {
     expect(menuFor(all).map((e) => [e.id, e.label, e.public])).toEqual([
-      ['fireshare', 'Fireshare · publique', true],
-      ['fireshare', 'Fireshare · privée', false],
-      ['discord', 'Copier pour Discord', null],
+      ['fireshare', 'Fireshare · public', true],
+      ['fireshare', 'Fireshare · private', false],
+      ['discord', 'Copy for Discord', null],
       ['sxcu:catbox.moe', 'catbox.moe', null],
       ['sxcu:Zipline', 'Zipline', null],
     ])
@@ -120,10 +121,21 @@ describe('the « Partager vers… » menu', () => {
   })
 
   it('says which is the default, and that the ShareX hosts are public', () => {
-    expect(menuFor(all, 'fireshare').map((e) => e.hint)).toEqual([null, 'par défaut', null, 'public', 'public'])
+    expect(menuFor(all, 'fireshare').map((e) => e.hint)).toEqual([null, 'default', null, 'public', 'public'])
     // The visibility of the default profile is the default one.
-    expect(menuFor(all, 'fireshare', true).map((e) => e.hint)).toEqual(['par défaut', null, null, 'public', 'public'])
-    expect(menuFor(all, 'sxcu:catbox.moe').map((e) => e.hint)).toEqual([null, null, null, 'par défaut', 'public'])
+    expect(menuFor(all, 'fireshare', true).map((e) => e.hint)).toEqual(['default', null, null, 'public', 'public'])
+    expect(menuFor(all, 'sxcu:catbox.moe').map((e) => e.hint)).toEqual([null, null, null, 'default', 'public'])
+  })
+
+  it('is said in French when the app is', () => {
+    speak('fr')
+    expect(menuFor(all, 'fireshare').map((e) => [e.label, e.hint])).toEqual([
+      ['Fireshare · publique', null],
+      ['Fireshare · privée', 'par défaut'],
+      ['Copier pour Discord', null],
+      ['catbox.moe', 'public'],
+      ['Zipline', 'public'],
+    ])
   })
 })
 
@@ -148,10 +160,12 @@ describe('Fireshare visibility chosen when sharing', () => {
 
 describe('« Partager » to a destination not configured', () => {
   it('names it and points at the share settings', () => {
+    expect(setupNotice('Fireshare')).toBe("The destination “Fireshare” isn't set up: add it in the share settings")
+    expect(setupNotice(null)).toMatch(/^The share destination isn't set up/)
+    speak('fr')
     expect(setupNotice('Fireshare')).toBe(
       'Destination « Fireshare » non configurée : renseignez-la dans les réglages de partage',
     )
-    expect(setupNotice(null)).toMatch(/^Destination de partage non configurée/)
   })
 })
 
@@ -236,35 +250,35 @@ describe('the badge of a card', () => {
     expect(badgeFor(media('none'), [])).toBeNull()
   })
 
-  it('queued or uploading: « Envoi… »', () => {
-    expect(badgeFor(media('queued'), [])).toEqual({ tone: 'up', label: 'Envoi…', progress: null })
-    expect(badgeFor(media('uploading'), [])).toEqual({ tone: 'up', label: 'Envoi…', progress: null })
+  it('queued or uploading: « Uploading… »', () => {
+    expect(badgeFor(media('queued'), [])).toEqual({ tone: 'up', label: 'Uploading…', progress: null })
+    expect(badgeFor(media('uploading'), [])).toEqual({ tone: 'up', label: 'Uploading…', progress: null })
   })
 
   it('with the progress of its upload in the list', () => {
     const list = [share({ stage: 'uploading', progress: 0.42 }), share({ id: 2, media_id: 8, stage: 'uploading', progress: 0.9 })]
-    expect(badgeFor(media('uploading'), list)).toEqual({ tone: 'up', label: 'Envoi…', progress: 0.42 })
+    expect(badgeFor(media('uploading'), list)).toEqual({ tone: 'up', label: 'Uploading…', progress: 0.42 })
     // Not uploading yet: no progress.
     expect(badgeFor(media('queued'), [share({ stage: 'copying', progress: 0.5 })])).toEqual({
       tone: 'up',
-      label: 'Envoi…',
+      label: 'Uploading…',
       progress: null,
     })
   })
 
-  it('waiting for the game to end: « En attente », no progress', () => {
+  it('waiting for the game to end: « Waiting », no progress', () => {
     const held = [share({ stage: 'uploading', progress: 0, waits_for_game: true })]
-    expect(badgeFor(media('queued'), held)).toEqual({ tone: 'up', label: 'En attente', progress: null })
+    expect(badgeFor(media('queued'), held)).toEqual({ tone: 'up', label: 'Waiting', progress: null })
   })
 
   it('a share just asked shows before the media is updated', () => {
-    expect(badgeFor(media('none'), [share({ stage: 'pending' })])?.label).toBe('Envoi…')
+    expect(badgeFor(media('none'), [share({ stage: 'pending' })])?.label).toBe('Uploading…')
     expect(badgeFor(media('done'), [share({ stage: 'uploading', progress: 0.1 })])?.tone).toBe('up')
   })
 
-  it('done: « Partagé »; failed: « Échec »', () => {
-    expect(badgeFor(media('done'), [])).toEqual({ tone: 'ok', label: 'Partagé', progress: null })
-    expect(badgeFor(media('failed'), [])).toEqual({ tone: 'ko', label: 'Échec', progress: null })
+  it('done: « Shared »; failed: « Failed »', () => {
+    expect(badgeFor(media('done'), [])).toEqual({ tone: 'ok', label: 'Shared', progress: null })
+    expect(badgeFor(media('failed'), [])).toEqual({ tone: 'ko', label: 'Failed', progress: null })
     // A share over does not change what the media says.
     expect(badgeFor(media('done'), [share({ stage: 'cancelled' })])?.tone).toBe('ok')
   })
@@ -272,6 +286,21 @@ describe('the badge of a card', () => {
 
 describe('stages', () => {
   it('each stage has its label', () => {
+    const labels: Record<ShareStage, string> = {
+      pending: 'Waiting',
+      copying: 'Preparing',
+      uploading: 'Uploading',
+      linking: 'Getting link…',
+      publishing: 'Making public',
+      done: 'Shared',
+      failed: 'Failed',
+      cancelled: 'Canceled',
+    }
+    for (const [stage, label] of Object.entries(labels)) expect(stageLabel(stage as ShareStage)).toBe(label)
+  })
+
+  it('each stage has its French label when the app speaks French', () => {
+    speak('fr')
     const labels: Record<ShareStage, string> = {
       pending: 'En attente',
       copying: 'Préparation',
@@ -288,53 +317,64 @@ describe('stages', () => {
 
 describe('a line of the « Partages » panel', () => {
   it('in progress: the stage, with the percentage while copying or sending', () => {
-    expect(shareStatus(share({ stage: 'pending' }))).toEqual({ tone: null, text: 'En attente' })
-    expect(shareStatus(share({ stage: 'copying', progress: 0.304 }))).toEqual({ tone: null, text: 'Préparation 30 %' })
-    expect(shareStatus(share({ stage: 'uploading', progress: 0.42 }))).toEqual({ tone: null, text: 'Envoi 42 %' })
-    expect(shareStatus(share({ stage: 'linking' }))).toEqual({ tone: null, text: 'Lien…' })
+    expect(shareStatus(share({ stage: 'pending' }))).toEqual({ tone: null, text: 'Waiting' })
+    expect(shareStatus(share({ stage: 'copying', progress: 0.304 }))).toEqual({ tone: null, text: 'Preparing 30%' })
+    expect(shareStatus(share({ stage: 'uploading', progress: 0.42 }))).toEqual({ tone: null, text: 'Uploading 42%' })
+    expect(shareStatus(share({ stage: 'linking' }))).toEqual({ tone: null, text: 'Getting link…' })
   })
 
-  it('waiting for the game to end: said, never « Envoi 0 % »', () => {
+  it('in French: the percentage written the French way', () => {
+    speak('fr')
+    expect(spaces(shareStatus(share({ stage: 'uploading', progress: 0.42 })).text)).toBe('Envoi 42 %')
+    expect(shareStatus(share({ stage: 'pending' }))).toEqual({ tone: null, text: 'En attente' })
+  })
+
+  it('waiting for the game to end: said, never « Uploading 0% »', () => {
     expect(shareStatus(share({ stage: 'uploading', waits_for_game: true }))).toEqual({
       tone: null,
-      text: 'En attente de la fin de la partie',
+      text: 'Waiting for the game to end',
     })
   })
 
   it('waiting for another try: why, when, and which try', () => {
     const at = new Date(2026, 11, 13, 21, 42).getTime()
     const line = shareStatus(share({ stage: 'uploading', error: 'Serveur injoignable', next_try_ms: at, attempts: 3 }))
-    expect(line).toEqual({ tone: null, text: `Serveur injoignable · nouvel essai à ${hhmm(at)} (3/8)` })
+    expect(line).toEqual({ tone: null, text: `Serveur injoignable · retrying at ${hhmm(at)} (3/8)` })
+    speak('fr')
+    expect(shareStatus(share({ stage: 'uploading', error: 'Serveur injoignable', next_try_ms: at, attempts: 3 }))).toEqual({
+      tone: null,
+      text: `Serveur injoignable · nouvel essai à ${hhmm(at, 'fr')} (3/8)`,
+    })
   })
 
   it('done: the note or the time; Discord is ready to paste', () => {
     const at = new Date(2026, 11, 13, 21, 7).getTime()
     expect(shareStatus(share({ stage: 'done', updated_ms: at, url: 'https://x' }))).toEqual({
       tone: 'ok',
-      text: `Partagé · ${hhmm(at)}`,
+      text: `Shared · ${hhmm(at)}`,
     })
     expect(shareStatus(share({ stage: 'done', updated_ms: at, note: 'la vidéo est restée privée (2FA)' }))).toEqual({
       tone: 'ok',
-      text: `Partagé · la vidéo est restée privée (2FA) · ${hhmm(at)}`,
+      text: `Shared · la vidéo est restée privée (2FA) · ${hhmm(at)}`,
     })
-    expect(shareStatus(share({ stage: 'done', destination: 'discord' }))).toEqual({ tone: 'ok', text: 'Prêt à coller' })
+    expect(shareStatus(share({ stage: 'done', destination: 'discord' }))).toEqual({ tone: 'ok', text: 'Ready to paste' })
   })
 
   it('done public: said so', () => {
     const at = new Date(2026, 11, 13, 21, 7).getTime()
     expect(shareStatus(share({ stage: 'done', updated_ms: at, url: 'https://x', public: true }))).toEqual({
       tone: 'ok',
-      text: `Partagé · publique · ${hhmm(at)}`,
+      text: `Shared · public · ${hhmm(at)}`,
     })
   })
 
   it('failed with its reason; cancelled', () => {
     expect(shareStatus(share({ stage: 'failed', error: "votre Fireshare n'accepte pas les images" }))).toEqual({
       tone: 'ko',
-      text: "Échec : votre Fireshare n'accepte pas les images",
+      text: "Failed: votre Fireshare n'accepte pas les images",
     })
-    expect(shareStatus(share({ stage: 'failed' }))).toEqual({ tone: 'ko', text: 'Échec' })
-    expect(shareStatus(share({ stage: 'cancelled' }))).toEqual({ tone: null, text: 'Annulé' })
+    expect(shareStatus(share({ stage: 'failed' }))).toEqual({ tone: 'ko', text: 'Failed' })
+    expect(shareStatus(share({ stage: 'cancelled' }))).toEqual({ tone: null, text: 'Canceled' })
   })
 })
 

@@ -19,7 +19,7 @@
     "targets": ["nsis"],
     "publisher": "Raidtech",
     "license": "GPL-3.0-or-later",
-    "shortDescription": "Replay buffer pour les jeux Windows",
+    "shortDescription": "Replay buffer for Windows games",
     "resources": {
       "../../third_party/ffmpeg/bin/*.dll": "",
       "licenses/*": "licenses/"
@@ -29,7 +29,7 @@
       "nsis": {
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
-        "languages": ["French", "English"],
+        "languages": ["English", "French"],
         "installerHooks": "installer-hooks.nsh"
       }
     },

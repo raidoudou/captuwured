@@ -9,6 +9,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Manager};
 
 use crate::host::notify;
+use crate::i18n::tr;
 use crate::state::AppState;
 use crate::status::{EngineStatus, Toast, tray_tooltip};
 use crate::windows::{self, Page};
@@ -23,15 +24,18 @@ const ID_RESTART: &str = "restart";
 const ID_SETTINGS: &str = "settings";
 const ID_QUIT: &str = "quit";
 
-/// The menu entries whose text follows the state and the hotkeys. Managed
-/// by Tauri for [`refresh`].
+/// The menu entries, whose text follows the state, the hotkeys and the
+/// language. Managed by Tauri for [`refresh`].
 struct TrayItems {
     menu: Menu<tauri::Wry>,
+    library: MenuItem<tauri::Wry>,
     clip: MenuItem<tauri::Wry>,
     screenshot: MenuItem<tauri::Wry>,
     toggle: MenuItem<tauri::Wry>,
     /// In the menu only while the engine is stopped on an error.
     restart: MenuItem<tauri::Wry>,
+    settings: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
 }
 
 /// Place of the restart entry: after the buffer entry (library, separator,
@@ -55,24 +59,32 @@ fn show_restart(items: &TrayItems, wanted: bool) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Texts of the entries that change.
+/// Texts of the entries, in the language in use.
 #[derive(Debug, PartialEq, Eq)]
 struct Labels {
+    library: String,
     clip: String,
     screenshot: String,
     toggle: String,
+    restart: String,
+    settings: String,
+    quit: String,
 }
 
 fn labels(status: &EngineStatus, hotkeys: &HotkeyConfig) -> Labels {
     let toggle = if status.buffer.is_some() {
-        "Arrêter le buffer"
+        tr("tray.buffer_stop", &[("hotkey", &hotkeys.toggle_buffer)])
     } else {
-        "Démarrer le buffer"
+        tr("tray.buffer_start", &[("hotkey", &hotkeys.toggle_buffer)])
     };
     Labels {
-        clip: format!("Enregistrer un clip ({})", hotkeys.clip),
-        screenshot: format!("Screenshot ({})", hotkeys.screenshot),
-        toggle: format!("{toggle} ({})", hotkeys.toggle_buffer),
+        library: tr("tray.open_library", &[]),
+        clip: tr("tray.save_clip", &[("hotkey", &hotkeys.clip)]),
+        screenshot: tr("tray.screenshot", &[("hotkey", &hotkeys.screenshot)]),
+        toggle,
+        restart: tr("tray.restart_engine", &[]),
+        settings: tr("tray.settings", &[]),
+        quit: tr("tray.quit", &[]),
     }
 }
 
@@ -82,13 +94,13 @@ pub fn create(app: &AppHandle, status: &EngineStatus, hotkeys: &HotkeyConfig) ->
     let item = |id: &str, text: &str, enabled: bool| {
         MenuItem::with_id(app, id, text, enabled, None::<&str>)
     };
-    let library = item(ID_LIBRARY, "Ouvrir la bibliothèque", true)?;
+    let library = item(ID_LIBRARY, &texts.library, true)?;
     let clip = item(ID_CLIP, &texts.clip, status.running)?;
     let screenshot = item(ID_SCREENSHOT, &texts.screenshot, status.running)?;
     let toggle = item(ID_TOGGLE, &texts.toggle, status.running)?;
-    let restart = item(ID_RESTART, "Redémarrer le moteur", true)?;
-    let settings = item(ID_SETTINGS, "Réglages…", true)?;
-    let quit = item(ID_QUIT, "Quitter", true)?;
+    let restart = item(ID_RESTART, &texts.restart, true)?;
+    let settings = item(ID_SETTINGS, &texts.settings, true)?;
+    let quit = item(ID_QUIT, &texts.quit, true)?;
     let menu = Menu::with_items(
         app,
         &[
@@ -112,17 +124,21 @@ pub fn create(app: &AppHandle, status: &EngineStatus, hotkeys: &HotkeyConfig) ->
     tray.build(app)?;
     let items = TrayItems {
         menu,
+        library,
         clip,
         screenshot,
         toggle,
         restart,
+        settings,
+        quit,
     };
     show_restart(&items, offers_restart(status))?;
     app.manage(items);
     Ok(())
 }
 
-/// Brings the tooltip and the menu in line with `status` and `hotkeys`.
+/// Brings the tooltip and the menu in line with `status`, `hotkeys` and
+/// the language in use (every entry is written again).
 /// From any thread, never waits: the icon is updated by the UI thread when
 /// it gets to it.
 pub fn refresh(app: &AppHandle, status: &EngineStatus, hotkeys: &HotkeyConfig) {
@@ -147,6 +163,15 @@ pub fn refresh(app: &AppHandle, status: &EngineStatus, hotkeys: &HotkeyConfig) {
                 item.set_text(text)?;
                 // Without an engine these would do nothing.
                 item.set_enabled(running)?;
+            }
+            // The language may have changed.
+            for (item, text) in [
+                (&items.library, &texts.library),
+                (&items.restart, &texts.restart),
+                (&items.settings, &texts.settings),
+                (&items.quit, &texts.quit),
+            ] {
+                item.set_text(text)?;
             }
             show_restart(&items, restart)?;
             tauri::Result::Ok(())
@@ -210,11 +235,28 @@ mod tests {
         assert_eq!(
             labels(&EngineStatus::default(), &hotkeys),
             Labels {
-                clip: "Enregistrer un clip (Ctrl+Shift+C)".into(),
+                library: "Open library".into(),
+                clip: "Save clip (Ctrl+Shift+C)".into(),
                 screenshot: "Screenshot (Alt+F1)".into(),
-                toggle: "Démarrer le buffer (Alt+F9)".into(),
+                toggle: "Start buffer (Alt+F9)".into(),
+                restart: "Restart engine".into(),
+                settings: "Settings…".into(),
+                quit: "Quit".into(),
             }
         );
+    }
+
+    #[test]
+    fn the_menu_follows_the_language() {
+        crate::i18n::set_language("fr");
+        let texts = labels(&EngineStatus::default(), &HotkeyConfig::default());
+        assert_eq!(texts.library, "Ouvrir la bibliothèque");
+        assert_eq!(texts.clip, "Enregistrer un clip (Alt+F10)");
+        assert_eq!(texts.toggle, "Démarrer le buffer (Alt+F9)");
+        assert_eq!(texts.quit, "Quitter");
+        crate::i18n::set_language("en");
+        let texts = labels(&EngineStatus::default(), &HotkeyConfig::default());
+        assert_eq!(texts.quit, "Quit");
     }
 
     #[test]
@@ -250,7 +292,7 @@ mod tests {
         };
         assert_eq!(
             labels(&status, &HotkeyConfig::default()).toggle,
-            "Arrêter le buffer (Alt+F9)"
+            "Stop buffer (Alt+F9)"
         );
     }
 }

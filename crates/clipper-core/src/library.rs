@@ -14,11 +14,49 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 
 use crate::CoreError;
 
-/// Folder and file-name prefix of what is recorded outside a game.
-pub const DESKTOP_NAME: &str = "Bureau";
+/// Folder and file-name prefix of what is recorded outside a game, in a
+/// library without a [`LEGACY_DESKTOP_NAME`] folder ([`desktop_name`]).
+pub const DESKTOP_NAME: &str = "Desktop";
 
-/// Name used when nothing is left of a name once cleaned.
-const FALLBACK_NAME: &str = "Jeu";
+/// The desktop's folder in the libraries written while the app named it in
+/// French: a library that has it goes on using it (nothing is renamed).
+pub const LEGACY_DESKTOP_NAME: &str = "Bureau";
+
+/// Name used when nothing is left of a name once cleaned. Media named
+/// before with the former French name, `Jeu`, keep it.
+const FALLBACK_NAME: &str = "Game";
+
+/// The word of the suffix ` (<word>)` of an edited copy when the app gives
+/// none ([`is_edited_word`]): the app passes the word of its language.
+pub const EDITED_WORD: &str = "edited";
+
+/// The words of the suffix of edited copies written before, in French:
+/// still recognized, never renamed.
+const LEGACY_EDITED_WORDS: [&str; 1] = ["édité"];
+
+/// The desktop's folder and file-name prefix in the library `root`:
+/// [`LEGACY_DESKTOP_NAME`] when the library has that folder (any case),
+/// else [`DESKTOP_NAME`].
+pub fn desktop_name(root: &Path) -> &'static str {
+    if root.join(LEGACY_DESKTOP_NAME).is_dir() {
+        LEGACY_DESKTOP_NAME
+    } else {
+        DESKTOP_NAME
+    }
+}
+
+/// Whether `game`, a folder of the library, is the desktop's (either name,
+/// any case).
+pub fn is_desktop(game: &str) -> bool {
+    game.eq_ignore_ascii_case(DESKTOP_NAME) || game.eq_ignore_ascii_case(LEGACY_DESKTOP_NAME)
+}
+
+/// Whether `word` is that of the suffix ` (<word>)` of an edited copy, in
+/// English or French (exact case). The word of a language pack is not
+/// known here: such a copy reads as a name the user gave.
+pub fn is_edited_word(word: &str) -> bool {
+    word == EDITED_WORD || LEGACY_EDITED_WORDS.contains(&word)
+}
 
 /// Longest name, in characters (keeps paths well under the NTFS component limit).
 const MAX_NAME_CHARS: usize = 80;
@@ -55,7 +93,7 @@ const RESERVED_STEMS: &[&str] = &[
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
-/// [`clean_name`], or `"Jeu"` if nothing is left.
+/// [`clean_name`], or `"Game"` if nothing is left.
 pub fn sanitize_name(name: &str) -> String {
     clean_name(name).unwrap_or_else(|| FALLBACK_NAME.into())
 }
@@ -188,7 +226,7 @@ mod tests {
         );
         assert_eq!(
             media_file_name("??", &march_7(), "png"),
-            "Jeu 2026-03-07 09-04-05.png"
+            "Game 2026-03-07 09-04-05.png"
         );
     }
 
@@ -196,7 +234,28 @@ mod tests {
     fn media_folders_are_named_after_the_cleaned_game_name() {
         let root = Path::new(r"C:\Library");
         assert_eq!(media_dir(root, "a/b:c"), root.join("abc"));
-        assert_eq!(media_dir(root, DESKTOP_NAME), root.join("Bureau"));
+        assert_eq!(media_dir(root, DESKTOP_NAME), root.join("Desktop"));
+    }
+
+    #[test]
+    fn the_desktop_keeps_its_former_folder() {
+        let root = tempfile::tempdir().unwrap();
+        // A new library: in English.
+        assert_eq!(desktop_name(root.path()), "Desktop");
+        // A library that has the French folder goes on with it.
+        std::fs::create_dir(root.path().join("Bureau")).unwrap();
+        assert_eq!(desktop_name(root.path()), "Bureau");
+        // Either name is the desktop, any case; another name is not.
+        for name in ["Desktop", "desktop", "Bureau", "BUREAU"] {
+            assert!(is_desktop(name), "{name}");
+        }
+        assert!(!is_desktop("Bureau 2") && !is_desktop("Star Citizen"));
+    }
+
+    #[test]
+    fn edited_copies_are_known_in_english_and_french() {
+        assert!(is_edited_word("edited") && is_edited_word("édité"));
+        assert!(!is_edited_word("Edited") && !is_edited_word("Édité") && !is_edited_word(""));
     }
 
     #[test]
@@ -210,9 +269,9 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_name_falls_back_to_jeu() {
-        assert_eq!(sanitize_name(" ?? "), "Jeu");
-        assert_eq!(sanitize_name(""), "Jeu");
+    fn an_empty_name_falls_back_to_game() {
+        assert_eq!(sanitize_name(" ?? "), "Game");
+        assert_eq!(sanitize_name(""), "Game");
     }
 
     #[test]
@@ -234,7 +293,7 @@ mod tests {
     fn trailing_dots_and_spaces_are_removed() {
         assert_eq!(sanitize_name("Game..."), "Game");
         assert_eq!(sanitize_name("Game. . "), "Game");
-        assert_eq!(sanitize_name("..."), "Jeu");
+        assert_eq!(sanitize_name("..."), "Game");
         // Leading dots stay (".hidden" is a valid name).
         assert_eq!(sanitize_name(".hidden."), ".hidden");
         // A cut that ends on a dot is trimmed again.

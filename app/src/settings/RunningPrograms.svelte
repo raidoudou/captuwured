@@ -4,11 +4,12 @@
   import GameIcon from '../games/GameIcon.svelte'
   import { runningPrograms } from '../lib/api'
   import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n.svelte'
   import type { RunningProgram } from '../lib/types'
 
   // The programs with a window open, to exclude one in a click: the game
-  // detected first (« Jeu détecté »), those already excluded greyed out.
-  // Échap or « Fermer » closes it; the caller gives the focus back.
+  // detected first (« Game detected »), those already excluded greyed out.
+  // Escape or « Close » closes it; the caller gives the focus back.
   let {
     exclude,
     onpick,
@@ -33,7 +34,7 @@
       programs = await runningPrograms()
     } catch (e) {
       programs = []
-      error = `La liste des programmes n'a pas pu être lue : ${String(e)}`
+      error = t('settings.running.error', { error: String(e) })
     }
   }
 
@@ -52,14 +53,14 @@
 </script>
 
 <dialog bind:this={dialog} {onclose} aria-labelledby="running-title" aria-describedby="running-text">
-  <h2 id="running-title" class="display" tabindex="-1" bind:this={title}>Programmes en cours</h2>
-  <p id="running-text">Choisissez le programme à ne jamais prendre pour un jeu.</p>
+  <h2 id="running-title" class="display" tabindex="-1" bind:this={title}>{t('settings.running.title')}</h2>
+  <p id="running-text">{t('settings.running.text')}</p>
   {#if programs === null}
-    <p class="state" aria-live="polite">Lecture des programmes…</p>
+    <p class="state" aria-live="polite">{t('settings.running.loading')}</p>
   {:else if error}
     <p class="state err" role="alert">{error}</p>
   {:else if !programs.length}
-    <p class="state">Aucun programme avec une fenêtre ouverte.</p>
+    <p class="state">{t('settings.running.empty')}</p>
   {:else}
     <ul aria-labelledby="running-title">
       {#each programs as program (program.exe)}
@@ -71,16 +72,16 @@
               <span class="exe">{program.exe}</span>
               <span class="title">{program.title}</span>
             </span>
-            {#if program.current}<span class="badge">Jeu détecté</span>{/if}
-            {#if done}<span class="done">Déjà exclu</span>{/if}
+            {#if program.current}<span class="badge">{t('settings.running.detected')}</span>{/if}
+            {#if done}<span class="done">{t('settings.running.excluded')}</span>{/if}
           </button>
         </li>
       {/each}
     </ul>
   {/if}
   <div class="actions">
-    <button class="btn ghost" onclick={() => void load()}><Icon name="retry" size={14} />Actualiser</button>
-    <button class="btn" onclick={() => dialog.close()}>Fermer</button>
+    <button class="btn ghost" onclick={() => void load()}><Icon name="retry" size={14} />{t('settings.running.refresh')}</button>
+    <button class="btn" onclick={() => dialog.close()}>{t('common.close')}</button>
   </div>
 </dialog>
 

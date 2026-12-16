@@ -1,14 +1,15 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
   import { pickFolder } from '../lib/api'
+  import { languageOptions, t } from '../lib/i18n.svelte'
   import { withLibraryDir, type SettingsForm } from '../lib/settingsForm'
   import type { Theme } from '../lib/types'
   import Select from '../lib/Select.svelte'
   import Row from './Row.svelte'
   import Toggle from './Toggle.svelte'
 
-  // Général: theme, library folder (and whether its files follow), start
-  // with Windows, sound, clipboard.
+  // General: language, theme, library folder (and whether its files
+  // follow), start with Windows, sound, clipboard.
   let {
     form = $bindable(),
     savedDir,
@@ -21,11 +22,13 @@
     currentDir: string
   } = $props()
 
-  const THEMES: { value: Theme; label: string }[] = [
-    { value: 'system', label: 'Système' },
-    { value: 'light', label: 'Clair' },
-    { value: 'dark', label: 'Sombre' },
-  ]
+  // In the component, not at module load: the labels follow the language.
+  let themes: { value: Theme; label: string }[] = $derived([
+    { value: 'system', label: t('settings.general.theme.system') },
+    { value: 'light', label: t('settings.general.theme.light') },
+    { value: 'dark', label: t('settings.general.theme.dark') },
+  ])
+  let languages = $derived(languageOptions(form.language))
 
   /// Two spellings of the same folder.
   const sameDir = (a: string, b: string) => a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase()
@@ -37,67 +40,94 @@
   async function browse() {
     pickError = null
     try {
-      const picked = await pickFolder('Dossier de la bibliothèque', shownDir)
+      const picked = await pickFolder(t('settings.general.library.title'), shownDir)
       if (picked && !sameDir(picked, shownDir)) form = withLibraryDir(form, picked)
     } catch (e) {
       pickError = String(e)
     }
   }
 
+  /// The text of `key` cut around its `{folder}`, to show the folder apart.
+  function aroundFolder(key: string): [string, string] {
+    const [before, after = ''] = t(key, { folder: '\u0000' }).split('\u0000')
+    return [before, after]
+  }
+  let moveText = $derived(
+    aroundFolder(form.moveFiles ? 'settings.general.library.move_on' : 'settings.general.library.move_off'),
+  )
+
   function keepFolder() {
     form = { ...form, library_dir: savedDir, moveFiles: false }
   }
 </script>
 
-<Row id="theme" icon="palette" title="Thème" description="Système suit le mode clair ou sombre des applications Windows.">
-  <Select id="theme" class="theme" bind:value={form.theme} options={THEMES} describedby="theme-d theme-e" />
+<Row
+  id="language"
+  icon="globe"
+  title={t('settings.general.language.title')}
+  description={t('settings.general.language.description')}
+>
+  <Select id="language" class="choice" bind:value={form.language} options={languages} describedby="language-d language-e" />
+</Row>
+
+<Row
+  id="theme"
+  icon="palette"
+  title={t('settings.general.theme.title')}
+  description={t('settings.general.theme.description')}
+>
+  <Select id="theme" class="choice" bind:value={form.theme} options={themes} describedby="theme-d theme-e" />
 </Row>
 
 <Row
   id="library-dir"
   icon="folder"
-  title="Dossier de la bibliothèque"
-  description="Un sous-dossier par jeu y est créé."
+  title={t('settings.general.library.title')}
+  description={t('settings.general.library.description')}
   error={pickError}
 >
   <input id="library-dir" class="fld path" readonly value={shownDir} aria-describedby="library-dir-d library-dir-e" />
-  <button class="btn" onclick={browse}><Icon name="folder" size={14} />Parcourir</button>
+  <button class="btn" onclick={browse}><Icon name="folder" size={14} />{t('settings.general.library.browse')}</button>
   {#snippet below()}
     {#if dirChanged}
       <div class="move">
         <label class="check">
           <input type="checkbox" bind:checked={form.moveFiles} aria-describedby="move-files-d" />
-          Déplacer les fichiers existants
+          {t('settings.general.library.move')}
         </label>
-        <p id="move-files-d">
-          {#if form.moveFiles}
-            Après l'enregistrement, les clips et screenshots de <span class="dir">{currentDir}</span> sont déplacés un
-            par un. Un fichier qui ne peut pas l'être reste dans l'ancien dossier.
-          {:else}
-            Sinon, les fichiers déjà enregistrés restent dans <span class="dir">{currentDir}</span> ; la bibliothèque
-            continue de les afficher.
-          {/if}
-        </p>
-        <button class="btn ghost" onclick={keepFolder}>Garder le dossier actuel</button>
+        <p id="move-files-d">{moveText[0]}<span class="dir">{currentDir}</span>{moveText[1]}</p>
+        <button class="btn ghost" onclick={keepFolder}>{t('settings.general.library.keep')}</button>
       </div>
     {/if}
   {/snippet}
 </Row>
 
-<Row id="autostart" icon="power" title="Démarrer avec Windows" description="Captuwured démarre réduit dans la zone de notification.">
+<Row
+  id="autostart" icon="power"
+  title={t('settings.general.autostart.title')}
+  description={t('settings.general.autostart.description')}
+>
   <Toggle id="autostart" bind:checked={form.autostart} />
 </Row>
 
-<Row id="sound" icon="speaker" title="Son à chaque sauvegarde" description="Un son court quand un clip ou un screenshot est enregistré, ou échoue.">
+<Row
+  id="sound" icon="speaker"
+  title={t('settings.general.sound.title')}
+  description={t('settings.general.sound.description')}
+>
   <Toggle id="sound" bind:checked={form.feedback_sound} />
 </Row>
 
-<Row id="clipboard" icon="clipboard" title="Copier les screenshots dans le presse-papier" description="Prêts à coller dans Discord.">
+<Row
+  id="clipboard" icon="clipboard"
+  title={t('settings.general.clipboard.title')}
+  description={t('settings.general.clipboard.description')}
+>
   <Toggle id="clipboard" bind:checked={form.clipboard} />
 </Row>
 
 <style>
-  :global(.sel.theme) {
+  :global(.sel.choice) {
     min-width: 160px;
   }
 

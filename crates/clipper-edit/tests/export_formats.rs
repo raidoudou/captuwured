@@ -45,7 +45,14 @@ fn cuts(info: &SourceInfo, container: Container) -> EditState {
 
 fn plan(state: &EditState, info: &SourceInfo, source: &Path) -> ExportPlan {
     let stem = source.file_stem().unwrap().to_str().unwrap();
-    plan_export(state, info, &builtin_preset(FormatKind::Original), stem).unwrap()
+    plan_export(
+        state,
+        info,
+        &builtin_preset(FormatKind::Original),
+        stem,
+        "edited",
+    )
+    .unwrap()
 }
 
 /// Names of the files of `dir`, sorted.
@@ -101,10 +108,10 @@ fn m4a_holds_the_sound_only() {
     let mut steps: Vec<f32> = Vec::new();
     let copy = export(&source, &info, &plan, dir, &cancel, &mut |p| steps.push(p)).unwrap();
 
-    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).m4a")));
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (edited).m4a")));
     assert_eq!(
         files(dir),
-        vec![format!("{STEM} (édité).m4a"), format!("{STEM}.mp4")]
+        vec![format!("{STEM} (edited).m4a"), format!("{STEM}.mp4")]
     );
     let probe = ffprobe(&copy);
     assert!(probe.format_name.contains("m4a"), "{probe:?}");
@@ -126,9 +133,9 @@ fn m4a_holds_the_sound_only() {
         rows,
         [
             ("audio", "aac", "Mix", true),
-            ("audio", "aac", "Jeu", false),
-            ("audio", "aac", "Voix", false),
-            ("audio", "aac", "Micro", false),
+            ("audio", "aac", "Game", false),
+            ("audio", "aac", "Voice", false),
+            ("audio", "aac", "Mic", false),
         ]
     );
     assert_eq!(rows.len(), plan.audio.len());
@@ -171,7 +178,7 @@ fn m4a_holds_the_sound_only() {
     let second = export(&source, &info, &plan, dir, &cancel, &mut |_| {}).unwrap();
     assert_eq!(
         second,
-        source.with_file_name(format!("{STEM} (édité) (2).m4a"))
+        source.with_file_name(format!("{STEM} (edited) (2).m4a"))
     );
 }
 
@@ -189,10 +196,10 @@ fn webm_is_av1_and_opus() {
     let cancel = AtomicBool::new(false);
     let copy = export(&source, &info, &plan, dir, &cancel, &mut |_| {}).unwrap();
 
-    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).webm")));
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (edited).webm")));
     assert_eq!(
         files(dir),
-        vec![format!("{STEM} (édité).webm"), format!("{STEM}.mp4")]
+        vec![format!("{STEM} (edited).webm"), format!("{STEM}.mp4")]
     );
     let probe = ffprobe(&copy);
     assert!(probe.format_name.contains("webm"), "{probe:?}");
@@ -214,9 +221,9 @@ fn webm_is_av1_and_opus() {
         [
             ("video", "av1", "", true),
             ("audio", "opus", "Mix", true),
-            ("audio", "opus", "Jeu", false),
-            ("audio", "opus", "Voix", false),
-            ("audio", "opus", "Micro", false),
+            ("audio", "opus", "Game", false),
+            ("audio", "opus", "Voice", false),
+            ("audio", "opus", "Mic", false),
         ]
     );
     let video = &probe.streams[0];
@@ -294,10 +301,10 @@ fn a_gif_is_15_fps_480p_without_sound() {
     let mut steps: Vec<f32> = Vec::new();
     let copy = export(&source, &info, &plan, dir, &cancel, &mut |p| steps.push(p)).unwrap();
 
-    assert_eq!(copy, source.with_file_name(format!("{STEM} (édité).gif")));
+    assert_eq!(copy, source.with_file_name(format!("{STEM} (edited).gif")));
     assert_eq!(
         files(dir),
-        vec![format!("{STEM} (édité).gif"), format!("{STEM}.mp4")]
+        vec![format!("{STEM} (edited).gif"), format!("{STEM}.mp4")]
     );
     let probe = ffprobe(&copy);
     assert_eq!(probe.format_name, "gif", "{probe:?}");
@@ -383,7 +390,7 @@ fn a_gif_of_a_slow_clip_keeps_its_rate() {
 
     assert_eq!(
         files(dir),
-        vec![format!("{STEM} (édité).gif"), format!("{STEM}.mp4")]
+        vec![format!("{STEM} (edited).gif"), format!("{STEM}.mp4")]
     );
     // A valid GIF, at the rate of the clip: no picture is repeated to make
     // 15 a second.

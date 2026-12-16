@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
+  import { formatNumber, t } from '../lib/i18n.svelte'
   import type { AudioMode, EditState, TrackView } from '../lib/types'
   import { activeMode, SEPARATE_TRACKS, setAudioMode, setGain, setMuted, type GainTrack } from './edit'
   import { type Ranges } from './timeline'
@@ -32,11 +33,18 @@
   /// The last slider moved by the keyboard (its `change` comes at each step).
   let keyed: GainTrack | null = null
 
-  const NAMES: Record<GainTrack, string> = { mix: 'Mix', game: 'Jeu', voice: 'Voix (Discord)', mic: 'Micro' }
-  const MODES: { value: AudioMode; label: string }[] = [
-    { value: 'original', label: 'Son d’origine' },
-    { value: 'separate', label: 'Pistes séparées' },
-  ]
+  let names: Record<GainTrack, string> = $derived({
+    mix: t('profile.track.mix'),
+    game: t('profile.track.game'),
+    voice: t('editor.sound.voice'),
+    mic: t('profile.track.mic'),
+  })
+  let modes: { value: AudioMode; label: string }[] = $derived([
+    { value: 'original', label: t('editor.sound.original') },
+    { value: 'separate', label: t('editor.sound.separate') },
+  ])
+  /// `63 %` as the language writes a percent.
+  const percentText = (percent: number) => formatNumber(percent / 100, { style: 'percent' })
 
   /// The editable tracks of the clip, in order (never « Jeu + Voix + Micro »).
   let lanes = $derived(
@@ -120,12 +128,12 @@
 <section class="lanes" aria-labelledby="son-t">
   <div class="head">
     <div class="side">
-      <span class="lbl" id="son-t">SON</span>
+      <span class="lbl" id="son-t">{t('editor.sound.label')}</span>
     </div>
     <div class="modes">
       {#if hasMix && hasSeparate}
         <div class="seg" role="radiogroup" aria-labelledby="son-t">
-          {#each MODES as option (option.value)}
+          {#each modes as option (option.value)}
             <label class:on={mode === option.value}>
               <input
                 class="visually-hidden"
@@ -139,10 +147,10 @@
           {/each}
         </div>
       {:else}
-        <span class="only">{hasMix ? 'Son d’origine' : 'Pistes séparées'}</span>
+        <span class="only">{hasMix ? t('editor.sound.original') : t('editor.sound.separate')}</span>
       {/if}
       {#if mode === 'separate' && hasMix}
-        <span class="note">Les autres sons du PC ne sont pas dans les pistes séparées.</span>
+        <span class="note">{t('editor.sound.separate_note')}</span>
       {/if}
     </div>
   </div>
@@ -153,13 +161,15 @@
     {@const percent = percentOf(track)}
     <div class="lane {track}" class:idle={!heard(track)} class:muted>
       <div class="side">
-        <span class="nm"><span class="dot"></span>{NAMES[track]}</span>
+        <span class="nm"><span class="dot"></span>{names[track]}</span>
         <button
           class="mute"
           class:on={muted}
           aria-pressed={muted}
-          aria-label="{muted ? 'Rétablir' : 'Couper'} le son : {NAMES[track]}"
-          title={muted ? 'Rétablir le son' : 'Couper le son'}
+          aria-label={muted
+            ? t('editor.sound.unmute_label', { track: names[track] })
+            : t('editor.sound.mute_label', { track: names[track] })}
+          title={muted ? t('editor.sound.unmute') : t('editor.sound.mute')}
           onclick={() => oncommit(setMuted(edit, track, !muted))}
         >
           <Icon name={muted ? 'muted' : 'speaker'} size={14} />
@@ -173,14 +183,14 @@
             step="1"
             value={percent}
             style:--fill="{percent / 2}%"
-            aria-label="Volume : {NAMES[track]}"
-            aria-valuetext="{percent} %"
+            aria-label={t('editor.sound.volume_label', { track: names[track] })}
+            aria-valuetext={percentText(percent)}
             onkeydown={() => (keyed = track)}
             onpointerdown={() => (keyed = null)}
             oninput={(e) => slide(track, Number(e.currentTarget.value))}
             onchange={(e) => letGo(track, Number(e.currentTarget.value))}
           />
-          <span class="pct">{muted ? 'coupé' : `${percent} %`}</span>
+          <span class="pct">{muted ? t('editor.sound.muted') : percentText(percent)}</span>
         </div>
       </div>
       <canvas class="wave" use:wave={{ levels: lane.waveform, kept: ranges }} aria-hidden="true"></canvas>

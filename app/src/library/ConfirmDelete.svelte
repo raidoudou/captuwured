@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
 
-  import { formatCount } from '../lib/format'
+  import { t, tn } from '../lib/i18n.svelte'
 
   // Before sending media to the recycle bin (never deleted for good).
   let { count, onconfirm, onclose }: { count: number; onconfirm: () => void; onclose: () => void } = $props()
@@ -17,17 +17,17 @@
 </script>
 
 <dialog bind:this={dialog} onclose={onclose} aria-labelledby="delete-title" aria-describedby="delete-text">
-  <h2 id="delete-title" class="display">Mettre {formatCount(count, 'élément', 'éléments')} à la corbeille ?</h2>
-  <p id="delete-text">Les fichiers vont dans la corbeille de Windows ; vous pourrez les y restaurer.</p>
+  <h2 id="delete-title" class="display">{tn('library.delete.title', count)}</h2>
+  <p id="delete-text">{t('library.delete.text')}</p>
   <div class="actions">
     <button
       class="btn danger"
       onclick={() => {
         onconfirm()
         dialog.close()
-      }}>Mettre à la corbeille</button
+      }}>{t('library.action.delete')}</button
     >
-    <button class="btn" bind:this={cancel} onclick={() => dialog.close()}>Annuler</button>
+    <button class="btn" bind:this={cancel} onclick={() => dialog.close()}>{t('common.cancel')}</button>
   </div>
 </dialog>
 

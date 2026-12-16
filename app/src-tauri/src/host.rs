@@ -51,6 +51,8 @@ use clipper_core::engine::{Engine, EngineAction, EngineEvent};
 use clipper_library::{MediaItem, MediaKind};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::commands::titled;
+use crate::i18n::tr;
 use crate::shares::{Destination, ShareEnv};
 use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
 use crate::status::{EngineStatus, Toast, media_path, toast_for};
@@ -60,20 +62,19 @@ use crate::tray;
 pub const ENGINE_STATUS: &str = "engine-status";
 
 /// What [`EngineHost::request`] answers while there is no engine.
-const NOT_RUNNING: &str = "Le moteur ne tourne pas";
+fn not_running() -> String {
+    tr("error.engine.not_running", &[])
+}
 
-/// Start of the state shown when the engine ended on its own for good.
-const ENGINE_STOPPED: &str = "Le moteur s'est arrêté";
-
-/// The toast of an engine started again after its thread died.
-const ENGINE_RESTARTED: &str = "Le moteur a redémarré après une erreur";
+/// The state shown when the engine ended on its own for good: `why` under
+/// « the engine stopped ».
+fn engine_stopped(why: impl std::fmt::Display) -> String {
+    titled(&tr("error.engine.stopped", &[]), why)
+}
 
 /// An engine that dies this soon after it was restarted is not restarted
 /// again.
 const RESTART_WINDOW: Duration = Duration::from_secs(60);
-
-/// Title of the toast of an automatic share that could not be asked.
-const AUTO_SHARE_FAILED: &str = "Envoi automatique impossible";
 
 /// What the host needs of an engine ([`Engine`], or a fake one in tests).
 pub(crate) trait EngineHandle: Send {
@@ -284,7 +285,10 @@ pub(crate) fn auto_share(env: &dyn ShareEnv, item: &MediaItem, game_exe: Option<
         Ok(asked) => tracing::info!("automatic share of {}: {asked:?}", item.name),
         Err(message) => {
             tracing::warn!("automatic share of {} not asked: {message}", item.name);
-            env.toast(Toast::error(format!("{AUTO_SHARE_FAILED} : {message}")));
+            env.toast(Toast::error(titled(
+                &tr("toast.auto_share_failed", &[]),
+                message,
+            )));
         }
     }
 }
@@ -595,12 +599,9 @@ impl EngineHost {
             (AfterDeath::Restart, Some((config, paths))) => {
                 slot.restarted_at = Some(now);
                 self.start_locked(&mut slot, sink, config, paths)
-                    .map_err(|e| format!("{ENGINE_STOPPED} : {e}"))
+                    .map_err(engine_stopped)
             }
-            _ => Err(format!(
-                "{ENGINE_STOPPED} : nouvel arrêt inattendu juste après son redémarrage \
-                 (détail dans le journal)"
-            )),
+            _ => Err(engine_stopped(tr("error.engine.died_again", &[]))),
         };
         if let Err(message) = &restarted {
             self.set_failed(message);
@@ -609,7 +610,7 @@ impl EngineHost {
         match restarted {
             Ok(()) => {
                 tracing::info!("engine restarted");
-                sink.toast(Toast::info(ENGINE_RESTARTED));
+                sink.toast(Toast::info(tr("toast.engine_restarted", &[])));
                 self.publish(sink);
             }
             Err(message) => self.tell_failure(sink, message),
@@ -690,14 +691,14 @@ impl EngineHost {
     /// settings being applied: not for the UI thread.
     pub fn request(&self, action: EngineAction) -> Result<(), String> {
         if !self.running() {
-            return Err(NOT_RUNNING.into());
+            return Err(not_running());
         }
         match lock(&self.inner.engine).engine.as_ref() {
             Some(engine) => {
                 engine.request(action);
                 Ok(())
             }
-            None => Err(NOT_RUNNING.into()),
+            None => Err(not_running()),
         }
     }
 
@@ -1023,7 +1024,7 @@ mod tests {
             [
                 "tray buffer=false",
                 "status pending=false",
-                "toast Captuwured : erreur"
+                "toast Captuwured: error"
             ]
         );
         assert_eq!(
@@ -1037,7 +1038,7 @@ mod tests {
 
     #[test]
     fn a_start_on_purpose_forgets_the_last_automatic_restart() {
-        const RESTARTED: &str = "toast Le moteur a redémarré après une erreur";
+        const RESTARTED: &str = "toast The engine restarted after an error";
         let fake = Fake::default();
         let host = fake.started();
         fake.kill_engine();
@@ -1076,7 +1077,7 @@ mod tests {
             [
                 "tray buffer=false",
                 "status pending=false",
-                "toast Clip enregistré",
+                "toast Clip saved",
                 r"media C:\lib\Bureau\a.mp4",
             ]
         );
@@ -1274,7 +1275,7 @@ mod tests {
         let host = Fake::default().host();
         assert_eq!(
             host.request(EngineAction::SaveClip),
-            Err("Le moteur ne tourne pas".to_string())
+            Err("The engine isn't running".to_string())
         );
         assert_eq!(host.status(), EngineStatus::default());
         assert_eq!(host.hotkeys(), HotkeyConfig::default());
@@ -1297,7 +1298,7 @@ mod tests {
         host.shutdown();
         assert_eq!(
             host.request(EngineAction::ToggleBuffer),
-            Err("Le moteur ne tourne pas".to_string())
+            Err("The engine isn't running".to_string())
         );
     }
 
@@ -1309,7 +1310,7 @@ mod tests {
         assert_eq!(host.request(EngineAction::SaveClip), Ok(()));
         fake.send(EngineEvent::Warning(NO_BUFFER.into()));
         wait_until("the event is handled", || {
-            fake.count("toast Aucun buffer en cours") == 1
+            fake.count("toast No buffer running") == 1
         });
 
         host.shutdown();
@@ -1320,7 +1321,7 @@ mod tests {
             [
                 "start",
                 "request SaveClip",
-                "toast Aucun buffer en cours",
+                "toast No buffer running",
                 "stop",
                 "drop"
             ],
@@ -1367,7 +1368,7 @@ mod tests {
 
         fake.kill_engine();
         wait_until("the engine is restarted", || {
-            fake.count("toast Le moteur a redémarré après une erreur") == 1
+            fake.count("toast The engine restarted after an error") == 1
         });
         assert_eq!(
             fake.log(),
@@ -1377,7 +1378,7 @@ mod tests {
                 // The dead handle: its hotkeys are released.
                 "drop",
                 "start",
-                "toast Le moteur a redémarré après une erreur"
+                "toast The engine restarted after an error"
             ]
         );
         assert!(host.status().running);
@@ -1392,13 +1393,13 @@ mod tests {
         let status = host.status();
         assert!(!status.running);
         let error = status.error.unwrap();
-        assert!(error.starts_with("Le moteur s'est arrêté : "), "{error}");
+        assert!(error.starts_with("The engine stopped: "), "{error}");
         assert_eq!(fake.count("start"), 2);
         assert_eq!(fake.count("drop"), 2, "no handle is left holding hotkeys");
         assert_eq!(fake.count(&format!("toast {error}")), 1);
         assert_eq!(
             host.request(EngineAction::SaveClip),
-            Err("Le moteur ne tourne pas".to_string())
+            Err("The engine isn't running".to_string())
         );
 
         // The menu entry: a start by hand works again.
@@ -1416,7 +1417,7 @@ mod tests {
         wait_until("the host gives up", || host.status().error.is_some());
         assert_eq!(
             host.status().error.as_deref(),
-            Some("Le moteur s'est arrêté : no encoder")
+            Some("The engine stopped: no encoder")
         );
         assert_eq!(fake.count("drop"), 1);
     }

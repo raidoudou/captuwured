@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use xxhash_rust::xxh3::Xxh3;
 
-use crate::{Control, Http, Part, PartValue, Response, UploadError, classify, mime_for, redact};
+use crate::http::http_status;
+use crate::{Control, Http, Part, PartValue, Problem, Response, UploadError, classify, mime_for};
 
 /// How much of the start of a file its Fireshare id hashes. Fireshare's
 /// `util.py` reads `1024*1024*mb` bytes with `mb=16`: MiB, not MB.
@@ -35,9 +36,6 @@ pub const CHUNK: u64 = 8 * 1024 * 1024;
 
 /// Most chunks Fireshare accepts for one file (`MAX_CHUNKS` in `upload.py`).
 const MAX_CHUNKS: u64 = 20_000;
-
-/// How much of a response body an error shows, in characters.
-const MAX_ERROR_BODY: usize = 300;
 
 /// Id of a video on Fireshare: `xxh3_128` of its first 16 MiB (the whole
 /// file when shorter), 32 lower-case hex digits.
@@ -101,12 +99,12 @@ pub enum UploadOutcome {
     Duplicate,
 }
 
-/// Why a video stayed private. The texts are in French, for the user.
-#[derive(Debug, thiserror::Error)]
+/// Why a video stayed private (the app says it).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PublicError {
-    #[error("le compte Fireshare demande une double authentification")]
+    #[error("the Fireshare account asks for two-step verification")]
     Mfa,
-    #[error("identifiant ou mot de passe Fireshare refusé")]
+    #[error("Fireshare username or password refused")]
     BadLogin,
     #[error("{0}")]
     Other(UploadError),
@@ -152,11 +150,7 @@ impl Fireshare {
             && (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
             && base.len() > scheme.len() + 3;
         if !valid {
-            return Err(UploadError::Permanent {
-                title: "Adresse du serveur Fireshare invalide (http:// ou https:// attendu)"
-                    .to_owned(),
-                detail: String::new(),
-            });
+            return Err(UploadError::Permanent(Problem::FireshareAddress));
         }
         Ok(Fireshare {
             base: base.to_owned(),
@@ -175,13 +169,9 @@ impl Fireshare {
         }
         let json: Value = serde_json::from_str(&response.body).unwrap_or(Value::Null);
         let Some(username) = json.get("username").and_then(Value::as_str) else {
-            return Err(UploadError::Permanent {
-                title: "Ce serveur ne répond pas comme Fireshare (vérifier l'adresse)".to_owned(),
-                detail: format!(
-                    "HTTP {} : la réponse n'est pas celle de Fireshare",
-                    response.status
-                ),
-            });
+            return Err(UploadError::Permanent(Problem::NotFireshare(
+                response.status,
+            )));
         };
         Ok(ServerInfo {
             username: username.to_owned(),
@@ -293,10 +283,10 @@ impl Fireshare {
     ) -> Result<UploadOutcome, UploadError> {
         let total = len.div_ceil(chunk);
         if total > MAX_CHUNKS {
-            return Err(UploadError::Permanent {
-                title: "Fichier trop volumineux pour Fireshare".to_owned(),
-                detail: format!("{total} morceaux, {MAX_CHUNKS} au plus"),
-            });
+            return Err(UploadError::Permanent(Problem::TooManyChunks {
+                chunks: total,
+                max: MAX_CHUNKS,
+            }));
         }
         if resume.check_sum.is_empty() {
             resume.check_sum = random_hex();
@@ -362,7 +352,7 @@ impl Fireshare {
             if lost {
                 if restarted {
                     return Err(UploadError::Transient {
-                        message: "Fireshare n'a pas pu réassembler le fichier envoyé".to_owned(),
+                        problem: Problem::NotReassembled,
                         retry_after: None,
                     });
                 }
@@ -415,9 +405,8 @@ impl Fireshare {
                 Err(error) => return Err(error),
             }
         }
-        let what = if image { "l'image" } else { "la vidéo" };
         Err(UploadError::Transient {
-            message: format!("Fireshare n'a pas encore publié {what}"),
+            problem: Problem::NotPublished { image },
             retry_after: None,
         })
     }
@@ -528,13 +517,9 @@ impl Fireshare {
             .filter(|pair| pair.contains('='))
             .collect();
         if pairs.is_empty() {
-            return Err(PublicError::Other(UploadError::Permanent {
-                title: "Fireshare n'a pas ouvert de session".to_owned(),
-                detail: format!(
-                    "HTTP {} : la connexion n'a pas renvoyé de cookie de session",
-                    login.status
-                ),
-            }));
+            return Err(PublicError::Other(UploadError::Permanent(
+                Problem::NoSession(login.status),
+            )));
         }
         let cookie = pairs.join("; ");
         for pair in &pairs {
@@ -613,48 +598,25 @@ fn error_of(response: &Response) -> Option<UploadError> {
     )
 }
 
+/// A Fireshare without the token routes (404): to be updated.
 fn outdated(response: &Response) -> UploadError {
-    UploadError::Permanent {
-        title: "Mettez Fireshare à jour".to_owned(),
-        detail: detail(response, "il n'a pas les routes d'envoi par jeton"),
-    }
+    UploadError::Permanent(Problem::FireshareOutdated(http_status(
+        response.status,
+        &response.body,
+    )))
 }
 
+/// A Fireshare without an image folder (503 to an image).
 fn images_refused(response: &Response) -> UploadError {
-    UploadError::Permanent {
-        title: "Votre Fireshare n'accepte pas les images".to_owned(),
-        detail: detail(response, "le serveur n'a pas de dossier d'images"),
-    }
-}
-
-/// `HTTP <status> : <body or explanation>`, cut to 300 characters.
-fn detail(response: &Response, fallback: &str) -> String {
-    let body = response.body.trim();
-    let body = if body.is_empty() { fallback } else { body };
-    let mut cut: String = body.chars().take(MAX_ERROR_BODY).collect();
-    if cut.len() < body.len() {
-        cut.pop();
-        cut.push('…');
-    }
-    format!("HTTP {} : {cut}", response.status)
+    UploadError::Permanent(Problem::ImagesRefused(http_status(
+        response.status,
+        &response.body,
+    )))
 }
 
 /// `error` with every secret of `secrets` masked.
 fn scrub(error: UploadError, secrets: &[(String, String)]) -> UploadError {
-    match error {
-        UploadError::Transient {
-            message,
-            retry_after,
-        } => UploadError::Transient {
-            message: redact(&message, secrets),
-            retry_after,
-        },
-        UploadError::Permanent { title, detail } => UploadError::Permanent {
-            title: redact(&title, secrets),
-            detail: redact(&detail, secrets),
-        },
-        UploadError::Cancelled => UploadError::Cancelled,
-    }
+    error.redacted(secrets)
 }
 
 /// `size` bytes of `path` from `offset`.

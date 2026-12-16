@@ -425,7 +425,7 @@ export const FLUENT = {
     },
     c: { hue: 'purple', m: '<path class="s" d="M3.25 12V9.5a6.75 6.75 0 0 1 13.5 0V12h-1.5V9.5a5.25 5.25 0 0 0-10.5 0V12zM14.25 15.5h1.5v.5a2.25 2.25 0 0 1-2.25 2.25h-1.75a.75.75 0 0 1 0-1.5h1.75a.75.75 0 0 0 .75-.75z"/><rect class="p" x="3" y="10" width="4" height="6.5" rx="1.5"/><rect class="p" x="13" y="10" width="4" height="6.5" rx="1.5"/>' },
   },
-  // Globe (server address).
+  // Globe (server address, language).
   globe: {
     r: '<circle cx="10" cy="10" r="7.5"/><ellipse cx="10" cy="10" rx="3" ry="7.5"/><path d="M3 7.5h14M3 12.5h14"/>',
     f: {
