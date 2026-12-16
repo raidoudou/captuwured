@@ -6,6 +6,10 @@
 //! Keys: `fireshare/token`, `fireshare/password`, `uploader/<name>/<field>`.
 //! A value is stored and returned unchanged, character for character. The
 //! errors name the key, never the value.
+//!
+//! The secrets saved under the app's former name ([`LEGACY_PREFIX`]) move
+//! to [`PREFIX`] the first time they are read: written under the new name,
+//! then, only once that worked, deleted under the old one.
 
 use windows::Win32::Foundation::ERROR_NOT_FOUND;
 use windows::Win32::Security::Credentials::{
@@ -15,7 +19,10 @@ use windows::Win32::Security::Credentials::{
 use windows::core::{PCWSTR, PWSTR};
 
 /// What every target name starts with in the Credential Manager.
-pub const PREFIX: &str = "Raidtech Clipper/";
+pub const PREFIX: &str = "Captuwured/";
+
+/// What target names started with before the app was renamed.
+pub const LEGACY_PREFIX: &str = "Raidtech Clipper/";
 
 /// Most bytes of a value, in UTF-16 (`CRED_MAX_CREDENTIAL_BLOB_SIZE`).
 const MAX_VALUE_BYTES: usize = 2560;
@@ -23,7 +30,42 @@ const MAX_VALUE_BYTES: usize = 2560;
 /// Stores `value` under `key`, replacing what was there. It stays on this
 /// computer (`CRED_PERSIST_LOCAL_MACHINE`: never roamed to another one).
 pub fn set(key: &str, value: &str) -> Result<(), String> {
-    let mut target = target_name(key)?;
+    set_at(PREFIX, key, value)
+}
+
+/// The value stored under `key`, `None` when there is none. One found only
+/// under [`LEGACY_PREFIX`] moves to [`PREFIX`]; a move that fails is tried
+/// again at the next read, and the value is returned all the same.
+pub fn get(key: &str) -> Result<Option<String>, String> {
+    if let Some(value) = get_at(PREFIX, key)? {
+        return Ok(Some(value));
+    }
+    let Some(value) = get_at(LEGACY_PREFIX, key)? else {
+        return Ok(None);
+    };
+    // Deleted under the old name only once it is under the new one.
+    if set_at(PREFIX, key, &value).is_ok() {
+        let _ = delete_at(LEGACY_PREFIX, key);
+    }
+    Ok(Some(value))
+}
+
+/// Forgets the value stored under `key`, under the app's former name too
+/// (else it would come back at the next read). Not an error when there is
+/// none.
+pub fn delete(key: &str) -> Result<(), String> {
+    delete_at(PREFIX, key)?;
+    delete_at(LEGACY_PREFIX, key)
+}
+
+/// Whether a value is stored under `key`.
+pub fn has(key: &str) -> bool {
+    matches!(get(key), Ok(Some(_)))
+}
+
+/// [`set`] under the target name `prefix` + `key`.
+fn set_at(prefix: &str, key: &str, value: &str) -> Result<(), String> {
+    let mut target = target_name(prefix, key)?;
     let mut blob: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
     if blob.len() > MAX_VALUE_BYTES {
         return Err("Secret trop long : 2 560 octets au plus (en UTF-16)".into());
@@ -42,9 +84,9 @@ pub fn set(key: &str, value: &str) -> Result<(), String> {
     unsafe { CredWriteW(&credential, 0) }.map_err(|e| failure("enregistrer", key, &e))
 }
 
-/// The value stored under `key`, `None` when there is none.
-pub fn get(key: &str) -> Result<Option<String>, String> {
-    let target = target_name(key)?;
+/// The value stored under the target name `prefix` + `key`.
+fn get_at(prefix: &str, key: &str) -> Result<Option<String>, String> {
+    let target = target_name(prefix, key)?;
     let mut credential: *mut CREDENTIALW = std::ptr::null_mut();
     // SAFETY: `target` is NUL-terminated and alive during the call;
     // `credential` receives a block released by the `Found` guard below.
@@ -86,9 +128,10 @@ pub fn get(key: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// Forgets the value stored under `key`. Not an error when there is none.
-pub fn delete(key: &str) -> Result<(), String> {
-    let target = target_name(key)?;
+/// Deletes the target name `prefix` + `key`. Not an error when there is
+/// none.
+fn delete_at(prefix: &str, key: &str) -> Result<(), String> {
+    let target = target_name(prefix, key)?;
     // SAFETY: `target` is NUL-terminated and alive during the call.
     match unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) } {
         Ok(()) => Ok(()),
@@ -97,17 +140,12 @@ pub fn delete(key: &str) -> Result<(), String> {
     }
 }
 
-/// Whether a value is stored under `key`.
-pub fn has(key: &str) -> bool {
-    matches!(get(key), Ok(Some(_)))
-}
-
-/// The target name of `key`, in UTF-16 with its NUL.
-fn target_name(key: &str) -> Result<Vec<u16>, String> {
+/// The target name of `key` under `prefix`, in UTF-16 with its NUL.
+fn target_name(prefix: &str, key: &str) -> Result<Vec<u16>, String> {
     if key.is_empty() || key.contains('\0') {
         return Err("Nom de secret invalide".into());
     }
-    Ok(format!("{PREFIX}{key}")
+    Ok(format!("{prefix}{key}")
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect())
@@ -159,8 +197,65 @@ mod tests {
 
     impl Drop for TestKey {
         fn drop(&mut self) {
-            let _ = delete(&self.0);
+            let _ = delete_at(PREFIX, &self.0);
+            let _ = delete_at(LEGACY_PREFIX, &self.0);
         }
+    }
+
+    #[test]
+    fn the_prefix_is_the_app_name() {
+        assert_eq!(PREFIX, "Captuwured/");
+        assert_eq!(LEGACY_PREFIX, "Raidtech Clipper/");
+    }
+
+    #[test]
+    fn a_secret_of_the_former_name_moves_when_read() {
+        let key = TestKey::new();
+        set_at(LEGACY_PREFIX, &key.0, "old token").unwrap();
+        assert_eq!(get_at(PREFIX, &key.0).unwrap(), None);
+
+        assert_eq!(get(&key.0).unwrap().as_deref(), Some("old token"));
+        assert_eq!(
+            get_at(PREFIX, &key.0).unwrap().as_deref(),
+            Some("old token")
+        );
+        assert_eq!(get_at(LEGACY_PREFIX, &key.0).unwrap(), None, "moved");
+        // Read again: from the new name.
+        assert_eq!(get(&key.0).unwrap().as_deref(), Some("old token"));
+    }
+
+    #[test]
+    fn the_new_name_wins_over_the_former_one() {
+        let key = TestKey::new();
+        set_at(LEGACY_PREFIX, &key.0, "old").unwrap();
+        set(&key.0, "new").unwrap();
+
+        assert_eq!(get(&key.0).unwrap().as_deref(), Some("new"));
+        assert_eq!(
+            get_at(LEGACY_PREFIX, &key.0).unwrap().as_deref(),
+            Some("old"),
+            "not touched when the new name has a value"
+        );
+    }
+
+    #[test]
+    fn has_finds_a_secret_of_the_former_name() {
+        let key = TestKey::new();
+        set_at(LEGACY_PREFIX, &key.0, "v").unwrap();
+        assert!(has(&key.0));
+    }
+
+    #[test]
+    fn delete_forgets_both_names() {
+        let key = TestKey::new();
+        set_at(LEGACY_PREFIX, &key.0, "old").unwrap();
+        set(&key.0, "new").unwrap();
+
+        delete(&key.0).unwrap();
+
+        assert_eq!(get_at(PREFIX, &key.0).unwrap(), None);
+        assert_eq!(get_at(LEGACY_PREFIX, &key.0).unwrap(), None);
+        assert_eq!(get(&key.0).unwrap(), None, "nothing comes back");
     }
 
     #[test]
