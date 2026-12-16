@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import type { NavEntry } from '../lib/AppFrame.svelte'
 import { speak } from '../lib/testLanguage'
-import { navEntries, type Route } from './nav'
+import type { ExportEvent } from '../lib/types'
+import { exportNote, navEntries, type Route } from './nav'
 
 const go = () => {}
 const labels = (entries: NavEntry[] | undefined) => (entries ?? []).map((e) => e.label)
@@ -92,5 +93,42 @@ describe('the navigation column', () => {
       { page: 'editor', kind: null },
       { page: 'settings', kind: null },
     ])
+  })
+})
+
+describe('the export under Editor', () => {
+  const event = (phase: ExportEvent['phase'], progress = 0): ExportEvent => ({
+    media_id: 1,
+    phase,
+    progress,
+    path: null,
+    copy_id: null,
+    error: null,
+  })
+
+  it('says where an export is, with its progress while it runs', () => {
+    expect(exportNote(event('waiting'))).toEqual({ text: 'Export waiting', progress: null, tone: 'info' })
+    expect(exportNote(event('running', 0.426))).toEqual({ text: 'Exporting · 43%', progress: 0.426, tone: 'info' })
+    expect(exportNote(event('done', 1))).toEqual({ text: 'Copy exported', progress: null, tone: 'ok' })
+    expect(exportNote(event('failed'))).toEqual({ text: 'Export failed', progress: null, tone: 'danger' })
+  })
+
+  it('says nothing without an export, or once it is canceled', () => {
+    expect(exportNote(null)).toBeNull()
+    expect(exportNote(event('cancelled'))).toBeNull()
+  })
+
+  it('sits under Editor only', () => {
+    const note = exportNote(event('running', 0.5))
+    const nav = navEntries({ page: 'library', kind: null }, null, go, note)
+    expect(nav[1].note).toEqual(note)
+    expect(nav[0].note).toBeUndefined()
+    expect(navEntries({ page: 'library', kind: null }, null, go)[1].note).toBeUndefined()
+  })
+
+  it('is in French when the app is', () => {
+    speak('fr')
+    expect(exportNote(event('running', 0.426))?.text).toBe('Export · 43 %')
+    expect(exportNote(event('waiting'))?.text).toBe('Export en attente')
   })
 })

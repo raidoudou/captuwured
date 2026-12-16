@@ -2,7 +2,8 @@
   import type { IconName } from './Icon.svelte'
 
   /// An entry of the navigation column. `bottom`: at the foot of the column.
-  /// `children`: shown under it, set in.
+  /// `children`: shown under it, set in. `note`: a line under it (the export
+  /// in progress under Editor).
   export type NavEntry = {
     label: string
     icon: IconName
@@ -10,6 +11,15 @@
     bottom?: boolean
     onclick?: () => void
     children?: NavEntry[]
+    note?: NavNote
+  }
+
+  /// A line under an entry: its text, a bar when `progress` (0 to 1) is
+  /// known, and its tone.
+  export type NavNote = {
+    text: string
+    progress: number | null
+    tone: 'info' | 'ok' | 'danger'
   }
 </script>
 
@@ -40,6 +50,16 @@
   >
     <Icon name={item.icon} color />{item.label}
   </button>
+  {#if item.note}
+    {@const note = item.note}
+    <!-- Only the phase is announced: the percent changes too often. -->
+    <div class="note {note.tone}">
+      <span class="note-text" role={note.tone === 'danger' ? 'alert' : 'status'}>{note.text}</span>
+      {#if note.progress !== null}
+        <span class="bar" aria-hidden="true"><span style:transform="scaleX({note.progress})"></span></span>
+      {/if}
+    </div>
+  {/if}
   {#if item.children?.length}
     <div class="children" role="group" aria-label={item.label}>
       {#each item.children as child (child.label)}
@@ -191,6 +211,39 @@
     font-weight: 600;
   }
 
+  /* Under the label of its entry (after the 16 px of the icon and its gap). */
+  .note {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: -2px 12px 4px 44px;
+    font-size: 12px;
+    color: var(--mut);
+  }
+
+  .note.ok {
+    color: var(--ok);
+  }
+
+  .note.danger {
+    color: var(--danger);
+  }
+
+  .bar {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--line-strong);
+    overflow: hidden;
+  }
+
+  .bar span {
+    display: block;
+    height: 100%;
+    background: var(--acc);
+    transform-origin: left;
+    transition: transform 0.2s linear;
+  }
+
   .children {
     display: flex;
     flex-direction: column;
@@ -211,7 +264,8 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .nav {
+    .nav,
+    .bar span {
       transition: none;
     }
   }

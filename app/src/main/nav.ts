@@ -1,8 +1,8 @@
 // The navigation column of the window: what it lists for the page shown.
 
-import type { NavEntry } from '../lib/AppFrame.svelte'
-import { t } from '../lib/i18n.svelte'
-import type { MediaKind, Page } from '../lib/types'
+import type { NavEntry, NavNote } from '../lib/AppFrame.svelte'
+import { formatNumber, t } from '../lib/i18n.svelte'
+import type { ExportEvent, MediaKind, Page } from '../lib/types'
 
 /// Where the window is: its page and, for the library, the kind of media
 /// it lists (`null`: all). `reset`: asked by « Bibliothèque », whose
@@ -23,11 +23,13 @@ export type GameTab = 'media' | 'profile'
 /// Library (children: All, Clips, Screenshots, Games), Editor, then
 /// Settings at the foot, whose children are the sections of the settings
 /// while they are shown (`settingsSections`). Each entry asks `go` for its
-/// route. The labels are in the language in use: call it from a `$derived`.
+/// route. `exporting`: the export of the app, shown under Editor. The labels
+/// are in the language in use: call it from a `$derived`.
 export function navEntries(
   route: Route,
   settingsSections: NavEntry[] | null,
   go: (route: Route) => void,
+  exporting: NavNote | null = null,
 ): NavEntry[] {
   const library = route.page === 'library'
   const games = route.page === 'games' || route.page === 'game'
@@ -60,6 +62,7 @@ export function navEntries(
       icon: 'scissors',
       active: route.page === 'editor',
       onclick: () => go({ page: 'editor', kind: null }),
+      ...(exporting ? { note: exporting } : {}),
     },
     {
       label: t('settings.title'),
@@ -70,4 +73,26 @@ export function navEntries(
       ...(route.page === 'settings' && settingsSections ? { children: settingsSections } : {}),
     },
   ]
+}
+
+/// The line under Editor for the export of the app: where it is, its
+/// progress while it runs. `null`: no export, or one canceled (the editor
+/// said so).
+export function exportNote(event: ExportEvent | null): NavNote | null {
+  switch (event?.phase) {
+    case 'waiting':
+      return { text: t('app.nav.export.waiting'), progress: null, tone: 'info' }
+    case 'running':
+      return {
+        text: t('app.nav.export.running', { percent: formatNumber(event.progress, { style: 'percent' }) }),
+        progress: event.progress,
+        tone: 'info',
+      }
+    case 'done':
+      return { text: t('editor.status.done'), progress: null, tone: 'ok' }
+    case 'failed':
+      return { text: t('app.nav.export.failed'), progress: null, tone: 'danger' }
+    default:
+      return null
+  }
 }

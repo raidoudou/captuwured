@@ -16,14 +16,15 @@
     editorOpen,
     libraryGameTiles,
     onAppNavigate,
+    onEditorExport,
     onLibraryChanged,
     openPage,
     settingsGet,
     type Unlisten,
   } from '../lib/api'
-  import type { GameTile, MediaKind, Page, Theme } from '../lib/types'
+  import type { ExportEvent, GameTile, MediaKind, Page, Theme } from '../lib/types'
   import LeaveSettings from './LeaveSettings.svelte'
-  import { navEntries, type GameTab, type Route } from './nav'
+  import { exportNote, navEntries, type GameTab, type Route } from './nav'
 
   // The one window of the app: the column, the bar, and the page shown.
   // The library stays mounted (its list, selection and scroll are kept);
@@ -201,7 +202,34 @@
     show(page === 'library' && route.page === 'library' ? { page, kind } : next)
   }
 
-  let nav = $derived(navEntries({ ...route, kind: route.page === 'library' ? kind : null }, settingsSections, go))
+  // The export of the app, under « Editor » while another page shows. A
+  // copy done stays said for a while; a failure until the editor is seen
+  // (it tells why).
+  let exportEvent = $state.raw<ExportEvent | null>(null)
+  const EXPORT_DONE_SHOWN_MS = 8000
+  onMount(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = onEditorExport((event) => {
+      exportEvent = event
+      clearTimeout(timer)
+      if (event.phase === 'done') timer = setTimeout(() => (exportEvent = null), EXPORT_DONE_SHOWN_MS)
+    })
+    return () => {
+      clearTimeout(timer)
+      void stop.then((unlisten) => unlisten())
+    }
+  })
+  $effect(() => {
+    // The editor shows the export itself: what has ended is seen there.
+    if (route.page === 'editor' && exportEvent && exportEvent.phase !== 'waiting' && exportEvent.phase !== 'running') {
+      exportEvent = null
+    }
+  })
+  let exporting = $derived(route.page === 'editor' ? null : exportNote(exportEvent))
+
+  let nav = $derived(
+    navEntries({ ...route, kind: route.page === 'library' ? kind : null }, settingsSections, go, exporting),
+  )
   /// The library shows: its own page, or the tab Médias of a game.
   let libraryShown = $derived(route.page === 'library' || (route.page === 'game' && route.tab === 'media' && !!gameTile))
   let lockedGame = $derived(route.page === 'game' && gameTile ? gameTile.game : null)
