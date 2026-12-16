@@ -9,6 +9,9 @@ pub mod edit_protocol;
 pub mod editor;
 pub mod exe_icons;
 pub mod exports;
+// No French literal left in the code (the catalogs hold it).
+#[cfg(test)]
+mod french_guard;
 pub mod host;
 pub mod i18n;
 pub mod icons;
