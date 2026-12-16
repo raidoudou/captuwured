@@ -172,8 +172,14 @@ pub fn parse_sxcu(text: &str) -> Result<Uploader, String> {
         return Err("Fichier .sxcu trop gros (plus de 64 Kio)".to_owned());
     }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let root: Value =
-        serde_json::from_str(text).map_err(|e| format!("Fichier .sxcu invalide (JSON : {e})"))?;
+    let root: Value = serde_json::from_str(text).map_err(|e: serde_json::Error| {
+        // Where, from the error itself: its text is English.
+        format!(
+            "Fichier .sxcu invalide (JSON illisible ligne {}, colonne {})",
+            e.line(),
+            e.column()
+        )
+    })?;
     let Value::Object(root) = root else {
         return Err("Fichier .sxcu invalide (JSON : un objet est attendu)".to_owned());
     };
@@ -466,14 +472,14 @@ fn run(
     if let Some(field) = unfilled {
         return Err(UploadError::Permanent {
             title: format!("Secret manquant pour l'uploader {} : {field}", u.name),
-            detail: "unfilled secret placeholder".to_owned(),
+            detail: "à renseigner dans les réglages de partage".to_owned(),
         });
     }
 
     let len = std::fs::metadata(file)
-        .map_err(|e| UploadError::Permanent {
-            title: "Fichier à envoyer illisible".to_owned(),
-            detail: format!("{}: {e}", file.display()),
+        .map_err(|e| {
+            let logged = std::io::Error::new(e.kind(), format!("{}: {e}", file.display()));
+            crate::http::unreadable(&logged)
         })?
         .len();
     if let Some(max) = u.max_bytes
@@ -486,7 +492,7 @@ fn run(
                 len.div_ceil(1_000_000),
                 max / 1_000_000
             ),
-            detail: format!("file is {len} bytes, limit {max} bytes"),
+            detail: format!("{len} octets, {max} au plus"),
         });
     }
 
@@ -535,7 +541,7 @@ fn run(
         UploadError::Permanent {
             title: format!("{} n'a pas renvoyé de lien", u.name),
             detail: if shown.is_empty() {
-                format!("HTTP {}: empty response", response.status)
+                format!("HTTP {} : réponse vide", response.status)
             } else {
                 format!(
                     "HTTP {}: {}",

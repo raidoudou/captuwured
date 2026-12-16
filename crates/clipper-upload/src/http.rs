@@ -284,16 +284,25 @@ impl Http {
         for (name, value) in own {
             request = request.header(*name, value.as_str());
         }
-        let request = request.body(body).map_err(|e| UploadError::Permanent {
-            title: "Adresse ou en-tête de la demande invalide".to_owned(),
-            detail: redact(&e.to_string(), headers),
+        let request = request.body(body).map_err(|e| {
+            // Redacted of the headers; the address stays out (its query may
+            // hold a key).
+            tracing::warn!(
+                method,
+                "request not built: {}",
+                redact(&e.to_string(), headers)
+            );
+            UploadError::Permanent {
+                title: "Adresse ou en-tête de la demande invalide".to_owned(),
+                detail: String::new(),
+            }
         })?;
 
         let mut response = self.agent.run(request).map_err(|e| {
             // Its kind only: neither the address nor the text of the error,
             // which may echo a key of the query.
             tracing::debug!(method, kind = error_kind(&e), "request failed");
-            transport_error(&e, headers)
+            transport_error(&e)
         })?;
 
         let status = response.status().as_u16();
@@ -313,12 +322,15 @@ impl Http {
             .as_reader()
             .take(MAX_BODY)
             .read_to_end(&mut bytes)
-            .map_err(|e| UploadError::Transient {
-                message: format!(
-                    "La réponse du serveur a été interrompue : {}",
-                    redact(&e.to_string(), headers)
-                ),
-                retry_after: None,
+            .map_err(|e| {
+                tracing::debug!(method, kind = ?e.kind(), "response cut");
+                UploadError::Transient {
+                    message: format!(
+                        "La réponse du serveur a été interrompue ({})",
+                        io_reason(e.kind())
+                    ),
+                    retry_after: None,
+                }
             })?;
         tracing::debug!(method, url = logged, status, "request done");
 
@@ -416,32 +428,65 @@ pub fn mime_for(path: &Path) -> &'static str {
     }
 }
 
-/// The error of a request that got no response.
-fn transport_error(error: &ureq::Error, headers: &[(String, String)]) -> UploadError {
+/// The error of a request that got no response, said in French from its
+/// kind: the text of `ureq` (English, and it may echo the address) is
+/// never shown. Only its kind is logged ([`error_kind`]).
+fn transport_error(error: &ureq::Error) -> UploadError {
     use ureq::Error as E;
-    let detail = redact(&error.to_string(), headers);
-    let permanent = |title: &str| UploadError::Permanent {
+    let permanent = |title: &str, detail: &str| UploadError::Permanent {
         title: title.to_owned(),
-        detail: detail.clone(),
+        detail: detail.to_owned(),
     };
     let transient = |message: String| UploadError::Transient {
         message,
         retry_after: None,
     };
     match error {
-        E::Http(_) | E::BadUri(_) | E::RequireHttpsOnly(_) | E::InvalidProxyUrl => {
-            permanent("Adresse du serveur invalide")
+        E::RequireHttpsOnly(_) => permanent("Adresse du serveur invalide", "https:// attendu"),
+        E::Http(_) | E::BadUri(_) | E::InvalidProxyUrl => {
+            permanent("Adresse du serveur invalide", "")
         }
         E::Tls(_) | E::NativeTls(_) | E::Pem(_) | E::Der(_) | E::TlsRequired => {
-            permanent("Connexion sécurisée refusée (certificat du serveur)")
+            permanent("Connexion sécurisée refusée (certificat du serveur)", "")
         }
-        E::Timeout(_) => transient(format!(
-            "Le serveur ne répond pas (délai dépassé) : {detail}"
-        )),
+        E::Timeout(_) => transient("Le serveur ne répond pas (délai dépassé)".to_owned()),
         E::HostNotFound => {
             transient("Serveur introuvable (nom inconnu ou pas de réseau)".to_owned())
         }
-        _ => transient(format!("Serveur injoignable : {detail}")),
+        E::ConnectionFailed => transient("Serveur injoignable (connexion refusée)".to_owned()),
+        E::Io(e) => transient(format!("Serveur injoignable ({})", io_reason(e.kind()))),
+        _ => transient("Serveur injoignable (erreur de connexion)".to_owned()),
+    }
+}
+
+/// What went wrong with a file or a connection, in French, from the kind
+/// of its I/O error (shown to the user; the English text goes to the log).
+pub fn io_reason(kind: io::ErrorKind) -> &'static str {
+    use io::ErrorKind as K;
+    match kind {
+        K::NotFound => "fichier introuvable",
+        K::PermissionDenied => "accès refusé",
+        K::ConnectionRefused => "connexion refusée",
+        K::ConnectionReset => "connexion coupée par le serveur",
+        K::ConnectionAborted => "connexion interrompue",
+        K::NotConnected | K::NetworkDown | K::NetworkUnreachable | K::HostUnreachable => {
+            "pas de réseau"
+        }
+        K::AddrInUse | K::AddrNotAvailable => "adresse réseau indisponible",
+        K::BrokenPipe => "connexion coupée",
+        K::AlreadyExists => "le fichier existe déjà",
+        K::WouldBlock | K::ResourceBusy => "ressource occupée",
+        K::InvalidInput | K::InvalidData => "données invalides",
+        K::TimedOut => "délai dépassé",
+        K::WriteZero | K::StorageFull | K::QuotaExceeded => "disque plein",
+        K::UnexpectedEof => "fin de fichier inattendue",
+        K::OutOfMemory => "mémoire insuffisante",
+        K::Interrupted => "opération interrompue",
+        K::ReadOnlyFilesystem => "disque en lecture seule",
+        K::IsADirectory | K::NotADirectory => "chemin invalide",
+        K::FileTooLarge => "fichier trop gros",
+        K::Unsupported => "opération non prise en charge",
+        _ => "erreur d'entrée-sortie",
     }
 }
 
@@ -460,11 +505,13 @@ fn error_kind(error: &ureq::Error) -> &'static str {
     }
 }
 
-/// The error of a file that cannot be read (any more).
-fn unreadable(error: &io::Error) -> UploadError {
+/// The error of a file that cannot be read (any more): its reason in
+/// French, the English text in the log.
+pub(crate) fn unreadable(error: &io::Error) -> UploadError {
+    tracing::warn!("file to upload unreadable: {error}");
     UploadError::Permanent {
         title: "Fichier à envoyer illisible".to_owned(),
-        detail: error.to_string(),
+        detail: io_reason(error.kind()).to_owned(),
     }
 }
 
@@ -602,5 +649,96 @@ impl Read for StreamBody<'_, '_> {
                 Err(error)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The words an English error text would bring.
+    fn english(text: &str) -> bool {
+        [
+            "error",
+            "failed",
+            "refused",
+            "connection",
+            "os error",
+            "timed out",
+        ]
+        .iter()
+        .any(|word| text.to_lowercase().contains(word))
+    }
+
+    #[test]
+    fn a_request_without_response_is_said_in_french() {
+        let cases = [
+            (
+                ureq::Error::ConnectionFailed,
+                "Serveur injoignable (connexion refusée)",
+            ),
+            (
+                ureq::Error::Io(io::Error::new(
+                    io::ErrorKind::ConnectionReset,
+                    "reset by peer",
+                )),
+                "Serveur injoignable (connexion coupée par le serveur)",
+            ),
+            (
+                ureq::Error::Timeout(ureq::Timeout::Global),
+                "Le serveur ne répond pas (délai dépassé)",
+            ),
+            (
+                ureq::Error::HostNotFound,
+                "Serveur introuvable (nom inconnu ou pas de réseau)",
+            ),
+        ];
+        for (error, shown) in cases {
+            let error = transport_error(&error);
+            assert!(error.is_transient(), "{error:?}");
+            assert_eq!(error.to_string(), shown);
+            assert!(!english(&error.to_string()), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_refused_address_or_certificate_has_no_english_detail() {
+        for error in [ureq::Error::TlsRequired, ureq::Error::InvalidProxyUrl] {
+            let UploadError::Permanent { title, detail } = transport_error(&error) else {
+                panic!("permanent");
+            };
+            assert!(!english(&title) && !english(&detail), "{title} ({detail})");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_file_gives_its_reason_in_french() {
+        let error = io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "C:\\a.mp4: Access is denied",
+        );
+        let UploadError::Permanent { title, detail } = unreadable(&error) else {
+            panic!("permanent");
+        };
+        assert_eq!(title, "Fichier à envoyer illisible");
+        assert_eq!(detail, "accès refusé");
+    }
+
+    #[test]
+    fn every_io_kind_has_a_french_reason() {
+        use io::ErrorKind as K;
+        assert_eq!(io_reason(K::NotFound), "fichier introuvable");
+        assert_eq!(io_reason(K::StorageFull), "disque plein");
+        assert_eq!(io_reason(K::OutOfMemory), "mémoire insuffisante");
+        assert_eq!(io_reason(K::Other), "erreur d'entrée-sortie");
+    }
+
+    #[test]
+    fn a_permanent_error_without_detail_shows_its_title_alone() {
+        let error = UploadError::Permanent {
+            title: "Adresse du serveur invalide".into(),
+            detail: String::new(),
+        };
+        assert_eq!(error.to_string(), "Adresse du serveur invalide");
     }
 }

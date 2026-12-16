@@ -750,11 +750,10 @@ fn discord_copy_is_indexed_put_on_the_clipboard_and_reused() {
     let id = app.ask("c.mp4", Some("discord"), false);
     let failed = wait_stage(&app, id, ShareStage::Failed);
     assert_eq!(count.load(Ordering::SeqCst), 2, "one more try, not two");
-    assert!(
-        failed
-            .error
-            .unwrap()
-            .starts_with("La copie dépasse la limite de Discord ("),
+    // Its detail in French, in the Mo of the setting.
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("La copie dépasse la limite de Discord (2,0 Mo, 1 Mo au plus)"),
     );
     wait_until("the toast", || {
         app.toasts().last().map(|toast| toast.body.clone())
@@ -1163,9 +1162,10 @@ fn a_share_whose_source_vanished_fails_cleanly() {
     start(&app);
     let failed = wait_stage(&app, id, ShareStage::Failed);
     let error = failed.error.unwrap();
-    assert!(
-        error.starts_with("Le fichier d'origine est introuvable ("),
-        "{error}"
+    // The detail in French too, from the kind of the error.
+    assert_eq!(
+        error,
+        "Le fichier d'origine est introuvable (fichier introuvable)"
     );
     wait_until("the toast", || !app.toasts().is_empty());
     assert_eq!(
@@ -1186,11 +1186,10 @@ fn a_share_whose_source_vanished_fails_cleanly() {
     std::fs::remove_file(app.media("c.mp4").path).unwrap();
     app.hold_copies.store(false, Ordering::SeqCst);
     let failed = wait_stage(&app, second, ShareStage::Failed);
-    assert!(
-        failed
-            .error
-            .unwrap()
-            .starts_with("Le fichier d'origine est introuvable ("),
+    // The English reason of the export stays in the log.
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("Le fichier d'origine est introuvable")
     );
     assert!(!app.cache(second).exists());
     assert_eq!(app.count("upload c.mp4"), 0);
@@ -2031,7 +2030,7 @@ fn a_discord_share_found_uploading_fails() {
     let failed = wait_stage(&app, id, ShareStage::Failed);
     assert_eq!(
         failed.error.as_deref(),
-        Some("Les réglages de ce partage sont illisibles (nothing to upload to discord)")
+        Some("Les réglages de ce partage sont illisibles")
     );
     assert!(app.transport.calls().is_empty());
     assert_eq!(app.toasts().len(), 1, "told once, not in a loop");
@@ -2387,8 +2386,15 @@ fn a_png_is_decoded_for_the_clipboard_and_made_a_jpeg() {
     png_to_jpeg(&png, &jpeg).unwrap();
     let written = std::fs::read(&jpeg).unwrap();
     assert_eq!(written[..3], [0xff, 0xd8, 0xff], "a JPEG file");
-    assert!(decode_png(&temp.path().join("absent.png")).is_err());
-    assert!(decode_png(&jpeg).is_err());
+    // Why, in French, by the kind of the error.
+    assert_eq!(
+        decode_png(&temp.path().join("absent.png")).unwrap_err(),
+        "fichier introuvable"
+    );
+    assert_eq!(
+        decode_png(&jpeg).unwrap_err(),
+        "Ce fichier n'est pas un PNG lisible."
+    );
 
     // A file whose header claims 100 000 x 100 000 pixels is refused, not
     // given 40 GB.

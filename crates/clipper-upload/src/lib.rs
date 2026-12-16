@@ -14,7 +14,7 @@ mod throttle;
 use std::time::Duration;
 
 pub use http::{
-    Control, Http, IDLE_TIMEOUT, Part, PartValue, Response, classify, mime_for, redact,
+    Control, Http, IDLE_TIMEOUT, Part, PartValue, Response, classify, io_reason, mime_for, redact,
 };
 pub use throttle::Throttle;
 
@@ -25,22 +25,33 @@ pub enum UploadError {
     /// Worth trying again later: server unreachable or overloaded, timeout.
     #[error("{message}")]
     Transient {
-        /// For the user, in French; a technical tail in English may follow.
+        /// For the user, in French (the words of the server may follow).
         message: String,
         /// How long the server asked to wait (`Retry-After`), when it did.
         retry_after: Option<Duration>,
     },
     /// Trying again would fail the same way.
-    #[error("{title} ({detail})")]
+    #[error("{}", with_detail(title, detail))]
     Permanent {
         /// For the user, in French.
         title: String,
-        /// Technical, in English: shown as a detail.
+        /// For the user too, in French, shown as a detail: the HTTP status
+        /// and the words of the server, or a reason. May be empty. The
+        /// technical text (English) goes to the log, never here.
         detail: String,
     },
     /// The cancel flag of the [`Control`] was set.
     #[error("envoi annulé")]
     Cancelled,
+}
+
+/// `title (detail)`, or `title` alone when there is no detail.
+fn with_detail(title: &str, detail: &str) -> String {
+    if detail.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} ({detail})")
+    }
 }
 
 impl UploadError {
