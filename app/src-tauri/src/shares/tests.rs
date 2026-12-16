@@ -2399,10 +2399,11 @@ fn a_png_is_decoded_for_the_clipboard_and_made_a_jpeg() {
     huge.extend_from_slice(&100_000u32.to_be_bytes());
     huge.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
     std::fs::write(&png, huge).unwrap();
+    // Told in French, like the export of a screenshot does.
     let refused = decode_png(&png).unwrap_err();
-    assert!(
-        refused.contains("picture too large (100000x100000)"),
-        "{refused}"
+    assert_eq!(refused, "Cette image est trop grande.");
+    assert_eq!(
+        png_to_jpeg(&png, &jpeg).unwrap_err(),
+        "Cette image est trop grande."
     );
-    assert!(png_to_jpeg(&png, &jpeg).is_err());
 }
