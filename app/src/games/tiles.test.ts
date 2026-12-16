@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import tilesFixture from '../lib/fixtures/game_tiles.json'
 import type { GameTile } from '../lib/types'
-import { filterTiles, isDesktop, nameInitials, tileImage, tileOf } from './tiles'
+import { filterTiles, isDesktop, isDesktopTarget, nameInitials, tileImage, tileOf } from './tiles'
 
 const tiles = tilesFixture as unknown as GameTile[]
 const urls = {
@@ -37,10 +37,20 @@ describe('the tile of a game', () => {
     expect(tileOf(all, 'Hades')).toBeNull()
   })
 
-  it('the desktop is no game', () => {
+  it('the desktop is no game, under its name or the one a library kept', () => {
+    expect(isDesktop('Desktop')).toBe(true)
+    expect(isDesktop('desktop')).toBe(true)
     expect(isDesktop('Bureau')).toBe(true)
     expect(isDesktop('bureau')).toBe(true)
     expect(isDesktop('Bureau 2')).toBe(false)
+    expect(isDesktop('Desktop Goose')).toBe(false)
+  })
+
+  it('the capture target of the desktop is told from a window', () => {
+    expect(isDesktopTarget('Desktop (monitor 1)')).toBe(true)
+    expect(isDesktopTarget('Bureau (monitor 0)')).toBe(true)
+    expect(isDesktopTarget('Desktop Goose')).toBe(false)
+    expect(isDesktopTarget('Star Citizen')).toBe(false)
   })
 
   it('initials when there is no icon', () => {

@@ -64,7 +64,7 @@ import type {
 /// Number of media of the fake library.
 export const MOCK_MEDIA_COUNT = 5000
 
-const GAMES = ['Star Citizen', 'Elden Ring', 'Cyberpunk 2077', 'Helldivers 2', 'Bureau']
+const GAMES = ['Star Citizen', 'Elden Ring', 'Cyberpunk 2077', 'Helldivers 2', 'Desktop']
 const LIBRARY_DIR = 'C:\\Users\\Exemple\\Videos\\Captuwured'
 
 const pad = (n: number) => String(n).padStart(2, '0')

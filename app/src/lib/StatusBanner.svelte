@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isDesktopTarget } from '../games/tiles'
   import Icon from './Icon.svelte'
   import { formatBufferLength, formatBytes, hotkeyKeys } from './format'
   import { t } from './i18n.svelte'
@@ -9,17 +10,13 @@
   // does not run. The engine's own words (English) only come as detail.
   let { status, hotkeys }: { status: EngineStatus | null; hotkeys: HotkeyConfig | null } = $props()
 
-  /// What the engine calls the desktop in `BufferStarted.target`
-  /// (`clipper_core::library::DESKTOP_NAME`).
-  const DESKTOP = 'Bureau'
-
   /// The engine is starting: not running yet, no error.
   let starting = $derived(!!status && !status.running && !status.error)
   let tone = $derived(!status ? null : starting ? 'idle' : !status.running ? 'danger' : status.buffer ? 'ok' : 'idle')
   let subject = $derived.by(() => {
     const buffer = status?.buffer
     if (!buffer) return ''
-    return buffer.target.startsWith(DESKTOP) || !status?.game ? t('app.status.desktop') : status.game
+    return isDesktopTarget(buffer.target) || !status?.game ? t('app.status.desktop') : status.game
   })
   let memory = $derived(status?.buffer ? (status.buffer.bitrate_bps / 8) * status.buffer.seconds : 0)
   let keys = $derived(

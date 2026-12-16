@@ -40,14 +40,22 @@ export function tileOf(tiles: GameTile[], game: string): GameTile | null {
   return tiles.find((tile) => tile.game.toLowerCase() === wanted) ?? null
 }
 
-/// The folder of what is recorded outside a game
-/// (`clipper_core::library::DESKTOP_NAME`): a name on disk, not a text of
-/// the window (`gameLabel` shows it in the language in use).
-export const DESKTOP = 'Bureau'
+/// The folders of what is recorded outside a game: `Desktop`
+/// (`clipper_core::library::DESKTOP_NAME`), or `Bureau` in a library that
+/// already had it (`LEGACY_DESKTOP_NAME`). Names on disk, not texts of the
+/// window (`gameLabel` shows them in the language in use).
+export const DESKTOP_NAMES = ['Desktop', 'Bureau']
 
 /// Whether `game` is the desktop: no game, so no profile of its own.
 export function isDesktop(game: string): boolean {
-  return game.toLowerCase() === DESKTOP.toLowerCase()
+  const name = game.toLowerCase()
+  return DESKTOP_NAMES.some((desktop) => desktop.toLowerCase() === name)
+}
+
+/// Whether the engine's capture target `target` (`Desktop (monitor 1)`,
+/// `BufferStarted.target`) is the desktop.
+export function isDesktopTarget(target: string): boolean {
+  return DESKTOP_NAMES.some((desktop) => target.startsWith(`${desktop} (monitor `))
 }
 
 /// The name a game is shown by: its folder, the desktop's in the language
