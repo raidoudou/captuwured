@@ -74,6 +74,21 @@
     { key: null, label: t('library.column.share') },
   ])
 
+  /// The tooltip of a sortable column: one whole sentence per column, so a
+  /// language never has to change the case of a column name.
+  function sortTitle(key: SortColumn): string {
+    switch (key) {
+      case 'name':
+        return t('library.column.sort_by_name')
+      case 'date':
+        return t('library.column.sort_by_date')
+      case 'duration':
+        return t('library.column.sort_by_duration')
+      case 'size':
+        return t('library.column.sort_by_size')
+    }
+  }
+
   // Ctrl + wheel resizes instead of scrolling (a listener that is not
   // passive, to stop the scroll). A touchpad sends many small deltas: one
   // step per notch-sized move.
@@ -122,9 +137,9 @@
         {#if column.key}
           {@const key = column.key}
           {@const way = columnSort(sort, key)}
-          <button class="head" class:on={way !== 'none'} title={t('library.column.sort_by', { column: column.label.toLowerCase() })} onclick={() => onsort(sortByColumn(sort, key))}
+          <button class="head" class:on={way !== 'none'} title={sortTitle(key)} onclick={() => onsort(sortByColumn(sort, key))}
             >{column.label}{#if way !== 'none'}<Icon name={way === 'ascending' ? 'chevu' : 'chev'} size={12} /><span class="sr"
-                >{way === 'ascending' ? t('library.column.ascending') : t('library.column.descending')}</span
+                >, {way === 'ascending' ? t('library.column.ascending') : t('library.column.descending')}</span
               >{/if}</button
           >
         {:else}

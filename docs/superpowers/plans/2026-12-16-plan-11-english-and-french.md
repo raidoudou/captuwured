@@ -70,3 +70,11 @@ Every string the Tauri app shows (tray menu, toasts, the fatal dialog, error tit
 - Installer `shortDescription` in English; NSIS languages stay `["English", "French"]` (English first). Licence notice script (`scripts/third-party-licenses.ps1`) and its generated `THIRD-PARTY.txt` header in English.
 - The guard test against French literals (Global Constraints), with the allow-list kept short and commented.
 - Update memory/docs pointers: the « Restes » list of `2026-12-15-plan-9-suivi.md` drops « English messages » items.
+
+## Known gaps after the plan
+
+- Texts stored when they happen (share errors and notes in the database, the engine status error, editor warnings) keep the language they were made in.
+- A few engine errors the front should never cause (`EditError::Invalid`, `LibraryError` texts) pass their technical English detail inside a translated sentence.
+- The edited-copy word of a language pack is only recognised while that pack is in use; the Discord copy of such a copy keeps both suffixes.
+- Captures of a game whose name has nothing left once cleaned went to « Jeu »; new ones go to « Game » (two tiles for that rare case, nothing lost).
+- In Rust, plurals and number format follow English rules for packs other than French; the front uses `Intl` for every language.

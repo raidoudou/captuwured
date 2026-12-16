@@ -236,7 +236,24 @@ impl Problem {
                 uploader: redact(&uploader, pairs),
                 status: status(s),
             },
-            other => other,
+            // Listed one by one (no `_`): a new variant that carries text
+            // must be added above, or it would skip the masking.
+            p @ (Problem::BadRequest
+            | Problem::BadAddress { .. }
+            | Problem::Tls
+            | Problem::Timeout
+            | Problem::HostNotFound
+            | Problem::ConnectionRefused
+            | Problem::Unreachable(_)
+            | Problem::ConnectionFailed
+            | Problem::ResponseCut(_)
+            | Problem::FileUnreadable(_)
+            | Problem::FireshareAddress
+            | Problem::NotFireshare(_)
+            | Problem::TooManyChunks { .. }
+            | Problem::NotReassembled
+            | Problem::NotPublished { .. }
+            | Problem::NoSession(_)) => p,
         }
     }
 }

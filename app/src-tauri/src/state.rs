@@ -339,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn a_library_that_did_not_open_says_so_in_french() {
+    fn a_library_that_did_not_open_says_so() {
         let temp = tempfile::tempdir().unwrap();
         let message = library_unavailable(&LibraryError::NotFound(3));
         assert_eq!(

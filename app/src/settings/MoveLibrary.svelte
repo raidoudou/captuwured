@@ -73,7 +73,7 @@
       <Icon name={report.failed.length || report.source_kept.length ? 'warn' : 'check'} />
       <h2 id="move-t">
         {tn('settings.move.moved', report.moved.length)}{report.failed.length
-          ? tn('settings.move.left', report.failed.length)
+          ? ', ' + tn('settings.move.left', report.failed.length)
           : ''}.
       </h2>
       <button class="btn ghost close" aria-label={t('common.close')} onclick={onclose}><Icon name="x" size={14} /></button>

@@ -314,7 +314,7 @@ describe('sharing the copy', () => {
       ...change,
     })
     expect(shareAnswer(result({ url: 'https://f.example/w/1' }))).toBe('Link copied: https://f.example/w/1')
-    expect(shareAnswer(result({}))).toBe('Copy put back on the clipboard')
+    expect(shareAnswer(result({}))).toBe('Copied to the clipboard again')
     expect(shareAnswer(result({ kind: 'queued', share_id: 3 }))).toBeNull()
     expect(shareAnswer(result({ kind: 'in_progress', share_id: 3 }))).toBeNull()
     expect(shareAnswer(result({ kind: 'needs_setup', name: 'Fireshare' }))).toBe(

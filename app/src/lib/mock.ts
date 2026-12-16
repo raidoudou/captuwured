@@ -65,7 +65,7 @@ import type {
 export const MOCK_MEDIA_COUNT = 5000
 
 const GAMES = ['Star Citizen', 'Elden Ring', 'Cyberpunk 2077', 'Helldivers 2', 'Desktop']
-const LIBRARY_DIR = 'C:\\Users\\Exemple\\Videos\\Captuwured'
+const LIBRARY_DIR = 'C:\\Users\\Example\\Videos\\Captuwured'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -194,7 +194,7 @@ profiles.profiles.push({
   exe: 'Hades.exe',
   name: null,
   overrides: {},
-  file: 'C:\\Users\\Exemple\\AppData\\Roaming\\Captuwured\\profiles\\Hades.toml',
+  file: 'C:\\Users\\Example\\AppData\\Roaming\\Captuwured\\profiles\\Hades.toml',
 })
 const status = clone(engineStatusFixture as EngineStatus)
 
@@ -648,7 +648,7 @@ const commands: Record<string, (args: Args) => unknown> = {
       exe,
       name: (args.name as string | null) || null,
       overrides: {},
-      file: `C:\\Users\\Exemple\\AppData\\Roaming\\Captuwured\\profiles\\${stem}.toml`,
+      file: `C:\\Users\\Example\\AppData\\Roaming\\Captuwured\\profiles\\${stem}.toml`,
     }
     profiles.profiles.push(profile)
     return profile

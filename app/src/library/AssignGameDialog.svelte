@@ -4,6 +4,7 @@
   import { hasForbiddenCharacter } from '../lib/format'
   import { t, tn } from '../lib/i18n.svelte'
   import type { GameCount } from '../lib/types'
+  import { gameLabel } from '../games/tiles'
 
   // « Attribuer à un jeu » : the game typed or picked among those of the
   // library (a new name creates it). A refusal of the core stays in the
@@ -73,7 +74,7 @@
         autocomplete="off"
       />
       <datalist id="assign-games">
-        {#each games as g (g.game)}<option value={g.game}></option>{/each}
+        {#each games as g (g.game)}<option value={g.game}>{gameLabel(g.game)}</option>{/each}
       </datalist>
     </div>
     {#if error}<p class="error" id="assign-error" role="alert">{error}</p>{/if}

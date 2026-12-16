@@ -167,7 +167,7 @@
 
 {#snippet item(entry: NonNullable<MenuEntry>)}
   <Icon name={entry.icon} />{entry.label}
-  {#if entry.checked}<span class="chk"><Icon name="check" size={14} weight={2} /><span class="sr">{t('library.menu.already_shared')}</span></span>{/if}
+  {#if entry.checked}<span class="chk"><Icon name="check" size={14} weight={2} /><span class="sr">, {t('library.menu.already_shared')}</span></span>{/if}
   {#if entry.hint || entry.shortcut || entry.submenu !== undefined}
     <span class="r">
       {#if entry.hint}{entry.hint}{/if}{#if entry.hint && entry.shortcut}{' · '}{/if}{#if entry.shortcut}<em>{entry.shortcut}</em>{/if}
