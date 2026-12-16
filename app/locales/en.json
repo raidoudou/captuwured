@@ -899,6 +899,8 @@
   "share.upload_panicked": "The upload stopped unexpectedly",
   "share.uploader_too_big": "The uploader {name} can't be read (file too big)",
   "toast.auto_share_failed": "Couldn't start the automatic upload",
+  "toast.buffer_started": "Buffer started",
+  "toast.buffer_started_text": "{game} · the last {seconds} s are kept",
   "toast.clip_saved": "Clip saved",
   "toast.clip_saved_text": "{file} · {seconds} s",
   "toast.discord_ready": "Ready — paste it in Discord (Ctrl+V)",

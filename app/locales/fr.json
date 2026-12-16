@@ -899,6 +899,8 @@
   "share.upload_panicked": "L'envoi s'est arrêté de façon inattendue",
   "share.uploader_too_big": "L'uploader {name} est illisible (fichier trop gros)",
   "toast.auto_share_failed": "Envoi automatique impossible",
+  "toast.buffer_started": "Buffer démarré",
+  "toast.buffer_started_text": "{game} · les {seconds} dernières secondes sont gardées",
   "toast.clip_saved": "Clip enregistré",
   "toast.clip_saved_text": "{file} · {seconds} s",
   "toast.discord_ready": "Prêt — collez-le dans Discord (Ctrl+V)",

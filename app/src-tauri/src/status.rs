@@ -221,11 +221,30 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
             };
             Some(Toast::new(APP_TITLE, body))
         }
+        // A game's buffer starts: the player knows clips can be saved. The
+        // desktop's does not ask for it (`<desktop> (monitor N)`).
+        EngineEvent::BufferStarted {
+            target, seconds, ..
+        } if !is_desktop_target(target) => Some(Toast::new(
+            &tr("toast.buffer_started", &[]),
+            tr(
+                "toast.buffer_started_text",
+                &[("game", target), ("seconds", seconds)],
+            ),
+        )),
         EngineEvent::GameStarted { .. }
         | EngineEvent::GameStopped { .. }
         | EngineEvent::BufferStarted { .. }
         | EngineEvent::BufferStopped { .. } => None,
     }
+}
+
+/// Whether the engine's capture target (`BufferStarted.target`) is the
+/// desktop: `<desktop name> (monitor N)`.
+fn is_desktop_target(target: &str) -> bool {
+    target
+        .split_once(" (monitor ")
+        .is_some_and(|(name, _)| clipper_core::library::is_desktop(name))
 }
 
 /// The file `event` says was saved: to be added to the library index.
@@ -314,6 +333,31 @@ mod tests {
 
     fn media_toast(title: &str, body: &str, path: &str) -> Option<Toast> {
         Some(Toast::new(title, body).with_media(Path::new(path)))
+    }
+
+    #[test]
+    fn a_buffer_started_on_a_game_is_announced_not_on_the_desktop() {
+        assert_eq!(
+            toast_for(&buffer_started("Star Citizen")),
+            toast("Buffer started", "Star Citizen · the last 120 s are kept")
+        );
+        assert_eq!(
+            toast_for(&buffer_started("Star Citizen (monitor 2)")),
+            toast(
+                "Buffer started",
+                "Star Citizen (monitor 2) · the last 120 s are kept"
+            )
+        );
+        assert_eq!(toast_for(&buffer_started("Bureau (monitor 1)")), None);
+        assert_eq!(toast_for(&buffer_started("Desktop (monitor 1)")), None);
+        crate::i18n::set_language("fr");
+        assert_eq!(
+            toast_for(&buffer_started("Star Citizen")),
+            toast(
+                "Buffer démarré",
+                "Star Citizen · les 120 dernières secondes sont gardées"
+            )
+        );
     }
 
     #[test]
@@ -439,7 +483,7 @@ mod tests {
             EngineEvent::GameStopped {
                 name: "Star Citizen".into(),
             },
-            buffer_started("Star Citizen"),
+            buffer_started("Bureau (monitor 1)"),
             EngineEvent::BufferStopped {
                 reason: StopReason::Toggled,
             },
