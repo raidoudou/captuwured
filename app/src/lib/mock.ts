@@ -457,7 +457,11 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
   if (keptMs(state) < 100) throw 'invalid edit: less than 100 ms kept'
   const container = state.container
   const fastAllowed =
-    (container === 'mp4' || container === 'mkv') && state.format.kind === 'original' && state.format.crop === null
+    (container === 'mp4' || container === 'mkv') &&
+    state.format.kind === 'original' &&
+    state.format.crop === null &&
+    // As the core: overlays change the pictures, which are encoded again.
+    state.overlays.length === 0
   const fast = fastAllowed && state.quality === 'fast'
   const exact = keptRanges(state)
   const kept = exact.map(([from, to]): [number, number] => [fast ? Math.floor(from / 1000) * 1000 : from, to])

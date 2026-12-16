@@ -32,6 +32,8 @@
     onclose,
     onexport,
     onlook,
+    overlayOpen,
+    onoverlay,
   }: {
     kind: FormatKind
     /// The size of the clip (for « Original 21:9 »).
@@ -56,6 +58,9 @@
     onclose: () => void
     onexport: (button: HTMLButtonElement) => void
     onlook: () => void
+    /// The overlays panel is shown.
+    overlayOpen: boolean
+    onoverlay: () => void
   } = $props()
 
   let formats = $derived<{ value: FormatKind; label: string }[]>([
@@ -120,6 +125,9 @@
     {/if}
     <button class="btn sm" class:on={lookOpen} aria-pressed={lookOpen} onclick={onlook}>
       <Icon name="palette" size={14} />{t('editor.look.open')}
+    </button>
+    <button class="btn sm" class:on={overlayOpen} aria-pressed={overlayOpen} onclick={onoverlay}>
+      <Icon name="image" size={14} />{t('editor.overlay.open')}
     </button>
     <span class="grow"></span>
     <button class="btn sm" disabled={!canUndo} onclick={onundo}

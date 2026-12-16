@@ -636,6 +636,78 @@ fn cancel_stops_a_precise_export() {
     assert_eq!(files(dir), before);
 }
 
+/// The first picture of the video of the file at `path`, as RGB samples.
+fn first_picture_rgb(path: &Path) -> Vec<u8> {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    out.stdout
+}
+
+/// An overlay layer drawn by the page, exported: an opaque red square on the
+/// top-left quarter of a 1280×720 copy lands there, and nowhere else. The
+/// copy has a black and white look: the red is the layer's, drawn after it.
+#[test]
+#[ignore = "needs AMD GPU"]
+fn an_overlay_lands_where_placed() {
+    let source = clip("overlay");
+    let dir = source.parent().unwrap();
+    let info = analyze(&source).unwrap();
+    let mut state = cuts(&info);
+    state.look.saturation = -1.0;
+    let mut plan = plan(&state, &info, &source);
+    assert_eq!((plan.width, plan.height), (1280, 720));
+    // The layer: transparent, a red square over its top-left quarter.
+    let layer = dir.join("overlay.png");
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("color=c=red:s=640x360,format=rgba,pad=1280:720:0:0:color=0x00000000")
+        .args(["-frames:v", "1", "-pix_fmt", "rgba"])
+        .arg(&layer)
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    plan.overlay = Some(layer.clone());
+    let cancel = AtomicBool::new(false);
+    let copy = export(&source, &info, &plan, dir, &cancel, &mut |_| {}).unwrap();
+    std::fs::remove_file(&layer).unwrap();
+    let probe = ffprobe(&copy);
+    assert_eq!((probe.streams[0].width, probe.streams[0].height), (1280, 720));
+    assert_eq!(count_frames(&copy), 132);
+    assert_eq!(decode_errors(&copy), "");
+
+    let rgb = first_picture_rgb(&copy);
+    assert_eq!(rgb.len(), 1280 * 720 * 3);
+    let red = |x: usize, y: usize| {
+        let [r, g, b] = rgb[(y * 1280 + x) * 3..][..3] else {
+            unreachable!()
+        };
+        i32::from(r) - i32::from(g.max(b)) > 120
+    };
+    let mut misplaced = Vec::new();
+    for y in (4..720).step_by(8) {
+        for x in (4..1280).step_by(8) {
+            // Away from the edge of the square (the chroma is shared by
+            // 2×2 pixels, and the encoder blurs it a little).
+            let inside = x < 632 && y < 352;
+            let outside = x > 648 || y > 368;
+            if (inside && !red(x, y)) || (outside && red(x, y)) {
+                misplaced.push((x, y));
+            }
+        }
+    }
+    assert!(
+        misplaced.is_empty(),
+        "{} samples misplaced, from {:?}",
+        misplaced.len(),
+        misplaced.first()
+    );
+}
+
 /// Not a check: says how long the exports and the proxy of a clip of your
 /// own take. `CLIPPER_EDIT_TIMING_CLIP`: the clip (it is only read; the
 /// copies go to a temporary folder); `CLIPPER_EDIT_TIMING_WHAT`: `crop`,

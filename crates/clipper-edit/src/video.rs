@@ -33,7 +33,12 @@ use ffmpeg_next::{
 use crate::audio::{audio_streams, render_audio_with};
 use crate::encode::{AmfSoftEncoder, GifEncoder};
 use crate::export::{Sound, cancelled, out_path};
-use crate::filters::{GIF_PALETTE_INPUT, gif_filter_at, gif_palette_filter_at, proxy_filter};
+use crate::filters::{
+    GIF_PALETTE_INPUT, OVERLAY_INPUT, gif_filter_over, gif_palette_filter_over, overlaid,
+    proxy_filter,
+};
+#[cfg(test)]
+use crate::filters::{gif_filter_at, gif_palette_filter_at};
 use crate::model::Container;
 use crate::mux::Writer;
 use crate::source::{
@@ -618,28 +623,35 @@ struct Filter {
 
 impl Filter {
     /// The graph `spec` (see [`graph_spec`]) for pictures like `first`.
+    #[cfg(test)]
     fn new(first: &frame::Video, fps: Rational, spec: &str) -> Result<Filter, EditError> {
-        Filter::build(first, fps, spec, None)
+        Filter::build(first, fps, spec, &[])
     }
 
     /// The graph `spec` of the second pass of a GIF ([`gif_filter_at`]) for
     /// pictures like `first`, drawn with `palette` (what the first pass
     /// gave, left to the caller): the palette is given to the graph here,
     /// once and for all its pictures.
+    #[cfg(test)]
     fn with_palette(
         first: &frame::Video,
         fps: Rational,
         spec: &str,
         palette: &frame::Video,
     ) -> Result<Filter, EditError> {
-        Filter::build(first, fps, spec, Some(palette))
+        Filter::build(first, fps, spec, &[(GIF_PALETTE_INPUT, palette)])
     }
 
+    /// The graph `spec` for pictures like `first`, with a still picture
+    /// given to each of its other inputs (`(name, picture)`: the palette of
+    /// a GIF, [`GIF_PALETTE_INPUT`]; the overlay layer, [`OVERLAY_INPUT`]):
+    /// each is given here, once and for all the pictures, and left to the
+    /// caller.
     fn build(
         first: &frame::Video,
         fps: Rational,
         spec: &str,
-        palette: Option<&frame::Video>,
+        stills: &[(&str, &frame::Video)],
     ) -> Result<Filter, EditError> {
         clipper_core::init()?;
         // This sets the log callback of FFmpeg for the whole process: any
@@ -680,58 +692,52 @@ impl Filter {
         let built = |e| EditError::Ffmpeg(format!("cannot build the filters {spec:?}: {e}"));
         graph.add(&find("buffer")?, "in", &args).map_err(built)?;
         graph.add(&find("buffersink")?, "out", "").map_err(built)?;
-        if let Some(palette) = palette {
-            let format: ffi::AVPixelFormat = palette.format().into();
-            // SAFETY: `palette` holds a valid frame.
+        for &(name, still) in stills {
+            let format: ffi::AVPixelFormat = still.format().into();
+            // SAFETY: `still` holds a valid frame.
             let (space, range) = unsafe {
-                let raw = palette.as_ptr();
+                let raw = still.as_ptr();
                 ((*raw).colorspace, (*raw).color_range)
             };
-            // As the first pass tagged it: the graph is told what it gets.
+            // As it is tagged (the palette as the first pass tagged it): the
+            // graph is told what it gets.
             let args = format!(
                 "video_size={}x{}:pix_fmt={}:time_base={}/{}:pixel_aspect=1/1:colorspace={}:range={}",
-                palette.width(),
-                palette.height(),
+                still.width(),
+                still.height(),
                 format as c_int,
                 fps.denominator(),
                 fps.numerator(),
                 space as c_int,
                 range as c_int,
             );
-            graph
-                .add(&find("buffer")?, GIF_PALETTE_INPUT, &args)
-                .map_err(built)?;
+            graph.add(&find("buffer")?, name, &args).map_err(built)?;
         }
-        graph
-            .output("in", 0)
-            .and_then(|parser| match palette {
-                Some(_) => parser.output(GIF_PALETTE_INPUT, 0),
-                None => Ok(parser),
-            })
-            .and_then(|parser| parser.input("out", 0))
+        let mut parser = graph.output("in", 0).map_err(built)?;
+        for &(name, _) in stills {
+            parser = parser.output(name, 0).map_err(built)?;
+        }
+        parser
+            .input("out", 0)
             .and_then(|parser| parser.parse(spec))
             .map_err(built)?;
         graph.validate().map_err(built)?;
-        if let Some(palette) = palette {
+        for &(name, still) in stills {
+            let what = format!("cannot give the still picture {name} to the filters");
+            let cannot = || failed(&what);
             let mut input = graph
-                .get(GIF_PALETTE_INPUT)
-                .ok_or_else(|| invalid("the filters have no input for the palette"))?;
+                .get(name)
+                .ok_or_else(|| invalid(format!("the filters have no input {name}")))?;
             // SAFETY: `input` is a configured `buffer` of the graph and
-            // `palette` holds a valid frame, of which the graph takes a
+            // `still` holds a valid frame, of which the graph takes a
             // reference of its own: the caller's is left as it is.
-            let given =
-                unsafe { ffi::av_buffersrc_write_frame(input.as_mut_ptr(), palette.as_ptr()) };
+            let given = unsafe { ffi::av_buffersrc_write_frame(input.as_mut_ptr(), still.as_ptr()) };
             if given < 0 {
-                return Err(failed("cannot give the palette to the filters")(
-                    ff::Error::from(given),
-                ));
+                return Err(cannot()(ff::Error::from(given)));
             }
-            // No other palette follows: `paletteuse` does not wait for one
-            // before it draws a picture.
-            input
-                .source()
-                .flush()
-                .map_err(failed("cannot give the palette to the filters"))?;
+            // No other picture follows: `paletteuse` and `overlay` do not
+            // wait for one before they draw a picture.
+            input.source().flush().map_err(cannot())?;
         }
         let sink = graph
             .get("out")
@@ -839,6 +845,41 @@ struct Job<'a> {
     coding: Coding,
     /// The size the pictures must have once filtered, when it is known.
     size: Option<(u32, u32)>,
+    /// The overlay layer, given to the graph by [`OVERLAY_INPUT`] (its
+    /// `spec` is then [`overlaid`] or one of the `gif_*_over` filters).
+    overlay: Option<&'a frame::Video>,
+}
+
+impl Job<'_> {
+    /// The still pictures of the graph of the job: the palette of a GIF
+    /// (its second pass), then the overlay layer.
+    fn stills<'s>(&'s self, palette: Option<&'s frame::Video>) -> Vec<(&'static str, &'s frame::Video)> {
+        let palette = palette.map(|palette| (GIF_PALETTE_INPUT, palette));
+        let overlay = self.overlay.map(|layer| (OVERLAY_INPUT, layer));
+        palette.into_iter().chain(overlay).collect()
+    }
+}
+
+/// The overlay layer of a copy of `width` × `height`: the PNG at `path`
+/// (drawn by the page), of exactly that size, as a BGRA picture shown from
+/// the start.
+fn overlay_layer(path: &Path, width: u32, height: u32) -> Result<frame::Video, EditError> {
+    let image = clipper_core::screenshot::decode_png(&std::fs::read(path)?)?;
+    if (image.width, image.height) != (width, height) {
+        return Err(invalid(format!(
+            "the overlay layer is {}x{}, the copy {width}x{height}",
+            image.width, image.height
+        )));
+    }
+    let mut layer = frame::Video::new(Pixel::BGRA, width, height);
+    let stride = layer.stride(0);
+    let row = width as usize * 4;
+    let data = layer.data_mut(0);
+    for (y, line) in image.data.chunks_exact(row).enumerate() {
+        data[y * stride..][..row].copy_from_slice(line);
+    }
+    layer.set_pts(Some(0));
+    Ok(layer)
 }
 
 /// How the pictures of a copy are encoded.
@@ -924,10 +965,12 @@ impl Pipeline<'_> {
         picture.set_pts(Some(slot));
         let filter = match &mut self.filter {
             Some(filter) => filter,
-            none => none.insert(match &self.palette {
-                Some(palette) => Filter::with_palette(picture, self.fps, &self.job.spec, palette)?,
-                None => Filter::new(picture, self.fps, &self.job.spec)?,
-            }),
+            none => none.insert(Filter::build(
+                picture,
+                self.fps,
+                &self.job.spec,
+                &self.job.stills(self.palette.as_ref()),
+            )?),
         };
         filter.push(picture)?;
         self.drain()
@@ -1098,7 +1141,7 @@ fn gif_palette(
             picture.set_pts(Some(slot));
             let filter = match &mut filter {
                 Some(filter) => filter,
-                none => none.insert(Filter::new(&picture, fps, &job.spec)?),
+                none => none.insert(Filter::build(&picture, fps, &job.spec, &job.stills(None))?),
             };
             filter.push(&mut picture)?;
             // The graph works when a picture is asked of it: without this,
@@ -1205,13 +1248,22 @@ pub(crate) fn export_precise(
     let mut sound = Sound::new(&audio, 1);
 
     let gif = plan.container == Container::Gif;
+    // The layer the page drew, over the pictures once they have their look
+    // and fades.
+    let layer = match &plan.overlay {
+        Some(path) => Some(overlay_layer(path, plan.width, plan.height)?),
+        None => None,
+    };
+    let over = layer.is_some();
     let job = Job {
         info,
         fps: plan.fps,
         segments: &plan.segments_us,
         speeds: &plan.speeds,
         spec: if gif {
-            gif_filter_at(&plan.video_filter, plan.width, plan.height, plan.fps)
+            gif_filter_over(&plan.video_filter, plan.width, plan.height, plan.fps, over)
+        } else if over {
+            graph_spec(&overlaid(&plan.video_filter))
         } else {
             graph_spec(&plan.video_filter)
         },
@@ -1224,6 +1276,7 @@ pub(crate) fn export_precise(
             }
         },
         size: Some((plan.width, plan.height)),
+        overlay: layer.as_ref(),
     };
     // A GIF is made in two passes over the clip: the palette of all its
     // pictures, then the pictures drawn with it. Each pass is half of the
@@ -1231,7 +1284,13 @@ pub(crate) fn export_precise(
     let video_share = 1.0 - audio_share;
     let (reader, palette, pass_from, pass_share) = if gif {
         let colours = Job {
-            spec: gif_palette_filter_at(&plan.video_filter, plan.width, plan.height, plan.fps),
+            spec: gif_palette_filter_over(
+                &plan.video_filter,
+                plan.width,
+                plan.height,
+                plan.fps,
+                over,
+            ),
             ..job
         };
         let palette = gif_palette(reader, &colours, cancel, &mut |done| {
@@ -1339,6 +1398,7 @@ pub fn make_proxy(
             bitrate_bps: PROXY_BITRATE_BPS,
         },
         size: None,
+        overlay: None,
     };
     let writer = encode_video(
         reader,
@@ -1819,6 +1879,156 @@ mod tests {
             // Never brighter than the source.
             assert!(out.iter().all(|sample| sample[0] <= 128), "{case}");
         }
+    }
+
+    /// An overlay layer of `width` × `height` (BGRA): its top-left quarter
+    /// opaque red, its bottom-right quarter half transparent red, the rest
+    /// transparent.
+    fn red_layer(width: u32, height: u32) -> frame::Video {
+        let mut layer = frame::Video::new(Pixel::BGRA, width, height);
+        let stride = layer.stride(0);
+        let (w, h) = (width as usize, height as usize);
+        let data = layer.data_mut(0);
+        for y in 0..h {
+            for x in 0..w {
+                let alpha = match (x < w / 2, y < h / 2) {
+                    (true, true) => 255,
+                    (false, false) => 128,
+                    _ => 0,
+                };
+                data[y * stride + x * 4..][..4].copy_from_slice(&[0, 0, 255, alpha]);
+            }
+        }
+        layer.set_pts(Some(0));
+        layer
+    }
+
+    /// The overlay layer is drawn over every picture, at its place, after
+    /// the look (a black and white look leaves it red), the copy keeping
+    /// its size and its BT.709 limited pictures.
+    #[test]
+    fn an_overlay_is_drawn_over_the_pictures() {
+        let grey = [120, 128, 128];
+        let look = crate::LookValues {
+            saturation: -1.0,
+            ..crate::LookValues::default()
+        };
+        let (width, height) = (320, 180);
+        let base = video_filter(&Format::Original { crop: None }, width, height);
+        for (what, filter) in [
+            ("no look", base.clone()),
+            (
+                "a black and white look",
+                finished_with(&base, Some(&look), (0, 0), 1000, (30, 1)),
+            ),
+        ] {
+            let spec = graph_spec(&crate::filters::overlaid(&filter));
+            let layer = red_layer(width, height);
+            let first = flat(Pixel::YUV420P, width, height, grey, 0);
+            let mut graph = Filter::build(
+                &first,
+                Rational(30, 1),
+                &spec,
+                &[(crate::filters::OVERLAY_INPUT, &layer)],
+            )
+            .unwrap();
+            assert_eq!((graph.width, graph.height), (width, height), "{what}");
+            let mut out = Vec::new();
+            for pts in 0..3 {
+                let mut picture = flat(Pixel::YUV420P, width, height, grey, pts);
+                graph.push(&mut picture).unwrap();
+                let mut filtered = frame::Video::empty();
+                while graph.pull(&mut filtered).unwrap() {
+                    out.push(std::mem::replace(&mut filtered, frame::Video::empty()));
+                }
+            }
+            graph.finish().unwrap();
+            let mut filtered = frame::Video::empty();
+            while graph.pull(&mut filtered).unwrap() {
+                out.push(std::mem::replace(&mut filtered, frame::Video::empty()));
+            }
+            assert_eq!(out.len(), 3, "{what}");
+            for picture in &out {
+                // Red (BT.709, limited) where the layer is opaque; the
+                // picture where it is transparent; between where it is
+                // half transparent.
+                let red = nv12_at(picture, 40, 30);
+                assert!(
+                    red.iter().zip([63u8, 102, 240]).all(|(&g, w)| g.abs_diff(w) <= 4),
+                    "{what}: {red:?}"
+                );
+                for (x, y) in [(280, 30), (40, 150)] {
+                    let got = nv12_at(picture, x, y);
+                    assert!(near(got, grey), "{what}: {got:?} at {x},{y}");
+                }
+                let half = nv12_at(picture, 280, 150);
+                assert!(
+                    (85..=97).contains(&half[0]) && half[2] > 160 && half[2] < 210,
+                    "{what}: {half:?}"
+                );
+            }
+        }
+    }
+
+    /// A GIF with an overlay, really run through both passes: the palette
+    /// has the colours of the layer, and the layer is drawn.
+    #[test]
+    fn a_gif_with_an_overlay_runs_through_both_passes() {
+        let (source, size) = ((1280, 720), (852, 480));
+        let base = video_filter(&Format::Original { crop: None }, source.0, source.1);
+        let layer = red_layer(size.0, size.1);
+        let inputs = [(crate::filters::OVERLAY_INPUT, &layer)];
+        let green = |slot| {
+            let mut picture = flat(Pixel::YUV420P, source.0, source.1, GREEN, slot);
+            // SAFETY: `picture` holds a valid frame.
+            unsafe { (*picture.as_mut_ptr()).duration = 512 };
+            picture
+        };
+        let spec = crate::filters::gif_palette_filter_over(&base, size.0, size.1, (15, 1), true);
+        let first = green(0);
+        let mut graph = Filter::build(&first, Rational(15, 1), &spec, &inputs).unwrap();
+        let mut palette = frame::Video::empty();
+        for slot in 0..10 {
+            graph.push(&mut green(slot)).unwrap();
+            assert!(!graph.pull(&mut palette).unwrap(), "a palette at {slot}");
+        }
+        graph.finish().unwrap();
+        assert!(graph.pull(&mut palette).unwrap(), "no palette");
+        palette.set_pts(Some(0));
+
+        let spec = crate::filters::gif_filter_over(&base, size.0, size.1, (15, 1), true);
+        let inputs = [
+            (GIF_PALETTE_INPUT, &palette),
+            (crate::filters::OVERLAY_INPUT, &layer),
+        ];
+        let mut graph = Filter::build(&first, Rational(15, 1), &spec, &inputs).unwrap();
+        assert_eq!((graph.width, graph.height), size);
+        let mut out = frame::Video::empty();
+        let mut seen = 0;
+        let mut take = |graph: &mut Filter| {
+            while graph.pull(&mut out).unwrap() {
+                let colours = palette_of(&out);
+                let colour = |x: usize, y: usize| {
+                    let index = usize::from(out.data(0)[y * out.stride(0) + x]);
+                    let [b, g, r, _] = colours[index * 4..][..4] else {
+                        unreachable!()
+                    };
+                    (r, g, b)
+                };
+                let (r, g, b) = colour(100, 100);
+                assert!(r > 200 && g < 60 && b < 60, "not red: {:?}", (r, g, b));
+                let (r, g, b) = colour(700, 100);
+                assert!(g > 100 && r < 80 && b < 80, "not green: {:?}", (r, g, b));
+                seen += 1;
+            }
+        };
+        for slot in 0..10 {
+            graph.push(&mut green(slot)).unwrap();
+            take(&mut graph);
+        }
+        graph.finish().unwrap();
+        take(&mut graph);
+        assert_eq!(seen, 10);
     }
 
     /// A GIF with a look and a fade, really run through both passes: the

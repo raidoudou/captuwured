@@ -22,6 +22,7 @@
     format,
     look = { filter: 'none', vignette: 0 },
     overlay,
+    above,
   }: {
     view: EditorView
     player: Player
@@ -32,6 +33,9 @@
     /// Drawn in the box of the image (the frames), or of the 9:16
     /// composition under the image (the blurred background).
     overlay?: Snippet<[{ width: number; height: number; video: HTMLVideoElement }]>
+    /// Drawn over the image, in the same box, whatever the format (the
+    /// overlays of the copy).
+    above?: Snippet<[{ width: number; height: number }]>
   } = $props()
 
   /// How long the clip may take to show a picture before the copy is asked.
@@ -153,6 +157,11 @@
   {#if overlay && mounted && box.width > 0}
     <div class="layer" class:under={blur} style:width="{box.width}px" style:height="{box.height}px">
       {@render overlay({ ...box, video: mounted })}
+    </div>
+  {/if}
+  {#if above && box.width > 0}
+    <div class="layer" style:width="{box.width}px" style:height="{box.height}px">
+      {@render above(box)}
     </div>
   {/if}
   <span class="tag">{tag}</span>

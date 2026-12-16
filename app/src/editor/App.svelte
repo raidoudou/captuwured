@@ -8,6 +8,7 @@
     editorLeave,
     EDITOR_OVERTAKEN,
     editorLoad,
+    editorOverlayPut,
     editorPauseBuffer,
     editorPending,
     editorPlan,
@@ -23,6 +24,8 @@
     looksList,
     lookSave,
     openPage,
+    overlayImageAdd,
+    overlayImageRead,
     onEditorExport,
     onEditorLoad,
     onShareChanged,
@@ -46,6 +49,7 @@
     FormatKind,
     LookValues,
     LookView,
+    Overlay,
     Preset,
     Rect,
     ShareItem,
@@ -83,6 +87,19 @@
   import { cssPreview, isNeutral } from './look'
   import LookPanel from './LookPanel.svelte'
   import { leaving } from './leaving'
+  import OverlayLayer from './OverlayLayer.svelte'
+  import OverlayPanel from './OverlayPanel.svelte'
+  import {
+    addOverlay,
+    captureDate,
+    drawLayer,
+    loadImage,
+    newImage,
+    outputFrame,
+    replaceOverlay,
+    withLayer,
+    type OverlayEnv,
+  } from './overlays'
   import { Player } from './player'
   import Preview from './Preview.svelte'
   import Timeline from './Timeline.svelte'
@@ -161,6 +178,21 @@
   let lookOpen = $state(false)
   let looks = $state.raw<LookView[]>([])
   let liveLook = $state.raw<LookValues | null>(null)
+
+  /// The overlays panel shown (instead of the look panel), the overlay
+  /// chosen, and the overlay images loaded, by file name.
+  let overlayOpen = $state(false)
+  let overlayChosen = $state<number | null>(null)
+  let images = $state.raw(new Map<string, HTMLImageElement>())
+  /// The images asked for already (loaded or not).
+  const asked = new Set<string>()
+  /// What the overlays are drawn with: the game and day of the capture.
+  let overlayEnv = $derived<OverlayEnv>({
+    game: view?.item.game ?? '',
+    date: captureDate(view?.item.taken_at ?? ''),
+    images,
+  })
+  let chosenOverlay = $derived(overlayChosen !== null && edit && overlayChosen < edit.overlays.length ? overlayChosen : null)
 
   /// The tracks the player plays (never « Jeu + Voix + Micro »).
   let tracks = $derived(view?.tracks.filter((t) => t.track !== 'gvm') ?? [])
@@ -463,6 +495,58 @@
     await readLooks()
   }
 
+  // Overlays.
+
+  /// The image `file` of the overlays folder, loaded once.
+  async function overlayImage(file: string): Promise<HTMLImageElement | null> {
+    const have = images.get(file)
+    if (have) return have
+    try {
+      const image = await loadImage(await overlayImageRead(file))
+      images = new Map(images).set(file, image)
+      return image
+    } catch (e) {
+      actionError = refusal(t('editor.overlay.error.read', { file }), e)
+      return null
+    }
+  }
+
+  // The images of the overlays of the edit (a clip loaded, Annuler), each
+  // asked once.
+  $effect(() => {
+    for (const overlay of edit?.overlays ?? []) {
+      if (overlay.content.kind !== 'image' || asked.has(overlay.content.file)) continue
+      asked.add(overlay.content.file)
+      void overlayImage(overlay.content.file)
+    }
+  })
+
+  /// « Logo… »: a PNG chosen, copied among the overlay images, added on
+  /// top. Rejects with the reason (shown by the panel).
+  async function addLogo(): Promise<void> {
+    const added = await overlayImageAdd()
+    if (!added || !edit) return
+    const image = await loadImage(added.data_url)
+    images = new Map(images).set(added.file, image)
+    asked.add(added.file)
+    const next = addOverlay(edit, newImage(added.file))
+    if (next === edit) return
+    commit(next)
+    overlayChosen = next.overlays.length - 1
+  }
+
+  function placeOverlay(index: number, overlay: Overlay, merge?: string): void {
+    if (edit) commit(replaceOverlay(edit, index, overlay), merge)
+  }
+
+  /// The overlays of `state` drawn at `width` × `height`, every image
+  /// loaded first.
+  async function overlayLayer(state: EditState, width: number, height: number): Promise<Uint8Array | null> {
+    const files = state.overlays.flatMap((o) => (o.content.kind === 'image' ? [o.content.file] : []))
+    await Promise.all(files.map(overlayImage))
+    return drawLayer(state.overlays, width, height, overlayEnv)
+  }
+
   // Tout réinitialiser, Fermer.
 
   async function resetAll(): Promise<void> {
@@ -516,7 +600,21 @@
     // ` (2)`… when taken. The extension is read before the await: the edit
     // may change while the export is asked.
     const ext = extension(edit.container)
-    exportName = `${await editorExport(id, edit, presetOf(edit), name)}.${ext}`
+    const state = edit
+    const preset = presetOf(state)
+    const run = () => editorExport(id, state, preset, name)
+    // With overlays, their layer is drawn at the size of the copy and sent
+    // first; drawn again if the app finds it stale (`overlay_size`).
+    const copy =
+      state.overlays.length === 0
+        ? await run()
+        : await withLayer({
+            size: () => editorPlan(id, state, preset),
+            draw: (width, height) => overlayLayer(state, width, height),
+            put: editorOverlayPut,
+            run,
+          })
+    exportName = `${copy}.${ext}`
     exportOpen = false
     // Shown at once, until the first event of the app; never over an event
     // that came before the answer (a quick `done` or `failed`).
@@ -658,6 +756,7 @@
       draft = null
       exportOpen = false
       liveLook = null
+      overlayChosen = null
       memory = { crop: null, center: 0.5 }
       remember(loaded.state.format)
       position = loaded.state.start_ms
@@ -756,7 +855,15 @@
         {lookOpen}
         onlook={() => {
           lookOpen = !lookOpen
-          if (lookOpen) void readLooks()
+          if (lookOpen) {
+            overlayOpen = false
+            void readLooks()
+          }
+        }}
+        {overlayOpen}
+        onoverlay={() => {
+          overlayOpen = !overlayOpen
+          if (overlayOpen) lookOpen = false
         }}
       />
 
@@ -821,6 +928,22 @@
                   ondraft={(crop) => (draft = crop)}
                 />
               {/snippet}
+              {#snippet above(box)}
+                {#if !draft && state.overlays.length > 0}
+                  <OverlayLayer
+                    frame={outputFrame(state.format, shown.width, shown.height, box)}
+                    overlays={state.overlays}
+                    env={overlayEnv}
+                    selected={chosenOverlay}
+                    onselect={(i) => {
+                      overlayChosen = i
+                      overlayOpen = true
+                      lookOpen = false
+                    }}
+                    onplace={placeOverlay}
+                  />
+                {/if}
+              {/snippet}
             </Preview>
           {/key}
           {#if looked}<p class="approx">{t('editor.look.note')}</p>{/if}
@@ -838,6 +961,15 @@
             onsave={saveLook}
             onimport={importLook}
             ondelete={deleteLook}
+          />
+        {/if}
+        {#if overlayOpen}
+          <OverlayPanel
+            edit={state}
+            selected={chosenOverlay}
+            onselect={(i) => (overlayChosen = i)}
+            oncommit={(next, merge) => commit(next, merge)}
+            onaddlogo={addLogo}
           />
         {/if}
       </div>

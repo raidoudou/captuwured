@@ -1259,6 +1259,60 @@ pub(crate) mod tests {
         assert!(matches!(state.validate(), Err(EditError::Invalid(_))));
     }
 
+    /// The cases of the plan, one by one (`overlays_are_checked` has the
+    /// bounds themselves).
+    #[test]
+    fn an_overlay_outside_its_ranges_is_refused() {
+        let good = Overlay {
+            content: OverlayContent::Text {
+                text: "GG".into(),
+                font: "Segoe UI".into(),
+                bold: true,
+                color: "#FFD400".into(),
+                shadow: true,
+            },
+            x: 0.5,
+            y: 0.5,
+            width: 0.3,
+            opacity: 1.0,
+        };
+        assert!(good.validate().is_ok());
+        let refused = |overlay: Overlay| {
+            assert!(
+                matches!(overlay.validate(), Err(EditError::Invalid(_))),
+                "{overlay:?}"
+            );
+        };
+        refused(Overlay {
+            x: 1.2,
+            ..good.clone()
+        });
+        refused(Overlay {
+            width: 0.0,
+            ..good.clone()
+        });
+        refused(Overlay {
+            opacity: 2.0,
+            ..good.clone()
+        });
+        let text = |text: String, font: &str| Overlay {
+            content: OverlayContent::Text {
+                text,
+                font: font.into(),
+                bold: false,
+                color: "#FFFFFF".into(),
+                shadow: false,
+            },
+            ..good.clone()
+        };
+        refused(text("GG".into(), "Papyrus"));
+        refused(text("a".repeat(201), "Impact"));
+        assert!(text("a".repeat(200), "Impact").validate().is_ok());
+        let mut state = maquette();
+        state.overlays = vec![good; 9];
+        assert!(matches!(state.validate(), Err(EditError::Invalid(_))));
+    }
+
     #[test]
     fn new_state_follows_the_tracks() {
         let with_mix = EditState::new(stamp(60_000), true);

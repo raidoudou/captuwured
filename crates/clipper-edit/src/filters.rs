@@ -212,6 +212,37 @@ pub fn proxy_filter(width: u32) -> String {
     }
 }
 
+/// Name of the input of an [`overlaid`] graph that takes the overlay layer
+/// (one transparent picture of the size of the copy, drawn by the page).
+pub const OVERLAY_INPUT: &str = "ovl";
+
+/// The pictures of `chain` (its first filter takes the pictures of the
+/// clip, `in`) with the overlay layer drawn over them: a still picture,
+/// kept over every one (`overlay` repeats the last picture of its second
+/// input). The output of the overlay is left open.
+fn over(chain: &str) -> String {
+    let chain = chain.strip_suffix(',').unwrap_or(chain);
+    let overlay = "overlay=0:0:format=auto";
+    if chain.is_empty() {
+        format!("[in][{OVERLAY_INPUT}]{overlay}")
+    } else {
+        format!("[in]{chain}[ovl_under];[ovl_under][{OVERLAY_INPUT}]{overlay}")
+    }
+}
+
+/// `filter` (one of the plan, [`finished`]: at the size of the copy, with
+/// its look and fades) with the overlay layer drawn over its pictures, after
+/// the look and the fades and before the SAR and pixel-format tail. The
+/// layer enters by a second input, [`OVERLAY_INPUT`].
+pub fn overlaid(filter: &str) -> String {
+    for tail in [TAIL, "format=nv12"] {
+        if let Some(head) = filter.strip_suffix(tail) {
+            return format!("{},{tail}", over(head));
+        }
+    }
+    over(filter)
+}
+
 /// Name of the input of [`gif_filter_at`] that takes the palette.
 pub const GIF_PALETTE_INPUT: &str = "pal";
 
@@ -243,10 +274,22 @@ pub fn gif_palette_filter(base: &str, width: u32, height: u32) -> String {
 /// and keeps none of them. One picture comes out, after the last one: the
 /// 256 colours of the whole GIF (16 × 16).
 pub fn gif_palette_filter_at(base: &str, width: u32, height: u32, fps: (i32, i32)) -> String {
-    format!(
-        "{},palettegen=stats_mode=full",
-        gif_pictures(base, width, height, fps)
-    )
+    gif_palette_filter_over(base, width, height, fps, false)
+}
+
+/// [`gif_palette_filter_at`], the overlay layer drawn over the pictures
+/// once they have the rate and the size of the GIF when `overlay` (see
+/// [`overlaid`]): the palette has its colours.
+pub fn gif_palette_filter_over(
+    base: &str,
+    width: u32,
+    height: u32,
+    fps: (i32, i32),
+    overlay: bool,
+) -> String {
+    let pictures = gif_pictures(base, width, height, fps);
+    let pictures = if overlay { over(&pictures) } else { pictures };
+    format!("{pictures},palettegen=stats_mode=full")
 }
 
 /// Second pass of an animated GIF, `width` × `height`, 15 pictures per
@@ -261,10 +304,25 @@ pub fn gif_filter(base: &str, width: u32, height: u32) -> String {
 /// [`GIF_PALETTE_INPUT`]; the pictures enter by `in`. They come out in
 /// `pal8`, one by one: none waits for the ones after it.
 pub fn gif_filter_at(base: &str, width: u32, height: u32, fps: (i32, i32)) -> String {
-    format!(
-        "[in]{}[gif_v];[gif_v][{GIF_PALETTE_INPUT}]paletteuse=dither=bayer:bayer_scale=4",
-        gif_pictures(base, width, height, fps)
-    )
+    gif_filter_over(base, width, height, fps, false)
+}
+
+/// [`gif_filter_at`], the overlay layer drawn over the pictures as in
+/// [`gif_palette_filter_over`] when `overlay`.
+pub fn gif_filter_over(
+    base: &str,
+    width: u32,
+    height: u32,
+    fps: (i32, i32),
+    overlay: bool,
+) -> String {
+    let pictures = gif_pictures(base, width, height, fps);
+    let pictures = if overlay {
+        over(&pictures)
+    } else {
+        format!("[in]{pictures}")
+    };
+    format!("{pictures}[gif_v];[gif_v][{GIF_PALETTE_INPUT}]paletteuse=dither=bayer:bayer_scale=4")
 }
 
 fn crop_filter(area: Rect) -> String {
@@ -598,6 +656,75 @@ mod tests {
         assert!(gif_filter("format=nv12", 640, 360).starts_with("[in]fps=15,scale=640:360:"));
         assert!(gif_palette_filter("", 640, 360).starts_with("fps=15,scale=640:360:"));
         assert!(gif_palette_filter("format=nv12", 640, 360).starts_with("fps=15,scale=640:360:"));
+    }
+
+    #[test]
+    fn the_overlay_comes_after_the_look_and_before_the_tail() {
+        let over = "[ovl_under];[ovl_under][ovl]overlay=0:0:format=auto";
+        // Nothing before the tail: the layer goes straight over the input.
+        assert_eq!(
+            overlaid("setsar=1,format=nv12"),
+            "[in][ovl]overlay=0:0:format=auto,setsar=1,format=nv12"
+        );
+        // After the crop, the look and the fades.
+        let finish = Finish {
+            look: Some("exposure=exposure=0.5"),
+            fade_in_ms: 500,
+            duration_ms: 4_000,
+            fps: (30, 1),
+            ..Finish::default()
+        };
+        let crop = Rect {
+            x: 100,
+            y: 50,
+            w: 640,
+            h: 360,
+        };
+        let filter = finished(
+            &video_filter(&Format::Original { crop: Some(crop) }, 1280, 720),
+            &finish,
+        );
+        assert_eq!(
+            overlaid(&filter),
+            format!(
+                "[in]crop=640:360:100:50,{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=in:st=0:d=0.5{over},setsar=1,format=nv12"
+            )
+        );
+        // The blurred layout: its own labels are kept, its tail too.
+        let blur = overlaid(&video_filter(&Format::VerticalBlur, 1280, 720));
+        assert!(blur.starts_with("[in]split=2[bg][fg];"), "{blur}");
+        assert!(
+            blur.ends_with(&format!("[b][f]overlay=0:(H-h)/2{over},format=nv12")),
+            "{blur}"
+        );
+        // No tail: the layer is the end.
+        assert_eq!(overlaid("null"), format!("[in]null{over}"));
+
+        // A GIF: over its pictures once they have their rate and size, in
+        // both passes (the palette has the colours of the layer).
+        let base = finished("setsar=1,format=nv12", &finish);
+        let pictures = format!(
+            "{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=in:st=0:d=0.5,setsar=1,fps=15,scale=640:360:flags=lanczos"
+        );
+        assert_eq!(
+            gif_palette_filter_over(&base, 640, 360, (15, 1), true),
+            format!("[in]{pictures}{over},palettegen=stats_mode=full")
+        );
+        assert_eq!(
+            gif_filter_over(&base, 640, 360, (15, 1), true),
+            format!(
+                "[in]{pictures}{over}[gif_v];[gif_v][pal]paletteuse=dither=bayer:bayer_scale=4"
+            )
+        );
+        // Without a layer: as before.
+        assert_eq!(
+            gif_palette_filter_over(&base, 640, 360, (15, 1), false),
+            gif_palette_filter_at(&base, 640, 360, (15, 1))
+        );
+        assert_eq!(
+            gif_filter_over(&base, 640, 360, (15, 1), false),
+            gif_filter_at(&base, 640, 360, (15, 1))
+        );
     }
 
     #[test]
