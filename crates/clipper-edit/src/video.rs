@@ -290,21 +290,22 @@ fn decode_parts(
 
 /// Places the pictures of the copy on its grid of `1/fps`.
 ///
-/// The slot `n` is the picture shown `n/fps` into the copy: the first one
-/// that is not before it by more than half a picture of the clip. The
-/// pictures of a clip of the rate of the copy get the slots 0, 1, 2…, across
-/// the cuts too; of a clip of twice that rate, every other picture is kept,
-/// from the first. A picture that would be a whole slot or more late (a hole
-/// in the source, pictures lost by the cuts) jumps to its slot: the pictures
-/// never drift from the sound by more than one of them.
+/// The pictures of a clip of the rate of the copy get the slots 0, 1, 2…,
+/// across the cuts too: one is dropped only when it is a whole slot or more
+/// early. Of a clip of a higher rate, the slot `n` is the first picture that
+/// is not before `n/fps` by half a picture of the clip or more: of twice the
+/// rate, every other picture is kept, from the first. A picture that would be
+/// a whole slot or more late (a hole in the source, pictures lost by the
+/// cuts) jumps to its slot: the pictures never drift from the sound by more
+/// than one of them.
 ///
 /// The copy has as many slots as its length says, rounded, and one at least:
 /// a picture past the last one is dropped.
 struct Pacer {
     /// Pictures per µs.
     rate: f64,
-    /// How early a picture may be for its slot, in slots: half a picture of
-    /// the clip.
+    /// How early, in slots, a picture has no slot: a whole one, or half a
+    /// picture of the clip when it has more pictures than the copy.
     early: f64,
     /// The slots of the copy.
     slots: i64,
@@ -318,17 +319,19 @@ impl Pacer {
     fn new(fps: Rational, source_fps: (i32, i32), length_us: i64) -> Pacer {
         let fps = f64::from(fps.numerator()) / f64::from(fps.denominator());
         let source_fps = f64::from(source_fps.0) / f64::from(source_fps.1);
-        // Slots per picture of the clip. A clip slower than the copy, or of
-        // an unknown rate: its pictures are a slot apart at least.
-        let per_picture = if source_fps > fps {
-            fps / source_fps
+        // More pictures than slots: half a picture of the clip, in slots.
+        // A clip of the rate of the copy, slower, or of an unknown rate: its
+        // pictures are a slot apart, and only a whole slot is too early (a
+        // picture that comes a little early is not dropped).
+        let early = if source_fps.is_finite() && source_fps > fps {
+            fps / source_fps / 2.0
         } else {
             1.0
         };
         let rate = fps / 1e6;
         Pacer {
             rate,
-            early: per_picture / 2.0,
+            early,
             // `as` stops at the largest number: a copy without an end has
             // every slot.
             slots: ((length_us as f64 * rate).round() as i64).max(1),
@@ -341,7 +344,7 @@ impl Pacer {
     fn slot(&mut self, at_us: i64) -> Option<i64> {
         let wanted = at_us as f64 * self.rate;
         let early = self.next as f64 - wanted;
-        if early > self.early {
+        if early >= self.early {
             return None;
         }
         let slot = if early <= -1.0 {
@@ -870,8 +873,10 @@ fn job_length_us(job: &Job) -> i64 {
 }
 
 /// The length of the parts `job` keeps, in µs, as the cuts give it: what its
-/// pictures are counted against (`Pacer`). Not bounded by the length of the
-/// clip: a job that keeps all of it, to whatever end, has no count.
+/// pictures are counted against (`Pacer`). Not clipped to the length of the
+/// clip, unlike [`job_length_us`]: of a part that ends after the clip, the
+/// pictures run out before the slots do, and a job that keeps all of the
+/// clip, to whatever end, has no count.
 fn job_slots_us(job: &Job) -> i64 {
     job.segments.iter().fold(0i64, |sum, &(from, to)| {
         sum.saturating_add((to - from).max(0))
@@ -1690,7 +1695,8 @@ mod tests {
         assert_eq!(kept(30, 30, 4_400_000, 0), (0..132).collect::<Vec<i64>>());
 
         // Wherever the first picture is in its slot: never one too many, and
-        // the first picture is always kept.
+        // the first picture is always kept. (One short is allowed: a first
+        // picture offset in its slot may leave the last slot without one.)
         for first_us in (0..33_333).step_by(1_111) {
             let pictures = kept(30, 15, 4_400_000, first_us);
             assert_eq!(pictures[0], 0, "first picture at {first_us}");
@@ -1712,6 +1718,33 @@ mod tests {
             slots.extend(pacer.slot(1_600_000 + picture * 1_000_000 / 30));
         }
         assert_eq!(slots, (0..66).collect::<Vec<i64>>());
+    }
+
+    #[test]
+    fn at_the_rate_of_the_copy_an_early_picture_is_kept() {
+        // Pictures of a clip of changing rate, or after a cut that left a
+        // part of a slot: one comes 0.6 slot early. It is not dropped (the
+        // one before it would be shown twice), and every slot is filled.
+        for source_fps in [(30, 1), (30, 0), (0, 1), (10, 1)] {
+            let mut pacer = Pacer::new(Rational(30, 1), source_fps, 4_400_000);
+            let slots: Vec<Option<i64>> = (0..132i64)
+                .map(|picture| {
+                    let early_us = if picture == 50 { 20_000 } else { 0 };
+                    pacer.slot(picture * 1_000_000 / 30 - early_us)
+                })
+                .collect();
+            let wanted: Vec<Option<i64>> = (0..132).map(Some).collect();
+            assert_eq!(slots, wanted, "clip of {source_fps:?}");
+        }
+        // After a cut that kept 3.4 slots in 4 pictures: the next picture,
+        // 0.6 slot early, takes the next slot.
+        let mut pacer = Pacer::new(Rational(30, 1), (30, 1), i64::MAX);
+        let slots: Vec<Option<i64>> = (0..4i64)
+            .map(|picture| picture * 1_000_000 / 30)
+            .chain((0..4i64).map(|picture| 113_333 + picture * 1_000_000 / 30))
+            .map(|at_us| pacer.slot(at_us))
+            .collect();
+        assert_eq!(slots, (0..8).map(Some).collect::<Vec<Option<i64>>>());
     }
 
     #[test]
