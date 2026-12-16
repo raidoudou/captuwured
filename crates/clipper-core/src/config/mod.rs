@@ -191,11 +191,27 @@ fn serialize_short_f32<S: serde::Serializer>(
     serializer.serialize_f64(short)
 }
 
-/// `[ui]`: how the windows look.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+/// `[ui]`: how the windows look, and the language of the app.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     pub theme: Theme,
+    /// [`LANGUAGE_SYSTEM`] (the language of Windows when the app has it,
+    /// else English) or a language code (`en`, `fr`, a pack's). A code the
+    /// app has no catalog for shows English: never an error.
+    pub language: String,
+}
+
+/// The `language` that follows the display language of Windows.
+pub const LANGUAGE_SYSTEM: &str = "system";
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        UiConfig {
+            theme: Theme::default(),
+            language: LANGUAGE_SYSTEM.into(),
+        }
+    }
 }
 
 /// Light or dark windows. Written `system` (follows the Windows app
@@ -531,6 +547,26 @@ mod tests {
         assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::System);
         write_config(&paths, "[ui]\ntheme = \"dark\"\n");
         assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::Dark);
+    }
+
+    #[test]
+    fn the_language_follows_windows_unless_set() {
+        assert_eq!(Config::default().ui.language, "system");
+        assert!(
+            DEFAULT_CONFIG
+                .replace("\r\n", "\n")
+                .contains("\nlanguage = \"system\"")
+        );
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[ui]\ntheme = \"dark\"\n");
+        assert_eq!(load_config(&paths).unwrap().ui.language, "system");
+        // Any code is read: one without a catalog shows English.
+        for code in ["fr", "en", "de"] {
+            write_config(&paths, &format!("[ui]\nlanguage = \"{code}\"\n"));
+            assert_eq!(load_config(&paths).unwrap().ui.language, code);
+        }
+        let json = serde_json::to_value(Config::default()).unwrap();
+        assert_eq!(json["ui"]["language"], "system");
     }
 
     #[test]

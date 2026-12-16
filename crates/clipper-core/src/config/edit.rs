@@ -69,7 +69,7 @@ const CONFIG_KEYS: &[(Option<&str>, &[&str])] = &[
             "public_ok",
         ],
     ),
-    (Some("ui"), &["theme"]),
+    (Some("ui"), &["theme", "language"]),
 ];
 
 /// The top-level keys of a game file the app writes.
@@ -460,7 +460,7 @@ mod tests {
              mic = true\nvoice = true\nhotsampling_factor = 2\n\n\
              [share]\ndefault_destination = \"fireshare\"\ndiscord_limit_mib = 20\n\
              upload_limit_mbps = 5.0\npublic_ok = []\n\n\
-             [ui]\ntheme = \"dark\"\n"
+             [ui]\ntheme = \"dark\"\nlanguage = \"system\"\n"
         );
         assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::Dark);
         assert_eq!(load_config(&paths).unwrap(), config);
@@ -486,6 +486,21 @@ mod tests {
             text.contains("codec = \"hevc\"           # hevc, h264, av1"),
             "{text}"
         );
+        assert_eq!(load_config(&paths).unwrap(), config);
+    }
+
+    #[test]
+    fn a_language_chosen_changes_its_line_only() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, DEFAULT_CONFIG);
+        let mut config = Config::default();
+        config.ui.language = "fr".into();
+        save_config(&paths, &config).unwrap();
+        let text = read_config(&paths);
+        let changed = changed_lines(DEFAULT_CONFIG, &text);
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert!(changed[0].0.starts_with("language = \"system\""), "{changed:?}");
+        assert!(changed[0].1.starts_with("language = \"fr\""), "{changed:?}");
         assert_eq!(load_config(&paths).unwrap(), config);
     }
 
@@ -681,6 +696,7 @@ mod tests {
             public_ok: vec!["catbox.moe".into()],
         };
         config.ui.theme = Theme::Light;
+        config.ui.language = "fr".into();
         save_config(&paths, &config).unwrap();
         assert_eq!(load_config(&paths).unwrap(), config);
         // Every key of a game file too.

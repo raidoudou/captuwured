@@ -59,3 +59,4 @@ public_ok = []           # uploaders dont l'avertissement « fichier public » e
 
 [ui]
 theme = "system"         # system (suit Windows), light, dark
+language = "system"      # system (suit Windows), en, fr, ou le code d'un pack de langue
