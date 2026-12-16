@@ -6,9 +6,15 @@
 //! English (`en.json`) is the source and the fallback: a key a language
 //! lacks shows its English text. English and French are built in; a
 //! language pack, `%APPDATA%\Captuwured\languages\<code>.json` (same
-//! format), adds a language or overrides keys of one. A broken pack, or a
-//! key of one that does not match English, is logged and left out: the app
-//! never stops for it.
+//! format), adds a language or overrides keys of French (never English:
+//! `en.json` is refused, a regional English is `en-GB.json`). Its file name
+//! must be a BCP 47 tag (`de`, `pt-BR`, `zh-Hant`), its size at most
+//! [`PACK_MAX_BYTES`]. A broken pack, or a key of one that does not match
+//! English, is logged and left out: the app never stops for it.
+//!
+//! Known gap: in Rust, plurals and number formatting know French and
+//! English only; a pack of another language gets the English rules here
+//! (« 1 » singular, `1,234.5`), while the front uses `Intl` for it.
 //!
 //! # How to add a string
 //!
@@ -32,8 +38,9 @@
 //!
 //! The language in use is global ([`set_language`], [`apply`]); [`tr`]
 //! reads it from any thread. In this crate's unit tests it is per thread
-//! (each test starts in English and may switch freely), and the Windows
-//! language is taken to be `en-US`.
+//! (each test starts in English and may switch freely; a thread the test
+//! spawns does not see the test's language and speaks English), and the
+//! Windows language is taken to be `en-US`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Display;
@@ -50,6 +57,10 @@ pub const LANGUAGE_CHANGED: &str = "language-changed";
 
 /// The folder of the language packs, in the settings folder.
 pub const PACKS_DIR: &str = "languages";
+
+/// The largest language pack read (the full English catalog is a small
+/// fraction of it): a bigger file is refused.
+pub const PACK_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// The source language, and the fallback of every other.
 pub const ENGLISH: &str = "en";
@@ -206,9 +217,14 @@ impl Catalogs {
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let added = std::fs::read_to_string(&file)
-                .map_err(|e| e.to_string())
-                .and_then(|text| catalogs.add_pack(&code, &text));
+            let added = match std::fs::metadata(&file) {
+                Ok(meta) if meta.len() > PACK_MAX_BYTES => Err(format!(
+                    "{} bytes, more than the {PACK_MAX_BYTES} a pack may have",
+                    meta.len()
+                )),
+                _ => std::fs::read_to_string(&file).map_err(|e| e.to_string()),
+            }
+            .and_then(|text| catalogs.add_pack(&code, &text));
             match added {
                 Ok(left_out) => {
                     tracing::info!("language pack {} loaded", file.display());
@@ -223,13 +239,24 @@ impl Catalogs {
     }
 
     /// Adds the pack `text` of the file `<file_code>.json`: a new language,
-    /// or keys over those of a language already there. `Err`: the whole
-    /// pack is refused (why). `Ok`: what was left out of it.
+    /// or keys over those of French or of another pack. `Err`: the whole
+    /// pack is refused (why): its name is not a BCP 47 language tag, or it
+    /// is `en` (English is built in, the source of every other: a variant
+    /// is a pack of its own, `en-GB`). `Ok`: what was left out of it. The
+    /// code is kept in its canonical case (`pt-BR`, `zh-Hant`).
     pub fn add_pack(&mut self, file_code: &str, text: &str) -> Result<Vec<String>, String> {
-        if !is_language_code(file_code) {
+        let Some(file_code) = canonical_code(file_code) else {
             return Err(format!(
-                "\"{file_code}\" is not a language code (en, fr, pt-BR…)"
+                "\"{file_code}\" is not a language tag (fr, pt-BR, zh-Hant…)"
             ));
+        };
+        let file_code = file_code.as_str();
+        if file_code == ENGLISH {
+            return Err(
+                "English is built in and cannot be replaced: name a regional variant \
+                 en-GB.json, en-AU.json…"
+                    .into(),
+            );
         }
         let (pack, mut left_out) = Catalog::parse(text)?;
         if !pack.code.is_empty() && !pack.code.eq_ignore_ascii_case(file_code) {
@@ -263,6 +290,7 @@ impl Catalogs {
         }
         match self.find(file_code) {
             Some(i) => {
+                tracing::info!("language pack {file_code}: over the texts already there");
                 let language = &mut self.languages[i];
                 language.entries.extend(entries);
                 if !pack.name.is_empty() {
@@ -337,15 +365,55 @@ impl Catalogs {
     }
 }
 
-/// Whether `code` looks like a language tag: `fr`, `pt-BR`, `zh-Hant`.
+/// Whether `code` is a BCP 47 language tag the app can use (see
+/// [`canonical_code`]).
 fn is_language_code(code: &str) -> bool {
+    canonical_code(code).is_some()
+}
+
+/// `code` in the canonical case of BCP 47 (`pt-BR`, `zh-Hant-TW`), or
+/// `None` when it is not a tag of the shape language (2-3 letters),
+/// then an optional script (4 letters), region (2 letters or 3 digits),
+/// and variants (5-8 letters or digits, or a digit and 3 more), none
+/// twice. What `Intl` of the front accepts, so a pack never breaks it.
+fn canonical_code(code: &str) -> Option<String> {
     let mut parts = code.split('-');
-    let first = parts.next().unwrap_or("");
-    (2..=3).contains(&first.len())
-        && first.chars().all(|c| c.is_ascii_alphabetic())
-        && parts.all(|part| {
-            (2..=8).contains(&part.len()) && part.chars().all(|c| c.is_ascii_alphanumeric())
-        })
+    let language = parts.next()?;
+    if !(2..=3).contains(&language.len()) || !language.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let mut out = language.to_ascii_lowercase();
+    // 0: a script may come, 1: a region may come, 2: variants only.
+    let mut stage = 0;
+    let mut variants: Vec<String> = Vec::new();
+    for part in parts {
+        let letters = part.chars().all(|c| c.is_ascii_alphabetic());
+        let digits = part.chars().all(|c| c.is_ascii_digit());
+        let alnum = part.chars().all(|c| c.is_ascii_alphanumeric());
+        out.push('-');
+        if stage == 0 && part.len() == 4 && letters {
+            out.push_str(&part[..1].to_ascii_uppercase());
+            out.push_str(&part[1..].to_ascii_lowercase());
+            stage = 1;
+        } else if stage <= 1 && ((part.len() == 2 && letters) || (part.len() == 3 && digits)) {
+            out.push_str(&part.to_ascii_uppercase());
+            stage = 2;
+        } else if alnum
+            && ((5..=8).contains(&part.len())
+                || (part.len() == 4 && part.starts_with(|c: char| c.is_ascii_digit())))
+        {
+            let variant = part.to_ascii_lowercase();
+            if variants.contains(&variant) {
+                return None;
+            }
+            out.push_str(&variant);
+            variants.push(variant);
+            stage = 2;
+        } else {
+            return None;
+        }
+    }
+    Some(out)
 }
 
 /// The parameters `{name}` of a text.
@@ -542,16 +610,31 @@ fn current() -> Arc<Translator> {
     })
 }
 
+/// Puts `translator` in use unless its language already is: whether it
+/// changed. The check and the change are one step.
 #[cfg(test)]
-fn store(translator: Arc<Translator>) {
-    TEST_CURRENT.set(Some(translator));
+fn swap(translator: Arc<Translator>) -> bool {
+    TEST_CURRENT.with_borrow_mut(|current| {
+        let same = current.as_ref().map_or(ENGLISH, |c| c.code.as_str()) == translator.code;
+        if !same {
+            *current = Some(translator);
+        }
+        !same
+    })
 }
 
+/// Puts `translator` in use unless its language already is: whether it
+/// changed. The check and the change are one step, under the write lock:
+/// two callers at once never both report a change, nor lose one.
 #[cfg(not(test))]
-fn store(translator: Arc<Translator>) {
-    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(translator);
+fn swap(translator: Arc<Translator>) -> bool {
+    let mut current = CURRENT.write().unwrap_or_else(|e| e.into_inner());
+    let same = current.as_ref().map_or(ENGLISH, |c| c.code.as_str()) == translator.code;
+    if !same {
+        *current = Some(translator);
+    }
+    !same
 }
-
 /// The text of `key` in the language in use, with `params` in it:
 /// `tr("tray.save_clip", &[("hotkey", &"Alt+F10")])`. English when the
 /// language lacks the key; the key itself when English does too.
@@ -577,15 +660,19 @@ pub fn language() -> String {
 }
 
 /// Sets the language in use to `code` (English when the app has no such
-/// catalog). Whether it changed.
+/// catalog). Whether it changed: the check and the change are atomic, so
+/// of two callers switching to the same language only one is told it
+/// changed. Callers that send [`LANGUAGE_CHANGED`] after it (the settings
+/// commands) hold `AppState::saving`, so the events go out in the order of
+/// the changes.
 pub fn set_language(code: &str) -> bool {
     let translator = Arc::new(catalogs().translator(code));
-    if translator.code == current().code {
-        return false;
+    let code = translator.code.clone();
+    let changed = swap(translator);
+    if changed {
+        tracing::info!("language: {code}");
     }
-    tracing::info!("language: {}", translator.code);
-    store(translator);
-    true
+    changed
 }
 
 /// The code the `language` setting stands for now (see
@@ -802,6 +889,105 @@ mod tests {
             assert!(catalogs.add_pack(code, text).is_err(), "{code}: {text}");
         }
         assert_eq!(catalogs.choices().len(), 2);
+    }
+
+    #[test]
+    fn only_well_formed_language_tags_are_pack_codes() {
+        for good in [
+            "de",
+            "gsw",
+            "pt-BR",
+            "es-419",
+            "zh-Hant",
+            "zh-Hant-TW",
+            "sl-rozaj",
+            "de-1996",
+            "ca-ES-valencia",
+        ] {
+            assert!(is_language_code(good), "{good}");
+        }
+        for bad in [
+            "de-ab1",
+            "de-x1",
+            "d",
+            "deutsch",
+            "de-",
+            "de--DE",
+            "de-DE-DE",
+            "de-Latn-Latn",
+            "sl-rozaj-rozaj",
+            "de-abcdefghi",
+            "12",
+            "de_DE",
+            "",
+        ] {
+            assert!(!is_language_code(bad), "{bad}");
+            let mut catalogs = Catalogs::builtin();
+            assert!(
+                catalogs.add_pack(bad, r#"{"tray.quit": "x"}"#).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pack_code_is_written_in_its_canonical_case() {
+        let mut catalogs = Catalogs::builtin();
+        catalogs
+            .add_pack("PT-br", r#"{"_language": "Português", "_code": "pt-br"}"#)
+            .unwrap();
+        catalogs
+            .add_pack("ZH-hant-tw", r#"{"_language": "中文"}"#)
+            .unwrap();
+        // The same language again, another case: merged, not listed twice.
+        catalogs
+            .add_pack("pt-BR", r#"{"tray.quit": "Sair"}"#)
+            .unwrap();
+        let codes: Vec<String> = catalogs.choices().into_iter().map(|c| c.code).collect();
+        assert_eq!(codes, ["en", "fr", "pt-BR", "zh-Hant-TW"]);
+        assert_eq!(catalogs.resolve("pt-br", None), "pt-BR");
+        assert_eq!(catalogs.translator("PT-BR").text("tray.quit", &[]), "Sair");
+    }
+
+    #[test]
+    fn english_cannot_be_replaced_by_a_pack_but_french_can_be_amended() {
+        let mut catalogs = Catalogs::builtin();
+        let refused = catalogs
+            .add_pack("en", r#"{"tray.quit": "Exit"}"#)
+            .unwrap_err();
+        assert!(refused.contains("en-GB"), "{refused}");
+        assert!(catalogs.add_pack("EN", r#"{"tray.quit": "Exit"}"#).is_err());
+        assert_eq!(catalogs.translator("en").text("tray.quit", &[]), "Quit");
+        // A regional English is a language of its own.
+        catalogs
+            .add_pack(
+                "en-GB",
+                r#"{"_language": "English (UK)", "tray.quit": "Quit"}"#,
+            )
+            .unwrap();
+        assert_eq!(catalogs.choices().len(), 3);
+        assert!(
+            catalogs
+                .add_pack("fr", r#"{"tray.quit": "Fermer"}"#)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_pack_too_large_is_ignored() {
+        let temp = tempfile::tempdir().unwrap();
+        let big = format!(
+            "{{\"_language\": \"Deutsch\", \"tray.quit\": \"Beenden\"{}}}",
+            " ".repeat(PACK_MAX_BYTES as usize)
+        );
+        std::fs::write(temp.path().join("de.json"), big).unwrap();
+        std::fs::write(temp.path().join("es.json"), r#"{"_language": "Español"}"#).unwrap();
+        let codes: Vec<String> = Catalogs::load(temp.path())
+            .choices()
+            .into_iter()
+            .map(|c| c.code)
+            .collect();
+        assert_eq!(codes, ["en", "fr", "es"]);
     }
 
     #[test]
