@@ -8,13 +8,16 @@ use std::sync::{Arc, mpsc};
 
 use clipper_core::engine::EngineAction;
 use clipper_core::library::{EDITED_WORD, clean_name};
+use clipper_core::screenshot::{decode_png, png_size};
 use clipper_core::settings::{Codec, Track};
 use clipper_edit::{
-    Container, EditError, EditState, ExportPlan, FormatKind, MAX_PRESET_BYTES, Preset, SourceInfo,
-    SourceStamp, analyze, builtin_presets, export, extract_track, filmstrip, import_preset,
-    load_presets, make_proxy, plan_export, waveform,
+    Container, EditError, EditState, ExportPlan, FormatKind, Look, LookError, LookValues,
+    MAX_LOOK_BYTES, MAX_PRESET_BYTES, Overlay, OverlayContent, Preset, SourceInfo, SourceStamp,
+    analyze, builtin_looks, builtin_presets, delete_look, export, extract_track, filmstrip,
+    import_look, import_preset, load_looks, load_presets, make_proxy, parse_look, plan_export,
+    save_look, waveform,
 };
-use clipper_library::{LibraryError, MediaItem, MediaKind};
+use clipper_library::{LibraryError, MediaItem, MediaKind, rename_no_replace};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -293,16 +296,23 @@ fn builtin_name_in(file: &Path) -> Option<String> {
 /// Says once per process that the preset file `path` is left out for
 /// `why` (a new reason is said again). `true`: it was said now.
 fn note_rejected_preset(path: &Path, why: &str) -> bool {
+    note_rejected("preset", path, why)
+}
+
+/// Says once per process that the `kind` file (`preset`, `look`) `path` is
+/// left out for `why` (a new reason is said again). `true`: it was said now.
+fn note_rejected(kind: &'static str, path: &Path, why: &str) -> bool {
     use std::collections::HashSet;
     use std::sync::{Mutex, PoisonError};
-    static NOTED: Mutex<Option<HashSet<(std::path::PathBuf, String)>>> = Mutex::new(None);
+    type Noted = HashSet<(&'static str, std::path::PathBuf, String)>;
+    static NOTED: Mutex<Option<Noted>> = Mutex::new(None);
     let first = NOTED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get_or_insert_with(HashSet::new)
-        .insert((path.to_path_buf(), why.to_owned()));
+        .insert((kind, path.to_path_buf(), why.to_owned()));
     if first {
-        tracing::warn!("preset {} left out: {why}", path.display());
+        tracing::warn!("{kind} {} left out: {why}", path.display());
     }
     first
 }
@@ -596,6 +606,11 @@ fn free_stem(dir: &Path, stem: &str, ext: &str) -> String {
 /// ([`exports::enqueue`], before the share copies that wait): it tells
 /// where it is with [`crate::exports::EDITOR_EXPORT`], and goes on when the
 /// editor closes. Refused while another export of the editor runs or waits.
+///
+/// With overlays (and a picture), the layer the window sent
+/// ([`editor_overlay_put_impl`]) is drawn over the pictures: a copy of it,
+/// deleted once the export ended. A layer missing or of another size than
+/// the copy is refused with the code [`OVERLAY_SIZE`].
 pub(crate) fn editor_export_impl(
     env: Arc<dyn ExportEnv>,
     exporter: Arc<dyn Exporter>,
@@ -603,7 +618,7 @@ pub(crate) fn editor_export_impl(
     edit: &EditState,
     preset: &str,
     name: &str,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     let state = env.app_state();
     let mut plan = editor_plan_impl(state, id, edit, preset)?;
     let asked = clean_name(name).ok_or_else(invalid_name)?;
@@ -623,7 +638,21 @@ pub(crate) fn editor_export_impl(
     let created = std::fs::metadata(&item.path)
         .and_then(|meta| meta.created())
         .ok();
-    exports::enqueue(
+    // An M4A has no picture to draw on.
+    let layer = if plan.has_video && !edit.overlays.is_empty() {
+        Some(overlay_copy(state, id, plan.width, plan.height)?)
+    } else {
+        None
+    };
+    plan.overlay = layer.clone();
+    let on_end = layer.clone().map(|copy| -> exports::OnEnd {
+        Box::new(move |_| {
+            if let Err(e) = std::fs::remove_file(&copy) {
+                tracing::warn!("overlay layer {} not deleted: {e}", copy.display());
+            }
+        })
+    });
+    let queued = exports::enqueue(
         Arc::clone(&env),
         exporter,
         ExportJob {
@@ -635,9 +664,16 @@ pub(crate) fn editor_export_impl(
             created,
             priority: Priority::Editor,
             index,
-            on_end: None,
+            on_end,
         },
-    )?;
+    );
+    if let Err(e) = queued {
+        // Refused: its end is never told.
+        if let Some(copy) = layer {
+            let _ = std::fs::remove_file(copy);
+        }
+        return Err(e.into());
+    }
     Ok(stem)
 }
 
@@ -661,6 +697,388 @@ pub(crate) fn editor_import_preset_impl(
             .map_err(|e| titled(&not_imported(), words::preset(&e)))?;
     }
     Ok(presets_shown(presets(state)))
+}
+
+// Looks.
+
+/// The key of the label of the built-in look named `name` (its name in
+/// `clipper_edit`, frozen in English: edits keep it in `look_name`).
+fn builtin_look_key(name: &str) -> Option<&'static str> {
+    match name {
+        "Neutral" => Some("look.neutral"),
+        "Vivid" => Some("look.vivid"),
+        "Cinema" => Some("look.cinema"),
+        "Cold" => Some("look.cold"),
+        "Warm" => Some("look.warm"),
+        "Black and white" => Some("look.black_and_white"),
+        _ => None,
+    }
+}
+
+/// Whether `name` (trimmed, case aside) is that of a built-in look: its own
+/// name, or its label in any language. A user look of such a name would be
+/// taken for the built-in one: it is left out ([`looks_list_impl`]), and
+/// refused when saved or imported.
+fn is_builtin_look_name(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    builtin_looks().iter().any(|look| {
+        look.name.to_lowercase() == name
+            || builtin_look_key(&look.name).is_some_and(|key| {
+                i18n::every_text(key)
+                    .iter()
+                    .any(|label| label.to_lowercase() == name)
+            })
+    })
+}
+
+/// A look as the window gets it: `name` is what an edit keeps
+/// (`EditState::look_name`), `label` what is shown (a built-in look's in the
+/// language in use).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LookView {
+    pub name: String,
+    pub label: String,
+    pub builtin: bool,
+    pub values: LookValues,
+}
+
+impl LookView {
+    pub(crate) fn of(look: Look) -> LookView {
+        let label = builtin_look_key(&look.name)
+            .filter(|_| look.builtin)
+            .map_or_else(|| look.name.clone(), |key| tr(key, &[]));
+        LookView {
+            name: look.name,
+            label,
+            builtin: look.builtin,
+            values: look.values,
+        }
+    }
+}
+
+/// What `looks_list` answers: the built-in looks, then the user's own.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LooksView {
+    pub looks: Vec<LookView>,
+}
+
+/// The user's looks: `%APPDATA%\Captuwured\looks`.
+fn looks_dir(state: &AppState) -> std::path::PathBuf {
+    state.paths.dir.join("looks")
+}
+
+/// The looks to choose from ([`load_looks`]): the files left out are
+/// logged once per file and reason, a user look named as a built-in one in
+/// any language ([`is_builtin_look_name`]) is left out too.
+pub(crate) fn looks_list_impl(state: &AppState) -> LooksView {
+    let dir = looks_dir(state);
+    let (looks, errors) = load_looks(&dir);
+    for (path, why) in errors {
+        note_rejected("look", &path, &why.to_string());
+    }
+    let looks = looks
+        .into_iter()
+        .filter(|look| {
+            let hidden = !look.builtin && is_builtin_look_name(&look.name);
+            if hidden {
+                let why = format!("the name \"{}\" is that of a built-in look", look.name);
+                note_rejected("look", &dir, &why);
+            }
+            !hidden
+        })
+        .map(LookView::of)
+        .collect();
+    LooksView { looks }
+}
+
+/// `error` of a look, under the title of `key` (« The look wasn't saved »…).
+fn look_refused(key: &str, error: &LookError) -> String {
+    titled(&tr(key, &[]), words::look(error))
+}
+
+/// « Save as a look »: the sliders `values` under `name` (trimmed) in the
+/// user's looks. Refused with the reason: a name empty, taken, or a
+/// built-in look's in any language; a slider out of its range.
+pub(crate) fn look_save_impl(
+    state: &AppState,
+    name: &str,
+    values: LookValues,
+) -> Result<LookView, String> {
+    let name = name.trim();
+    let not_saved = |error: &LookError| look_refused("error.look.not_saved", error);
+    if !name.is_empty() && is_builtin_look_name(name) {
+        return Err(not_saved(&LookError::NameBuiltin(name.into())));
+    }
+    save_look(&looks_dir(state), name, &values)
+        .map(LookView::of)
+        .map_err(|e| not_saved(&e))
+}
+
+/// The name of the look file `file` when it is that of a built-in look in
+/// some language ([`is_builtin_look_name`]). A file that cannot be read or
+/// is no look: `None`, `import_look` says why.
+fn builtin_look_name_in(file: &Path) -> Option<String> {
+    // A larger file is not read.
+    if std::fs::metadata(file).map_or(true, |meta| meta.len() > MAX_LOOK_BYTES) {
+        return None;
+    }
+    let text = std::fs::read_to_string(file).ok()?;
+    let look = parse_look(&text).ok()?;
+    is_builtin_look_name(&look.name).then_some(look.name)
+}
+
+/// « Import a look »: the look file `picked` (`None`: the picker was
+/// cancelled) copied into the user's looks without overwriting any
+/// ([`import_look`]); answers the look. An invalid file, or a name taken
+/// (a built-in look's in any language included), is refused with the
+/// reason and not copied.
+pub(crate) fn look_import_impl(
+    state: &AppState,
+    picked: Option<&Path>,
+) -> Result<Option<LookView>, String> {
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let not_imported = |error: &LookError| look_refused("error.look.not_imported", error);
+    if let Some(name) = builtin_look_name_in(file) {
+        return Err(not_imported(&LookError::NameBuiltin(name)));
+    }
+    import_look(&looks_dir(state), file)
+        .map(|look| Some(LookView::of(look)))
+        .map_err(|e| not_imported(&e))
+}
+
+/// Deletes the user look `name` (its file goes to the recycle bin); a
+/// built-in look, under any of its names, is never deleted.
+pub(crate) fn look_delete_impl(state: &AppState, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    let not_deleted = |error: &LookError| look_refused("error.look.not_deleted", error);
+    if is_builtin_look_name(name) {
+        return Err(not_deleted(&LookError::NameBuiltin(name.into())));
+    }
+    delete_look(&looks_dir(state), name).map_err(|e| not_deleted(&e))
+}
+
+// Overlays.
+
+/// The `code` of the error of an `editor_export` whose overlay layer is
+/// missing or not of the size of the copy: the window draws it again at
+/// the size of the plan, sends it, and asks again.
+pub(crate) const OVERLAY_SIZE: &str = "overlay_size";
+
+/// The largest overlay layer the window may send.
+pub(crate) const MAX_OVERLAY_LAYER_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The largest logo image that may be added or read.
+const MAX_OVERLAY_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// An image of the overlays: its file name (what an overlay keeps) and its
+/// content as a `data:` URL, for the window to draw it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OverlayImage {
+    pub file: String,
+    pub data_url: String,
+}
+
+/// The images of the overlays: `%APPDATA%\Captuwured\overlays`.
+fn overlays_dir(state: &AppState) -> std::path::PathBuf {
+    state.paths.dir.join("overlays")
+}
+
+/// Whether `file` may name an image of the overlays: as an overlay of an
+/// edit accepts it ([`Overlay::validate`]), never a path.
+fn is_overlay_image_name(file: &str) -> bool {
+    Overlay {
+        content: OverlayContent::Image { file: file.into() },
+        x: 0.5,
+        y: 0.5,
+        width: 0.5,
+        opacity: 1.0,
+    }
+    .validate()
+    .is_ok()
+}
+
+/// `bytes` in standard base64, with padding.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let n = (byte(0) << 16) | (byte(1) << 8) | byte(2);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn png_data_url(png: &[u8]) -> String {
+    format!("data:image/png;base64,{}", base64(png))
+}
+
+/// The bytes of the image `path`, refused (its size read first) when larger
+/// than [`MAX_OVERLAY_IMAGE_BYTES`].
+fn read_overlay_image(path: &Path) -> Result<Vec<u8>, String> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| words::io(e.kind()))?
+        .len();
+    if size > MAX_OVERLAY_IMAGE_BYTES {
+        let max = MAX_OVERLAY_IMAGE_BYTES / (1024 * 1024);
+        return Err(tr("error.overlay.image_too_large", &[("max", &max)]));
+    }
+    std::fs::read(path).map_err(|e| words::io(e.kind()))
+}
+
+/// The name an image picked as `file` is stored under: its own, `.png`,
+/// made one [`is_overlay_image_name`] accepts (no `..`).
+fn overlay_image_name(file: &Path) -> String {
+    let mut stem = file
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .replace(':', "_");
+    while stem.contains("..") {
+        stem = stem.replace("..", ".");
+    }
+    let stem = stem.trim().trim_end_matches(['.', ' ']);
+    let stem = if stem.is_empty() { "logo" } else { stem };
+    format!("{stem}.png")
+}
+
+/// Writes `bytes` as `asked`, or ` (2)`, ` (3)`… when that name is taken
+/// (never over a file): through a `.part` file, then renamed.
+fn write_free(asked: &Path, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    for _ in 0..100 {
+        let (path, part) = clipper_core::library::reserve_path(asked).map_err(|e| e.to_string())?;
+        match std::fs::write(&part, bytes).and_then(|()| rename_no_replace(&part, &path)) {
+            Ok(()) => return Ok(path),
+            Err(e) => {
+                let _ = std::fs::remove_file(&part);
+                // Taken between the reservation and the rename: the next.
+                if e.kind() != std::io::ErrorKind::AlreadyExists {
+                    return Err(words::io(e.kind()));
+                }
+            }
+        }
+    }
+    Err(words::io(std::io::ErrorKind::AlreadyExists))
+}
+
+/// « Logo »: the PNG `picked` (`None`: the picker was cancelled), at most
+/// [`MAX_OVERLAY_IMAGE_BYTES`], copied into the images of the overlays
+/// under its name (` (2)`… when taken); answers its name and content.
+pub(crate) fn overlay_image_add_impl(
+    state: &AppState,
+    picked: Option<&Path>,
+) -> Result<Option<OverlayImage>, String> {
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let not_added = |why: String| titled(&tr("error.overlay.image_not_added", &[]), why);
+    let png = read_overlay_image(file).map_err(not_added)?;
+    if decode_png(&png).is_err() {
+        return Err(not_added(tr("error.overlay.image_not_png", &[])));
+    }
+    let dir = overlays_dir(state);
+    std::fs::create_dir_all(&dir).map_err(|e| not_added(words::io(e.kind())))?;
+    let path = write_free(&dir.join(overlay_image_name(file)), &png).map_err(not_added)?;
+    Ok(Some(OverlayImage {
+        file: path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        data_url: png_data_url(&png),
+    }))
+}
+
+/// The image `file` of the overlays as a `data:` URL. A name that is not
+/// that of a file of the folder (a path, `..`, a drive, a stream) is
+/// refused.
+pub(crate) fn overlay_image_read_impl(state: &AppState, file: &str) -> Result<String, String> {
+    if !is_overlay_image_name(file) {
+        return Err(tr("error.overlay.image_name", &[("name", &file)]));
+    }
+    read_overlay_image(&overlays_dir(state).join(file))
+        .map(|png| png_data_url(&png))
+        .map_err(|why| titled(&tr("error.overlay.image_unreadable", &[]), why))
+}
+
+/// The overlay layer drawn by the window (a PNG of the size of the copy,
+/// at most [`MAX_OVERLAY_LAYER_BYTES`]), kept in the folder of the session
+/// for the exports to come; an empty `png` removes it.
+pub(crate) fn editor_overlay_put_impl(state: &AppState, png: &[u8]) -> Result<(), String> {
+    let path = lock(&state.editor)
+        .session
+        .as_ref()
+        .map(EditorSession::overlay_layer)
+        .ok_or_else(not_open)?;
+    let not_saved = |e: std::io::Error| {
+        titled(
+            &tr("error.overlay.layer_not_saved", &[]),
+            words::io(e.kind()),
+        )
+    };
+    if png.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(not_saved(e)),
+            _ => Ok(()),
+        };
+    }
+    if png.len() as u64 > MAX_OVERLAY_LAYER_BYTES {
+        let max = MAX_OVERLAY_LAYER_BYTES / (1024 * 1024);
+        return Err(tr("error.overlay.layer_too_large", &[("max", &max)]));
+    }
+    decode_png(png).map_err(|e| titled(&tr("error.overlay.layer_invalid", &[]), e))?;
+    let part = path.with_extension("png.part");
+    let written = std::fs::write(&part, png).and_then(|()| std::fs::rename(&part, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written.map_err(not_saved)
+}
+
+/// A copy of the overlay layer of the session of the clip `id`, for an
+/// export of `width`×`height`: in the editor folder beside the sessions,
+/// so that an export that goes on once the editor is closed still finds
+/// it; the caller deletes it once the export ended. A layer missing or of
+/// another size (drawn before the crop, the format or the preset changed):
+/// [`OVERLAY_SIZE`], never a stretched layer.
+fn overlay_copy(
+    state: &AppState,
+    id: i64,
+    width: u32,
+    height: u32,
+) -> Result<std::path::PathBuf, CommandError> {
+    let layer = lock(&state.editor)
+        .session
+        .as_ref()
+        .filter(|session| session.media_id == id)
+        .map(EditorSession::overlay_layer)
+        .ok_or_else(not_open)?;
+    let stale = || CommandError::coded(OVERLAY_SIZE, tr("error.overlay.size", &[]));
+    let failed = |e: std::io::Error| titled(&tr("error.export.failed", &[]), words::io(e.kind()));
+    let png = match std::fs::read(&layer) {
+        Ok(png) => png,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(stale()),
+        Err(e) => return Err(failed(e).into()),
+    };
+    if png_size(&png) != Some((width, height)) {
+        return Err(stale());
+    }
+    let copy = state
+        .editor_dir
+        .join(format!("overlay-{}.png", editor::new_token()));
+    std::fs::write(&copy, &png).map_err(|e| {
+        let _ = std::fs::remove_file(&copy);
+        CommandError::from(failed(e))
+    })?;
+    Ok(copy)
 }
 
 /// Makes a preview proxy ([`make_proxy`], or a fake in the tests).
@@ -843,6 +1261,114 @@ pub async fn editor_import_preset(app: AppHandle) -> Result<Vec<Preset>, String>
     .await
 }
 
+/// The file picker of Windows over the main window, one file of the
+/// extensions `extensions`; `None` when cancelled.
+fn pick_file(
+    app: &AppHandle,
+    title: String,
+    filter: String,
+    extensions: &[&str],
+) -> Result<Option<std::path::PathBuf>, String> {
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter(filter, extensions);
+    if let Some(window) = app.get_webview_window(MAIN.label) {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog
+        .blocking_pick_file()
+        .map(|file| file.into_path().map_err(|e| e.to_string()))
+        .transpose()
+}
+
+#[tauri::command]
+pub async fn looks_list(app: AppHandle) -> Result<LooksView, String> {
+    blocking(app, |app| Ok(looks_list_impl(&app.state::<AppState>()))).await
+}
+
+#[tauri::command]
+pub async fn look_save(
+    app: AppHandle,
+    name: String,
+    values: LookValues,
+) -> Result<LookView, String> {
+    blocking(app, move |app| {
+        look_save_impl(&app.state::<AppState>(), &name, values)
+    })
+    .await
+}
+
+/// The file picker of Windows (`.toml`), then [`look_import_impl`];
+/// cancelled: `None`.
+#[tauri::command]
+pub async fn look_import(app: AppHandle) -> Result<Option<LookView>, String> {
+    blocking(app, |app| {
+        let picked = pick_file(
+            app,
+            tr("look.import.title", &[]),
+            tr("look.import.filter", &[]),
+            &["toml"],
+        )
+        .map_err(|e| titled(&tr("error.look.not_imported", &[]), e))?;
+        look_import_impl(&app.state::<AppState>(), picked.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn look_delete(app: AppHandle, name: String) -> Result<(), String> {
+    blocking(app, move |app| {
+        look_delete_impl(&app.state::<AppState>(), &name)
+    })
+    .await
+}
+
+/// The file picker of Windows (`.png`), then [`overlay_image_add_impl`];
+/// cancelled: `None`.
+#[tauri::command]
+pub async fn overlay_image_add(app: AppHandle) -> Result<Option<OverlayImage>, String> {
+    blocking(app, |app| {
+        let picked = pick_file(
+            app,
+            tr("overlay.image.title", &[]),
+            tr("overlay.image.filter", &[]),
+            &["png"],
+        )
+        .map_err(|e| titled(&tr("error.overlay.image_not_added", &[]), e))?;
+        overlay_image_add_impl(&app.state::<AppState>(), picked.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn overlay_image_read(app: AppHandle, file: String) -> Result<String, String> {
+    blocking(app, move |app| {
+        overlay_image_read_impl(&app.state::<AppState>(), &file)
+    })
+    .await
+}
+
+/// The overlay layer as the raw body of the request (a `Uint8Array` on the
+/// page side), then [`editor_overlay_put_impl`].
+#[tauri::command]
+pub async fn editor_overlay_put(
+    app: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let png: Vec<u8> = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+        // A body sent as JSON: an array of bytes.
+        tauri::ipc::InvokeBody::Json(value) => serde_json::from_value(value.clone())
+            .map_err(|e| titled(&tr("error.overlay.layer_invalid", &[]), e))?,
+    };
+    blocking(app, move |app| {
+        editor_overlay_put_impl(&app.state::<AppState>(), &png)
+    })
+    .await
+}
+
 /// Answers once the proxy is made (it may take longer than the clip
 /// lasts), on Tauri's blocking pool; the progress comes as events.
 #[tauri::command]
@@ -864,7 +1390,7 @@ pub async fn editor_export(
     state: EditState,
     preset: String,
     name: String,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     blocking(app, move |app| {
         let env: Arc<dyn ExportEnv> = Arc::new(app.clone());
         editor_export_impl(env, Arc::new(export), id, &state, &preset, &name)
@@ -1949,6 +2475,369 @@ pub(crate) mod tests {
         fn buffer(&self) -> &dyn BufferWatch {
             &NO_BUFFER
         }
+    }
+
+    /// A state with an empty library, for the commands that need no clip.
+    fn bare_state(temp: &Path) -> AppState {
+        clipper_core::init().unwrap();
+        let root = temp.join("lib");
+        std::fs::create_dir_all(&root).unwrap();
+        state_with_library(temp, &root)
+    }
+
+    #[test]
+    fn looks_list_has_the_builtins_translated_then_user_looks() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = bare_state(temp.path());
+        // No folder yet: the built-in looks alone.
+        assert_eq!(looks_list_impl(&state).looks.len(), 6);
+        let dir = state.paths.dir.join("looks");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("moody.toml"), "name = \"Moody\"\ncontrast = 0.3\n").unwrap();
+        // Named as a built-in look in French: left out.
+        std::fs::write(dir.join("froid.toml"), "name = \"Froid\"\n").unwrap();
+        std::fs::write(dir.join("nb.toml"), "name = \"NOIR ET BLANC\"\n").unwrap();
+        // Not a look: left out.
+        std::fs::write(dir.join("bad.toml"), "name = \"Bad\"\ngrain = 3\n").unwrap();
+
+        let view = looks_list_impl(&state);
+        let shown: Vec<(&str, &str, bool)> = view
+            .looks
+            .iter()
+            .map(|look| (look.name.as_str(), look.label.as_str(), look.builtin))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Neutral", "Neutral", true),
+                ("Vivid", "Vivid", true),
+                ("Cinema", "Cinema", true),
+                ("Cold", "Cold", true),
+                ("Warm", "Warm", true),
+                ("Black and white", "Black and white", true),
+                ("Moody", "Moody", false),
+            ]
+        );
+        assert_eq!(view.looks[1].values, builtin_looks()[1].values);
+        assert_eq!(view.looks[6].values.contrast, 0.3);
+
+        // In French: the labels change, the names stay those of the edits.
+        crate::i18n::set_language("fr");
+        let french = looks_list_impl(&state);
+        let labels: Vec<&str> = french.looks.iter().map(|l| l.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Neutre",
+                "Vif",
+                "Cinéma",
+                "Froid",
+                "Chaud",
+                "Noir et blanc",
+                "Moody"
+            ]
+        );
+        assert_eq!(french.looks[2].name, "Cinema");
+        crate::i18n::set_language("en");
+
+        assert_eq!(
+            serde_json::to_value(&view.looks[6]).unwrap()["label"],
+            "Moody"
+        );
+    }
+
+    #[test]
+    fn a_look_named_like_a_builtin_in_french_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = bare_state(temp.path());
+        let dir = state.paths.dir.join("looks");
+        let values = LookValues {
+            contrast: 0.2,
+            ..LookValues::default()
+        };
+        let files = || std::fs::read_dir(&dir).map_or(0, |entries| entries.count());
+
+        assert_eq!(
+            look_save_impl(&state, "Noir et blanc", values).unwrap_err(),
+            "The look wasn't saved: the name “Noir et blanc” is that of a built-in look"
+        );
+        assert_eq!(
+            look_save_impl(&state, "  cinéma ", values).unwrap_err(),
+            "The look wasn't saved: the name “cinéma” is that of a built-in look"
+        );
+        assert_eq!(
+            look_save_impl(&state, "VIVID", values).unwrap_err(),
+            "The look wasn't saved: the name “VIVID” is that of a built-in look"
+        );
+        let picked = temp.path().join("picked.toml");
+        std::fs::write(&picked, "name = \"Chaud\"\nvibrance = 0.5\n").unwrap();
+        assert_eq!(
+            look_import_impl(&state, Some(&picked)).unwrap_err(),
+            "The look wasn't imported: the name “Chaud” is that of a built-in look"
+        );
+        assert_eq!(
+            look_delete_impl(&state, "Neutre").unwrap_err(),
+            "The look wasn't deleted: the name “Neutre” is that of a built-in look"
+        );
+        crate::i18n::set_language("fr");
+        assert_eq!(
+            look_save_impl(&state, "Warm", values).unwrap_err(),
+            "Le look n'a pas été enregistré : le nom « Warm » est celui d'un look intégré"
+        );
+        crate::i18n::set_language("en");
+        assert_eq!(files(), 0, "nothing written");
+
+        // A free name is saved, listed, and taken from then on.
+        let saved = look_save_impl(&state, "Moody", values).unwrap();
+        assert_eq!(
+            saved,
+            LookView {
+                name: "Moody".into(),
+                label: "Moody".into(),
+                builtin: false,
+                values,
+            }
+        );
+        assert_eq!(looks_list_impl(&state).looks.last(), Some(&saved));
+        assert_eq!(
+            look_save_impl(&state, "moody", values).unwrap_err(),
+            "The look wasn't saved: the name “moody” is already taken"
+        );
+        let wild = LookValues {
+            grain: 2.0,
+            ..values
+        };
+        assert_eq!(
+            look_save_impl(&state, "Wild", wild).unwrap_err(),
+            "The look wasn't saved: grain: between 0 and 1"
+        );
+        assert_eq!(
+            look_save_impl(&state, " ", values).unwrap_err(),
+            "The look wasn't saved: the name is empty"
+        );
+
+        // Imported under another name: copied and answered.
+        std::fs::write(&picked, "name = \"Night\"\nexposure = -0.5\n").unwrap();
+        let night = look_import_impl(&state, Some(&picked)).unwrap().unwrap();
+        assert_eq!((night.name.as_str(), night.builtin), ("Night", false));
+        assert_eq!(night.values.exposure, -0.5);
+        assert_eq!(files(), 2);
+        // The picker cancelled.
+        assert_eq!(look_import_impl(&state, None).unwrap(), None);
+        assert_eq!(
+            look_delete_impl(&state, "Nothing").unwrap_err(),
+            "The look wasn't deleted: no look is named “Nothing”"
+        );
+    }
+
+    #[test]
+    fn an_overlay_image_name_with_a_path_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = bare_state(temp.path());
+        let dir = state.paths.dir.join("overlays");
+        write_png(&dir.join("logo.png"));
+        write_png(&state.paths.dir.join("secret.png"));
+        for bad in [
+            "",
+            "..",
+            "../secret.png",
+            "..\\secret.png",
+            "a/logo.png",
+            "C:secret.png",
+            "logo.png:stream",
+            "x\\..\\logo.png",
+        ] {
+            assert_eq!(
+                overlay_image_read_impl(&state, bad).unwrap_err(),
+                format!("“{bad}” isn't the name of an overlay image"),
+                "{bad}"
+            );
+        }
+        let logo = std::fs::read(dir.join("logo.png")).unwrap();
+        assert_eq!(
+            overlay_image_read_impl(&state, "logo.png").unwrap(),
+            format!("data:image/png;base64,{}", base64(&logo))
+        );
+        let missing = overlay_image_read_impl(&state, "gone.png").unwrap_err();
+        assert!(
+            missing.starts_with("The image can't be read: "),
+            "{missing}"
+        );
+
+        // Added: copied beside the others under a free name.
+        let picked = temp.path().join("picked");
+        write_png(&picked.join("logo.png"));
+        let added = overlay_image_add_impl(&state, Some(&picked.join("logo.png")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(added.file, "logo (2).png");
+        assert_eq!(
+            added.data_url,
+            overlay_image_read_impl(&state, "logo (2).png").unwrap()
+        );
+        // A name that would be refused once stored is made one.
+        write_png(&picked.join("my..logo.PNG"));
+        let dotted = overlay_image_add_impl(&state, Some(&picked.join("my..logo.PNG")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(dotted.file, "my.logo.png");
+        // Not a PNG: refused, nothing copied.
+        std::fs::write(picked.join("fake.png"), b"not a png").unwrap();
+        assert_eq!(
+            overlay_image_add_impl(&state, Some(&picked.join("fake.png"))).unwrap_err(),
+            "The image wasn't added: only PNG images can be used"
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        assert_eq!(overlay_image_add_impl(&state, None).unwrap(), None);
+    }
+
+    #[test]
+    fn base64_is_the_standard_one() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"M"), "TQ==");
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"Man"), "TWFu");
+        assert_eq!(base64(&[0xFB, 0xFF, 0xBF]), "+/+/");
+    }
+
+    /// A PNG of `width`×`height`.
+    fn layer(width: u32, height: u32) -> Vec<u8> {
+        clipper_core::screenshot::encode_png(&clipper_core::screenshot::BgraImage {
+            width,
+            height,
+            data: vec![200; (width * height * 4) as usize],
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn an_overlay_layer_of_the_wrong_size_is_refused_at_export() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let id = clips[0].id;
+        let view = load(&state, id).unwrap();
+        let session = session_dir(&state);
+        let editor_dir = state.editor_dir.clone();
+        let mut edit = view.state.clone();
+        edit.quality = Quality::Precise;
+        edit.overlays = vec![Overlay {
+            content: OverlayContent::GameDate,
+            x: 0.5,
+            y: 0.9,
+            width: 0.3,
+            opacity: 1.0,
+        }];
+        // The plan tells the window the size to draw the layer at.
+        let plan = editor_plan_impl(&state, id, &edit, "Original").unwrap();
+        assert_eq!((plan.width, plan.height), (320, 180));
+        let planned = serde_json::to_value(PlanView::of(plan)).unwrap();
+        assert_eq!(
+            (planned["width"].as_u64(), planned["height"].as_u64()),
+            (Some(320), Some(180))
+        );
+
+        let env = Arc::new(QuietEnv {
+            state,
+            events: Recorder::default(),
+        });
+        // What the export was given as its layer.
+        let given: Arc<std::sync::Mutex<Vec<Option<Vec<u8>>>>> = Arc::default();
+        let seen = Arc::clone(&given);
+        let copy = move |source: &Path,
+                         _: &SourceInfo,
+                         plan: &ExportPlan,
+                         out_dir: &Path,
+                         _: &AtomicBool,
+                         _: &mut dyn FnMut(f32)|
+              -> Result<std::path::PathBuf, EditError> {
+            let layer = plan
+                .overlay
+                .as_ref()
+                .map(|path| std::fs::read(path).unwrap());
+            seen.lock().unwrap().push(layer);
+            let path = out_dir.join(format!("{}.mp4", plan.file_stem));
+            std::fs::copy(source, &path)?;
+            Ok(path)
+        };
+        let exporter: Arc<dyn Exporter> = Arc::new(copy);
+        let export = |edit: &EditState, name: &str| {
+            let env_dyn: Arc<dyn ExportEnv> = Arc::clone(&env) as Arc<dyn ExportEnv>;
+            let started =
+                editor_export_impl(env_dyn, Arc::clone(&exporter), id, edit, "Original", name);
+            env.state.exports.join();
+            started
+        };
+        let stale = |result: Result<String, CommandError>| {
+            let error = result.unwrap_err();
+            assert_eq!(error.code, Some(OVERLAY_SIZE), "{error:?}");
+            assert_eq!(
+                error.message,
+                "The overlay layer doesn't fit the size of the copy any more"
+            );
+        };
+
+        // No layer sent yet.
+        stale(export(&edit, "none"));
+        // A layer drawn for another size (before the format changed).
+        editor_overlay_put_impl(&env.state, &layer(64, 36)).unwrap();
+        assert!(session.join("overlay.png").is_file());
+        stale(export(&edit, "small"));
+        assert!(given.lock().unwrap().is_empty(), "nothing exported");
+
+        // The layer of the right size: given to the export, on a copy that
+        // is gone once it ended.
+        let right = layer(320, 180);
+        editor_overlay_put_impl(&env.state, &right).unwrap();
+        export(&edit, "right").unwrap();
+        assert_eq!(given.lock().unwrap().pop(), Some(Some(right.clone())));
+        let left: Vec<_> = std::fs::read_dir(&editor_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left.len(), 1, "the session folder alone: {left:?}");
+
+        // The crop changes after the layer was drawn: refused.
+        let mut cropped = edit.clone();
+        cropped.format = Format::Original {
+            crop: Some(clipper_edit::Rect {
+                x: 0,
+                y: 0,
+                w: 160,
+                h: 90,
+            }),
+        };
+        stale(export(&cropped, "cropped"));
+        editor_overlay_put_impl(&env.state, &layer(160, 90)).unwrap();
+        export(&cropped, "cropped").unwrap();
+
+        // An M4A has no picture: no layer needed.
+        editor_overlay_put_impl(&env.state, &[]).unwrap();
+        assert!(
+            !session.join("overlay.png").exists(),
+            "an empty body removes it"
+        );
+        let mut sound = edit.clone();
+        sound.container = Container::M4a;
+        export(&sound, "sound").unwrap();
+        assert_eq!(given.lock().unwrap().pop(), Some(None));
+        // No overlay: no layer either.
+        let mut plain = edit.clone();
+        plain.overlays.clear();
+        export(&plain, "plain").unwrap();
+        assert_eq!(given.lock().unwrap().pop(), Some(None));
+
+        // What is not a PNG, or is too large, is refused.
+        let error = editor_overlay_put_impl(&env.state, b"not a png").unwrap_err();
+        assert!(
+            error.starts_with("The overlay layer isn't a valid PNG"),
+            "{error}"
+        );
+        let huge = vec![0u8; (MAX_OVERLAY_LAYER_BYTES + 1) as usize];
+        assert_eq!(
+            editor_overlay_put_impl(&env.state, &huge).unwrap_err(),
+            "The overlay layer is too large (64 MiB at most)"
+        );
+        assert!(!session.join("overlay.png").exists());
     }
 
     #[test]

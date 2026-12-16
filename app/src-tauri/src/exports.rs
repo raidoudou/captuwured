@@ -961,7 +961,7 @@ mod tests {
             "Original"
         };
         let env: Arc<dyn ExportEnv> = Arc::clone(env) as Arc<dyn ExportEnv>;
-        editor_export_impl(env, Arc::new(exporter), id, edit, preset, name)
+        editor_export_impl(env, Arc::new(exporter), id, edit, preset, name).map_err(|e| e.message)
     }
 
     /// An export that says it is half done and copies the clip.
@@ -1885,7 +1885,7 @@ mod tests {
         let env_dyn: Arc<dyn ExportEnv> = Arc::clone(&env) as Arc<dyn ExportEnv>;
         let wrong = editor_export_impl(env_dyn, Arc::new(quick), clip.id, &edit, "Original", "x")
             .unwrap_err();
-        assert!(wrong.contains("Original"), "{wrong}");
+        assert!(wrong.message.contains("Original"), "{wrong}");
         assert!(env.phases().is_empty());
     }
 

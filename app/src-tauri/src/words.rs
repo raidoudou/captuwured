@@ -5,7 +5,7 @@
 
 use std::io::ErrorKind;
 
-use clipper_edit::{EditError, MIN_KEPT_MS, PlanWarning, PresetError, ShareRefusal};
+use clipper_edit::{EditError, LookError, MIN_KEPT_MS, PlanWarning, PresetError, ShareRefusal};
 use clipper_library::AssignKept;
 use clipper_upload::fireshare::PublicError;
 use clipper_upload::secrets::{SecretAction, SecretError};
@@ -281,6 +281,25 @@ pub(crate) fn preset(error: &PresetError) -> String {
         ),
         PresetError::Unreadable(detail) => tr("error.preset.unreadable", &[("detail", detail)]),
         PresetError::NotWritten(detail) => tr("error.preset.not_written", &[("detail", detail)]),
+    }
+}
+
+/// Why a look is refused, or could not be saved, imported or deleted.
+pub(crate) fn look(error: &LookError) -> String {
+    match error {
+        LookError::TooLarge { size, max_kib } => {
+            tr("error.look.too_large", &[("size", size), ("max", max_kib)])
+        }
+        LookError::Toml(detail) => tr("error.look.toml", &[("detail", detail)]),
+        LookError::OutOfRange { field, min, max } => tr(
+            "error.look.out_of_range",
+            &[("field", field), ("min", min), ("max", max)],
+        ),
+        LookError::EmptyName => tr("error.look.empty_name", &[]),
+        LookError::NameTaken(name) => tr("error.look.name_taken", &[("name", name)]),
+        LookError::NameBuiltin(name) => tr("error.look.name_builtin", &[("name", name)]),
+        LookError::NotFound(name) => tr("error.look.not_found", &[("name", name)]),
+        LookError::Io(detail) => tr("error.look.io", &[("detail", detail)]),
     }
 }
 
@@ -837,6 +856,65 @@ mod tests {
         assert_eq!(
             preset(&PresetError::Toml("expected `=`, line 1, column 6".into())),
             "TOML invalide : expected `=`, line 1, column 6"
+        );
+        set_language("en");
+    }
+
+    #[test]
+    fn a_refused_look_says_why() {
+        let cases = [
+            (
+                LookError::TooLarge {
+                    size: 70_000,
+                    max_kib: 64,
+                },
+                "file too big (70000 bytes): a look is 64 KiB at most",
+            ),
+            (
+                LookError::Toml("expected `=`, line 1, column 6".into()),
+                "invalid TOML: expected `=`, line 1, column 6",
+            ),
+            (
+                LookError::OutOfRange {
+                    field: "exposure",
+                    min: -2.0,
+                    max: 2.0,
+                },
+                "exposure: between -2 and 2",
+            ),
+            (LookError::EmptyName, "the name is empty"),
+            (
+                LookError::NameTaken("Moody".into()),
+                "the name “Moody” is already taken",
+            ),
+            (
+                LookError::NameBuiltin("Vif".into()),
+                "the name “Vif” is that of a built-in look",
+            ),
+            (
+                LookError::NotFound("Moody".into()),
+                "no look is named “Moody”",
+            ),
+            (
+                LookError::Io("Access is denied.".into()),
+                "file error: Access is denied.",
+            ),
+        ];
+        for (error, text) in cases {
+            assert_eq!(look(&error), text);
+        }
+        set_language("fr");
+        assert_eq!(
+            look(&LookError::OutOfRange {
+                field: "temperature",
+                min: 2000.0,
+                max: 12000.0,
+            }),
+            "temperature : entre 2000 et 12000"
+        );
+        assert_eq!(
+            look(&LookError::NameTaken("Moody".into())),
+            "le nom « Moody » est déjà pris"
         );
         set_language("en");
     }

@@ -1,0 +1,109 @@
+{
+  "looks": [
+    {
+      "builtin": true,
+      "label": "Neutral",
+      "name": "Neutral",
+      "values": {
+        "contrast": 0.0,
+        "exposure": 0.0,
+        "grain": 0.0,
+        "saturation": 0.0,
+        "sharpness": 0.0,
+        "temperature": 6500.0,
+        "vibrance": 0.0,
+        "vignette": 0.0
+      }
+    },
+    {
+      "builtin": true,
+      "label": "Vivid",
+      "name": "Vivid",
+      "values": {
+        "contrast": 0.15,
+        "exposure": 0.0,
+        "grain": 0.0,
+        "saturation": 0.2,
+        "sharpness": 0.3,
+        "temperature": 6500.0,
+        "vibrance": 0.3,
+        "vignette": 0.0
+      }
+    },
+    {
+      "builtin": true,
+      "label": "Cinema",
+      "name": "Cinema",
+      "values": {
+        "contrast": 0.2,
+        "exposure": 0.0,
+        "grain": 0.15,
+        "saturation": -0.1,
+        "sharpness": 0.0,
+        "temperature": 6500.0,
+        "vibrance": 0.0,
+        "vignette": 0.35
+      }
+    },
+    {
+      "builtin": true,
+      "label": "Cold",
+      "name": "Cold",
+      "values": {
+        "contrast": 0.0,
+        "exposure": 0.0,
+        "grain": 0.0,
+        "saturation": -0.05,
+        "sharpness": 0.0,
+        "temperature": 8500.0,
+        "vibrance": 0.0,
+        "vignette": 0.0
+      }
+    },
+    {
+      "builtin": true,
+      "label": "Warm",
+      "name": "Warm",
+      "values": {
+        "contrast": 0.0,
+        "exposure": 0.0,
+        "grain": 0.0,
+        "saturation": 0.0,
+        "sharpness": 0.0,
+        "temperature": 4800.0,
+        "vibrance": 0.15,
+        "vignette": 0.0
+      }
+    },
+    {
+      "builtin": true,
+      "label": "Black and white",
+      "name": "Black and white",
+      "values": {
+        "contrast": 0.2,
+        "exposure": 0.0,
+        "grain": 0.1,
+        "saturation": -1.0,
+        "sharpness": 0.0,
+        "temperature": 6500.0,
+        "vibrance": 0.0,
+        "vignette": 0.0
+      }
+    },
+    {
+      "builtin": false,
+      "label": "Moody",
+      "name": "Moody",
+      "values": {
+        "contrast": 0.3,
+        "exposure": 0.0,
+        "grain": 0.0,
+        "saturation": -0.2,
+        "sharpness": 0.0,
+        "temperature": 6500.0,
+        "vibrance": 0.0,
+        "vignette": 0.25
+      }
+    }
+  ]
+}

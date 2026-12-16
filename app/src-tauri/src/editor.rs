@@ -133,7 +133,18 @@ impl EditFile {
     }
 }
 
+/// The overlay layer of a session: a transparent PNG of the size of the
+/// copy, drawn by the window and sent with `editor_overlay_put`. Not served
+/// by the `edit` protocol: only the export reads it.
+pub const OVERLAY_LAYER: &str = "overlay.png";
+
 impl EditorSession {
+    /// Where the overlay layer of the session is ([`OVERLAY_LAYER`]; it may
+    /// not exist).
+    pub fn overlay_layer(&self) -> PathBuf {
+        self.dir.join(OVERLAY_LAYER)
+    }
+
     /// Where `file` is on the disk (it may not exist).
     pub fn path(&self, file: EditFile) -> PathBuf {
         match file {

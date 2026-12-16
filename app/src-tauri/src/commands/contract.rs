@@ -20,11 +20,11 @@ use serde::Serialize;
 
 use clipper_core::settings::Track;
 use clipper_edit::{
-    EditState, FormatKind, SourceInfo, SourceStamp, SourceTrack, builtin_preset, builtin_presets,
-    plan_export,
+    EditState, FormatKind, LookValues, SourceInfo, SourceStamp, SourceTrack, builtin_looks,
+    builtin_preset, builtin_presets, plan_export,
 };
 
-use super::editor::{EditorView, TrackView};
+use super::editor::{EditorView, LookView, LooksView, TrackView};
 use super::engine::RunningProgram;
 use super::library::{AssignResult, DeleteResult, GameTile, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
@@ -188,6 +188,24 @@ fn export_plan() -> super::editor::PlanView {
     )
     .map(super::editor::PlanView::of)
     .unwrap()
+}
+
+/// What `looks_list` answers: the built-in looks (labels in English), then
+/// one of the user's.
+fn looks_view() -> LooksView {
+    let mut looks: Vec<LookView> = builtin_looks().into_iter().map(LookView::of).collect();
+    looks.push(LookView {
+        name: "Moody".into(),
+        label: "Moody".into(),
+        builtin: false,
+        values: LookValues {
+            contrast: 0.3,
+            saturation: -0.2,
+            vignette: 0.25,
+            ..LookValues::default()
+        },
+    });
+    LooksView { looks }
 }
 
 /// A share of [`clip`] to Fireshare, done, the video left private: a line
@@ -484,6 +502,7 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
             "presets",
             json(super::editor::presets_shown(builtin_presets())),
         ),
+        ("looks_view", json(looks_view())),
         // The error of a command that tells it by a code (`editor_load`).
         (
             "command_error",
@@ -548,6 +567,37 @@ fn the_fixtures_of_the_front_are_the_rust_types_serialized() {
         stale.is_empty(),
         "fixtures out of date: {stale:?} (UPDATE_FIXTURES=1 cargo test -p captuwured rewrites them)"
     );
+}
+
+#[test]
+fn an_edit_state_with_every_new_field_round_trips() {
+    // Written by the tests of `clipper-edit`.
+    let text = std::fs::read_to_string(fixtures_dir().join("edit-state.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for field in [
+        "look",
+        "look_name",
+        "fade_in_ms",
+        "fade_out_ms",
+        "normalize",
+        "speeds",
+        "overlays",
+    ] {
+        assert!(
+            json.get(field).is_some(),
+            "{field} missing from the fixture"
+        );
+    }
+    let state: EditState = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&state).unwrap(), json);
+    assert!(!state.look.is_neutral());
+    assert_eq!(state.look_name.as_deref(), Some("Vivid"));
+    assert_eq!((state.fade_in_ms, state.fade_out_ms), (500, 1000));
+    assert!(state.normalize);
+    assert_eq!(state.speeds.len(), 1);
+    assert_eq!(state.overlays.len(), 3);
+    // As the window sends it back: the same once made consistent.
+    assert_eq!(state.clone().validate().unwrap(), state);
 }
 
 #[test]
@@ -651,6 +701,23 @@ fn the_values_the_front_relies_on() {
         sharing["uploaders"][0]["secrets"],
         serde_json::json!(["Authorization"])
     );
+
+    let looks = all["looks_view"]["looks"].as_array().unwrap();
+    assert_eq!(looks.len(), 7);
+    assert_eq!(
+        looks[5],
+        serde_json::json!({
+            "name": "Black and white",
+            "label": "Black and white",
+            "builtin": true,
+            "values": {
+                "exposure": 0.0, "contrast": 0.2, "saturation": -1.0, "vibrance": 0.0,
+                "temperature": 6500.0, "sharpness": 0.0, "vignette": 0.0, "grain": 0.1
+            }
+        })
+    );
+    assert_eq!(looks[6]["builtin"], false);
+    assert_eq!(super::editor::OVERLAY_SIZE, "overlay_size");
 
     let event = &all["export_event"];
     assert_eq!(event["phase"], "done");

@@ -334,4 +334,10 @@ describe('refusal', () => {
     speak('fr')
     expect(refusal('Réglage refusé', 'invalid edit')).toBe('Réglage refusé : invalid edit')
   })
+
+  it('reads the text of a command error', () => {
+    expect(refusal('Export refused', { code: null, message: 'An export is already running' })).toBe(
+      'Export refused: An export is already running',
+    )
+  })
 })

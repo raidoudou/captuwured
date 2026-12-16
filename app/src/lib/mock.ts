@@ -9,10 +9,11 @@
 import enCatalog from '../../locales/en.json'
 import frCatalog from '../../locales/fr.json'
 import { keptMs, keptRanges } from '../editor/edit'
-import type { Backend, Unlisten } from './api'
+import type { Backend, InvokeArgs, Unlisten } from './api'
 import editorViewFixture from './fixtures/editor_view.json'
 import engineStatusFixture from './fixtures/engine_status.json'
 import exportPlanFixture from './fixtures/export_plan.json'
+import looksViewFixture from './fixtures/looks_view.json'
 import mediaItemFixture from './fixtures/media_item.json'
 import profilesViewFixture from './fixtures/profiles_view.json'
 import settingsViewFixture from './fixtures/settings_view.json'
@@ -39,10 +40,14 @@ import type {
   LanguageView,
   LibraryQuery,
   LibraryRescan,
+  LooksView,
+  LookValues,
+  LookView,
   MediaItem,
   Move,
   MoveProgress,
   MoveReport,
+  OverlayImage,
   Page,
   Preset,
   ProfileOverrides,
@@ -333,6 +338,45 @@ const IMPORTED: Preset = {
   video_bitrate_bps: 12_000_000,
   max_duration_s: 60,
   audio: 'mix_only',
+}
+
+/// The looks: those of the fixture (the built-in ones, then « Moody »);
+/// « Importer… » adds « Night » (once: then its name is taken).
+const looks: LookView[] = clone(looksViewFixture.looks as LookView[])
+const IMPORTED_LOOK: LookView = {
+  name: 'Night',
+  label: 'Night',
+  builtin: false,
+  values: { ...looks[0].values, exposure: -0.5, temperature: 8000 },
+}
+/// The labels of the built-in looks in French, refused as names too.
+const FRENCH_LOOKS = ['neutral', 'vivid', 'cinema', 'cold', 'warm', 'black_and_white'].map((key) =>
+  String((frCatalog as Record<string, string>)[`look.${key}`]).toLowerCase(),
+)
+
+/// Whether `name` is a built-in look's, in any language.
+function isBuiltinLook(name: string): boolean {
+  const lower = name.toLowerCase()
+  return (
+    FRENCH_LOOKS.includes(lower) ||
+    looks.some((l) => l.builtin && (l.name.toLowerCase() === lower || l.label.toLowerCase() === lower))
+  )
+}
+
+/// The overlay images added, by file name: all the same transparent pixel.
+const overlayImages = new Map<string, string>()
+const TINY_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+/// The size of the overlay layer sent (`editor_overlay_put`); `null`: none.
+let overlayLayer: { width: number; height: number } | null = null
+
+/// `(width, height)` of a PNG, read in its header; `null`: not a PNG.
+function pngSize(png: Uint8Array): { width: number; height: number } | null {
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  if (png.length < 24 || signature.some((byte, i) => png[i] !== byte)) return null
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength)
+  return { width: view.getUint32(16), height: view.getUint32(20) }
 }
 
 /// The clip `id`, as `editor_open` and `editor_load` find it.
@@ -758,12 +802,25 @@ const commands: Record<string, (args: Args) => unknown> = {
     return editorViewFixture.source_url.replace(/source$/, 'proxy.mp4')
   },
   editor_export: (args) => {
-    const item = editedClip(args.id)
-    const name = String(args.name).replace(/[<>:"/\\|?*]/g, '').trim()
-    if (!name || /^[. ]*$/.test(name)) throw "This name isn't valid"
-    if (exporting) throw 'An export is already running'
+    // As the app: a `CommandError`, with no code for a plain error.
+    const refused = (message: unknown) => ({ code: null, message: String(message) })
+    let item: MediaItem
+    let plan: ExportPlan
     const state = args.state as EditState
-    fakePlan(item, state, String(args.preset))
+    try {
+      item = editedClip(args.id)
+      plan = fakePlan(item, state, String(args.preset))
+    } catch (message) {
+      throw refused(message)
+    }
+    const name = String(args.name).replace(/[<>:"/\\|?*]/g, '').trim()
+    if (!name || /^[. ]*$/.test(name)) throw refused("This name isn't valid")
+    if (exporting) throw refused('An export is already running')
+    // The layer drawn before the crop, the format or the preset changed.
+    const layerFits = overlayLayer?.width === plan.width && overlayLayer?.height === plan.height
+    if (plan.has_video && state.overlays.length > 0 && !layerFits) {
+      throw { code: 'overlay_size', message: "The overlay layer doesn't fit the size of the copy any more" }
+    }
     // As the app: ` (2)`… when the name is taken in the folder of the clip.
     const folder = item.path.slice(0, item.path.lastIndexOf('\\') + 1).toLowerCase()
     // The copies outside the library (MKV, WebM, GIF, M4A) are kept here.
@@ -782,6 +839,56 @@ const commands: Record<string, (args: Args) => unknown> = {
     if (!status.buffer) return
     status.buffer = null
     emit('engine-status', status)
+  },
+  editor_overlay_put: (args) => {
+    const png = args as unknown as Uint8Array
+    if (png.length === 0) {
+      overlayLayer = null
+      return
+    }
+    if (png.length > 64 * 1024 * 1024) throw 'The overlay layer is too large (64 MiB at most)'
+    const size = pngSize(png)
+    if (!size) throw "The overlay layer isn't a valid PNG"
+    overlayLayer = size
+  },
+  looks_list: (): LooksView => ({ looks: clone(looks) }),
+  look_save: (args): LookView => {
+    const name = String(args.name).trim()
+    const refused = (why: string) => `The look wasn't saved: ${why}`
+    if (!name) throw refused('the name is empty')
+    if (isBuiltinLook(name)) throw refused(`the name “${name}” is that of a built-in look`)
+    if (looks.some((l) => l.name.toLowerCase() === name.toLowerCase())) throw refused(`the name “${name}” is already taken`)
+    const look: LookView = { name, label: name, builtin: false, values: clone(args.values as LookValues) }
+    looks.push(look)
+    return look
+  },
+  look_import: (): LookView => {
+    if (looks.some((l) => l.name.toLowerCase() === IMPORTED_LOOK.name.toLowerCase())) {
+      throw `The look wasn't imported: the name “${IMPORTED_LOOK.name}” is already taken`
+    }
+    looks.push(clone(IMPORTED_LOOK))
+    return clone(IMPORTED_LOOK)
+  },
+  look_delete: (args) => {
+    const name = String(args.name).trim()
+    const refused = (why: string) => `The look wasn't deleted: ${why}`
+    if (isBuiltinLook(name)) throw refused(`the name “${name}” is that of a built-in look`)
+    const at = looks.findIndex((l) => !l.builtin && l.name.toLowerCase() === name.toLowerCase())
+    if (at < 0) throw refused(`no look is named “${name}”`)
+    looks.splice(at, 1)
+  },
+  overlay_image_add: (): OverlayImage => {
+    let file = 'logo.png'
+    for (let n = 2; overlayImages.has(file); n++) file = `logo (${n}).png`
+    overlayImages.set(file, TINY_PNG)
+    return { file, data_url: TINY_PNG }
+  },
+  overlay_image_read: (args): string => {
+    const file = String(args.file)
+    if (!file || /[/\\:]/.test(file) || file.includes('..')) throw `“${file}” isn't the name of an overlay image`
+    const url = overlayImages.get(file)
+    if (!url) throw "The image can't be read: file not found"
+    return url
   },
   library_show: (args) => {
     const item = media.find((m) => m.id === args.id)
@@ -1180,10 +1287,11 @@ function mockThumbUrl(item: MediaItem): string {
 }
 
 export const mockBackend: Backend = {
-  async invoke<T>(command: string, args: Args = {}): Promise<T> {
+  async invoke<T>(command: string, args: InvokeArgs = {}): Promise<T> {
     const run = commands[command]
     if (!run) throw `Unknown command of the fake backend: ${command}`
-    return clone(await run(args)) as T
+    // A raw body (`editor_overlay_put`) comes as it is.
+    return clone(await run(args as Args)) as T
   },
   async listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten> {
     const set = listeners.get(event) ?? new Set()

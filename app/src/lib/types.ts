@@ -423,6 +423,28 @@ export interface LookValues {
   grain: number
 }
 
+/// `LookView`: a look to choose. `name` is what an edit keeps in
+/// `look_name` (a built-in look's is English, whatever the language);
+/// `label` is what is shown.
+export interface LookView {
+  name: string
+  label: string
+  builtin: boolean
+  values: LookValues
+}
+
+/// `LooksView` of `looks_list`: the built-in looks, then the user's own.
+export interface LooksView {
+  looks: LookView[]
+}
+
+/// `OverlayImage`: an image of the overlays folder, by the file name an
+/// overlay keeps, with its content as a `data:image/png;base64,` URL.
+export interface OverlayImage {
+  file: string
+  data_url: string
+}
+
 /// `PieceSpeed`: the speed of the piece that starts at `start_ms`
 /// (`start_ms` of the edit or a point of `splits_ms`): 0.25, 0.5, 0.75,
 /// 1.5, 2, 3 or 4. A piece at speed 1 is not listed.
@@ -564,8 +586,8 @@ export interface TrackView {
 }
 
 /// `CommandError`: the error of a command that says what happened by a code
-/// (`editor_load`), with its text in the language in use. Other commands
-/// fail with the text alone.
+/// (`editor_load`, `editor_export`), with its text in the language in use.
+/// Other commands fail with the text alone.
 export interface CommandError {
   /// `null`: a plain error, to show.
   code: string | null
