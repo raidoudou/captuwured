@@ -376,9 +376,9 @@ game, candidate), the 3D usage, the decision and the current game.
   folder.
 - `Alt+F1`: in game, a screenshot of the game window, at the monitor's size; outside a game, of the monitor under the
   mouse. Lossless PNG, cursor never drawn.
-- `Alt+F2`: in game, an enlarged capture (hotsampling) at the profile's factor (`hotsampling_factor`, 2 to 4); windowed
-  or borderless games only, otherwise a normal capture. Outside a game, a normal capture of the monitor under the
-  mouse.
+- `Alt+F2`, `Alt+F3`, `Alt+F5`: in game, an enlarged screenshot (hotsampling) 2, 3 or 4 times the size of the screen
+  (×3 and ×4 can crash some games); windowed or borderless games only, otherwise a normal capture. Outside a game, a
+  normal capture of the monitor under the mouse. `Alt+F4` is skipped: it closes windows.
 
 Files: `%USERPROFILE%\Videos\Captuwured\<Game>\<Game> YYYY-MM-DD HH-MM-SS.mp4|png` (` (2)`… if the name is taken),
 `<Game>` = `Desktop` outside a game (`Bureau` in a library that already has that folder from an earlier version). The
@@ -395,16 +395,20 @@ the name is taken). The copy does not enter the library (only `.mp4` and `.png` 
 |---|---|---|
 | Save a clip | `Alt+F10` | `clip` |
 | Screenshot | `Alt+F1` | `screenshot` |
-| Enlarged capture (hotsampling) | `Alt+F2` | `hotsample_screenshot` |
+| Enlarged screenshot ×2 (hotsampling) | `Alt+F2` | `hotsample_x2` |
+| Enlarged screenshot ×3 | `Alt+F3` | `hotsample_x3` |
+| Enlarged screenshot ×4 | `Alt+F5` | `hotsample_x4` |
 | Start / stop the buffer | `Alt+F9` | `toggle_buffer` |
 
 If a combination is already taken by another program, the daemon refuses to start and says so: choose another one in
 `config.toml`, for example `screenshot = "Ctrl+Alt+F1"` (modifiers `Ctrl`, `Alt`, `Shift`, `Win`, keys `F1` to `F24`,
 letters, digits).
 
-`hotsample_screenshot = ""`: no enlarged capture key (only this key may stay empty). A `config.toml` from before this
-key that already uses `Alt+F2` for another action is read without error: the enlarged capture then has no key (warning
-in the log), to be chosen in Settings › Shortcuts.
+`hotsample_x3 = ""`: no key for that factor (only the three enlarged screenshot keys may stay empty). An older
+`config.toml` is read without error: its single `hotsample_screenshot` key goes to the factor that was set
+(`hotsampling_factor` of `[profile]`, 2 by default), and each other factor gets its default key unless another action
+already uses it (then none, with a warning in the log, to be chosen in Settings › Shortcuts). Both old keys are removed
+the next time the settings are saved.
 
 ### Settings and profiles
 
@@ -422,13 +426,12 @@ name = "Star Citizen"
 fps = 120
 codec = "av1"
 resolution = "1440p"     # native, 720p, 900p, 1080p, 1440p, 2160p (never upscaled)
-hotsampling_factor = 3   # 2 to 4, for the enlarged capture key (Alt+F2)
 ```
 
 Profile keys: `auto_buffer`, `buffer_seconds`, `resolution`, `fps`, `bitrate_mbps` (`"auto"` or a number), `codec`,
-`tracks`, `mic`, `voice`, `hotsampling_factor` (see the comments of `config.toml`), and the sharing ones (see
-"Sharing"). The former switch `hotsampling = true|false` is still read without error, but ignored (the `Alt+F2` key
-replaces it) and removed the next time the profile is saved. `resolution = "900p"` sits between 720p and 1080p: the
+`tracks`, `mic`, `voice` (see the comments of `config.toml`), and the sharing ones (see "Sharing"). The former keys
+`hotsampling = true|false` and `hotsampling_factor` are still read without error, but ignored (one enlarged screenshot
+key per factor replaces them) and removed the next time the profile is saved. `resolution = "900p"` sits between 720p and 1080p: the
 image is reduced to 900 pixels high, aspect ratio kept, and never enlarged (a smaller source stays as it is).
 
 ## Editor
