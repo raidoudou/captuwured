@@ -6,6 +6,8 @@
 // Development data, not style: the colors of the fake thumbnails are the
 // only colors of the front outside `theme.css`.
 
+import enCatalog from '../../locales/en.json'
+import frCatalog from '../../locales/fr.json'
 import { keptMs, keptRanges } from '../editor/edit'
 import type { Backend, Unlisten } from './api'
 import editorViewFixture from './fixtures/editor_view.json'
@@ -34,6 +36,7 @@ import type {
   GameProfile,
   GameTile,
   HotkeyConfig,
+  LanguageView,
   LibraryQuery,
   LibraryRescan,
   MediaItem,
@@ -140,7 +143,8 @@ function checkHotkeys(hotkeys: HotkeyConfig): void {
 const clone = <T>(value: T): T => structuredClone(value)
 
 // For the visual review, from the address of the page:
-// `?theme=light|dark|system` the theme of `config.toml`, `?media=N` the
+// `?theme=light|dark|system` the theme of `config.toml`, `?lang=en|fr`
+// its language (default: that of the browser), `?media=N` the
 // size of the library (`0`: empty), `?rescan=skipped|missing` a library
 // that is moving or whose folder is missing.
 // The settings page: `?config=broken` an unreadable `config.toml` (fixed by
@@ -157,6 +161,7 @@ const clone = <T>(value: T): T => structuredClone(value)
 // served by Vite in place of the clip's (to see the frames over a picture).
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
 const theme = params.get('theme')
+const languageParam = params.get('lang')
 const mediaCount = Number(params.get('media') ?? MOCK_MEDIA_COUNT)
 const rescanCase = params.get('rescan')
 const brokenConfig = params.get('config') === 'broken'
@@ -174,6 +179,7 @@ const editorVideo = params.get('video')
 const media = generateMedia(Number.isInteger(mediaCount) && mediaCount >= 0 ? mediaCount : MOCK_MEDIA_COUNT)
 let settings = clone(settingsViewFixture as SettingsView)
 if (settings.config && (theme === 'light' || theme === 'dark' || theme === 'system')) settings.config.ui.theme = theme
+if (settings.config && languageParam) settings.config.ui.language = languageParam
 if (brokenConfig) {
   settings = {
     ...settings,
@@ -225,6 +231,39 @@ const listeners = new Map<string, Set<(payload: unknown) => void>>()
 
 function emit(event: string, payload: unknown): void {
   listeners.get(event)?.forEach((callback) => callback(clone(payload)))
+}
+
+/// The catalogs built in the app (no packs here).
+const CATALOGS: Record<string, Record<string, string>> = { en: enCatalog, fr: frCatalog }
+
+const withoutMeta = (catalog: Record<string, string>) =>
+  Object.fromEntries(Object.entries(catalog).filter(([key]) => !key.startsWith('_')))
+
+/// What `language_get` answers: `system` is the language of the browser
+/// when the app has it, as the app follows Windows.
+function languageView(): LanguageView {
+  const browser = (typeof navigator === 'undefined' ? 'en' : navigator.language).split('-')[0].toLowerCase()
+  const system = browser in CATALOGS ? browser : 'en'
+  const setting = settings.config?.ui.language ?? 'system'
+  const code = setting === 'system' ? system : setting in CATALOGS ? setting : 'en'
+  return {
+    code,
+    system,
+    languages: Object.entries(CATALOGS).map(([code, catalog]) => ({ code, name: catalog._language })),
+    catalog: withoutMeta(CATALOGS[code]),
+    fallback: withoutMeta(enCatalog),
+  }
+}
+
+/// The language the windows were last given.
+let shownLanguage: string | null = null
+
+/// As the app: `language-changed` when the settings change the language.
+function followLanguage(): void {
+  const view = languageView()
+  if (view.code === shownLanguage) return
+  shownLanguage = view.code
+  emit('language-changed', view)
 }
 
 function findProfile(exe: string): GameProfile {
@@ -546,6 +585,11 @@ const commands: Record<string, (args: Args) => unknown> = {
     skipped: rescanCase === 'skipped',
   }),
   settings_get: () => settings,
+  language_get: (): LanguageView => {
+    const view = languageView()
+    shownLanguage = view.code
+    return view
+  },
   settings_save: async (args): Promise<SettingsView> => {
     // As long as the engine takes to answer.
     await new Promise((resolve) => setTimeout(resolve, 600))
@@ -566,12 +610,14 @@ const commands: Record<string, (args: Args) => unknown> = {
     // `[share]` changed in the window: `share_settings` reads it from then on.
     if (JSON.stringify(config.share) !== JSON.stringify(settings.config.share)) shareSettings.config = clone(config.share)
     settings = { ...settings, config, autostart: Boolean(args.autostart), library_dir: to }
+    followLanguage()
     emit('config-changed', config)
     if (relocating && args.moveFiles) fakeMove(from, to)
     return settings
   },
   settings_reset: (): SettingsView => {
     settings = clone(settingsViewFixture as SettingsView)
+    followLanguage()
     emit('config-changed', settings.config)
     return settings
   },
@@ -581,6 +627,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     const changedByHand = settings.stale
     settings = clone(settingsViewFixture as SettingsView)
     if (changedByHand && settings.config) settings.config.hotkeys.clip = 'Ctrl+Shift+F10'
+    followLanguage()
     emit('config-changed', settings.config)
     return settings
   },

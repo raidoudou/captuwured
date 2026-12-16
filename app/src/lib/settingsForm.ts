@@ -66,6 +66,8 @@ export const RESOLUTIONS: readonly { value: Resolution; label: string }[] = [
 /// `settings_save` beside the `Config`.
 export interface SettingsForm {
   theme: Theme
+  /// `system` or a language code (`en`, `fr`, a pack's).
+  language: string
   /// `null`: the default folder.
   library_dir: string | null
   autostart: boolean
@@ -97,6 +99,7 @@ export function toForm(config: Config, autostart = false): SettingsForm {
   const p = { ...DEFAULT_PROFILE, ...config.profile }
   return {
     theme: config.ui.theme,
+    language: config.ui.language,
     library_dir: config.library_dir,
     autostart,
     moveFiles: false,
@@ -153,7 +156,7 @@ export function fromForm(form: SettingsForm, base: Config): Config {
     hotkeys: { ...form.hotkeys },
     screenshots: { ...base.screenshots, clipboard: form.clipboard },
     detection: { ...base.detection, exclude: [...form.exclude] },
-    ui: { ...base.ui, theme: form.theme },
+    ui: { ...base.ui, theme: form.theme, language: form.language },
   }
 }
 

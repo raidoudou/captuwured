@@ -30,6 +30,7 @@ import type {
   GameTile,
   HotkeyConfig,
   ImageFormat,
+  LanguageView,
   LibraryChange,
   LibraryQuery,
   LibraryRescan,
@@ -214,6 +215,9 @@ export const settingsReload = () => call<SettingsView>('settings_reload')
 export const bufferEstimate = (profile: ProfileOverrides, game: ProfileOverrides | null = null) =>
   call<number>('buffer_estimate', { profile, game })
 export const openConfigFile = () => call<void>('open_config_file')
+/// The language in use, its catalog (English behind it) and the languages
+/// to choose from.
+export const languageGet = () => call<LanguageView>('language_get')
 
 // Game profiles.
 
@@ -379,6 +383,10 @@ export const onLibraryChanged = (callback: (change: LibraryChange) => void) =>
   on<LibraryChange>('library-changed', callback)
 export const onConfigChanged = (callback: (config: Config) => void) =>
   on<Config>('config-changed', callback)
+/// The language of the app changed (Settings, `config.toml` read again):
+/// its catalog. Followed by `startLanguage` of `i18n.svelte.ts`.
+export const onLanguageChanged = (callback: (view: LanguageView) => void) =>
+  on<LanguageView>('language-changed', callback)
 export const onMoveProgress = (callback: (progress: MoveProgress) => void) =>
   on<MoveProgress>('library-move-progress', callback)
 export const onMoveDone = (callback: (report: MoveReport) => void) =>

@@ -16,6 +16,7 @@ import exportPlan from './fixtures/export_plan.json'
 import gameTiles from './fixtures/game_tiles.json'
 import engineStatus from './fixtures/engine_status.json'
 import gameCount from './fixtures/game_count.json'
+import languageView from './fixtures/language_view.json'
 import libraryChange from './fixtures/library_change.json'
 import mediaItem from './fixtures/media_item.json'
 import moveProgress from './fixtures/move_progress.json'
@@ -48,6 +49,8 @@ import type {
   FormatKind,
   HotkeyConfig,
   GameCount,
+  LanguageChoice,
+  LanguageView,
   GameTile,
   LibraryChange,
   MediaItem,
@@ -99,6 +102,7 @@ const fixtures = {
   exportPlan: exportPlan satisfies Loose<ExportPlan>,
   engineStatus: engineStatus satisfies Loose<EngineStatus>,
   gameCount: gameCount satisfies Loose<GameCount[]>,
+  languageView: languageView satisfies Loose<LanguageView>,
   libraryChange: libraryChange satisfies Loose<LibraryChange>,
   mediaItem: mediaItem satisfies Loose<MediaItem>,
   moveProgress: moveProgress satisfies Loose<MoveProgress>,
@@ -261,8 +265,19 @@ describe('fixtures of the core', () => {
     expect(profile.bitrate_mbps).toBe('auto')
     expect(profile.tracks).toEqual(['mix', 'game', 'voice', 'mic', 'gvm'])
     expect(view.config.ui.theme).toBe('system')
+    expect(view.config.ui.language).toBe('system')
     expect(view.config.library_dir).toBeNull()
     expect(view.error).toBeNull()
+  })
+
+  it('the language and its catalog (language_get, language-changed)', () => {
+    const view = fixtures.languageView
+    expectKeys<LanguageView>(view, { code: true, system: true, languages: true, catalog: true, fallback: true })
+    for (const choice of view.languages) expectKeys<LanguageChoice>(choice, { code: true, name: true })
+    expect(view.languages.map((l) => l.code)).toEqual(['en', 'fr'])
+    for (const texts of [view.catalog, view.fallback]) {
+      for (const text of Object.values(texts)) expect(typeof text).toBe('string')
+    }
   })
 
   it('the settings sent with config-changed', () => {

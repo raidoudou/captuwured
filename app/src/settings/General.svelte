@@ -1,14 +1,15 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
   import { pickFolder } from '../lib/api'
+  import { languageOptions, t } from '../lib/i18n.svelte'
   import { withLibraryDir, type SettingsForm } from '../lib/settingsForm'
   import type { Theme } from '../lib/types'
   import Select from '../lib/Select.svelte'
   import Row from './Row.svelte'
   import Toggle from './Toggle.svelte'
 
-  // Général: theme, library folder (and whether its files follow), start
-  // with Windows, sound, clipboard.
+  // General: language, theme, library folder (and whether its files
+  // follow), start with Windows, sound, clipboard.
   let {
     form = $bindable(),
     savedDir,
@@ -21,11 +22,13 @@
     currentDir: string
   } = $props()
 
-  const THEMES: { value: Theme; label: string }[] = [
-    { value: 'system', label: 'Système' },
-    { value: 'light', label: 'Clair' },
-    { value: 'dark', label: 'Sombre' },
-  ]
+  // In the component, not at module load: the labels follow the language.
+  let themes: { value: Theme; label: string }[] = $derived([
+    { value: 'system', label: t('settings.general.theme.system') },
+    { value: 'light', label: t('settings.general.theme.light') },
+    { value: 'dark', label: t('settings.general.theme.dark') },
+  ])
+  let languages = $derived(languageOptions(form.language))
 
   /// Two spellings of the same folder.
   const sameDir = (a: string, b: string) => a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase()
@@ -49,8 +52,22 @@
   }
 </script>
 
-<Row id="theme" icon="palette" title="Thème" description="Système suit le mode clair ou sombre des applications Windows.">
-  <Select id="theme" class="theme" bind:value={form.theme} options={THEMES} describedby="theme-d theme-e" />
+<Row
+  id="language"
+  icon="globe"
+  title={t('settings.general.language.title')}
+  description={t('settings.general.language.description')}
+>
+  <Select id="language" class="theme" bind:value={form.language} options={languages} describedby="language-d language-e" />
+</Row>
+
+<Row
+  id="theme"
+  icon="palette"
+  title={t('settings.general.theme.title')}
+  description={t('settings.general.theme.description')}
+>
+  <Select id="theme" class="theme" bind:value={form.theme} options={themes} describedby="theme-d theme-e" />
 </Row>
 
 <Row

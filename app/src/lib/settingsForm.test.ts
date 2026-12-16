@@ -38,6 +38,17 @@ describe('toForm / fromForm', () => {
     expect(fromForm(form, config)).toEqual(config)
   })
 
+  it('carry the language, System by default', () => {
+    const config = defaults()
+    expect(toForm(config).language).toBe('system')
+    config.ui.language = 'fr'
+    const form = toForm(config)
+    expect(form.language).toBe('fr')
+    expect(fromForm(form, config)).toEqual(config)
+    form.language = 'en'
+    expect(fromForm(form, config).ui).toEqual({ theme: 'system', language: 'en' })
+  })
+
   it('give back a config with other values untouched', () => {
     const config = structuredClone(configFixture as Config)
     config.profile.bitrate_mbps = 70

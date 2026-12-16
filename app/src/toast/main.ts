@@ -2,6 +2,7 @@ import { mount } from 'svelte'
 
 import '../lib/theme.css'
 import { onConfigChanged, settingsGet } from '../lib/api'
+import { startLanguage } from '../lib/i18n.svelte'
 import { startTheme } from '../lib/theme'
 import Toasts from './Toasts.svelte'
 
@@ -24,5 +25,8 @@ void settingsGet()
     if (!changed) theme.set(view.config?.ui.theme ?? 'system')
   })
   .catch(() => undefined)
+
+// The texts of the cards the window writes itself follow the app's language.
+void startLanguage()
 
 export default app
