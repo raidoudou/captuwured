@@ -56,29 +56,31 @@
 </div>
 
 <style>
-  .controls {
-    display: flex;
-    align-self: stretch;
-  }
+  @layer windows11 {
+    .controls {
+      display: flex;
+      align-self: stretch;
+    }
 
-  .cb {
-    width: 46px;
-    height: 100%;
-    display: grid;
-    place-items: center;
-    color: var(--tx);
-    font-family: 'Segoe Fluent Icons', 'Segoe MDL2 Assets';
-    font-size: 10px;
-  }
+    .cb {
+      width: 46px;
+      height: 100%;
+      display: grid;
+      place-items: center;
+      color: var(--tx);
+      font-family: 'Segoe Fluent Icons', 'Segoe MDL2 Assets';
+      font-size: 10px;
+    }
 
-  .cb:hover,
-  .cb:focus-visible {
-    background: var(--hover);
-  }
+    .cb:hover,
+    .cb:focus-visible {
+      background: var(--hover);
+    }
 
-  .cb.close:hover,
-  .cb.close:focus-visible {
-    background: var(--close-bg);
-    color: var(--on-close);
+    .cb.close:hover,
+    .cb.close:focus-visible {
+      background: var(--close-bg);
+      color: var(--on-close);
+    }
   }
 </style>

@@ -183,100 +183,102 @@
 {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 
 <style>
-  .status {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 6px 8px 6px 12px;
-    min-height: 40px;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    font-size: 13px;
-  }
+  @layer windows11 {
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 8px 6px 12px;
+      min-height: 40px;
+      background: var(--sub);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      font-size: 13px;
+    }
 
-  .status.danger {
-    background: var(--danger-bg);
-  }
+    .status.danger {
+      background: var(--danger-bg);
+    }
 
-  .status > :global(.ic) {
-    color: var(--mut);
-  }
+    .status > :global(.ic) {
+      color: var(--mut);
+    }
 
-  .status.danger > :global(.ic) {
-    color: var(--danger);
-  }
+    .status.danger > :global(.ic) {
+      color: var(--danger);
+    }
 
-  .status.share {
-    margin-top: 6px;
-  }
+    .status.share {
+      margin-top: 6px;
+    }
 
-  .ok {
-    display: grid;
-    color: var(--ok);
-  }
+    .ok {
+      display: grid;
+      color: var(--ok);
+    }
 
-  .acc {
-    display: grid;
-    color: var(--acc);
-  }
-  .text {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+    .acc {
+      display: grid;
+      color: var(--acc);
+    }
+    .text {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
 
-  .status.danger .text {
-    white-space: normal;
-  }
+    .status.danger .text {
+      white-space: normal;
+    }
 
-  b {
-    font-weight: 600;
-  }
+    b {
+      font-weight: 600;
+    }
 
-  progress {
-    flex: 0 1 260px;
-    min-width: 80px;
-    height: 4px;
-    appearance: none;
-    border: 0;
-    border-radius: 2px;
-    overflow: hidden;
-    background: var(--line-strong);
-  }
+    progress {
+      flex: 0 1 260px;
+      min-width: 80px;
+      height: 4px;
+      appearance: none;
+      border: 0;
+      border-radius: 2px;
+      overflow: hidden;
+      background: var(--line-strong);
+    }
 
-  progress::-webkit-progress-bar {
-    background: var(--line-strong);
-  }
+    progress::-webkit-progress-bar {
+      background: var(--line-strong);
+    }
 
-  progress::-webkit-progress-value {
-    background: var(--acc);
-  }
+    progress::-webkit-progress-value {
+      background: var(--acc);
+    }
 
-  .pct {
-    width: 40px;
-    text-align: right;
-    font-size: 12px;
-    color: var(--mut);
-  }
+    .pct {
+      width: 40px;
+      text-align: right;
+      font-size: 12px;
+      color: var(--mut);
+    }
 
-  .btn.sm {
-    height: 28px;
-    padding: 0 10px;
-    font-size: 12.5px;
-  }
+    .btn.sm {
+      height: 28px;
+      padding: 0 10px;
+      font-size: 12.5px;
+    }
 
-  .x {
-    height: 26px;
-    padding: 0 6px;
-    color: var(--mut);
-  }
+    .x {
+      height: 26px;
+      padding: 0 6px;
+      color: var(--mut);
+    }
 
-  .problem {
-    margin: 4px 0 0;
-    font-size: 12.5px;
-    color: var(--danger);
+    .problem {
+      margin: 4px 0 0;
+      font-size: 12.5px;
+      color: var(--danger);
+    }
   }
 </style>

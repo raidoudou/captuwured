@@ -108,72 +108,74 @@
 {/if}
 
 <style>
-  .card {
-    padding: 12px 18px 14px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 6px;
-  }
+  @layer windows11 {
+    .card {
+      padding: 12px 18px 14px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: 6px;
+    }
 
-  .head {
-    display: flex;
-    flex-direction: column;
-    margin-bottom: 8px;
-  }
+    .head {
+      display: flex;
+      flex-direction: column;
+      margin-bottom: 8px;
+    }
 
-  .title {
-    font-size: 14px;
-  }
+    .title {
+      font-size: 14px;
+    }
 
-  .desc,
-  .empty {
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .desc,
+    .empty {
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  ul {
-    list-style: none;
-    margin: 0 0 10px;
-    padding: 0;
-  }
+    ul {
+      list-style: none;
+      margin: 0 0 10px;
+      padding: 0;
+    }
 
-  li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 40px;
-    border-top: 1px solid var(--line);
-  }
+    li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 40px;
+      border-top: 1px solid var(--line);
+    }
 
-  .exe {
-    font-size: 13.5px;
-  }
+    .exe {
+      font-size: 13.5px;
+    }
 
-  .empty {
-    margin: 0 0 10px;
-  }
+    .empty {
+      margin: 0 0 10px;
+    }
 
-  .add {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
+    .add {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
 
-  .add .fld {
-    width: 240px;
-  }
+    .add .fld {
+      width: 240px;
+    }
 
-  .more {
-    display: flex;
-    gap: 8px;
-    margin-top: 8px;
-  }
+    .more {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
 
-  .err {
-    display: block;
-    min-height: 18px;
-    margin-top: 4px;
-    color: var(--danger);
-    font-size: 12.5px;
+    .err {
+      display: block;
+      min-height: 18px;
+      margin-top: 4px;
+      color: var(--danger);
+      font-size: 12.5px;
+    }
   }
 </style>

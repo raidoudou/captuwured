@@ -229,95 +229,97 @@
 {/if}
 
 <style>
-  .ctx {
-    position: fixed;
-    z-index: 10;
-    min-width: 250px;
-    background: var(--menu);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    padding: 4px;
-    box-shadow: var(--shadow-menu);
-    font-size: 13.5px;
-  }
+  @layer windows11 {
+    .ctx {
+      position: fixed;
+      z-index: 10;
+      min-width: 250px;
+      background: var(--menu);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 4px;
+      box-shadow: var(--shadow-menu);
+      font-size: 13.5px;
+    }
 
-  .sub {
-    z-index: 11;
-  }
+    .sub {
+      z-index: 11;
+    }
 
-  button {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    height: 34px;
-    padding: 0 10px;
-    border-radius: 4px;
-    text-align: left;
-    white-space: nowrap;
-  }
+    button {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 4px;
+      text-align: left;
+      white-space: nowrap;
+    }
 
-  button:hover,
-  button:focus-visible,
-  button.on {
-    background: var(--hover);
-    outline: 2px solid transparent;
-  }
+    button:hover,
+    button:focus-visible,
+    button.on {
+      background: var(--hover);
+      outline: 2px solid transparent;
+    }
 
-  button:focus {
-    background: var(--hover);
-  }
+    button:focus {
+      background: var(--hover);
+    }
 
-  button:disabled {
-    color: var(--dim);
-    background: transparent;
-  }
+    button:disabled {
+      color: var(--dim);
+      background: transparent;
+    }
 
-  button :global(.ic) {
-    color: var(--mut);
-  }
+    button :global(.ic) {
+      color: var(--mut);
+    }
 
-  .r {
-    margin-left: auto;
-    padding-left: 24px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--dim);
-    font-size: 12px;
-  }
+    .r {
+      margin-left: auto;
+      padding-left: 24px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--dim);
+      font-size: 12px;
+    }
 
-  em {
-    font-style: normal;
-  }
+    em {
+      font-style: normal;
+    }
 
-  .chk,
-  .chk :global(.ic) {
-    display: flex;
-    color: var(--ok);
-  }
+    .chk,
+    .chk :global(.ic) {
+      display: flex;
+      color: var(--ok);
+    }
 
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+    .sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
 
-  .dim {
-    color: var(--dim);
-  }
+    .dim {
+      color: var(--dim);
+    }
 
-  .danger,
-  .danger :global(.ic) {
-    color: var(--danger);
-  }
+    .danger,
+    .danger :global(.ic) {
+      color: var(--danger);
+    }
 
-  hr {
-    border: 0;
-    border-top: 1px solid var(--line);
-    margin: 3px -4px;
+    hr {
+      border: 0;
+      border-top: 1px solid var(--line);
+      margin: 3px -4px;
+    }
   }
 </style>

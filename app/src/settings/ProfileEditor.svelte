@@ -453,211 +453,213 @@
 </div>
 
 <style>
-  .ed {
-    padding: 4px 18px 14px 68px;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    border-top: 0;
-    border-radius: 0 0 6px 6px;
-    margin-bottom: 3px;
-  }
+  @layer windows11 {
+    .ed {
+      padding: 4px 18px 14px 68px;
+      background: var(--sub);
+      border: 1px solid var(--line);
+      border-top: 0;
+      border-radius: 0 0 6px 6px;
+      margin-bottom: 3px;
+    }
 
-  .line {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 2px 20px;
-    align-items: center;
-    min-height: 52px;
-    padding: 6px 0;
-    border-bottom: 1px solid var(--line);
-  }
+    .line {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 2px 20px;
+      align-items: center;
+      min-height: 52px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--line);
+    }
 
-  .line.invalid .title {
-    color: var(--danger);
-  }
+    .line.invalid .title {
+      color: var(--danger);
+    }
 
-  .text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
+    .text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
 
-  .title {
-    font-size: 13.5px;
-  }
+    .title {
+      font-size: 13.5px;
+    }
 
-  .mine .title {
-    font-weight: 600;
-  }
+    .mine .title {
+      font-weight: 600;
+    }
 
-  .desc,
-  .inh {
-    font-size: 12px;
-  }
+    .desc,
+    .inh {
+      font-size: 12px;
+    }
 
-  .desc {
-    color: var(--mut);
-  }
+    .desc {
+      color: var(--mut);
+    }
 
-  .inh {
-    color: var(--dim);
-  }
+    .inh {
+      color: var(--dim);
+    }
 
-  .error {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--danger);
-    font-size: 12.5px;
-  }
+    .error {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--danger);
+      font-size: 12.5px;
+    }
 
-  .error:empty {
-    display: none;
-  }
+    .error:empty {
+      display: none;
+    }
 
-  .control {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 10px;
-  }
+    .control {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+    }
 
-  .name .fld {
-    width: 240px;
-  }
+    .name .fld {
+      width: 240px;
+    }
 
-  :global(.sel.dest) {
-    width: 220px;
-  }
+    :global(.sel.dest) {
+      width: 220px;
+    }
 
-  .grp {
-    margin: 16px 0 2px;
-    font-size: 13.5px;
-    font-weight: 600;
-  }
+    .grp {
+      margin: 16px 0 2px;
+      font-size: 13.5px;
+      font-weight: 600;
+    }
 
-  .num {
-    width: 88px;
-    text-align: right;
-  }
+    .num {
+      width: 88px;
+      text-align: right;
+    }
 
-  .unit,
-  .state {
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .unit,
+    .state {
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .state {
-    min-width: 64px;
-    text-align: right;
-    color: var(--tx);
-  }
+    .state {
+      min-width: 64px;
+      text-align: right;
+      color: var(--tx);
+    }
 
-  .auto {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-left: 4px;
-    font-size: 13.5px;
-  }
+    .auto {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: 4px;
+      font-size: 13.5px;
+    }
 
-  .tracks {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 4px 14px;
-    max-width: 420px;
-  }
+    .tracks {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 4px 14px;
+      max-width: 420px;
+    }
 
-  .trk {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-  }
+    .trk {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+    }
 
-  .trk input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    accent-color: var(--acc);
-  }
+    .trk input {
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      accent-color: var(--acc);
+    }
 
-  .act {
-    min-width: 108px;
-    justify-content: center;
-  }
+    .act {
+      min-width: 108px;
+      justify-content: center;
+    }
 
-  .note,
-  .failed {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    margin: 10px 0 0;
-    padding: 8px 12px;
-    border-radius: 5px;
-    font-size: 12.5px;
-  }
+    .note,
+    .failed {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 10px 0 0;
+      padding: 8px 12px;
+      border-radius: 5px;
+      font-size: 12.5px;
+    }
 
-  .note {
-    color: var(--mut);
-    background: var(--card);
-    border: 1px solid var(--card-line);
-  }
+    .note {
+      color: var(--mut);
+      background: var(--card);
+      border: 1px solid var(--card-line);
+    }
 
-  .note :global(.ic),
-  .failed :global(.ic) {
-    margin-top: 1px;
-  }
+    .note :global(.ic),
+    .failed :global(.ic) {
+      margin-top: 1px;
+    }
 
-  .failed {
-    background: var(--danger-bg);
-    font-size: 13px;
-  }
+    .failed {
+      background: var(--danger-bg);
+      font-size: 13px;
+    }
 
-  .failed :global(.ic) {
-    color: var(--danger);
-  }
+    .failed :global(.ic) {
+      color: var(--danger);
+    }
 
-  .detail {
-    display: block;
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .detail {
+      display: block;
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-top: 12px;
-  }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+    }
 
-  .grow {
-    flex: 1;
-  }
+    .grow {
+      flex: 1;
+    }
 
-  .status {
-    color: var(--mut);
-    font-size: 12.5px;
-  }
+    .status {
+      color: var(--mut);
+      font-size: 12.5px;
+    }
 
-  .status.ok {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--ok);
-  }
+    .status.ok {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--ok);
+    }
 
-  fieldset {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-  }
+    fieldset {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      min-width: 0;
+    }
 
-  .status.danger,
-  .danger-text {
-    color: var(--danger);
+    .status.danger,
+    .danger-text {
+      color: var(--danger);
+    }
   }
 </style>

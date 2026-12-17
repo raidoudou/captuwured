@@ -22,56 +22,58 @@
 </div>
 
 <style>
-  .mini {
-    flex: 1;
-    min-width: 0;
-    height: 64px;
-    display: flex;
-    overflow: hidden;
-    border-radius: 4px;
-    background: var(--m-bg);
-    border: 1px solid var(--m-line);
-  }
+  @layer windows11 {
+    .mini {
+      flex: 1;
+      min-width: 0;
+      height: 64px;
+      display: flex;
+      overflow: hidden;
+      border-radius: 4px;
+      background: var(--m-bg);
+      border: 1px solid var(--m-line);
+    }
 
-  .side {
-    width: 24%;
-    padding: 6px 4px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
+    .side {
+      width: 24%;
+      padding: 6px 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
 
-  .side i {
-    height: 3px;
-    border-radius: 2px;
-    background: var(--m-tx);
-    opacity: 0.35;
-  }
+    .side i {
+      height: 3px;
+      border-radius: 2px;
+      background: var(--m-tx);
+      opacity: 0.35;
+    }
 
-  .side i.on {
-    background: var(--m-acc);
-    opacity: 1;
-  }
+    .side i.on {
+      background: var(--m-acc);
+      opacity: 1;
+    }
 
-  .body {
-    flex: 1;
-    margin: 4px 0 0;
-    padding: 5px;
-    border-top-left-radius: 4px;
-    background: var(--m-main);
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 3px;
-    align-content: start;
-  }
+    .body {
+      flex: 1;
+      margin: 4px 0 0;
+      padding: 5px;
+      border-top-left-radius: 4px;
+      background: var(--m-main);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 3px;
+      align-content: start;
+    }
 
-  .body b {
-    height: 16px;
-    border-radius: 2px;
-    background: var(--m-card);
-  }
+    .body b {
+      height: 16px;
+      border-radius: 2px;
+      background: var(--m-card);
+    }
 
-  .body b.acc {
-    background: var(--m-acc);
+    .body b.acc {
+      background: var(--m-acc);
+    }
   }
 </style>

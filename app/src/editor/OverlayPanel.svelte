@@ -221,199 +221,201 @@
 </aside>
 
 <style>
-  .panel {
-    width: 280px;
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 12px 14px;
-    border-radius: 7px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    overflow-y: auto;
-    min-height: 0;
-  }
+  @layer windows11 {
+    .panel {
+      width: 280px;
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 7px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      overflow-y: auto;
+      min-height: 0;
+    }
 
-  .lbl {
-    margin: 0;
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    color: var(--dim);
-    text-transform: uppercase;
-  }
+    .lbl {
+      margin: 0;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--dim);
+      text-transform: uppercase;
+    }
 
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
 
-  .btn.sm {
-    height: 28px;
-    padding: 0 10px;
-    gap: 6px;
-    font-size: 12.5px;
-  }
+    .btn.sm {
+      height: 28px;
+      padding: 0 10px;
+      gap: 6px;
+      font-size: 12.5px;
+    }
 
-  .btn.sm.on {
-    background: var(--acc-bg);
-    border-color: transparent;
-    color: var(--acc);
-  }
+    .btn.sm.on {
+      background: var(--acc-bg);
+      border-color: transparent;
+      color: var(--acc);
+    }
 
-  .hint {
-    margin: 0;
-    font-size: 12px;
-    color: var(--dim);
-  }
+    .hint {
+      margin: 0;
+      font-size: 12px;
+      color: var(--dim);
+    }
 
-  .error {
-    margin: 0;
-    font-size: 12px;
-    color: var(--danger);
-  }
+    .error {
+      margin: 0;
+      font-size: 12px;
+      color: var(--danger);
+    }
 
-  .list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
 
-  .item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 32px;
-    padding: 0 8px;
-    border-radius: 4px;
-    font-size: 12.5px;
-    text-align: left;
-    color: var(--tx);
-    min-width: 0;
-    position: relative;
-  }
+    .item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 32px;
+      padding: 0 8px;
+      border-radius: 4px;
+      font-size: 12.5px;
+      text-align: left;
+      color: var(--tx);
+      min-width: 0;
+      position: relative;
+    }
 
-  .item:hover {
-    background: var(--hover);
-  }
+    .item:hover {
+      background: var(--hover);
+    }
 
-  .item.on {
-    background: var(--sub);
-    font-weight: 600;
-  }
+    .item.on {
+      background: var(--sub);
+      font-weight: 600;
+    }
 
-  /* The accent pill of a chosen entry, as in Windows 11. */
-  .item.on::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 8px;
-    bottom: 8px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--acc);
-  }
+    /* The accent pill of a chosen entry, as in Windows 11. */
+    .item.on::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 8px;
+      bottom: 8px;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--acc);
+    }
 
-  .item .name {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .item .name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .settings {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding-top: 8px;
-    border-top: 1px solid var(--line);
-  }
+    .settings {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
 
-  .name {
-    font-size: 12.5px;
-  }
+    .name {
+      font-size: 12.5px;
+    }
 
-  .fld {
-    height: 30px;
-    font-size: 13px;
-  }
+    .fld {
+      height: 30px;
+      font-size: 13px;
+    }
 
-  .settings :global(.sel.sm) {
-    height: 30px;
-    font-size: 12.5px;
-  }
+    .settings :global(.sel.sm) {
+      height: 30px;
+      font-size: 12.5px;
+    }
 
-  .swatches {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+    .swatches {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
 
-  /* A colour of the overlay (data drawn on the picture), ringed by the
-     line of the theme so white and black show on any background. */
-  .swatch {
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
-    background: var(--swatch);
-    box-shadow: inset 0 0 0 1px var(--line-strong);
-  }
+    /* A colour of the overlay (data drawn on the picture), ringed by the
+       line of the theme so white and black show on any background. */
+    .swatch {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--swatch);
+      box-shadow: inset 0 0 0 1px var(--line-strong);
+    }
 
-  .swatch.on {
-    box-shadow:
-      0 0 0 2px var(--card),
-      0 0 0 4px var(--acc);
-  }
+    .swatch.on {
+      box-shadow:
+        0 0 0 2px var(--card),
+        0 0 0 4px var(--acc);
+    }
 
-  .swatch:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 3px;
-  }
+    .swatch:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 3px;
+    }
 
-  .slider {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: center;
-    gap: 0 6px;
-    padding-top: 4px;
-  }
+    .slider {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 0 6px;
+      padding-top: 4px;
+    }
 
-  .val {
-    font-size: 11.5px;
-    color: var(--mut);
-    white-space: nowrap;
-  }
+    .val {
+      font-size: 11.5px;
+      color: var(--mut);
+      white-space: nowrap;
+    }
 
-  .range {
-    grid-column: 1 / -1;
-    appearance: none;
-    width: 100%;
-    height: 16px;
-    margin: 0;
-    background: transparent;
-    cursor: pointer;
-  }
+    .range {
+      grid-column: 1 / -1;
+      appearance: none;
+      width: 100%;
+      height: 16px;
+      margin: 0;
+      background: transparent;
+      cursor: pointer;
+    }
 
-  .range::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 2px;
-    background: linear-gradient(to right, var(--acc) var(--b), var(--line-strong) var(--b));
-  }
+    .range::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 2px;
+      background: linear-gradient(to right, var(--acc) var(--b), var(--line-strong) var(--b));
+    }
 
-  .range::-webkit-slider-thumb {
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    margin-top: -6px;
-    border-radius: 50%;
-    background: var(--acc);
-    border: 4px solid var(--card);
-    box-shadow: 0 0 0 1px var(--line-strong);
-  }
+    .range::-webkit-slider-thumb {
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      margin-top: -6px;
+      border-radius: 50%;
+      background: var(--acc);
+      border: 4px solid var(--card);
+      box-shadow: 0 0 0 1px var(--line-strong);
+    }
 
-  .del {
-    align-self: flex-start;
-    margin-top: 4px;
+    .del {
+      align-self: flex-start;
+      margin-top: 4px;
+    }
   }
 </style>

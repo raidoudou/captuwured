@@ -246,117 +246,119 @@
 {/if}
 
 <style>
-  .scroll {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 18px 32px 32px;
-  }
+  @layer windows11 {
+    .scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 18px 32px 32px;
+    }
 
-  .body {
-    max-width: 960px;
-  }
+    .body {
+      max-width: 960px;
+    }
 
-  .lead,
-  .muted {
-    margin: 0 0 12px;
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .lead,
+    .muted {
+      margin: 0 0 12px;
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .none {
-    margin-top: 40px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    color: var(--mut);
-    text-align: center;
-  }
+    .none {
+      margin-top: 40px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      color: var(--mut);
+      text-align: center;
+    }
 
-  .none h2 {
-    margin: 0;
-    color: var(--tx);
-    font-size: 20px;
-    line-height: 28px;
-  }
+    .none h2 {
+      margin: 0;
+      color: var(--tx);
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  .none p {
-    margin: 0;
-    max-width: 460px;
-    font-size: 13.5px;
-  }
+    .none p {
+      margin: 0;
+      max-width: 460px;
+      font-size: 13.5px;
+    }
 
-  .err {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 18px;
-    color: var(--danger);
-    font-size: 12.5px;
-  }
+    .err {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 18px;
+      color: var(--danger);
+      font-size: 12.5px;
+    }
 
-  .msg {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 10px 14px;
-    background: var(--danger-bg);
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    font-size: 13.5px;
-  }
+    .msg {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--danger-bg);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      font-size: 13.5px;
+    }
 
-  .msg > :global(.ic) {
-    margin-top: 3px;
-    color: var(--danger);
-  }
+    .msg > :global(.ic) {
+      margin-top: 3px;
+      color: var(--danger);
+    }
 
-  .grow {
-    flex: 1;
-    min-width: 0;
-  }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
 
-  b {
-    font-weight: 600;
-  }
+    b {
+      font-weight: 600;
+    }
 
-  .detail {
-    color: var(--mut);
-    font-size: 12.5px;
-    word-break: break-word;
-  }
+    .detail {
+      color: var(--mut);
+      font-size: 12.5px;
+      word-break: break-word;
+    }
 
-  dialog {
-    width: 440px;
-    padding: 22px 24px 20px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--dialog);
-    color: var(--tx);
-    box-shadow: var(--shadow-menu);
-  }
+    dialog {
+      width: 440px;
+      padding: 22px 24px 20px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--dialog);
+      color: var(--tx);
+      box-shadow: var(--shadow-menu);
+    }
 
-  dialog::backdrop {
-    background: var(--backdrop);
-  }
+    dialog::backdrop {
+      background: var(--backdrop);
+    }
 
-  dialog h2 {
-    margin: 0 0 8px;
-    font-size: 20px;
-    line-height: 28px;
-  }
+    dialog h2 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  dialog p {
-    margin: 0;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+    dialog p {
+      margin: 0;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 20px;
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 20px;
+    }
   }
 </style>

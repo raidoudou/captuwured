@@ -1,0 +1,21 @@
+/* The shape tokens of Windows 11, next to the colour tokens of `theme.css`:
+   one block, not per theme. A style sets its own in `@layer style`, which
+   wins. Listed in `addons/STYLES.md`. */
+@layer windows11 {
+  :root {
+    --radius-ctl: 4px;
+    --radius-card: 8px;
+    --radius-dialog: 8px;
+    --radius-window: 8px;
+    --radius-key: 3px;
+    --radius-pill: 999px;
+    --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --font-display: "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    --font-size: 14px;
+    --line-height: 20px;
+    --ctl-height: 32px;
+    --border-width: 1px;
+    --focus-width: 2px;
+    --dur-fast: .12s;
+  }
+}

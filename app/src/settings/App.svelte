@@ -482,80 +482,82 @@
 </div>
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
+  @layer windows11 {
+    .page {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  .ph {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 22px 32px 0;
-  }
+    .ph {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 22px 32px 0;
+    }
 
-  /* The breadcrumb of Windows 11: the parent in the secondary colour, a
-     chevron, the section. */
-  h1 {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin: 0;
-    font-size: 28px;
-    line-height: 36px;
-    flex: 1;
-    min-width: 0;
-  }
+    /* The breadcrumb of Windows 11: the parent in the secondary colour, a
+       chevron, the section. */
+    h1 {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 0;
+      font-size: 28px;
+      line-height: 36px;
+      flex: 1;
+      min-width: 0;
+    }
 
-  .crumb {
-    color: var(--mut);
-  }
+    .crumb {
+      color: var(--mut);
+    }
 
-  .sep {
-    display: flex;
-    color: var(--mut);
-  }
+    .sep {
+      display: flex;
+      color: var(--mut);
+    }
 
-  h1:focus {
-    outline: 0;
-  }
+    h1:focus {
+      outline: 0;
+    }
 
-  .state {
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .state {
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .state.danger {
-    color: var(--danger);
-  }
+    .state.danger {
+      color: var(--danger);
+    }
 
-  .state.link {
-    text-decoration: underline;
-  }
+    .state.link {
+      text-decoration: underline;
+    }
 
-  .scroll {
-    position: relative;
-    flex: 1;
-    overflow: auto;
-    padding: 0 32px 40px;
-  }
+    .scroll {
+      position: relative;
+      flex: 1;
+      overflow: auto;
+      padding: 0 32px 40px;
+    }
 
-  fieldset {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-  }
+    fieldset {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      min-width: 0;
+    }
 
-  section {
-    max-width: 1000px;
-    padding-top: 20px;
-  }
+    section {
+      max-width: 1000px;
+      padding-top: 20px;
+    }
 
-  .lead {
-    margin: 0 0 12px;
-    color: var(--tx);
+    .lead {
+      margin: 0 0 12px;
+      color: var(--tx);
+    }
   }
 </style>

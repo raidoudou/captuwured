@@ -143,115 +143,117 @@
 {/if}
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
+  @layer windows11 {
+    .page {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  .ph {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 22px 32px 0;
-  }
+    .ph {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 22px 32px 0;
+    }
 
-  h1 {
-    margin: 0;
-    font-size: 28px;
-    line-height: 36px;
-    flex: 1;
-  }
+    h1 {
+      margin: 0;
+      font-size: 28px;
+      line-height: 36px;
+      flex: 1;
+    }
 
-  .scroll {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 18px 32px 32px;
-  }
+    .scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 18px 32px 32px;
+    }
 
-  .error {
-    margin: 0 0 12px;
-    color: var(--danger);
-    font-size: 13px;
-  }
+    .error {
+      margin: 0 0 12px;
+      color: var(--danger);
+      font-size: 13px;
+    }
 
-  .list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
+    .list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
 
-  /* The cards of the Windows 11 Settings, as Sharing draws its uploaders. */
-  .line {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    min-height: 64px;
-    padding: 10px 18px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 6px;
-  }
+    /* The cards of the Windows 11 Settings, as Sharing draws its uploaders. */
+    .line {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      min-height: 64px;
+      padding: 10px 18px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: 6px;
+    }
 
-  .text {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
+    .text {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
 
-  .title {
-    font-size: 14px;
-  }
+    .title {
+      font-size: 14px;
+    }
 
-  .tag {
-    margin-left: 8px;
-    padding: 1px 6px;
-    border-radius: 4px;
-    background: var(--ctl);
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .tag {
+      margin-left: 8px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--ctl);
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .tag.warn {
-    background: var(--danger-bg);
-    color: var(--danger);
-  }
+    .tag.warn {
+      background: var(--danger-bg);
+      color: var(--danger);
+    }
 
-  .desc {
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .desc {
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .actions {
-    display: flex;
-    gap: 8px;
-  }
+    .actions {
+      display: flex;
+      gap: 8px;
+    }
 
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    margin-top: 72px;
-    color: var(--mut);
-    text-align: center;
-  }
+    .empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      margin-top: 72px;
+      color: var(--mut);
+      text-align: center;
+    }
 
-  .empty h2 {
-    margin: 8px 0 0;
-    color: var(--tx);
-    font-size: 20px;
-    font-weight: 600;
-  }
+    .empty h2 {
+      margin: 8px 0 0;
+      color: var(--tx);
+      font-size: 20px;
+      font-weight: 600;
+    }
 
-  .empty p {
-    margin: 0 0 8px;
-    font-size: 13.5px;
+    .empty p {
+      margin: 0 0 8px;
+      font-size: 13.5px;
+    }
   }
 </style>

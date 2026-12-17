@@ -93,48 +93,50 @@
 </svg>
 
 <style>
-  .ic {
-    display: inline-block;
-    flex: none;
-    vertical-align: middle;
-  }
+  @layer windows11 {
+    .ic {
+      display: inline-block;
+      flex: none;
+      vertical-align: middle;
+    }
 
-  .f {
-    display: none;
-  }
+    .f {
+      display: none;
+    }
 
-  /* The colour form: its drawings come through {@html}, hence :global. A
-     detail drawn as a line (fill="none") takes the colour as its stroke. */
-  .c :global(.p) {
-    fill: var(--gp);
-  }
+    /* The colour form: its drawings come through {@html}, hence :global. A
+       detail drawn as a line (fill="none") takes the colour as its stroke. */
+    .c :global(.p) {
+      fill: var(--gp);
+    }
 
-  .c :global(.s) {
-    fill: var(--gs);
-  }
+    .c :global(.s) {
+      fill: var(--gs);
+    }
 
-  .c :global(.d:not([fill='none'])) {
-    fill: var(--deep);
-  }
+    .c :global(.d:not([fill='none'])) {
+      fill: var(--deep);
+    }
 
-  .c :global(.l:not([fill='none'])) {
-    fill: var(--ic-light);
-  }
+    .c :global(.l:not([fill='none'])) {
+      fill: var(--ic-light);
+    }
 
-  .c :global(.d[fill='none']) {
-    stroke: var(--deep);
-  }
+    .c :global(.d[fill='none']) {
+      stroke: var(--deep);
+    }
 
-  .c :global(.l[fill='none']) {
-    stroke: var(--ic-light);
-  }
+    .c :global(.l[fill='none']) {
+      stroke: var(--ic-light);
+    }
 
-  /* In a selected control, the Filled form. */
-  :global(:is([aria-current='page'], [aria-pressed='true'], [aria-checked='true'], .on)) .ic .r {
-    display: none;
-  }
+    /* In a selected control, the Filled form. */
+    :global(:is([aria-current='page'], [aria-pressed='true'], [aria-checked='true'], .on)) .ic .r {
+      display: none;
+    }
 
-  :global(:is([aria-current='page'], [aria-pressed='true'], [aria-checked='true'], .on)) .ic .f {
-    display: inline;
+    :global(:is([aria-current='page'], [aria-pressed='true'], [aria-checked='true'], .on)) .ic .f {
+      display: inline;
+    }
   }
 </style>

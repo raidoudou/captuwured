@@ -120,56 +120,58 @@
 </Row>
 
 <style>
-  :global(.sel.choice) {
-    min-width: 160px;
-  }
+  @layer windows11 {
+    :global(.sel.choice) {
+      min-width: 160px;
+    }
 
-  .path {
-    width: 340px;
-    text-overflow: ellipsis;
-  }
+    .path {
+      width: 340px;
+      text-overflow: ellipsis;
+    }
 
-  .move {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 4px 16px;
-    align-items: center;
-    margin-top: 8px;
-    padding: 10px 14px;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    font-size: 13.5px;
-  }
+    .move {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 16px;
+      align-items: center;
+      margin-top: 8px;
+      padding: 10px 14px;
+      background: var(--sub);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      font-size: 13.5px;
+    }
 
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-weight: 600;
-  }
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+    }
 
-  .check input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    accent-color: var(--acc);
-  }
+    .check input {
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      accent-color: var(--acc);
+    }
 
-  p {
-    grid-column: 1;
-    margin: 0 0 0 24px;
-    color: var(--mut);
-    font-size: 12.5px;
-  }
+    p {
+      grid-column: 1;
+      margin: 0 0 0 24px;
+      color: var(--mut);
+      font-size: 12.5px;
+    }
 
-  .move .btn {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-  }
+    .move .btn {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+    }
 
-  .dir {
-    color: var(--tx);
-    word-break: break-all;
+    .dir {
+      color: var(--tx);
+      word-break: break-all;
+    }
   }
 </style>

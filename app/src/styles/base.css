@@ -1,0 +1,49 @@
+/* What no style may break: the window never scrolls (each page scrolls in
+   its own area), hidden labels stay hidden. `!important` in the first
+   layer beats every later layer, the style's included. */
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  /* The notification window is as tall as its cards (`Toasts.svelte`). */
+  html:not(.toast-page),
+  html:not(.toast-page) body {
+    height: 100% !important;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+  }
+
+  body {
+    overflow: hidden !important;
+  }
+
+  /* A focused element outside the pages' scroll areas (an absolute one
+     placed against the window) would otherwise scroll the window, title
+     bar and menu with it. */
+  #app {
+    position: relative !important;
+    height: 100% !important;
+    overflow: clip !important;
+  }
+
+  /* A hidden radio stays inside its label, so inside the area that
+     scrolls: focused, it brings that area to it, not the window. */
+  label:has(> .visually-hidden) {
+    position: relative !important;
+  }
+
+  .visually-hidden {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    overflow: hidden !important;
+    clip-path: inset(50%) !important;
+    white-space: nowrap !important;
+  }
+}

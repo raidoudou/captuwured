@@ -356,52 +356,54 @@
 {/if}
 
 <style>
-  .search {
-    flex: 1;
-    height: 36px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 12px;
-    background: var(--field);
-    border: 1px solid var(--line);
-    border-bottom-color: var(--line-strong);
-    border-radius: 5px;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+  @layer windows11 {
+    .search {
+      flex: 1;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 12px;
+      background: var(--field);
+      border: 1px solid var(--line);
+      border-bottom-color: var(--line-strong);
+      border-radius: 5px;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .search:has(input:focus-visible) {
-    border-bottom: 2px solid var(--acc);
-  }
+    .search:has(input:focus-visible) {
+      border-bottom: 2px solid var(--acc);
+    }
 
-  .search input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    background: transparent;
-    color: var(--tx);
-    font-size: 13.5px;
-  }
+    .search input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      color: var(--tx);
+      font-size: 13.5px;
+    }
 
-  .search input:focus-visible {
-    outline: 2px solid transparent;
-  }
+    .search input:focus-visible {
+      outline: 2px solid transparent;
+    }
 
-  .search input::placeholder {
-    color: var(--mut);
-  }
+    .search input::placeholder {
+      color: var(--mut);
+    }
 
-  .game-page {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
+    .game-page {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  .nav-error {
-    margin: 12px 32px 0;
-    color: var(--danger);
-    font-size: 13px;
+    .nav-error {
+      margin: 12px 32px 0;
+      color: var(--danger);
+      font-size: 13px;
+    }
   }
 </style>

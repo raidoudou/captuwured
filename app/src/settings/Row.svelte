@@ -42,62 +42,64 @@
 </div>
 
 <style>
-  .row {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 4px 16px;
-    align-items: center;
-    min-height: 68px;
-    padding: 12px 16px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 4px;
-    margin-bottom: 4px;
-  }
+  @layer windows11 {
+    .row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 16px;
+      align-items: center;
+      min-height: 68px;
+      padding: 12px 16px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: 4px;
+      margin-bottom: 4px;
+    }
 
-  .row.with-icon {
-    grid-template-columns: auto 1fr auto;
-    column-gap: 16px;
-  }
+    .row.with-icon {
+      grid-template-columns: auto 1fr auto;
+      column-gap: 16px;
+    }
 
-  .lead {
-    display: flex;
-    padding-right: 4px;
-  }
+    .lead {
+      display: flex;
+      padding-right: 4px;
+    }
 
-  .with-icon .below {
-    grid-column: 2 / -1;
-  }
+    .with-icon .below {
+      grid-column: 2 / -1;
+    }
 
-  .row.invalid {
-    border-color: var(--danger);
-  }
+    .row.invalid {
+      border-color: var(--danger);
+    }
 
-  .title {
-    font-size: 14px;
-  }
+    .title {
+      font-size: 14px;
+    }
 
-  .desc {
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .desc {
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .error {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--danger);
-    font-size: 12.5px;
-  }
+    .error {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--danger);
+      font-size: 12.5px;
+    }
 
-  .control {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    justify-content: flex-end;
-  }
+    .control {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      justify-content: flex-end;
+    }
 
-  .below {
-    grid-column: 1 / -1;
+    .below {
+      grid-column: 1 / -1;
+    }
   }
 </style>

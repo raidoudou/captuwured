@@ -57,58 +57,60 @@
 </div>
 
 <style>
-  .label {
-    margin: 4px 0 10px;
-    font-size: 14px;
-    font-weight: 600;
-  }
+  @layer windows11 {
+    .label {
+      margin: 4px 0 10px;
+      font-size: 14px;
+      font-weight: 600;
+    }
 
-  .label:not(:first-child) {
-    margin-top: 24px;
-  }
+    .label:not(:first-child) {
+      margin-top: 24px;
+    }
 
-  .styles {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-  }
+    .styles {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
 
-  .tile {
-    padding: 8px;
-    background: var(--card);
-    border: 1px solid var(--acc);
-    box-shadow: inset 0 0 0 1px var(--acc);
-    border-radius: 6px;
-  }
+    .tile {
+      padding: 8px;
+      background: var(--card);
+      border: 1px solid var(--acc);
+      box-shadow: inset 0 0 0 1px var(--acc);
+      border-radius: 6px;
+    }
 
-  .pick {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--tx);
-    text-align: left;
-    border-radius: 4px;
-  }
+    .pick {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--tx);
+      text-align: left;
+      border-radius: 4px;
+    }
 
-  .pick:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 2px;
-  }
+    .pick:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 2px;
+    }
 
-  .name {
-    display: flex;
-    align-items: center;
-    font-size: 13px;
-    font-weight: 600;
-  }
+    .name {
+      display: flex;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 600;
+    }
 
-  .check {
-    margin-left: auto;
-    color: var(--acc);
-    display: inline-flex;
+    .check {
+      margin-left: auto;
+      color: var(--acc);
+      display: inline-flex;
+    }
   }
 </style>

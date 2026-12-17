@@ -26,14 +26,16 @@
 <Select class="fade" labelledby="{uid}-fade" value={fade} options={fades} onchange={(ms) => oncommit(setFades(edit, ms))} />
 
 <style>
-  .opt {
-    font-size: 12.5px;
-    color: var(--mut);
-    white-space: nowrap;
-  }
+  @layer windows11 {
+    .opt {
+      font-size: 12.5px;
+      color: var(--mut);
+      white-space: nowrap;
+    }
 
-  :global(.sel.fade) {
-    height: 28px;
-    font-size: 12.5px;
+    :global(.sel.fade) {
+      height: 28px;
+      font-size: 12.5px;
+    }
   }
 </style>

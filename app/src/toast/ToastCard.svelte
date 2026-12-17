@@ -145,179 +145,181 @@
 </article>
 
 <style>
-  .card {
-    position: relative;
-    overflow: hidden;
-    background: var(--card);
-    color: var(--tx);
-    border: 1px solid var(--line-strong);
-    border-radius: 8px;
-    box-shadow: var(--shadow-menu);
-  }
-
-  .card.error {
-    border-color: var(--danger);
-  }
-
-  header {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 11px 10px 10px 14px;
-  }
-
-  .ic {
-    margin-top: 2px;
-    color: var(--acc);
-  }
-
-  .error .ic {
-    color: var(--danger);
-  }
-
-  .text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  strong {
-    font-weight: 600;
-    font-size: 14px;
-  }
-
-  .body {
-    color: var(--mut);
-    font-size: 12.5px;
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow-wrap: anywhere;
-  }
-
-  button {
-    font: inherit;
-    color: inherit;
-    cursor: pointer;
-  }
-
-  .close {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--mut);
-  }
-
-  .close:hover {
-    background: var(--hover);
-    color: var(--tx);
-  }
-
-  .media {
-    position: relative;
-    margin: 0 10px 12px;
-    border-radius: 6px;
-    overflow: hidden;
-    background: var(--stage);
-    aspect-ratio: 16 / 9;
-  }
-
-  .thumb {
-    display: block;
-    width: 100%;
-    height: 100%;
-    padding: 0;
-    border: 0;
-    background: var(--stage);
-  }
-
-  .thumb img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-
-  .thumb.pending {
-    animation: pulse 1.2s ease-in-out infinite alternate;
-  }
-
-  @keyframes pulse {
-    to {
-      opacity: .6;
+  @layer windows11 {
+    .card {
+      position: relative;
+      overflow: hidden;
+      background: var(--card);
+      color: var(--tx);
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      box-shadow: var(--shadow-menu);
     }
-  }
 
-  .actions {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    display: flex;
-    justify-content: center;
-    gap: 8px;
-    padding: 10px;
-    background: linear-gradient(to top, var(--scrim), transparent);
-  }
+    .card.error {
+      border-color: var(--danger);
+    }
 
-  .actions button {
-    display: grid;
-    place-items: center;
-    width: 40px;
-    height: 36px;
-    border: 1px solid var(--line-strong);
-    border-radius: 7px;
-    background: var(--scrim);
-    color: var(--on-scrim);
-  }
+    header {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 11px 10px 10px 14px;
+    }
 
-  .actions button:hover {
-    background: var(--acc);
-    color: var(--on-acc);
-    border-color: var(--acc);
-  }
+    .ic {
+      margin-top: 2px;
+      color: var(--acc);
+    }
 
-  button:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 1px;
-  }
+    .error .ic {
+      color: var(--danger);
+    }
 
-  /* The mouse is held by a game: nothing can be clicked, so nothing
-     looks clickable. */
-  .passive .actions,
-  .passive .close {
-    opacity: 0;
-  }
+    .text {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  .time {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 3px;
-  }
+    strong {
+      font-weight: 600;
+      font-size: 14px;
+    }
 
-  .bar {
-    height: 100%;
-    background: var(--acc);
-    transform-origin: left;
-  }
+    .body {
+      color: var(--mut);
+      font-size: 12.5px;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow-wrap: anywhere;
+    }
 
-  .error .bar {
-    background: var(--danger);
-  }
+    button {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
 
-  @media (prefers-reduced-motion: reduce) {
+    .close {
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 26px;
+      height: 26px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--mut);
+    }
+
+    .close:hover {
+      background: var(--hover);
+      color: var(--tx);
+    }
+
+    .media {
+      position: relative;
+      margin: 0 10px 12px;
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--stage);
+      aspect-ratio: 16 / 9;
+    }
+
+    .thumb {
+      display: block;
+      width: 100%;
+      height: 100%;
+      padding: 0;
+      border: 0;
+      background: var(--stage);
+    }
+
+    .thumb img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
     .thumb.pending {
-      animation: none;
+      animation: pulse 1.2s ease-in-out infinite alternate;
+    }
+
+    @keyframes pulse {
+      to {
+        opacity: .6;
+      }
+    }
+
+    .actions {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px;
+      background: linear-gradient(to top, var(--scrim), transparent);
+    }
+
+    .actions button {
+      display: grid;
+      place-items: center;
+      width: 40px;
+      height: 36px;
+      border: 1px solid var(--line-strong);
+      border-radius: 7px;
+      background: var(--scrim);
+      color: var(--on-scrim);
+    }
+
+    .actions button:hover {
+      background: var(--acc);
+      color: var(--on-acc);
+      border-color: var(--acc);
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 1px;
+    }
+
+    /* The mouse is held by a game: nothing can be clicked, so nothing
+       looks clickable. */
+    .passive .actions,
+    .passive .close {
+      opacity: 0;
+    }
+
+    .time {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3px;
+    }
+
+    .bar {
+      height: 100%;
+      background: var(--acc);
+      transform-origin: left;
+    }
+
+    .error .bar {
+      background: var(--danger);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .thumb.pending {
+        animation: none;
+      }
     }
   }
 </style>

@@ -591,130 +591,132 @@
 {/if}
 
 <style>
-  .body {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    padding: 0 14px 14px;
-  }
+  @layer windows11 {
+    .body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 0 14px 14px;
+    }
 
-  .notices {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-bottom: 10px;
-  }
+    .notices {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
 
-  .view {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    gap: 10px;
-  }
+    .view {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      gap: 10px;
+    }
 
-  .stage {
-    position: relative;
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    border-radius: 7px;
-    overflow: hidden;
-    background: var(--stage);
-    color: var(--on-stage);
-    display: grid;
-    place-items: center;
-  }
+    .stage {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      border-radius: 7px;
+      overflow: hidden;
+      background: var(--stage);
+      color: var(--on-stage);
+      display: grid;
+      place-items: center;
+    }
 
-  .pic {
-    position: relative;
-  }
+    .pic {
+      position: relative;
+    }
 
-  .pic img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    user-select: none;
-  }
+    .pic img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      user-select: none;
+    }
 
-  .layer {
-    position: absolute;
-    inset: 0;
-  }
+    .layer {
+      position: absolute;
+      inset: 0;
+    }
 
-  .tag {
-    position: absolute;
-    left: 10px;
-    top: 10px;
-    padding: 3px 8px;
-    border-radius: 4px;
-    background: var(--scrim);
-    color: var(--on-scrim);
-    font-size: 12px;
-    pointer-events: none;
-  }
+    .tag {
+      position: absolute;
+      left: 10px;
+      top: 10px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: var(--scrim);
+      color: var(--on-scrim);
+      font-size: 12px;
+      pointer-events: none;
+    }
 
-  .bar {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 10px 0 0;
-    flex: none;
-  }
+    .bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 0 0;
+      flex: none;
+    }
 
-  .bar :global(.sel.sm) {
-    height: 28px;
-    font-size: 12.5px;
-  }
+    .bar :global(.sel.sm) {
+      height: 28px;
+      font-size: 12.5px;
+    }
 
-  .lbl-sm {
-    font-size: 12.5px;
-    color: var(--mut);
-  }
+    .lbl-sm {
+      font-size: 12.5px;
+      color: var(--mut);
+    }
 
-  .dim {
-    font-size: 12px;
-    color: var(--dim);
-    white-space: nowrap;
-  }
+    .dim {
+      font-size: 12px;
+      color: var(--dim);
+      white-space: nowrap;
+    }
 
-  .dim.bad {
-    color: var(--danger);
-  }
+    .dim.bad {
+      color: var(--danger);
+    }
 
-  .done {
-    font-size: 12.5px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-  }
+    .done {
+      font-size: 12.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
 
-  .grow {
-    flex: 1;
-  }
+    .grow {
+      flex: 1;
+    }
 
-  .btn.sm {
-    height: 28px;
-    padding: 0 10px;
-    gap: 6px;
-    font-size: 12.5px;
-  }
+    .btn.sm {
+      height: 28px;
+      padding: 0 10px;
+      gap: 6px;
+      font-size: 12.5px;
+    }
 
-  .empty {
-    flex: 1;
-    padding: 24px 28px;
-    background: var(--main);
-  }
+    .empty {
+      flex: 1;
+      padding: 24px 28px;
+      background: var(--main);
+    }
 
-  .muted {
-    color: var(--mut);
-  }
+    .muted {
+      color: var(--mut);
+    }
 
-  .error {
-    color: var(--danger);
+    .error {
+      color: var(--danger);
+    }
   }
 </style>

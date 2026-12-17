@@ -209,104 +209,106 @@
 </div>
 
 <style>
-  .sel {
-    height: 32px;
-    min-width: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 11px 0 12px;
-    background: var(--ctl);
-    color: var(--tx);
-    border: 1px solid var(--ctl-line);
-    border-top-color: var(--ctl-top);
-    border-bottom-color: var(--ctl-bottom);
-    border-radius: 4px;
-    font-size: 14px;
-    text-align: left;
-    white-space: nowrap;
-  }
+  @layer windows11 {
+    .sel {
+      height: 32px;
+      min-width: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 11px 0 12px;
+      background: var(--ctl);
+      color: var(--tx);
+      border: 1px solid var(--ctl-line);
+      border-top-color: var(--ctl-top);
+      border-bottom-color: var(--ctl-bottom);
+      border-radius: 4px;
+      font-size: 14px;
+      text-align: left;
+      white-space: nowrap;
+    }
 
-  .sel:hover:not(:disabled),
-  .sel.open {
-    background: var(--ctl-hover);
-  }
+    .sel:hover:not(:disabled),
+    .sel.open {
+      background: var(--ctl-hover);
+    }
 
-  .sel:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
+    .sel:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
 
-  .sel.invalid {
-    border-color: var(--danger);
-  }
+    .sel.invalid {
+      border-color: var(--danger);
+    }
 
-  .txt {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .txt {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .sel :global(.ic) {
-    color: var(--mut);
-  }
+    .sel :global(.ic) {
+      color: var(--mut);
+    }
 
-  /* The list: a flyout of Windows 11, corner of 8 px, its entries of
-     32 px with the corner of 4 px. */
-  .list {
-    position: fixed;
-    inset: auto;
-    margin: 0;
-    max-height: calc(100vh - 16px);
-    overflow-y: auto;
-    padding: 4px 0;
-    background: var(--menu);
-    color: var(--tx);
-    border: 1px solid var(--card-line);
-    border-radius: 8px;
-    box-shadow: var(--shadow-menu);
-    font-size: 14px;
-  }
+    /* The list: a flyout of Windows 11, corner of 8 px, its entries of
+       32 px with the corner of 4 px. */
+    .list {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+      max-height: calc(100vh - 16px);
+      overflow-y: auto;
+      padding: 4px 0;
+      background: var(--menu);
+      color: var(--tx);
+      border: 1px solid var(--card-line);
+      border-radius: 8px;
+      box-shadow: var(--shadow-menu);
+      font-size: 14px;
+    }
 
-  .list:focus-visible {
-    outline: 0;
-  }
+    .list:focus-visible {
+      outline: 0;
+    }
 
-  .opt {
-    position: relative;
-    height: 32px;
-    display: flex;
-    align-items: center;
-    margin: 2px 4px;
-    padding: 0 12px;
-    border-radius: 4px;
-    white-space: nowrap;
-    cursor: default;
-  }
+    .opt {
+      position: relative;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      margin: 2px 4px;
+      padding: 0 12px;
+      border-radius: 4px;
+      white-space: nowrap;
+      cursor: default;
+    }
 
-  .opt.active {
-    background: var(--hover);
-  }
+    .opt.active {
+      background: var(--hover);
+    }
 
-  .opt.on {
-    background: var(--selected);
-  }
+    .opt.on {
+      background: var(--selected);
+    }
 
-  .opt.on::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 50%;
-    height: 16px;
-    margin-top: -8px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--acc);
-  }
+    .opt.on::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 50%;
+      height: 16px;
+      margin-top: -8px;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--acc);
+    }
 
-  .list:focus-visible .opt.active {
-    outline: 2px solid var(--tx);
-    outline-offset: -2px;
+    .list:focus-visible .opt.active {
+      outline: 2px solid var(--tx);
+      outline-offset: -2px;
+    }
   }
 </style>

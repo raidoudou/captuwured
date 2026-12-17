@@ -2,12 +2,18 @@ import '../styles/layers.css'
 import { mount } from 'svelte'
 
 import '../lib/theme.css'
+import '../styles/base.css'
+import '../styles/windows11/tokens.css'
+import '../styles/windows11/controls.css'
 import { addonThemeTokens, onAddonsChanged, onConfigChanged, settingsGet } from '../lib/api'
 import { startLanguage } from '../lib/i18n.svelte'
 import { rememberedStyle, startStyle } from '../lib/style'
 import { rememberedTheme, rememberedTokens, startTheme, withAddonTokens } from '../lib/theme'
 import type { Style } from '../lib/types'
 import Shell from './Shell.svelte'
+
+// The computed styles of the page, to prove CSS moves change nothing.
+if (import.meta.env.DEV) void import('../dev/styleSnapshot')
 
 // The theme is applied before the first render: the one of the last start
 // (`theme-boot.js` showed it already; a first launch: the one it would

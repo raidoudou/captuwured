@@ -103,62 +103,64 @@
 </div>
 
 <style>
-  .zones {
-    position: relative;
-    overflow: hidden;
-  }
+  @layer windows11 {
+    .zones {
+      position: relative;
+      overflow: hidden;
+    }
 
-  .crop {
-    position: absolute;
-    border: 2px dashed var(--acc);
-    box-shadow: 0 0 0 9999px var(--scrim);
-    pointer-events: none;
-  }
+    .crop {
+      position: absolute;
+      border: 2px dashed var(--acc);
+      box-shadow: 0 0 0 9999px var(--scrim);
+      pointer-events: none;
+    }
 
-  .surface {
-    position: absolute;
-    inset: 0;
-    cursor: crosshair;
-    touch-action: none;
-  }
+    .surface {
+      position: absolute;
+      inset: 0;
+      cursor: crosshair;
+      touch-action: none;
+    }
 
-  .surface.full {
-    cursor: not-allowed;
-  }
+    .surface.full {
+      cursor: not-allowed;
+    }
 
-  /* Frosted: roughly what the copy will show. */
-  .zone {
-    position: absolute;
-    border: 2px solid var(--acc);
-    border-radius: 2px;
-    backdrop-filter: blur(8px);
-    pointer-events: none;
-  }
+    /* Frosted: roughly what the copy will show. */
+    .zone {
+      position: absolute;
+      border: 2px solid var(--acc);
+      border-radius: 2px;
+      backdrop-filter: blur(8px);
+      pointer-events: none;
+    }
 
-  .zone.new {
-    border-style: dashed;
-  }
+    .zone.new {
+      border-style: dashed;
+    }
 
-  .del {
-    position: absolute;
-    right: -1px;
-    top: -1px;
-    width: 22px;
-    height: 22px;
-    display: grid;
-    place-items: center;
-    border-radius: 0 0 0 4px;
-    background: var(--acc);
-    color: var(--on-acc);
-    pointer-events: auto;
-  }
+    .del {
+      position: absolute;
+      right: -1px;
+      top: -1px;
+      width: 22px;
+      height: 22px;
+      display: grid;
+      place-items: center;
+      border-radius: 0 0 0 4px;
+      background: var(--acc);
+      color: var(--on-acc);
+      pointer-events: auto;
+    }
 
-  .del:hover {
-    filter: brightness(1.1);
-  }
+    .del:hover {
+      filter: brightness(1.1);
+    }
 
-  .del:focus-visible {
-    outline: 2px solid var(--on-stage);
-    outline-offset: 1px;
+    .del:focus-visible {
+      outline: 2px solid var(--on-stage);
+      outline-offset: 1px;
+    }
   }
 </style>

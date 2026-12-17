@@ -239,220 +239,222 @@
 </div>
 
 <style>
-  .ov {
-    position: relative;
-    overflow: hidden;
-    pointer-events: none;
-  }
+  @layer windows11 {
+    .ov {
+      position: relative;
+      overflow: hidden;
+      pointer-events: none;
+    }
 
-  .blur {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    /* The blurred edges stay outside the box. */
-    transform: scale(1.12);
-  }
+    .blur {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      /* The blurred edges stay outside the box. */
+      transform: scale(1.12);
+    }
 
-  .vframe,
-  .crop {
-    position: absolute;
-    border: 2px solid var(--acc);
-    box-shadow: 0 0 0 9999px var(--scrim);
-  }
+    .vframe,
+    .crop {
+      position: absolute;
+      border: 2px solid var(--acc);
+      box-shadow: 0 0 0 9999px var(--scrim);
+    }
 
-  .vframe {
-    pointer-events: auto;
-    cursor: grab;
-    touch-action: none;
-  }
+    .vframe {
+      pointer-events: auto;
+      cursor: grab;
+      touch-action: none;
+    }
 
-  .vframe.moving {
-    cursor: grabbing;
-  }
+    .vframe.moving {
+      cursor: grabbing;
+    }
 
-  /* The two side grips of the mockup. */
-  .vframe::before,
-  .vframe::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    width: 6px;
-    height: 28px;
-    margin-top: -14px;
-    border-radius: 3px;
-    background: var(--acc);
-  }
+    /* The two side grips of the mockup. */
+    .vframe::before,
+    .vframe::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      width: 6px;
+      height: 28px;
+      margin-top: -14px;
+      border-radius: 3px;
+      background: var(--acc);
+    }
 
-  .vframe::before {
-    left: -4px;
-  }
+    .vframe::before {
+      left: -4px;
+    }
 
-  .vframe::after {
-    right: -4px;
-  }
+    .vframe::after {
+      right: -4px;
+    }
 
-  .vframe:focus-visible,
-  .body:focus-visible {
-    outline: 2px solid var(--on-stage);
-    outline-offset: 2px;
-  }
+    .vframe:focus-visible,
+    .body:focus-visible {
+      outline: 2px solid var(--on-stage);
+      outline-offset: 2px;
+    }
 
-  .crop:not(.editing) {
-    border-style: dashed;
-  }
+    .crop:not(.editing) {
+      border-style: dashed;
+    }
 
-  .crop.editing {
-    pointer-events: auto;
-  }
+    .crop.editing {
+      pointer-events: auto;
+    }
 
-  .body {
-    position: absolute;
-    inset: 0;
-    cursor: move;
-    touch-action: none;
-  }
+    .body {
+      position: absolute;
+      inset: 0;
+      cursor: move;
+      touch-action: none;
+    }
 
-  .third {
-    position: absolute;
-    background: color-mix(in srgb, var(--on-stage) 35%, transparent);
-    pointer-events: none;
-  }
+    .third {
+      position: absolute;
+      background: color-mix(in srgb, var(--on-stage) 35%, transparent);
+      pointer-events: none;
+    }
 
-  .third.v1,
-  .third.v2 {
-    top: 0;
-    bottom: 0;
-    width: 1px;
-  }
+    .third.v1,
+    .third.v2 {
+      top: 0;
+      bottom: 0;
+      width: 1px;
+    }
 
-  .third.v1 {
-    left: 33.33%;
-  }
+    .third.v1 {
+      left: 33.33%;
+    }
 
-  .third.v2 {
-    left: 66.67%;
-  }
+    .third.v2 {
+      left: 66.67%;
+    }
 
-  .third.h1,
-  .third.h2 {
-    left: 0;
-    right: 0;
-    height: 1px;
-  }
+    .third.h1,
+    .third.h2 {
+      left: 0;
+      right: 0;
+      height: 1px;
+    }
 
-  .third.h1 {
-    top: 33.33%;
-  }
+    .third.h1 {
+      top: 33.33%;
+    }
 
-  .third.h2 {
-    top: 66.67%;
-  }
+    .third.h2 {
+      top: 66.67%;
+    }
 
-  /* Inside the frame, so a frame on the edge of the image keeps them whole. */
-  .grip {
-    position: absolute;
-    width: 12px;
-    height: 12px;
-    border-radius: 2px;
-    background: var(--acc);
-    border: 1px solid var(--stage);
-    touch-action: none;
-    transform: translate(var(--gx, -6px), var(--gy, -6px));
-  }
+    /* Inside the frame, so a frame on the edge of the image keeps them whole. */
+    .grip {
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+      background: var(--acc);
+      border: 1px solid var(--stage);
+      touch-action: none;
+      transform: translate(var(--gx, -6px), var(--gy, -6px));
+    }
 
-  .grip.nw,
-  .grip.w,
-  .grip.sw {
-    --gx: -2px;
-  }
+    .grip.nw,
+    .grip.w,
+    .grip.sw {
+      --gx: -2px;
+    }
 
-  .grip.ne,
-  .grip.e,
-  .grip.se {
-    --gx: -10px;
-  }
+    .grip.ne,
+    .grip.e,
+    .grip.se {
+      --gx: -10px;
+    }
 
-  .grip.nw,
-  .grip.n,
-  .grip.ne {
-    --gy: -2px;
-  }
+    .grip.nw,
+    .grip.n,
+    .grip.ne {
+      --gy: -2px;
+    }
 
-  .grip.sw,
-  .grip.s,
-  .grip.se {
-    --gy: -10px;
-  }
+    .grip.sw,
+    .grip.s,
+    .grip.se {
+      --gy: -10px;
+    }
 
-  .grip:focus-visible {
-    outline: 2px solid var(--on-stage);
-    outline-offset: 1px;
-  }
+    .grip:focus-visible {
+      outline: 2px solid var(--on-stage);
+      outline-offset: 1px;
+    }
 
-  .grip.nw,
-  .grip.n,
-  .grip.ne {
-    top: 0;
-  }
+    .grip.nw,
+    .grip.n,
+    .grip.ne {
+      top: 0;
+    }
 
-  .grip.sw,
-  .grip.s,
-  .grip.se {
-    top: 100%;
-  }
+    .grip.sw,
+    .grip.s,
+    .grip.se {
+      top: 100%;
+    }
 
-  .grip.w,
-  .grip.e {
-    top: 50%;
-  }
+    .grip.w,
+    .grip.e {
+      top: 50%;
+    }
 
-  .grip.nw,
-  .grip.w,
-  .grip.sw {
-    left: 0;
-  }
+    .grip.nw,
+    .grip.w,
+    .grip.sw {
+      left: 0;
+    }
 
-  .grip.ne,
-  .grip.e,
-  .grip.se {
-    left: 100%;
-  }
+    .grip.ne,
+    .grip.e,
+    .grip.se {
+      left: 100%;
+    }
 
-  .grip.n,
-  .grip.s {
-    left: 50%;
-  }
+    .grip.n,
+    .grip.s {
+      left: 50%;
+    }
 
-  .grip.nw,
-  .grip.se {
-    cursor: nwse-resize;
-  }
+    .grip.nw,
+    .grip.se {
+      cursor: nwse-resize;
+    }
 
-  .grip.ne,
-  .grip.sw {
-    cursor: nesw-resize;
-  }
+    .grip.ne,
+    .grip.sw {
+      cursor: nesw-resize;
+    }
 
-  .grip.n,
-  .grip.s {
-    cursor: ns-resize;
-  }
+    .grip.n,
+    .grip.s {
+      cursor: ns-resize;
+    }
 
-  .grip.e,
-  .grip.w {
-    cursor: ew-resize;
-  }
+    .grip.e,
+    .grip.w {
+      cursor: ew-resize;
+    }
 
-  .size {
-    position: absolute;
-    left: 6px;
-    top: 6px;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: var(--scrim);
-    color: var(--on-scrim);
-    font-size: 11.5px;
-    pointer-events: none;
+    .size {
+      position: absolute;
+      left: 6px;
+      top: 6px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--scrim);
+      color: var(--on-scrim);
+      font-size: 11.5px;
+      pointer-events: none;
+    }
   }
 </style>

@@ -42,65 +42,67 @@
 </section>
 
 <style>
-  .state {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 32px;
-    text-align: center;
-    color: var(--mut);
-    overflow: auto;
-  }
+  @layer windows11 {
+    .state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 32px;
+      text-align: center;
+      color: var(--mut);
+      overflow: auto;
+    }
 
-  .state > :global(.ic) {
-    color: var(--danger);
-  }
+    .state > :global(.ic) {
+      color: var(--danger);
+    }
 
-  h2 {
-    margin: 6px 0 0;
-    font-size: 20px;
-    line-height: 28px;
-    color: var(--tx);
-  }
+    h2 {
+      margin: 6px 0 0;
+      font-size: 20px;
+      line-height: 28px;
+      color: var(--tx);
+    }
 
-  h2:focus {
-    outline: 0;
-  }
+    h2:focus {
+      outline: 0;
+    }
 
-  p {
-    margin: 0;
-    max-width: 62ch;
-  }
+    p {
+      margin: 0;
+      max-width: 62ch;
+    }
 
-  pre {
-    margin: 8px 0 0;
-    max-width: min(720px, 100%);
-    overflow: auto;
-    padding: 12px 14px;
-    background: var(--danger-bg);
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    color: var(--tx);
-    font: 12.5px/1.5 Consolas, "Cascadia Mono", monospace;
-    text-align: left;
-    white-space: pre-wrap;
-  }
+    pre {
+      margin: 8px 0 0;
+      max-width: min(720px, 100%);
+      overflow: auto;
+      padding: 12px 14px;
+      background: var(--danger-bg);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      color: var(--tx);
+      font: 12.5px/1.5 Consolas, "Cascadia Mono", monospace;
+      text-align: left;
+      white-space: pre-wrap;
+    }
 
-  .file {
-    font-size: 12px;
-    word-break: break-all;
-  }
+    .file {
+      font-size: 12px;
+      word-break: break-all;
+    }
 
-  .actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 10px;
-  }
+    .actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
 
-  .note {
-    font-size: 12px;
+    .note {
+      font-size: 12px;
+    }
   }
 </style>

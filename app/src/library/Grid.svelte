@@ -207,150 +207,152 @@
 </div>
 
 <style>
-  .scroll {
-    flex: 1;
-    overflow: auto;
-    padding: 0 32px 32px;
-    min-height: 0;
-  }
+  @layer windows11 {
+    .scroll {
+      flex: 1;
+      overflow: auto;
+      padding: 0 32px 32px;
+      min-height: 0;
+    }
 
-  .gh {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 0;
-    padding: 18px 0 10px;
-    font-weight: 400;
-  }
+    .gh {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0;
+      padding: 18px 0 10px;
+      font-weight: 400;
+    }
 
-  .fold {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 6px 0 2px;
-    margin-left: -2px;
-    border-radius: 5px;
-  }
+    .fold {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 6px 0 2px;
+      margin-left: -2px;
+      border-radius: 5px;
+    }
 
-  .fold:hover,
-  .fold:focus-visible {
-    background: var(--hover);
-  }
+    .fold:hover,
+    .fold:focus-visible {
+      background: var(--hover);
+    }
 
-  .fold :global(.ic) {
-    color: var(--mut);
-  }
+    .fold :global(.ic) {
+      color: var(--mut);
+    }
 
-  .fold .display {
-    font-size: 20px;
-    line-height: 28px;
-  }
+    .fold .display {
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  .meta {
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .meta {
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .prof {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 8px;
-    font-size: 13px;
-  }
+    .prof {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 8px;
+      font-size: 13px;
+    }
 
-  .prof :global(.ic) {
-    color: var(--mut);
-  }
+    .prof :global(.ic) {
+      color: var(--mut);
+    }
 
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(var(--card-size), 100%), 1fr));
-    gap: 12px;
-  }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(var(--card-size), 100%), 1fr));
+      gap: 12px;
+    }
 
-  .rows {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
+    .rows {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
 
-  /* The columns of the details, shared by the headers and the rows; when
-     narrow, without the resolution and the share. */
-  .scroll {
-    container-type: inline-size;
-  }
+    /* The columns of the details, shared by the headers and the rows; when
+       narrow, without the resolution and the share. */
+    .scroll {
+      container-type: inline-size;
+    }
 
-  .heads,
-  .rows {
-    --details-columns: 28px 48px minmax(160px, 1fr) minmax(0, 150px) minmax(0, 64px) minmax(0, 92px) minmax(0, 80px)
-      minmax(0, 96px) 36px;
-  }
-
-  @container (max-width: 760px) {
     .heads,
     .rows {
-      --details-columns: 28px 48px minmax(100px, 1fr) minmax(0, 140px) minmax(0, 56px) minmax(0, 72px) 36px;
+      --details-columns: 28px 48px minmax(160px, 1fr) minmax(0, 150px) minmax(0, 64px) minmax(0, 92px) minmax(0, 80px)
+        minmax(0, 96px) 36px;
     }
 
-    .heads .opt,
-    .rows :global(.opt) {
-      display: none;
+    @container (max-width: 760px) {
+      .heads,
+      .rows {
+        --details-columns: 28px 48px minmax(100px, 1fr) minmax(0, 140px) minmax(0, 56px) minmax(0, 72px) 36px;
+      }
+
+      .heads .opt,
+      .rows :global(.opt) {
+        display: none;
+      }
     }
-  }
 
-  .heads {
-    position: sticky;
-    top: 0;
-    z-index: 3;
-    display: grid;
-    grid-template-columns: var(--details-columns);
-    gap: 0 10px;
-    align-items: center;
-    height: 34px;
-    margin: 0 -32px;
-    padding: 0 36px 0 38px;
-    background: var(--main);
-    border-bottom: 1px solid var(--line);
-  }
+    .heads {
+      position: sticky;
+      top: 0;
+      z-index: 3;
+      display: grid;
+      grid-template-columns: var(--details-columns);
+      gap: 0 10px;
+      align-items: center;
+      height: 34px;
+      margin: 0 -32px;
+      padding: 0 36px 0 38px;
+      background: var(--main);
+      border-bottom: 1px solid var(--line);
+    }
 
-  .head {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-    height: 26px;
-    padding: 0;
-    color: var(--mut);
-    font-size: 12.5px;
-    font-weight: 600;
-    text-align: left;
-    white-space: nowrap;
-    overflow: hidden;
-  }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      height: 26px;
+      padding: 0;
+      color: var(--mut);
+      font-size: 12.5px;
+      font-weight: 600;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+    }
 
-  button.head:hover,
-  button.head:focus-visible {
-    color: var(--tx);
-  }
+    button.head:hover,
+    button.head:focus-visible {
+      color: var(--tx);
+    }
 
-  button.head:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 2px;
-    border-radius: 3px;
-  }
+    button.head:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
 
-  .head.on {
-    color: var(--tx);
-  }
+    .head.on {
+      color: var(--tx);
+    }
 
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+    .sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
 </style>

@@ -146,82 +146,84 @@
 </div>
 
 <style>
-  .ovl {
-    position: absolute;
-    overflow: hidden;
-    pointer-events: none;
-  }
+  @layer windows11 {
+    .ovl {
+      position: absolute;
+      overflow: hidden;
+      pointer-events: none;
+    }
 
-  canvas {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-  }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
 
-  .box {
-    position: absolute;
-    pointer-events: auto;
-    cursor: move;
-    touch-action: none;
-    border-radius: 2px;
-  }
+    .box {
+      position: absolute;
+      pointer-events: auto;
+      cursor: move;
+      touch-action: none;
+      border-radius: 2px;
+    }
 
-  .box:hover {
-    outline: 1px dashed color-mix(in srgb, var(--on-stage) 70%, transparent);
-  }
+    .box:hover {
+      outline: 1px dashed color-mix(in srgb, var(--on-stage) 70%, transparent);
+    }
 
-  /* An image that cannot be shown: a dashed box with its file name. */
-  .box.missing {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-sizing: border-box;
-    padding: 4px;
-    border: 1px dashed var(--on-stage);
-    background: color-mix(in srgb, var(--stage) 50%, transparent);
-  }
+    /* An image that cannot be shown: a dashed box with its file name. */
+    .box.missing {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      padding: 4px;
+      border: 1px dashed var(--on-stage);
+      background: color-mix(in srgb, var(--stage) 50%, transparent);
+    }
 
-  .file {
-    overflow: hidden;
-    max-width: 100%;
-    color: var(--on-stage);
-    font-size: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+    .file {
+      overflow: hidden;
+      max-width: 100%;
+      color: var(--on-stage);
+      font-size: 12px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
 
-  .box.on {
-    outline: 2px solid var(--acc);
-  }
+    .box.on {
+      outline: 2px solid var(--acc);
+    }
 
-  .box.moving {
-    cursor: grabbing;
-  }
+    .box.moving {
+      cursor: grabbing;
+    }
 
-  .box:focus-visible {
-    outline: 2px solid var(--on-stage);
-    outline-offset: 2px;
-  }
+    .box:focus-visible {
+      outline: 2px solid var(--on-stage);
+      outline-offset: 2px;
+    }
 
-  /* The corner that sizes it, inside the box (an overlay on the edge of the
-     frame keeps it whole). */
-  .grip {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    width: 12px;
-    height: 12px;
-    border-radius: 2px;
-    background: var(--acc);
-    border: 1px solid var(--stage);
-    cursor: nwse-resize;
-    touch-action: none;
-    transform: translate(4px, 4px);
-  }
+    /* The corner that sizes it, inside the box (an overlay on the edge of the
+       frame keeps it whole). */
+    .grip {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+      background: var(--acc);
+      border: 1px solid var(--stage);
+      cursor: nwse-resize;
+      touch-action: none;
+      transform: translate(4px, 4px);
+    }
 
-  .grip:focus-visible {
-    outline: 2px solid var(--on-stage);
-    outline-offset: 1px;
+    .grip:focus-visible {
+      outline: 2px solid var(--on-stage);
+      outline-offset: 1px;
+    }
   }
 </style>

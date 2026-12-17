@@ -88,85 +88,87 @@
 </dialog>
 
 <style>
-  dialog {
-    width: 440px;
-    padding: 0;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--dialog);
-    color: var(--tx);
-    box-shadow: var(--shadow-menu);
-  }
+  @layer windows11 {
+    dialog {
+      width: 440px;
+      padding: 0;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--dialog);
+      color: var(--tx);
+      box-shadow: var(--shadow-menu);
+    }
 
-  dialog::backdrop {
-    background: var(--backdrop);
-  }
+    dialog::backdrop {
+      background: var(--backdrop);
+    }
 
-  form {
-    padding: 22px 24px 20px;
-  }
+    form {
+      padding: 22px 24px 20px;
+    }
 
-  h2 {
-    margin: 0 0 14px;
-    font-size: 20px;
-    line-height: 28px;
-  }
+    h2 {
+      margin: 0 0 14px;
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  .field {
-    height: 32px;
-    display: flex;
-    align-items: center;
-    padding: 0 11px;
-    background: var(--field);
-    border: 1px solid var(--line);
-    border-bottom-color: var(--line-strong);
-    border-radius: 5px;
-    font-size: 13.5px;
-  }
+    .field {
+      height: 32px;
+      display: flex;
+      align-items: center;
+      padding: 0 11px;
+      background: var(--field);
+      border: 1px solid var(--line);
+      border-bottom-color: var(--line-strong);
+      border-radius: 5px;
+      font-size: 13.5px;
+    }
 
-  .field:focus-within {
-    border-bottom: 2px solid var(--acc);
-  }
+    .field:focus-within {
+      border-bottom: 2px solid var(--acc);
+    }
 
-  .field.bad {
-    border-bottom: 2px solid var(--danger);
-  }
+    .field.bad {
+      border-bottom: 2px solid var(--danger);
+    }
 
-  input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    background: transparent;
-    font-size: 13.5px;
-  }
+    input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      font-size: 13.5px;
+    }
 
-  /* The field shows the focus (accent bottom line, as Windows does). */
-  input:focus-visible {
-    outline: 2px solid transparent;
-  }
+    /* The field shows the focus (accent bottom line, as Windows does). */
+    input:focus-visible {
+      outline: 2px solid transparent;
+    }
 
-  .ext {
-    color: var(--dim);
-  }
+    .ext {
+      color: var(--dim);
+    }
 
-  .error,
-  .hint {
-    margin: 8px 0 0;
-    font-size: 12.5px;
-  }
+    .error,
+    .hint {
+      margin: 8px 0 0;
+      font-size: 12.5px;
+    }
 
-  .error {
-    color: var(--danger);
-  }
+    .error {
+      color: var(--danger);
+    }
 
-  .hint {
-    color: var(--mut);
-  }
+    .hint {
+      color: var(--mut);
+    }
 
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 20px;
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 20px;
+    }
   }
 </style>

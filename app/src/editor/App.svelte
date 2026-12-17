@@ -1111,167 +1111,169 @@
 {/if}
 
 <style>
-  .win {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    color: var(--tx);
-    font-size: 13px;
-  }
+  @layer windows11 {
+    .win {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      color: var(--tx);
+      font-size: 13px;
+    }
 
-  .tb {
-    height: 52px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 14px;
-    font-size: 14px;
-    user-select: none;
-    min-width: 0;
-  }
+    .tb {
+      height: 52px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 14px;
+      font-size: 14px;
+      user-select: none;
+      min-width: 0;
+    }
 
-  .t {
-    margin: 0;
-    font-size: 20px;
-    line-height: 28px;
-  }
+    .t {
+      margin: 0;
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  .sep {
-    color: var(--mut);
-  }
+    .sep {
+      color: var(--mut);
+    }
 
-  .file {
-    font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .file {
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .body {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    padding: 0 14px 14px;
-  }
+    .body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 0 14px 14px;
+    }
 
-  /* « Exporter… »: under the button, over the image. */
-  .body {
-    position: relative;
-  }
+    /* « Exporter… »: under the button, over the image. */
+    .body {
+      position: relative;
+    }
 
-  .export {
-    position: absolute;
-    top: 40px;
-    right: 14px;
-    z-index: 10;
-  }
+    .export {
+      position: absolute;
+      top: 40px;
+      right: 14px;
+      z-index: 10;
+    }
 
-  .status {
-    margin-bottom: 10px;
-  }
+    .status {
+      margin-bottom: 10px;
+    }
 
-  .grow {
-    flex: 1;
-  }
+    .grow {
+      flex: 1;
+    }
 
-  .btn.sm {
-    height: 28px;
-    padding: 0 10px;
-    gap: 6px;
-    font-size: 12.5px;
-  }
+    .btn.sm {
+      height: 28px;
+      padding: 0 10px;
+      gap: 6px;
+      font-size: 12.5px;
+    }
 
-  .notices {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-bottom: 10px;
-  }
+    .notices {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
 
-  /* The image, and the look panel at its side (as in Photos). */
-  .view {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    gap: 10px;
-  }
+    /* The image, and the look panel at its side (as in Photos). */
+    .view {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      gap: 10px;
+    }
 
-  .picture {
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
+    .picture {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  .approx {
-    margin: 4px 0 0;
-    font-size: 12px;
-    color: var(--dim);
-  }
+    .approx {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: var(--dim);
+    }
 
-  .lbl-sm {
-    font-size: 12.5px;
-    color: var(--mut);
-  }
+    .lbl-sm {
+      font-size: 12.5px;
+      color: var(--mut);
+    }
 
-  .ctrl :global(.sel.sm) {
-    height: 28px;
-    font-size: 12.5px;
-  }
+    .ctrl :global(.sel.sm) {
+      height: 28px;
+      font-size: 12.5px;
+    }
 
-  .ctrl {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 0;
-    flex: none;
-  }
+    .ctrl {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 0;
+      flex: none;
+    }
 
-  .play {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    background: var(--tx);
-    color: var(--main);
-    display: grid;
-    place-items: center;
-    flex: none;
-  }
+    .play {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--tx);
+      color: var(--main);
+      display: grid;
+      place-items: center;
+      flex: none;
+    }
 
-  .play:hover,
-  .play:focus-visible {
-    filter: brightness(0.9);
-  }
+    .play:hover,
+    .play:focus-visible {
+      filter: brightness(0.9);
+    }
 
-  .tc {
-    margin-left: 4px;
-    font-size: 12px;
-    color: var(--mut);
-    white-space: nowrap;
-  }
+    .tc {
+      margin-left: 4px;
+      font-size: 12px;
+      color: var(--mut);
+      white-space: nowrap;
+    }
 
-  .track-grid {
-    display: grid;
-    grid-template-columns: 170px 1fr;
-    gap: 10px;
-    align-items: end;
-  }
+    .track-grid {
+      display: grid;
+      grid-template-columns: 170px 1fr;
+      gap: 10px;
+      align-items: end;
+    }
 
-  .empty {
-    flex: 1;
-    padding: 24px 28px;
-    background: var(--main);
-  }
+    .empty {
+      flex: 1;
+      padding: 24px 28px;
+      background: var(--main);
+    }
 
-  .muted {
-    color: var(--mut);
-  }
+    .muted {
+      color: var(--mut);
+    }
 
-  .error {
-    color: var(--danger);
+    .error {
+      color: var(--danger);
+    }
   }
 </style>

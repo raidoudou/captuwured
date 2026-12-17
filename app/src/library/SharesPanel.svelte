@@ -231,231 +231,233 @@
 </aside>
 
 <style>
-  .panel {
-    position: fixed;
-    top: 56px;
-    right: 8px;
-    bottom: 8px;
-    z-index: 4;
-    width: 372px;
-    max-width: calc(100% - 16px);
-    display: flex;
-    flex-direction: column;
-    background: var(--menu);
-    color: var(--tx);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    box-shadow: var(--shadow-menu);
-    font-size: 13px;
-    overflow: hidden;
-  }
+  @layer windows11 {
+    .panel {
+      position: fixed;
+      top: 56px;
+      right: 8px;
+      bottom: 8px;
+      z-index: 4;
+      width: 372px;
+      max-width: calc(100% - 16px);
+      display: flex;
+      flex-direction: column;
+      background: var(--menu);
+      color: var(--tx);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      box-shadow: var(--shadow-menu);
+      font-size: 13px;
+      overflow: hidden;
+    }
 
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 14px 12px 6px 16px;
-  }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 12px 6px 16px;
+    }
 
-  h2 {
-    margin: 0;
-    font-size: 16px;
-  }
+    h2 {
+      margin: 0;
+      font-size: 16px;
+    }
 
-  /* Focused by the code only (after a clear), as a landmark: no ring. */
-  h2:focus {
-    outline: none;
-  }
+    /* Focused by the code only (after a clear), as a landmark: no ring. */
+    h2:focus {
+      outline: none;
+    }
 
-  .x {
-    height: 26px;
-    padding: 0 6px;
-    color: var(--mut);
-  }
+    .x {
+      height: 26px;
+      padding: 0 6px;
+      color: var(--mut);
+    }
 
-  /* On a very low window, the list and the foot share what is left, each
-     scrolling, instead of the foot spilling out of the panel. */
-  .pl {
-    flex: 1 1 64px;
-    min-height: 0;
-    overflow: auto;
-    padding: 0 8px 8px;
-  }
+    /* On a very low window, the list and the foot share what is left, each
+       scrolling, instead of the foot spilling out of the panel. */
+    .pl {
+      flex: 1 1 64px;
+      min-height: 0;
+      overflow: auto;
+      padding: 0 8px 8px;
+    }
 
-  .grp {
-    margin: 12px 8px 4px;
-    font-size: 13.5px;
-    font-weight: 600;
-    color: var(--tx);
-  }
+    .grp {
+      margin: 12px 8px 4px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--tx);
+    }
 
-  .it {
-    display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) auto;
-    gap: 4px 10px;
-    padding: 9px 8px;
-    border-radius: 6px;
-    align-items: center;
-  }
+    .it {
+      display: grid;
+      grid-template-columns: 44px minmax(0, 1fr) auto;
+      gap: 4px 10px;
+      padding: 9px 8px;
+      border-radius: 6px;
+      align-items: center;
+    }
 
-  .it:hover,
-  .it:focus-within {
-    background: var(--hover);
-  }
+    .it:hover,
+    .it:focus-within {
+      background: var(--hover);
+    }
 
-  .mini {
-    grid-row: span 2;
-    width: 44px;
-    height: 25px;
-    border-radius: 3px;
-    overflow: hidden;
-    background: var(--sub);
-  }
+    .mini {
+      grid-row: span 2;
+      width: 44px;
+      height: 25px;
+      border-radius: 3px;
+      overflow: hidden;
+      background: var(--sub);
+    }
 
-  .mini img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
+    .mini img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
 
-  .n {
-    font-weight: 600;
-    font-size: 12.5px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .n {
+      font-weight: 600;
+      font-size: 12.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .act {
-    grid-row: span 2;
-    display: flex;
-    gap: 2px;
-    opacity: 0;
-  }
+    .act {
+      grid-row: span 2;
+      display: flex;
+      gap: 2px;
+      opacity: 0;
+    }
 
-  .it:hover .act,
-  .it:focus-within .act {
-    opacity: 1;
-  }
+    .it:hover .act,
+    .it:focus-within .act {
+      opacity: 1;
+    }
 
-  .ib {
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    justify-content: center;
-    color: var(--mut);
-  }
+    .ib {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      justify-content: center;
+      color: var(--mut);
+    }
 
-  .ib:hover,
-  .ib:focus-visible {
-    color: var(--tx);
-  }
+    .ib:hover,
+    .ib:focus-visible {
+      color: var(--tx);
+    }
 
-  .st {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    min-width: 0;
-    font-size: 11.5px;
-    color: var(--mut);
-  }
+    .st {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      min-width: 0;
+      font-size: 11.5px;
+      color: var(--mut);
+    }
 
-  .st.ok .txt {
-    color: var(--ok);
-  }
+    .st.ok .txt {
+      color: var(--ok);
+    }
 
-  .st.ko .txt {
-    color: var(--danger);
-  }
+    .st.ko .txt {
+      color: var(--danger);
+    }
 
-  .txt {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .txt {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .dest {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--mut);
-  }
+    .dest {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--mut);
+    }
 
-  .sep {
-    color: var(--dim);
-  }
+    .sep {
+      color: var(--dim);
+    }
 
-  .bar {
-    grid-column: 2;
-    height: 4px;
-    border-radius: 2px;
-    background: var(--line-strong);
-    overflow: hidden;
-  }
+    .bar {
+      grid-column: 2;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--line-strong);
+      overflow: hidden;
+    }
 
-  .bar i {
-    display: block;
-    height: 100%;
-    background: var(--acc);
-  }
+    .bar i {
+      display: block;
+      height: 100%;
+      background: var(--acc);
+    }
 
-  .empty {
-    padding: 24px 8px;
-    color: var(--mut);
-    text-align: center;
-  }
+    .empty {
+      padding: 24px 8px;
+      color: var(--mut);
+      text-align: center;
+    }
 
-  footer {
-    flex: 0 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 16px 12px;
-    border-top: 1px solid var(--line);
-  }
+    footer {
+      flex: 0 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 16px 12px;
+      border-top: 1px solid var(--line);
+    }
 
-  footer p {
-    margin: 0;
-  }
+    footer p {
+      margin: 0;
+    }
 
-  .note {
-    color: var(--dim);
-    font-size: 12px;
-  }
+    .note {
+      color: var(--dim);
+      font-size: 12px;
+    }
 
-  .confirm {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
+    .confirm {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
 
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
 
-  .danger-text {
-    color: var(--danger);
-  }
+    .danger-text {
+      color: var(--danger);
+    }
 
-  .said {
-    font-size: 12.5px;
-    color: var(--mut);
-  }
+    .said {
+      font-size: 12.5px;
+      color: var(--mut);
+    }
 
-  /* Kept in the page (a live region), without its gap while empty. */
-  .said:empty {
-    margin-top: -8px;
-  }
+    /* Kept in the page (a live region), without its gap while empty. */
+    .said:empty {
+      margin-top: -8px;
+    }
 
-  .error {
-    font-size: 12.5px;
-    color: var(--danger);
-    word-break: break-word;
+    .error {
+      font-size: 12.5px;
+      color: var(--danger);
+      word-break: break-word;
+    }
   }
 </style>

@@ -76,110 +76,112 @@
 </div>
 
 <style>
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-  }
+  @layer windows11 {
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
 
-  .tile {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 8px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 6px;
-  }
+    .tile {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 8px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: 6px;
+    }
 
-  .tile.on {
-    border-color: var(--acc);
-    box-shadow: inset 0 0 0 1px var(--acc);
-  }
+    .tile.on {
+      border-color: var(--acc);
+      box-shadow: inset 0 0 0 1px var(--acc);
+    }
 
-  .pick {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--tx);
-    text-align: left;
-    border-radius: 4px;
-  }
+    .pick {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--tx);
+      text-align: left;
+      border-radius: 4px;
+    }
 
-  .pick:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 2px;
-  }
+    .pick:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 2px;
+    }
 
-  .pair {
-    display: flex;
-    gap: 4px;
-  }
+    .pair {
+      display: flex;
+      gap: 4px;
+    }
 
-  .name {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    font-weight: 600;
-  }
+    .name {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 600;
+    }
 
-  .tag {
-    padding: 0 6px;
-    border-radius: 4px;
-    background: var(--ctl);
-    color: var(--mut);
-    font-size: 11px;
-    font-weight: 400;
-  }
+    .tag {
+      padding: 0 6px;
+      border-radius: 4px;
+      background: var(--ctl);
+      color: var(--mut);
+      font-size: 11px;
+      font-weight: 400;
+    }
 
-  .check {
-    margin-left: auto;
-    color: var(--acc);
-    display: inline-flex;
-  }
+    .check {
+      margin-left: auto;
+      color: var(--acc);
+      display: inline-flex;
+    }
 
-  .seg {
-    display: flex;
-    gap: 2px;
-    padding: 2px;
-    border-radius: 4px;
-    background: var(--ctl);
-  }
+    .seg {
+      display: flex;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 4px;
+      background: var(--ctl);
+    }
 
-  .seg button {
-    flex: 1;
-    height: 24px;
-    border: 0;
-    border-radius: 3px;
-    background: transparent;
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .seg button {
+      flex: 1;
+      height: 24px;
+      border: 0;
+      border-radius: 3px;
+      background: transparent;
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .seg button:hover {
-    color: var(--tx);
-  }
+    .seg button:hover {
+      color: var(--tx);
+    }
 
-  .seg button.on {
-    background: var(--acc);
-    color: var(--on-acc);
-    font-weight: 600;
-  }
+    .seg button.on {
+      background: var(--acc);
+      color: var(--on-acc);
+      font-weight: 600;
+    }
 
-  .seg button:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 1px;
-  }
+    .seg button:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 1px;
+    }
 
-  .only {
-    height: 28px;
-    display: grid;
-    place-items: center;
-    color: var(--mut);
-    font-size: 12px;
+    .only {
+      height: 28px;
+      display: grid;
+      place-items: center;
+      color: var(--mut);
+      font-size: 12px;
+    }
   }
 </style>

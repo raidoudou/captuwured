@@ -53,41 +53,43 @@
 </dialog>
 
 <style>
-  dialog {
-    width: 460px;
-    padding: 22px 24px 20px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--dialog);
-    color: var(--tx);
-    box-shadow: var(--shadow-menu);
-  }
+  @layer windows11 {
+    dialog {
+      width: 460px;
+      padding: 22px 24px 20px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--dialog);
+      color: var(--tx);
+      box-shadow: var(--shadow-menu);
+    }
 
-  dialog::backdrop {
-    background: var(--backdrop);
-  }
+    dialog::backdrop {
+      background: var(--backdrop);
+    }
 
-  h2 {
-    margin: 0 0 8px;
-    font-size: 20px;
-    line-height: 28px;
-  }
+    h2 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  p {
-    margin: 0 0 8px;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+    p {
+      margin: 0 0 8px;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .what {
-    color: var(--tx);
-    font-weight: 600;
-  }
+    .what {
+      color: var(--tx);
+      font-weight: 600;
+    }
 
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 20px;
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 20px;
+    }
   }
 </style>

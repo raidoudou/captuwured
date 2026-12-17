@@ -129,30 +129,32 @@
 {/if}
 
 <style>
-  .secret {
-    width: 220px;
-  }
+  @layer windows11 {
+    .secret {
+      width: 220px;
+    }
 
-  .saved,
-  .unset {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12.5px;
-    white-space: nowrap;
-  }
+    .saved,
+    .unset {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      white-space: nowrap;
+    }
 
-  .saved {
-    color: var(--ok);
-  }
+    .saved {
+      color: var(--ok);
+    }
 
-  .unset {
-    color: var(--dim);
-  }
+    .unset {
+      color: var(--dim);
+    }
 
-  .sm {
-    height: 26px;
-    padding: 0 9px;
-    font-size: 12px;
+    .sm {
+      height: 26px;
+      padding: 0 9px;
+      font-size: 12px;
+    }
   }
 </style>

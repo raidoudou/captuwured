@@ -177,104 +177,106 @@
 </div>
 
 <style>
-  .stage {
-    position: relative;
-    flex: 1;
-    min-height: 0;
-    border-radius: 7px;
-    overflow: hidden;
-    background: var(--stage);
-    color: var(--on-stage);
-    display: grid;
-    place-items: center;
-  }
+  @layer windows11 {
+    .stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      border-radius: 7px;
+      overflow: hidden;
+      background: var(--stage);
+      color: var(--on-stage);
+      display: grid;
+      place-items: center;
+    }
 
-  video {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-  }
+    video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
 
-  /* The 9:16 composition: the image at the width of the box, centred. */
-  video.portrait {
-    inset: auto;
-    position: relative;
-    z-index: 1;
-    grid-area: 1 / 1;
-  }
+    /* The 9:16 composition: the image at the width of the box, centred. */
+    video.portrait {
+      inset: auto;
+      position: relative;
+      z-index: 1;
+      grid-area: 1 / 1;
+    }
 
-  /* The vignette of the look: the corners darkened, over the image. */
-  .vignette {
-    position: relative;
-    grid-area: 1 / 1;
-    z-index: 1;
-    pointer-events: none;
-    background: radial-gradient(ellipse at center, transparent 45%, var(--stage) 110%);
-  }
+    /* The vignette of the look: the corners darkened, over the image. */
+    .vignette {
+      position: relative;
+      grid-area: 1 / 1;
+      z-index: 1;
+      pointer-events: none;
+      background: radial-gradient(ellipse at center, transparent 45%, var(--stage) 110%);
+    }
 
-  .layer {
-    position: relative;
-    grid-area: 1 / 1;
-    z-index: 2;
-    /* A click outside the frames reaches the video (play / pause). */
-    pointer-events: none;
-  }
+    .layer {
+      position: relative;
+      grid-area: 1 / 1;
+      z-index: 2;
+      /* A click outside the frames reaches the video (play / pause). */
+      pointer-events: none;
+    }
 
-  .layer.under {
-    z-index: 0;
-  }
+    .layer.under {
+      z-index: 0;
+    }
 
-  .tag {
-    position: absolute;
-    left: 10px;
-    top: 10px;
-    padding: 3px 8px;
-    border-radius: 4px;
-    background: var(--scrim);
-    color: var(--on-scrim);
-    font-size: 12px;
-    pointer-events: none;
-    z-index: 3;
-  }
+    .tag {
+      position: absolute;
+      left: 10px;
+      top: 10px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: var(--scrim);
+      color: var(--on-scrim);
+      font-size: 12px;
+      pointer-events: none;
+      z-index: 3;
+    }
 
-  .message {
-    position: relative;
-    grid-area: 1 / 1;
-    z-index: 3;
-    max-width: 46ch;
-    padding: 14px 18px;
-    border-radius: 7px;
-    background: var(--scrim);
-    color: var(--on-scrim);
-    font-size: 13px;
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-  }
+    .message {
+      position: relative;
+      grid-area: 1 / 1;
+      z-index: 3;
+      max-width: 46ch;
+      padding: 14px 18px;
+      border-radius: 7px;
+      background: var(--scrim);
+      color: var(--on-scrim);
+      font-size: 13px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
 
-  progress {
-    width: 240px;
-    height: 4px;
-    appearance: none;
-    border: 0;
-    border-radius: 2px;
-    overflow: hidden;
-    background: var(--line-strong);
-  }
+    progress {
+      width: 240px;
+      height: 4px;
+      appearance: none;
+      border: 0;
+      border-radius: 2px;
+      overflow: hidden;
+      background: var(--line-strong);
+    }
 
-  progress::-webkit-progress-bar {
-    background: var(--line-strong);
-  }
+    progress::-webkit-progress-bar {
+      background: var(--line-strong);
+    }
 
-  progress::-webkit-progress-value {
-    background: var(--acc);
-  }
+    progress::-webkit-progress-value {
+      background: var(--acc);
+    }
 
-  .pct {
-    font-size: 12px;
+    .pct {
+      font-size: 12px;
+    }
   }
 </style>

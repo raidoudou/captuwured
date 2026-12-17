@@ -212,162 +212,164 @@
 </div>
 
 <style>
-  .tl {
-    position: relative;
-    min-width: 0;
-    user-select: none;
-  }
+  @layer windows11 {
+    .tl {
+      position: relative;
+      min-width: 0;
+      user-select: none;
+    }
 
-  .ruler {
-    position: relative;
-    height: 16px;
-    margin-bottom: 3px;
-    font-size: 10.5px;
-    color: var(--dim);
-  }
+    .ruler {
+      position: relative;
+      height: 16px;
+      margin-bottom: 3px;
+      font-size: 10.5px;
+      color: var(--dim);
+    }
 
-  .tick {
-    position: absolute;
-    top: 0;
-    transform: translateX(-50%);
-    white-space: nowrap;
-  }
+    .tick {
+      position: absolute;
+      top: 0;
+      transform: translateX(-50%);
+      white-space: nowrap;
+    }
 
-  .tick.first {
-    transform: none;
-  }
+    .tick.first {
+      transform: none;
+    }
 
-  .tick.last {
-    transform: translateX(-100%);
-  }
+    .tick.last {
+      transform: translateX(-100%);
+    }
 
-  .strip {
-    position: relative;
-    height: 42px;
-    border-radius: 5px;
-    background: var(--stage);
-    cursor: pointer;
-    touch-action: none;
-  }
+    .strip {
+      position: relative;
+      height: 42px;
+      border-radius: 5px;
+      background: var(--stage);
+      cursor: pointer;
+      touch-action: none;
+    }
 
-  .film {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    border-radius: 5px;
-    object-fit: fill;
-    pointer-events: none;
-  }
+    .film {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border-radius: 5px;
+      object-fit: fill;
+      pointer-events: none;
+    }
 
-  .zone {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    pointer-events: none;
-  }
+    .zone {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      pointer-events: none;
+    }
 
-  .zone.out {
-    background: var(--scrim);
-  }
+    .zone.out {
+      background: var(--scrim);
+    }
 
-  .zone.cut {
-    background: repeating-linear-gradient(
-      135deg,
-      color-mix(in srgb, var(--danger) 60%, transparent) 0 6px,
-      var(--scrim) 6px 12px
-    );
-    border-left: 2px solid var(--danger);
-    border-right: 2px solid var(--danger);
-  }
+    .zone.cut {
+      background: repeating-linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--danger) 60%, transparent) 0 6px,
+        var(--scrim) 6px 12px
+      );
+      border-left: 2px solid var(--danger);
+      border-right: 2px solid var(--danger);
+    }
 
-  .piece {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    border-radius: 3px;
-  }
+    .piece {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-radius: 3px;
+    }
 
-  .piece:hover,
-  .piece:focus-visible {
-    background: var(--hover);
-  }
+    .piece:hover,
+    .piece:focus-visible {
+      background: var(--hover);
+    }
 
-  /* The speed of a piece played faster or slower, at its top left. */
-  .speed {
-    position: absolute;
-    left: 4px;
-    top: 3px;
-    padding: 0 5px;
-    border-radius: 3px;
-    background: var(--scrim);
-    color: var(--on-scrim);
-    font-size: 11px;
-    line-height: 16px;
-    font-weight: 600;
-    pointer-events: none;
-  }
+    /* The speed of a piece played faster or slower, at its top left. */
+    .speed {
+      position: absolute;
+      left: 4px;
+      top: 3px;
+      padding: 0 5px;
+      border-radius: 3px;
+      background: var(--scrim);
+      color: var(--on-scrim);
+      font-size: 11px;
+      line-height: 16px;
+      font-weight: 600;
+      pointer-events: none;
+    }
 
-  .piece.on {
-    box-shadow: inset 0 0 0 2px var(--acc);
-  }
+    .piece.on {
+      box-shadow: inset 0 0 0 2px var(--acc);
+    }
 
-  .piece:focus-visible {
-    outline-offset: -2px;
-  }
+    .piece:focus-visible {
+      outline-offset: -2px;
+    }
 
-  .handle {
-    position: absolute;
-    top: -4px;
-    bottom: -4px;
-    width: 10px;
-    border-radius: 4px;
-    background: var(--acc);
-    cursor: ew-resize;
-    z-index: 2;
-  }
+    .handle {
+      position: absolute;
+      top: -4px;
+      bottom: -4px;
+      width: 10px;
+      border-radius: 4px;
+      background: var(--acc);
+      cursor: ew-resize;
+      z-index: 2;
+    }
 
-  .handle.start {
-    transform: translateX(-5px);
-  }
+    .handle.start {
+      transform: translateX(-5px);
+    }
 
-  .handle.end {
-    transform: translateX(-5px);
-  }
+    .handle.end {
+      transform: translateX(-5px);
+    }
 
-  .handle::after {
-    content: '';
-    position: absolute;
-    left: 4px;
-    top: 14px;
-    bottom: 14px;
-    width: 2px;
-    border-radius: 1px;
-    background: var(--on-acc);
-  }
+    .handle::after {
+      content: '';
+      position: absolute;
+      left: 4px;
+      top: 14px;
+      bottom: 14px;
+      width: 2px;
+      border-radius: 1px;
+      background: var(--on-acc);
+    }
 
-  .handle:focus-visible {
-    outline-offset: 2px;
-  }
+    .handle:focus-visible {
+      outline-offset: 2px;
+    }
 
-  .head {
-    position: absolute;
-    top: -16px;
-    bottom: -6px;
-    width: 2px;
-    margin-left: -1px;
-    background: var(--on-stage);
-    box-shadow: 0 0 0 1px var(--stage);
-    pointer-events: none;
-    z-index: 3;
-  }
+    .head {
+      position: absolute;
+      top: -16px;
+      bottom: -6px;
+      width: 2px;
+      margin-left: -1px;
+      background: var(--on-stage);
+      box-shadow: 0 0 0 1px var(--stage);
+      pointer-events: none;
+      z-index: 3;
+    }
 
-  .head::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: -5px;
-    border: 6px solid transparent;
-    border-top: 8px solid var(--tx);
+    .head::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: -5px;
+      border: 6px solid transparent;
+      border-top: 8px solid var(--tx);
+    }
   }
 </style>

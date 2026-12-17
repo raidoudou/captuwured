@@ -25,17 +25,19 @@
 {/if}
 
 <style>
-  .gi {
-    flex: none;
-    display: block;
-  }
+  @layer windows11 {
+    .gi {
+      flex: none;
+      display: block;
+    }
 
-  .ini {
-    display: grid;
-    place-items: center;
-    border-radius: 18%;
-    font-weight: 700;
-    background: var(--acc-bg);
-    color: var(--acc);
+    .ini {
+      display: grid;
+      place-items: center;
+      border-radius: 18%;
+      font-weight: 700;
+      background: var(--acc-bg);
+      color: var(--acc);
+    }
   }
 </style>

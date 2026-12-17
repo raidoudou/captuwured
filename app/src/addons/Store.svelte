@@ -119,138 +119,140 @@
 </div>
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
+  @layer windows11 {
+    .page {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  .ph {
-    padding: 22px 32px 0;
-  }
+    .ph {
+      padding: 22px 32px 0;
+    }
 
-  h1 {
-    margin: 0;
-    font-size: 28px;
-    line-height: 36px;
-  }
+    h1 {
+      margin: 0;
+      font-size: 28px;
+      line-height: 36px;
+    }
 
-  .tabs {
-    display: flex;
-    gap: 4px;
-    margin-top: 14px;
-    border-bottom: 1px solid var(--line);
-  }
+    .tabs {
+      display: flex;
+      gap: 4px;
+      margin-top: 14px;
+      border-bottom: 1px solid var(--line);
+    }
 
-  .tab {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    height: 36px;
-    padding: 0 14px;
-    border: 0;
-    background: transparent;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+    .tab {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      height: 36px;
+      padding: 0 14px;
+      border: 0;
+      background: transparent;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .tab:hover {
-    color: var(--tx);
-  }
+    .tab:hover {
+      color: var(--tx);
+    }
 
-  .tab.on {
-    color: var(--tx);
-    font-weight: 600;
-  }
+    .tab.on {
+      color: var(--tx);
+      font-weight: 600;
+    }
 
-  .tab.on::after {
-    content: '';
-    position: absolute;
-    left: 14px;
-    right: 14px;
-    bottom: -1px;
-    height: 3px;
-    border-radius: 2px;
-    background: var(--acc);
-  }
+    .tab.on::after {
+      content: '';
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: -1px;
+      height: 3px;
+      border-radius: 2px;
+      background: var(--acc);
+    }
 
-  .tab:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: -2px;
-    border-radius: 4px;
-  }
+    .tab:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: -2px;
+      border-radius: 4px;
+    }
 
-  .scroll {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 18px 32px 32px;
-  }
+    .scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 18px 32px 32px;
+    }
 
-  .state {
-    margin: 48px 0 0;
-    color: var(--mut);
-    font-size: 13.5px;
-    text-align: center;
-  }
+    .state {
+      margin: 48px 0 0;
+      color: var(--mut);
+      font-size: 13.5px;
+      text-align: center;
+    }
 
-  .state.failed {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 12px;
-  }
+    .state.failed {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
 
-  .state.failed p {
-    margin: 0;
-    max-width: 420px;
-    color: var(--tx);
-  }
+    .state.failed p {
+      margin: 0;
+      max-width: 420px;
+      color: var(--tx);
+    }
 
-  .error {
-    margin: 0 0 12px;
-    color: var(--danger);
-    font-size: 13px;
-  }
+    .error {
+      margin: 0 0 12px;
+      color: var(--danger);
+      font-size: 13px;
+    }
 
-  .grid {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: 12px;
-  }
+    .grid {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 12px;
+    }
 
-  .tile {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 12px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 6px;
-  }
+    .tile {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 12px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: 6px;
+    }
 
-  .title {
-    margin-top: 6px;
-    font-size: 14px;
-    font-weight: 600;
-  }
+    .title {
+      margin-top: 6px;
+      font-size: 14px;
+      font-weight: 600;
+    }
 
-  .meta,
-  .desc {
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .meta,
+    .desc {
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .desc {
-    flex: 1;
-    margin-bottom: 8px;
-  }
+    .desc {
+      flex: 1;
+      margin-bottom: 8px;
+    }
 
-  .tile .btn {
-    align-self: flex-start;
+    .tile .btn {
+      align-self: flex-start;
+    }
   }
 </style>

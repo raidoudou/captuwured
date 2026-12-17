@@ -111,102 +111,104 @@
 </section>
 
 <style>
-  .move {
-    margin: 8px 32px 0;
-    padding: 12px 16px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 6px;
-    box-shadow: var(--shadow);
-    font-size: 13.5px;
-  }
+  @layer windows11 {
+    .move {
+      margin: 8px 32px 0;
+      padding: 12px 16px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: 6px;
+      box-shadow: var(--shadow);
+      font-size: 13.5px;
+    }
 
-  .head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
 
-  .head > :global(.ic) {
-    color: var(--acc);
-  }
+    .head > :global(.ic) {
+      color: var(--acc);
+    }
 
-  .head.failed > :global(.ic) {
-    color: var(--danger);
-  }
+    .head.failed > :global(.ic) {
+      color: var(--danger);
+    }
 
-  h2 {
-    flex: 1;
-    margin: 0;
-    font-size: 14px;
-    font-weight: 600;
-  }
+    h2 {
+      flex: 1;
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
 
-  .count {
-    color: var(--mut);
-  }
+    .count {
+      color: var(--mut);
+    }
 
-  .bar {
-    height: 4px;
-    margin: 10px 0 6px;
-    border-radius: 2px;
-    background: var(--line-strong);
-    overflow: hidden;
-  }
+    .bar {
+      height: 4px;
+      margin: 10px 0 6px;
+      border-radius: 2px;
+      background: var(--line-strong);
+      overflow: hidden;
+    }
 
-  .bar i {
-    display: block;
-    height: 100%;
-    background: var(--acc);
-  }
+    .bar i {
+      display: block;
+      height: 100%;
+      background: var(--acc);
+    }
 
-  p {
-    margin: 0;
-  }
+    p {
+      margin: 0;
+    }
 
-  .current {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .current {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .note,
-  .reason {
-    color: var(--mut);
-    font-size: 12.5px;
-  }
+    .note,
+    .reason {
+      color: var(--mut);
+      font-size: 12.5px;
+    }
 
-  .sub {
-    margin-top: 8px;
-  }
+    .sub {
+      margin-top: 8px;
+    }
 
-  ul {
-    margin: 4px 0 0;
-    padding-left: 18px;
-    max-height: 160px;
-    overflow: auto;
-  }
+    ul {
+      margin: 4px 0 0;
+      padding-left: 18px;
+      max-height: 160px;
+      overflow: auto;
+    }
 
-  .name {
-    font-weight: 600;
-    word-break: break-all;
-  }
+    .name {
+      font-weight: 600;
+      word-break: break-all;
+    }
 
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-top: 10px;
-  }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 10px;
+    }
 
-  .err {
-    color: var(--danger);
-    font-size: 12.5px;
-  }
+    .err {
+      color: var(--danger);
+      font-size: 12.5px;
+    }
 
-  .close {
-    height: 24px;
-    padding: 0 6px;
-    color: var(--mut);
+    .close {
+      height: 24px;
+      padding: 0 6px;
+      color: var(--mut);
+    }
   }
 </style>

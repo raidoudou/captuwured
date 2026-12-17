@@ -10,9 +10,11 @@
 <input type="checkbox" role="switch" class="tg" {id} {disabled} bind:checked aria-describedby="{id}-d {id}-e" />
 
 <style>
-  .state {
-    font-size: 13.5px;
-    min-width: 64px;
-    text-align: right;
+  @layer windows11 {
+    .state {
+      font-size: 13.5px;
+      min-width: 64px;
+      text-align: right;
+    }
   }
 </style>

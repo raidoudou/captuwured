@@ -86,122 +86,124 @@
 </dialog>
 
 <style>
-  dialog {
-    width: 520px;
-    max-height: min(560px, 85vh);
-    padding: 22px 24px 20px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--dialog);
-    color: var(--tx);
-    box-shadow: var(--shadow-menu);
-  }
+  @layer windows11 {
+    dialog {
+      width: 520px;
+      max-height: min(560px, 85vh);
+      padding: 22px 24px 20px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--dialog);
+      color: var(--tx);
+      box-shadow: var(--shadow-menu);
+    }
 
-  dialog[open] {
-    display: flex;
-    flex-direction: column;
-  }
+    dialog[open] {
+      display: flex;
+      flex-direction: column;
+    }
 
-  dialog::backdrop {
-    background: var(--backdrop);
-  }
+    dialog::backdrop {
+      background: var(--backdrop);
+    }
 
-  h2 {
-    margin: 0 0 4px;
-    font-size: 20px;
-    line-height: 28px;
-  }
+    h2 {
+      margin: 0 0 4px;
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  p {
-    margin: 0;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+    p {
+      margin: 0;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .state {
-    padding: 18px 0;
-  }
+    .state {
+      padding: 18px 0;
+    }
 
-  .err {
-    color: var(--danger);
-  }
+    .err {
+      color: var(--danger);
+    }
 
-  ul {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    list-style: none;
-    margin: 12px -8px 0;
-    padding: 0;
-  }
+    ul {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      list-style: none;
+      margin: 12px -8px 0;
+      padding: 0;
+    }
 
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    min-height: 44px;
-    padding: 4px 8px;
-    border: 0;
-    border-radius: 4px;
-    background: none;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-  }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      min-height: 44px;
+      padding: 4px 8px;
+      border: 0;
+      border-radius: 4px;
+      background: none;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
 
-  .row:hover:not(:disabled) {
-    background: var(--hover);
-  }
+    .row:hover:not(:disabled) {
+      background: var(--hover);
+    }
 
-  .row:focus-visible {
-    outline-offset: -2px;
-  }
+    .row:focus-visible {
+      outline-offset: -2px;
+    }
 
-  .row:disabled {
-    cursor: default;
-    opacity: 0.5;
-  }
+    .row:disabled {
+      cursor: default;
+      opacity: 0.5;
+    }
 
-  .text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
+    .text {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  .exe {
-    font-size: 13.5px;
-  }
+    .exe {
+      font-size: 13.5px;
+    }
 
-  .title {
-    color: var(--mut);
-    font-size: 12px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .title {
+      color: var(--mut);
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .badge {
-    flex: none;
-    padding: 1px 8px;
-    border-radius: 999px;
-    background: var(--acc-bg);
-    color: var(--acc);
-    font-size: 12px;
-  }
+    .badge {
+      flex: none;
+      padding: 1px 8px;
+      border-radius: 999px;
+      background: var(--acc-bg);
+      color: var(--acc);
+      font-size: 12px;
+    }
 
-  .done {
-    flex: none;
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .done {
+      flex: none;
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 16px;
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 16px;
+    }
   }
 </style>

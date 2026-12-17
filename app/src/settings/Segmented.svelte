@@ -24,36 +24,38 @@
 </div>
 
 <style>
-  .seg {
-    display: flex;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 2px;
-  }
+  @layer windows11 {
+    .seg {
+      display: flex;
+      background: var(--sub);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 2px;
+    }
 
-  label {
-    padding: 4px 12px;
-    border-radius: 4px;
-    font-size: 13px;
-    color: var(--mut);
-    cursor: pointer;
-    white-space: nowrap;
-  }
+    label {
+      padding: 4px 12px;
+      border-radius: 4px;
+      font-size: 13px;
+      color: var(--mut);
+      cursor: pointer;
+      white-space: nowrap;
+    }
 
-  label:hover {
-    color: var(--tx);
-  }
+    label:hover {
+      color: var(--tx);
+    }
 
-  label.on {
-    background: var(--card);
-    color: var(--tx);
-    box-shadow: var(--shadow);
-    font-weight: 600;
-  }
+    label.on {
+      background: var(--card);
+      color: var(--tx);
+      box-shadow: var(--shadow);
+      font-weight: 600;
+    }
 
-  label:has(input:focus-visible) {
-    outline: 2px solid var(--acc);
-    outline-offset: 1px;
+    label:has(input:focus-visible) {
+      outline: 2px solid var(--acc);
+      outline-offset: 1px;
+    }
   }
 </style>

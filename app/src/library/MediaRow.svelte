@@ -110,168 +110,170 @@
 </div>
 
 <style>
-  .row {
-    position: relative;
-    display: grid;
-    grid-template-columns: 28px 72px minmax(0, 1fr) auto 36px;
-    align-items: center;
-    gap: 0 10px;
-    height: 52px;
-    padding: 0 4px 0 6px;
-    border-radius: 6px;
-    cursor: default;
-    user-select: none;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 52px;
-  }
+  @layer windows11 {
+    .row {
+      position: relative;
+      display: grid;
+      grid-template-columns: 28px 72px minmax(0, 1fr) auto 36px;
+      align-items: center;
+      gap: 0 10px;
+      height: 52px;
+      padding: 0 4px 0 6px;
+      border-radius: 6px;
+      cursor: default;
+      user-select: none;
+      content-visibility: auto;
+      contain-intrinsic-size: auto 52px;
+    }
 
-  .row.details {
-    grid-template-columns: var(--details-columns);
-    height: 36px;
-    contain-intrinsic-size: auto 36px;
-  }
+    .row.details {
+      grid-template-columns: var(--details-columns);
+      height: 36px;
+      contain-intrinsic-size: auto 36px;
+    }
 
-  .row:hover,
-  .row:has(.hit:focus-visible) {
-    background: var(--hover);
-  }
+    .row:hover,
+    .row:has(.hit:focus-visible) {
+      background: var(--hover);
+    }
 
-  .row.sel {
-    background: var(--acc-bg);
-    box-shadow: inset 0 0 0 1px var(--acc);
-  }
+    .row.sel {
+      background: var(--acc-bg);
+      box-shadow: inset 0 0 0 1px var(--acc);
+    }
 
-  .hit {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    border-radius: 6px;
-    cursor: default;
-  }
+    .hit {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      border-radius: 6px;
+      cursor: default;
+    }
 
-  .hit:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: -2px;
-  }
+    .hit:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: -2px;
+    }
 
-  .cell {
-    min-width: 0;
-    overflow: hidden;
-  }
+    .cell {
+      min-width: 0;
+      overflow: hidden;
+    }
 
-  .th {
-    position: relative;
-    aspect-ratio: 16 / 9;
-    width: 100%;
-    overflow: hidden;
-    border-radius: 4px;
-    background: var(--sub);
-  }
+    .th {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      width: 100%;
+      overflow: hidden;
+      border-radius: 4px;
+      background: var(--sub);
+    }
 
-  .box,
-  .end {
-    display: grid;
-    place-items: center;
-  }
+    .box,
+    .end {
+      display: grid;
+      place-items: center;
+    }
 
-  .ck,
-  .more {
-    position: relative;
-    z-index: 2;
-    visibility: hidden;
-    display: grid;
-    place-items: center;
-    color: var(--tx);
-  }
+    .ck,
+    .more {
+      position: relative;
+      z-index: 2;
+      visibility: hidden;
+      display: grid;
+      place-items: center;
+      color: var(--tx);
+    }
 
-  .ck {
-    width: 18px;
-    height: 18px;
-    border-radius: 4px;
-    border: 1px solid var(--mut);
-    background: var(--card);
-  }
+    .ck {
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      border: 1px solid var(--mut);
+      background: var(--card);
+    }
 
-  .more {
-    width: 28px;
-    height: 28px;
-    border-radius: 5px;
-  }
+    .more {
+      width: 28px;
+      height: 28px;
+      border-radius: 5px;
+    }
 
-  .more:hover {
-    background: var(--sub);
-  }
+    .more:hover {
+      background: var(--sub);
+    }
 
-  .row:hover .ck,
-  .row:has(.hit:focus-visible) .ck,
-  .row.sel .ck,
-  .row:hover .more,
-  .row:has(.hit:focus-visible) .more {
-    visibility: visible;
-  }
+    .row:hover .ck,
+    .row:has(.hit:focus-visible) .ck,
+    .row.sel .ck,
+    .row:hover .more,
+    .row:has(.hit:focus-visible) .more {
+      visibility: visible;
+    }
 
-  .row.sel .ck {
-    background: var(--acc);
-    border-color: var(--acc);
-    color: var(--on-acc);
-  }
+    .row.sel .ck {
+      background: var(--acc);
+      border-color: var(--acc);
+      color: var(--on-acc);
+    }
 
-  .tx {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
+    .tx {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
 
-  .n,
-  .m {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .n,
+    .m {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .n {
-    font-weight: 600;
-    font-size: 13px;
-  }
+    .n {
+      font-weight: 600;
+      font-size: 13px;
+    }
 
-  .m {
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .m {
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .details .n {
-    font-weight: 400;
-  }
+    .details .n {
+      font-weight: 400;
+    }
 
-  .details .m {
-    font-size: 12.5px;
-  }
+    .details .m {
+      font-size: 12.5px;
+    }
 
-  .num {
-    font-variant-numeric: tabular-nums;
-  }
+    .num {
+      font-variant-numeric: tabular-nums;
+    }
 
-  .badge {
-    display: inline-block;
-    font-size: 11.5px;
-    font-weight: 600;
-    padding: 1px 7px;
-    border-radius: 10px;
-    white-space: nowrap;
-  }
+    .badge {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 10px;
+      white-space: nowrap;
+    }
 
-  .badge.ok {
-    background: var(--ok-bg);
-    color: var(--ok);
-  }
+    .badge.ok {
+      background: var(--ok-bg);
+      color: var(--ok);
+    }
 
-  .badge.ko {
-    background: var(--danger-bg);
-    color: var(--danger);
-  }
+    .badge.ko {
+      background: var(--danger-bg);
+      color: var(--danger);
+    }
 
-  .badge.up {
-    background: var(--sub);
-    color: var(--tx);
+    .badge.up {
+      background: var(--sub);
+      color: var(--tx);
+    }
   }
 </style>

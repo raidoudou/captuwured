@@ -89,39 +89,41 @@
 </div>
 
 <style>
-  .cmd {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 14px 32px 6px;
-  }
+  @layer windows11 {
+    .cmd {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 14px 32px 6px;
+    }
 
-  .lbl {
-    color: var(--mut);
-  }
+    .lbl {
+      color: var(--mut);
+    }
 
-  .day {
-    height: 32px;
-    padding: 0 8px;
-    background: var(--field);
-    border: 1px solid var(--line);
-    border-bottom-color: var(--line-strong);
-    border-radius: 4px;
-    font-size: 14px;
-  }
+    .day {
+      height: 32px;
+      padding: 0 8px;
+      background: var(--field);
+      border: 1px solid var(--line);
+      border-bottom-color: var(--line-strong);
+      border-radius: 4px;
+      font-size: 14px;
+    }
 
-  .to {
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .to {
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .end {
-    margin-left: auto;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--mut);
-    font-size: 13px;
+    .end {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--mut);
+      font-size: 13px;
+    }
   }
 </style>

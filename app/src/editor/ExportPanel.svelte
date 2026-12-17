@@ -253,175 +253,177 @@
 </dialog>
 
 <style>
-  .panel {
-    position: static;
-    margin: 0;
-    width: 440px;
-    padding: 14px 16px 16px;
-    background: var(--menu);
-    color: var(--tx);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    box-shadow: var(--shadow-menu);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    font-size: 13px;
-  }
+  @layer windows11 {
+    .panel {
+      position: static;
+      margin: 0;
+      width: 440px;
+      padding: 14px 16px 16px;
+      background: var(--menu);
+      color: var(--tx);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      box-shadow: var(--shadow-menu);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 13px;
+    }
 
-  .panel:focus {
-    outline: none;
-  }
+    .panel:focus {
+      outline: none;
+    }
 
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
 
-  h2 {
-    margin: 0;
-    font-size: 16px;
-  }
+    h2 {
+      margin: 0;
+      font-size: 16px;
+    }
 
-  .x {
-    height: 26px;
-    padding: 0 6px;
-    color: var(--mut);
-  }
+    .x {
+      height: 26px;
+      padding: 0 6px;
+      color: var(--mut);
+    }
 
-  dl {
-    margin: 0;
-    display: grid;
-    grid-template-columns: 82px 1fr;
-    gap: 10px 10px;
-    align-items: baseline;
-  }
+    dl {
+      margin: 0;
+      display: grid;
+      grid-template-columns: 82px 1fr;
+      gap: 10px 10px;
+      align-items: baseline;
+    }
 
-  dt {
-    color: var(--mut);
-    font-size: 12.5px;
-  }
+    dt {
+      color: var(--mut);
+      font-size: 12.5px;
+    }
 
-  dd {
-    margin: 0;
-    min-width: 0;
-  }
+    dd {
+      margin: 0;
+      min-width: 0;
+    }
 
-  .note {
-    margin: 4px 0 0;
-    font-size: 12px;
-    color: var(--dim);
-  }
+    .note {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: var(--dim);
+    }
 
-  .seg {
-    display: inline-flex;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 2px;
-  }
+    .seg {
+      display: inline-flex;
+      background: var(--sub);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 2px;
+    }
 
-  .seg label {
-    padding: 3px 14px;
-    border-radius: 4px;
-    font-size: 12.5px;
-    color: var(--mut);
-    cursor: pointer;
-  }
+    .seg label {
+      padding: 3px 14px;
+      border-radius: 4px;
+      font-size: 12.5px;
+      color: var(--mut);
+      cursor: pointer;
+    }
 
-  .seg label:hover,
-  .seg label:has(input:focus-visible) {
-    color: var(--tx);
-  }
+    .seg label:hover,
+    .seg label:has(input:focus-visible) {
+      color: var(--tx);
+    }
 
-  .seg label.on {
-    background: var(--card);
-    color: var(--tx);
-    box-shadow: var(--shadow);
-    font-weight: 600;
-  }
+    .seg label.on {
+      background: var(--card);
+      color: var(--tx);
+      box-shadow: var(--shadow);
+      font-weight: 600;
+    }
 
-  .seg label.off {
-    opacity: 0.45;
-    cursor: default;
-  }
+    .seg label.off {
+      opacity: 0.45;
+      cursor: default;
+    }
 
-  .seg label.off:hover {
-    color: var(--mut);
-  }
+    .seg label.off:hover {
+      color: var(--mut);
+    }
 
-  .seg label:has(input:focus-visible) {
-    outline: 2px solid var(--acc);
-    outline-offset: 1px;
-  }
+    .seg label:has(input:focus-visible) {
+      outline: 2px solid var(--acc);
+      outline-offset: 1px;
+    }
 
-  .preset {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
+    .preset {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
 
-  .preset :global(.sel),
-  .preset .one {
-    flex: 1;
-    min-width: 0;
-  }
+    .preset :global(.sel),
+    .preset .one {
+      flex: 1;
+      min-width: 0;
+    }
 
-  .preset + .error {
-    margin-top: 4px;
-  }
+    .preset + .error {
+      margin-top: 4px;
+    }
 
-  .name {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
+    .name {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
 
-  .name .fld {
-    flex: 1;
-    min-width: 0;
-  }
+    .name .fld {
+      flex: 1;
+      min-width: 0;
+    }
 
-  .ext {
-    color: var(--mut);
-  }
+    .ext {
+      color: var(--mut);
+    }
 
-  .gap {
-    display: block;
-  }
+    .gap {
+      display: block;
+    }
 
-  .muted {
-    color: var(--mut);
-  }
+    .muted {
+      color: var(--mut);
+    }
 
-  .warn {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    font-size: 12.5px;
-    color: var(--mut);
-  }
+    .warn {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      font-size: 12.5px;
+      color: var(--mut);
+    }
 
-  .warn li {
-    display: flex;
-    gap: 8px;
-    align-items: flex-start;
-  }
+    .warn li {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+    }
 
-  .warn :global(.ic) {
-    margin-top: 2px;
-  }
+    .warn :global(.ic) {
+      margin-top: 2px;
+    }
 
-  .error {
-    margin: 0;
-    font-size: 12.5px;
-    color: var(--danger);
-    word-break: break-word;
-  }
+    .error {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--danger);
+      word-break: break-word;
+    }
 
-  .go {
-    justify-content: center;
-    margin-top: 2px;
+    .go {
+      justify-content: center;
+      margin-top: 2px;
+    }
   }
 </style>

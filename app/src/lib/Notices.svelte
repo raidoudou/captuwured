@@ -47,65 +47,67 @@
 {/each}
 
 <style>
-  .notice {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    margin: 8px 32px 0;
-    padding: 10px 14px;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    font-size: 13.5px;
-  }
+  @layer windows11 {
+    .notice {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      margin: 8px 32px 0;
+      padding: 10px 14px;
+      background: var(--sub);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      font-size: 13.5px;
+    }
 
-  .notice > :global(.ic) {
-    margin-top: 2px;
-    color: var(--mut);
-  }
+    .notice > :global(.ic) {
+      margin-top: 2px;
+      color: var(--mut);
+    }
 
-  .notice.danger {
-    background: var(--danger-bg);
-  }
+    .notice.danger {
+      background: var(--danger-bg);
+    }
 
-  .notice.danger > :global(.ic) {
-    color: var(--danger);
-  }
+    .notice.danger > :global(.ic) {
+      color: var(--danger);
+    }
 
-  .body {
-    flex: 1;
-    min-width: 0;
-  }
+    .body {
+      flex: 1;
+      min-width: 0;
+    }
 
-  b {
-    font-weight: 600;
-    margin-right: 4px;
-  }
+    b {
+      font-weight: 600;
+      margin-right: 4px;
+    }
 
-  ul {
-    margin: 6px 0 0;
-    padding-left: 18px;
-  }
+    ul {
+      margin: 6px 0 0;
+      padding-left: 18px;
+    }
 
-  .name {
-    font-weight: 600;
-  }
+    .name {
+      font-weight: 600;
+    }
 
-  .detail,
-  .reason {
-    color: var(--mut);
-    font-size: 12.5px;
-  }
+    .detail,
+    .reason {
+      color: var(--mut);
+      font-size: 12.5px;
+    }
 
-  .detail {
-    display: block;
-    margin-top: 2px;
-    word-break: break-all;
-  }
+    .detail {
+      display: block;
+      margin-top: 2px;
+      word-break: break-all;
+    }
 
-  .close {
-    height: 24px;
-    padding: 0 6px;
-    color: var(--mut);
+    .close {
+      height: 24px;
+      padding: 0 6px;
+      color: var(--mut);
+    }
   }
 </style>

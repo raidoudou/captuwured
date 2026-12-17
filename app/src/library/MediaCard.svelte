@@ -107,183 +107,185 @@
 </div>
 
 <style>
-  .card {
-    position: relative;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 8px;
-    box-shadow: var(--shadow);
-    cursor: default;
-    user-select: none;
-    content-visibility: auto;
-    contain-intrinsic-size: auto calc(var(--card-size, 160px) * 9 / 16 + 52px);
-    transition: box-shadow 0.12s, background-color 0.12s;
-  }
+  @layer windows11 {
+    .card {
+      position: relative;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+      cursor: default;
+      user-select: none;
+      content-visibility: auto;
+      contain-intrinsic-size: auto calc(var(--card-size, 160px) * 9 / 16 + 52px);
+      transition: box-shadow 0.12s, background-color 0.12s;
+    }
 
-  .card:hover,
-  .card:has(.hit:focus-visible) {
-    background: var(--sub);
-    box-shadow: var(--shadow-hover);
-  }
+    .card:hover,
+    .card:has(.hit:focus-visible) {
+      background: var(--sub);
+      box-shadow: var(--shadow-hover);
+    }
 
-  .card.sel {
-    background: var(--acc-bg);
-    border-color: var(--acc);
-    box-shadow: 0 0 0 1px var(--acc);
-  }
+    .card.sel {
+      background: var(--acc-bg);
+      border-color: var(--acc);
+      box-shadow: 0 0 0 1px var(--acc);
+    }
 
-  /* The whole card is the button; the box and « … » sit above it. */
-  .hit {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    border-radius: 8px;
-    cursor: default;
-  }
+    /* The whole card is the button; the box and « … » sit above it. */
+    .hit {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      border-radius: 8px;
+      cursor: default;
+    }
 
-  .hit:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 2px;
-  }
+    .hit:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 2px;
+    }
 
-  .th {
-    position: relative;
-    aspect-ratio: 16 / 9;
-    overflow: hidden;
-    border-radius: 7px 7px 0 0;
-    background: var(--sub);
-  }
+    .th {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      overflow: hidden;
+      border-radius: 7px 7px 0 0;
+      background: var(--sub);
+    }
 
-  .pill {
-    position: absolute;
-    right: 6px;
-    bottom: 6px;
-    background: var(--scrim);
-    color: var(--on-scrim);
-    font-size: 11.5px;
-    font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 4px;
-  }
+    .pill {
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      background: var(--scrim);
+      color: var(--on-scrim);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
 
-  .badge {
-    position: absolute;
-    left: 6px;
-    top: 6px;
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 11.5px;
-    font-weight: 600;
-    padding: 2px 7px;
-    border-radius: 10px;
-  }
+    .badge {
+      position: absolute;
+      left: 6px;
+      top: 6px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 10px;
+    }
 
-  .badge.ok {
-    background: var(--ok-bg);
-    color: var(--ok);
-  }
+    .badge.ok {
+      background: var(--ok-bg);
+      color: var(--ok);
+    }
 
-  .badge.ko {
-    background: var(--danger-bg);
-    color: var(--danger);
-  }
+    .badge.ko {
+      background: var(--danger-bg);
+      color: var(--danger);
+    }
 
-  .badge.up {
-    background: var(--scrim);
-    color: var(--on-scrim);
-  }
+    .badge.up {
+      background: var(--scrim);
+      color: var(--on-scrim);
+    }
 
-  .bar {
-    display: block;
-    width: 34px;
-    height: 4px;
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--on-scrim) 25%, transparent);
-    overflow: hidden;
-  }
+    .bar {
+      display: block;
+      width: 34px;
+      height: 4px;
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--on-scrim) 25%, transparent);
+      overflow: hidden;
+    }
 
-  .bar i {
-    display: block;
-    height: 100%;
-    background: var(--acc);
-  }
+    .bar i {
+      display: block;
+      height: 100%;
+      background: var(--acc);
+    }
 
-  .ck,
-  .more {
-    position: absolute;
-    z-index: 2;
-    top: 6px;
-    display: none;
-    place-items: center;
-    background: var(--card);
-    color: var(--tx);
-  }
+    .ck,
+    .more {
+      position: absolute;
+      z-index: 2;
+      top: 6px;
+      display: none;
+      place-items: center;
+      background: var(--card);
+      color: var(--tx);
+    }
 
-  .ck {
-    left: 6px;
-    width: 20px;
-    height: 20px;
-    border-radius: 4px;
-    border: 1px solid var(--mut);
-  }
+    .ck {
+      left: 6px;
+      width: 20px;
+      height: 20px;
+      border-radius: 4px;
+      border: 1px solid var(--mut);
+    }
 
-  .more {
-    right: 6px;
-    width: 28px;
-    height: 28px;
-    border-radius: 5px;
-    box-shadow: var(--shadow-hover);
-  }
+    .more {
+      right: 6px;
+      width: 28px;
+      height: 28px;
+      border-radius: 5px;
+      box-shadow: var(--shadow-hover);
+    }
 
-  .card:hover .ck,
-  .card:has(.hit:focus-visible) .ck,
-  .card.sel .ck,
-  .card:hover .more,
-  .card:has(.hit:focus-visible) .more {
-    display: grid;
-  }
+    .card:hover .ck,
+    .card:has(.hit:focus-visible) .ck,
+    .card.sel .ck,
+    .card:hover .more,
+    .card:has(.hit:focus-visible) .more {
+      display: grid;
+    }
 
-  .card.sel .ck {
-    background: var(--acc);
-    border-color: var(--acc);
-    color: var(--on-acc);
-  }
+    .card.sel .ck {
+      background: var(--acc);
+      border-color: var(--acc);
+      color: var(--on-acc);
+    }
 
-  /* Selected: beside the box. Under the pointer or the keyboard focus, the
-     « … » button may cover it. */
-  .card.sel .badge {
-    left: 32px;
-  }
+    /* Selected: beside the box. Under the pointer or the keyboard focus, the
+       « … » button may cover it. */
+    .card.sel .badge {
+      left: 32px;
+    }
 
-  .card:hover .badge,
-  .card:has(.hit:focus-visible) .badge {
-    display: none;
-  }
+    .card:hover .badge,
+    .card:has(.hit:focus-visible) .badge {
+      display: none;
+    }
 
-  .tx {
-    padding: 8px 10px 9px;
-  }
+    .tx {
+      padding: 8px 10px 9px;
+    }
 
-  .n {
-    font-weight: 600;
-    font-size: 13px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .n {
+      font-weight: 600;
+      font-size: 13px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .m {
-    color: var(--mut);
-    font-size: 12px;
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    white-space: nowrap;
-  }
+    .m {
+      color: var(--mut);
+      font-size: 12px;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      white-space: nowrap;
+    }
 
-  .m span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    .m span:first-child {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
   }
 </style>

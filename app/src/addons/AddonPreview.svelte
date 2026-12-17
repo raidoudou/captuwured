@@ -36,24 +36,26 @@
 </div>
 
 <style>
-  .pv {
-    flex: none;
-    display: grid;
-    place-items: center;
-    overflow: hidden;
-    border-radius: 4px;
-    background: var(--sub);
-    border: 1px solid var(--line);
-  }
+  @layer windows11 {
+    .pv {
+      flex: none;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      border-radius: 4px;
+      background: var(--sub);
+      border: 1px solid var(--line);
+    }
 
-  .pv:not(.square) {
-    width: 100%;
-    aspect-ratio: 16 / 10;
-  }
+    .pv:not(.square) {
+      width: 100%;
+      aspect-ratio: 16 / 10;
+    }
 
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
+    img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
   }
 </style>

@@ -242,173 +242,175 @@
 </aside>
 
 <style>
-  .panel {
-    width: 280px;
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 12px 14px;
-    border-radius: 7px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    overflow-y: auto;
-    min-height: 0;
-  }
+  @layer windows11 {
+    .panel {
+      width: 280px;
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 7px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      overflow-y: auto;
+      min-height: 0;
+    }
 
-  .lbl {
-    margin: 0;
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    color: var(--dim);
-    text-transform: uppercase;
-  }
+    .lbl {
+      margin: 0;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--dim);
+      text-transform: uppercase;
+    }
 
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
 
-  .chip {
-    height: 28px;
-    padding: 0 12px;
-    border-radius: 14px;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    font-size: 12.5px;
-    white-space: nowrap;
-  }
+    .chip {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 14px;
+      background: var(--sub);
+      border: 1px solid var(--line);
+      font-size: 12.5px;
+      white-space: nowrap;
+    }
 
-  .chip:hover {
-    background: var(--hover);
-  }
+    .chip:hover {
+      background: var(--hover);
+    }
 
-  .chip.on {
-    background: var(--acc);
-    border-color: transparent;
-    color: var(--on-acc);
-    font-weight: 600;
-  }
+    .chip.on {
+      background: var(--acc);
+      border-color: transparent;
+      color: var(--on-acc);
+      font-weight: 600;
+    }
 
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
 
-  .btn.sm {
-    height: 28px;
-    padding: 0 10px;
-    gap: 6px;
-    font-size: 12.5px;
-  }
+    .btn.sm {
+      height: 28px;
+      padding: 0 10px;
+      gap: 6px;
+      font-size: 12.5px;
+    }
 
-  .save-open {
-    align-self: flex-start;
-  }
+    .save-open {
+      align-self: flex-start;
+    }
 
-  .sliders {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding-top: 4px;
-    border-top: 1px solid var(--line);
-  }
+    .sliders {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 4px;
+      border-top: 1px solid var(--line);
+    }
 
-  .slider {
-    display: grid;
-    grid-template-columns: 1fr auto 22px;
-    align-items: center;
-    gap: 0 6px;
-    padding-top: 4px;
-  }
+    .slider {
+      display: grid;
+      grid-template-columns: 1fr auto 22px;
+      align-items: center;
+      gap: 0 6px;
+      padding-top: 4px;
+    }
 
-  .name {
-    font-size: 12.5px;
-  }
+    .name {
+      font-size: 12.5px;
+    }
 
-  .val {
-    font-size: 11.5px;
-    color: var(--mut);
-    white-space: nowrap;
-  }
+    .val {
+      font-size: 11.5px;
+      color: var(--mut);
+      white-space: nowrap;
+    }
 
-  .reset {
-    width: 22px;
-    height: 22px;
-    border-radius: 4px;
-    display: grid;
-    place-items: center;
-    color: var(--mut);
-  }
+    .reset {
+      width: 22px;
+      height: 22px;
+      border-radius: 4px;
+      display: grid;
+      place-items: center;
+      color: var(--mut);
+    }
 
-  .reset:hover:not(:disabled) {
-    background: var(--hover);
-    color: var(--tx);
-  }
+    .reset:hover:not(:disabled) {
+      background: var(--hover);
+      color: var(--tx);
+    }
 
-  .reset:disabled {
-    opacity: 0.35;
-    cursor: default;
-  }
+    .reset:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
 
-  .range {
-    grid-column: 1 / -1;
-    appearance: none;
-    width: 100%;
-    height: 16px;
-    margin: 0;
-    background: transparent;
-    cursor: pointer;
-  }
+    .range {
+      grid-column: 1 / -1;
+      appearance: none;
+      width: 100%;
+      height: 16px;
+      margin: 0;
+      background: transparent;
+      cursor: pointer;
+    }
 
-  .range::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 2px;
-    background: linear-gradient(
-      to right,
-      var(--line-strong) var(--a),
-      var(--acc) var(--a) var(--b),
-      var(--line-strong) var(--b)
-    );
-  }
+    .range::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 2px;
+      background: linear-gradient(
+        to right,
+        var(--line-strong) var(--a),
+        var(--acc) var(--a) var(--b),
+        var(--line-strong) var(--b)
+      );
+    }
 
-  .range::-webkit-slider-thumb {
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    margin-top: -6px;
-    border-radius: 50%;
-    background: var(--acc);
-    border: 4px solid var(--card);
-    box-shadow: 0 0 0 1px var(--line-strong);
-  }
+    .range::-webkit-slider-thumb {
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      margin-top: -6px;
+      border-radius: 50%;
+      background: var(--acc);
+      border: 4px solid var(--card);
+      box-shadow: 0 0 0 1px var(--line-strong);
+    }
 
-  .range:focus-visible {
-    outline-offset: 2px;
-  }
+    .range:focus-visible {
+      outline-offset: 2px;
+    }
 
-  .confirm p {
-    margin: 0 0 6px;
-    font-size: 12.5px;
-  }
+    .confirm p {
+      margin: 0 0 6px;
+      font-size: 12.5px;
+    }
 
-  .save {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
+    .save {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
 
-  .save .fld {
-    height: 30px;
-    font-size: 13px;
-  }
+    .save .fld {
+      height: 30px;
+      font-size: 13px;
+    }
 
-  .error {
-    margin: 0;
-    font-size: 12px;
-    color: var(--danger);
+    .error {
+      margin: 0;
+      font-size: 12px;
+      color: var(--danger);
+    }
   }
 </style>
