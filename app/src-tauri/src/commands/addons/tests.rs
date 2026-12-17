@@ -157,6 +157,11 @@ fn state_in(temp: &Path) -> AppState {
     state
 }
 
+/// The SHA-256 of `file` now, as the dialog of a file gives it.
+fn sha_of(file: &Path) -> String {
+    sha256_hex(&std::fs::read(file).unwrap())
+}
+
 fn install_from(state: &AppState, bytes: &[u8], origin: Origin) {
     state
         .addons
@@ -438,7 +443,11 @@ fn a_theme_whose_mode_is_gone_falls_back() {
         dark: true,
     };
     *lock(&state.config) = Ok(config);
-    assert!(settle_theme(&state, &Recorder::default(), true));
+    // Said with the add-on's name, not its id.
+    assert_eq!(
+        settle_theme(&state, &Recorder::default(), true).as_deref(),
+        Some("Theme theme-sauge")
+    );
     assert_eq!(
         lock(&state.config).as_ref().unwrap().ui.theme,
         Theme::CaptuwuredDark
@@ -448,7 +457,125 @@ fn a_theme_whose_mode_is_gone_falls_back() {
         id: "theme-sauge".into(),
         dark: false,
     };
-    assert!(!settle_theme(&state, &Recorder::default(), true));
+    assert_eq!(settle_theme(&state, &Recorder::default(), true), None);
+}
+
+#[test]
+fn a_sharing_addon_with_a_damaged_uploader_is_still_removed() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    install_from(&state, &discord_package(), Origin::Store);
+    let dir = state.addons.get("discord-webhook").unwrap().dir;
+    std::fs::write(dir.join("Discord webhook.sxcu"), b"{ not json").unwrap();
+    addon_remove_impl(
+        &state,
+        &Recorder::default(),
+        &FakeSecrets::default(),
+        "discord-webhook",
+        false,
+    )
+    .unwrap();
+    assert!(state.addons.get("discord-webhook").is_none());
+}
+
+#[test]
+fn a_file_changed_after_it_was_shown_is_not_installed() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let file = temp.path().join("theme.cwaddon");
+    std::fs::write(&file, theme_package("theme-sauge", "1.0.0")).unwrap();
+    let shown = addon_inspect_file_impl(&state, &file).unwrap();
+    assert_eq!(shown.sha256.len(), 64);
+    // Replaced on the disk between the dialog and the click.
+    std::fs::write(&file, theme_package("theme-other", "1.0.0")).unwrap();
+    let error =
+        addon_install_file_impl(&state, &Recorder::default(), &file, &shown.sha256).unwrap_err();
+    assert!(error.contains("changed"), "{error}");
+    assert!(state.addons.list().is_empty());
+    // The file shown: installed.
+    std::fs::write(&file, theme_package("theme-sauge", "1.0.0")).unwrap();
+    addon_install_file_impl(&state, &Recorder::default(), &file, &shown.sha256).unwrap();
+    assert!(state.addons.get("theme-sauge").is_some());
+}
+
+#[test]
+fn previews_of_versions_the_store_no_longer_has_are_removed() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let previews = state.addons_cache.join("previews");
+    std::fs::create_dir_all(&previews).unwrap();
+    for name in ["theme-sauge@1.0.0.png", "theme-sauge@0.9.0.png", "theme-gone@1.0.0.png"] {
+        std::fs::write(previews.join(name), b"png").unwrap();
+    }
+    let mut store = Store::new(&temp.path().join("store"));
+    store.add(&theme_package("theme-sauge", "1.0.0"), "0.1.0");
+    store.publish();
+    addons_store_impl(&state, &Recorder::default(), &store.source()).unwrap();
+    let mut left: Vec<_> = std::fs::read_dir(&previews)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["theme-sauge@1.0.0.png"]);
+}
+
+#[test]
+fn a_theme_gone_is_named_from_the_store_or_by_its_id() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let mut store = Store::new(&temp.path().join("store"));
+    store.add(&theme_package("theme-sauge", "1.0.0"), "0.1.0");
+    store.publish();
+    addons_store_impl(&state, &Recorder::default(), &store.source()).unwrap();
+    let mut config = Config::default();
+    config.ui.theme = Theme::Addon {
+        id: "theme-sauge".into(),
+        dark: true,
+    };
+    *lock(&state.config) = Ok(config.clone());
+    assert_eq!(
+        settle_theme(&state, &Recorder::default(), false).as_deref(),
+        Some("Theme theme-sauge")
+    );
+    config.ui.theme = Theme::Addon {
+        id: "theme-other".into(),
+        dark: true,
+    };
+    *lock(&state.config) = Ok(config);
+    assert_eq!(
+        settle_theme(&state, &Recorder::default(), false).as_deref(),
+        Some("theme-other")
+    );
+}
+
+#[test]
+fn installing_an_in_use_theme_without_its_mode_falls_back_at_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    install_from(
+        &state,
+        &theme_package("theme-sauge", "1.0.0"),
+        Origin::Store,
+    );
+    let mut config = Config::default();
+    config.ui.theme = Theme::Addon {
+        id: "theme-sauge".into(),
+        dark: true,
+    };
+    save_config(&state.paths, &config).unwrap();
+    *lock(&state.config) = Ok(config);
+    // A version with the light mode only, from a file.
+    let file = temp.path().join("light.cwaddon");
+    let light = theme_manifest("theme-sauge", "1.1.0", "0.1.0", &["light"]);
+    std::fs::write(&file, write_package(&light, &[]).unwrap()).unwrap();
+    let events = Recorder::default();
+    addon_install_file_impl(&state, &events, &file, &sha_of(&file)).unwrap();
+    let theme = lock(&state.config).as_ref().unwrap().ui.theme.clone();
+    assert!(
+        matches!(theme, Theme::CaptuwuredLight | Theme::CaptuwuredDark),
+        "{theme:?}"
+    );
+    assert!(events.names().iter().any(|n| n == CONFIG_CHANGED));
 }
 
 #[test]
@@ -493,7 +620,7 @@ fn inspect_file_reports_replacement() {
 
     // Installed by hand: it replaces the store one, and is never updated.
     let events = Recorder::default();
-    let item = addon_install_file_impl(&state, &events, &file).unwrap();
+    let item = addon_install_file_impl(&state, &events, &file, &sha_of(&file)).unwrap();
     assert_eq!(
         (item.origin, item.version.as_str()),
         (Origin::File, "1.1.0")
@@ -512,7 +639,7 @@ fn file_install_of_reserved_type_is_refused() {
     let file = temp.path().join("style.cwaddon");
     std::fs::write(&file, write_package(&manifest.to_string(), &[]).unwrap()).unwrap();
     assert!(addon_inspect_file_impl(&state, &file).is_err());
-    assert!(addon_install_file_impl(&state, &Recorder::default(), &file).is_err());
+    assert!(addon_install_file_impl(&state, &Recorder::default(), &file, &sha_of(&file)).is_err());
     assert!(state.addons.list().is_empty());
 
     // Needs a newer app: refused too.
@@ -525,7 +652,7 @@ fn file_install_of_reserved_type_is_refused() {
     std::fs::write(&file, future).unwrap();
     let error = addon_inspect_file_impl(&state, &file).unwrap_err();
     assert!(error.contains("99.0.0"), "{error}");
-    assert!(addon_install_file_impl(&state, &Recorder::default(), &file).is_err());
+    assert!(addon_install_file_impl(&state, &Recorder::default(), &file, &sha_of(&file)).is_err());
     // Not an add-on at all.
     let file = temp.path().join("junk.cwaddon");
     std::fs::write(&file, b"not a zip").unwrap();
@@ -619,7 +746,7 @@ fn a_language_hidden_by_a_hand_pack_says_so() {
     std::fs::write(packs.join("de.json"), r#"{"_language": "Deutsch"}"#).unwrap();
     let file = temp.path().join("de.cwaddon");
     std::fs::write(&file, language_package("de", "Beenden")).unwrap();
-    addon_install_file_impl(&state, &Recorder::default(), &file).unwrap();
+    addon_install_file_impl(&state, &Recorder::default(), &file, &sha_of(&file)).unwrap();
     let item = &addons_installed_impl(&state).addons[0];
     assert_eq!(
         item.note,
@@ -731,7 +858,8 @@ fn a_future_addon_with_fields_this_app_does_not_know_needs_a_newer_app() {
     std::fs::write(&file, write_package(&manifest.to_string(), &[]).unwrap()).unwrap();
     let error = addon_inspect_file_impl(&state, &file).unwrap_err();
     assert!(error.contains("99.0.0"), "{error}");
-    let error = addon_install_file_impl(&state, &Recorder::default(), &file).unwrap_err();
+    let error =
+        addon_install_file_impl(&state, &Recorder::default(), &file, &sha_of(&file)).unwrap_err();
     assert!(error.contains("99.0.0"), "{error}");
     assert!(state.addons.list().is_empty());
 }
@@ -785,12 +913,12 @@ fn a_sharing_addon_whose_uploader_name_is_taken_is_refused() {
     .unwrap();
     let error = addon_inspect_file_impl(&state, &file).unwrap_err();
     assert!(error.contains("discord WEBHOOK"), "{error}");
-    assert!(addon_install_file_impl(&state, &Recorder::default(), &file).is_err());
+    assert!(addon_install_file_impl(&state, &Recorder::default(), &file, &sha_of(&file)).is_err());
     assert!(state.addons.get("discord-copy").is_none());
     // The same add-on from a file: it replaces itself, fine.
     let file = temp.path().join("same.cwaddon");
     std::fs::write(&file, discord_package()).unwrap();
-    assert!(addon_install_file_impl(&state, &Recorder::default(), &file).is_ok());
+    assert!(addon_install_file_impl(&state, &Recorder::default(), &file, &sha_of(&file)).is_ok());
 }
 
 #[test]

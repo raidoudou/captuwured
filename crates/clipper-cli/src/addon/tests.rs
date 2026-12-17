@@ -180,3 +180,58 @@ fn low_contrast_palette_is_skipped() {
     assert_eq!(skipped.len(), 1);
     assert!(skipped[0].contains("pale"), "{}", skipped[0]);
 }
+
+#[test]
+fn publish_refuses_a_change_without_a_new_version() {
+    let root = tempfile::tempdir().unwrap();
+    let theme = &themes_from_palettes(&[rec()], "0.1.0".parse().unwrap()).0[0];
+    let dir = write_theme(root.path(), theme);
+    let out = root.path().join("catalogue-dev");
+    publish(root.path(), &out, DEV_SECRET_KEY).unwrap();
+    // Published again unchanged: fine.
+    publish(root.path(), &out, DEV_SECRET_KEY).unwrap();
+    // Changed, same version: refused, so that no one keeps the old one
+    // believing it is the latest.
+    let changed = theme.manifest.replace("#E5322D", "#E5322E");
+    fs::write(dir.join("addon.json"), &changed).unwrap();
+    let error = publish(root.path(), &out, DEV_SECRET_KEY).unwrap_err();
+    assert!(
+        error.contains("theme-rec") && error.contains("version"),
+        "{error}"
+    );
+    // With a new version: published.
+    fs::write(
+        dir.join("addon.json"),
+        changed.replace("\"1.0.0\"", "\"1.0.1\""),
+    )
+    .unwrap();
+    publish(root.path(), &out, DEV_SECRET_KEY).unwrap();
+}
+
+#[test]
+fn the_text_on_the_accent_is_the_more_readable_of_ground_and_main() {
+    // A mid accent: the white ground reads better on it than the grey text.
+    let p = palette("mid", "Mid", "light", "#FFFFFF", "#777777", "#E5322D");
+    let (themes, _) = themes_from_palettes(&[p], "0.1.0".parse().unwrap());
+    let manifest = parse_manifest(&themes[0].manifest).unwrap();
+    let light = &manifest.theme.unwrap().modes[&clipper_addons::Mode::Light];
+    assert_eq!(light["--on-acc"], "#FFFFFF");
+}
+
+#[test]
+fn a_theme_made_again_keeps_its_version_unless_it_changed() {
+    let theme = &themes_from_palettes(&[rec()], "0.1.0".parse().unwrap()).0[0];
+    // New: as made.
+    assert_eq!(versioned(None, &theme.manifest), theme.manifest);
+    // The same as the one there, at 1.2.0: kept at 1.2.0.
+    let there = theme.manifest.replace("\"1.0.0\"", "\"1.2.0\"");
+    assert_eq!(versioned(Some(&there), &theme.manifest), there);
+    // Checked out with CRLF: still the same.
+    let crlf = there.replace('\n', "\r\n");
+    assert!(versioned(Some(&crlf), &theme.manifest).contains("\"1.2.0\""));
+    // Changed: the version after the one there.
+    let changed = theme.manifest.replace("#E5322D", "#E5322E");
+    let made = versioned(Some(&there), &changed);
+    assert_eq!(parse_manifest(&made).unwrap().version.to_string(), "1.2.1");
+    assert!(made.contains("#E5322E"));
+}

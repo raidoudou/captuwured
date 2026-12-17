@@ -1276,7 +1276,7 @@ const commands: Record<string, (args: Args) => unknown> = {
       update: null,
       in_use: false,
       note: null,
-      preview: item.preview?.replace('/addon-store/', '/addon/') ?? null,
+      preview: item.preview,
     })
   },
   addons_update_all: (): InstalledAddon[] => {
@@ -1350,8 +1350,25 @@ const commands: Record<string, (args: Args) => unknown> = {
 
 // Add-ons.
 
-let addons: InstalledAddon[] = clone((addonsInstalledFixture as InstalledView).addons)
+/// A fake add-on preview in place of the `thumb` address the app serves
+/// (none in a browser): a diagonal of a colour per add-on.
+function mockAddonPreview(url: string | null): string | null {
+  if (!url) return null
+  const id = url.split('/').pop()?.split('@')[0] ?? ''
+  const hue = [...id].reduce((sum, c) => sum + c.charCodeAt(0), 0) % 360
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">` +
+    `<rect width="320" height="180" fill="hsl(${hue} 35% 88%)"/>` +
+    `<path d="M0 180 L320 0 L320 180 Z" fill="hsl(${hue} 55% 45%)"/></svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+
+let addons: InstalledAddon[] = clone((addonsInstalledFixture as InstalledView).addons).map((a) => ({
+  ...a,
+  preview: mockAddonPreview(a.preview),
+}))
 const store = clone(addonsStoreFixture as StoreView)
+for (const item of store.addons) item.preview = mockAddonPreview(item.preview)
 const themeChoices = clone(addonsThemesFixture as ThemeChoice[])
 const storeCase = params.get('store')
 

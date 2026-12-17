@@ -215,12 +215,9 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         notify(app, Toast::error(message.clone()));
     }
     // A theme add-on that is gone: the theme of a first launch, said once.
-    let theme_before = config.as_ref().ok().map(|c| c.ui.theme.clone());
-    if commands::addons::settle_theme(&state, app, icons::apps_are_dark()) {
+    if let Some(name) = commands::addons::settle_theme(&state, app, icons::apps_are_dark()) {
         icons::follow(app);
-        if let Some(clipper_core::config::Theme::Addon { id, .. }) = theme_before {
-            notify(app, Toast::info(i18n::tr("addons.theme_fallback", &[("name", &id)])));
-        }
+        notify(app, commands::addons::theme_fallback_toast(&name));
     }
     let config = state::lock(&state.config).clone();
     commands::addons::start(app);

@@ -18,12 +18,12 @@
         "--main": "#FAF8F4",
         "--mica": "#F5F1E8",
         "--mut": "#52514F",
-        "--on-acc": "#1C1C1C",
+        "--on-acc": "#F5F1E8",
         "--sub": "#EEEAE1",
         "--tx": "#1C1C1C"
       }
     }
   },
   "type": "theme",
-  "version": "1.0.0"
+  "version": "1.0.1"
 }

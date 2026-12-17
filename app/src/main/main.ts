@@ -1,7 +1,7 @@
 import { mount } from 'svelte'
 
 import '../lib/theme.css'
-import { addonThemeTokens, onConfigChanged, settingsGet } from '../lib/api'
+import { addonThemeTokens, onAddonsChanged, onConfigChanged, settingsGet } from '../lib/api'
 import { startLanguage } from '../lib/i18n.svelte'
 import { rememberedTheme, rememberedTokens, startTheme, withAddonTokens } from '../lib/theme'
 import Shell from './Shell.svelte'
@@ -13,6 +13,8 @@ import Shell from './Shell.svelte'
 // saved. A theme add-on: its colours kept by the last start at once, then
 // those the core reads from the add-on.
 const theme = withAddonTokens(startTheme(rememberedTheme(), rememberedTokens() ?? undefined), addonThemeTokens)
+// A theme add-on in use updated or removed: its colours read again.
+void onAddonsChanged(() => theme.refresh())
 const setting = await settingsGet()
   .then((view) => view.config?.ui.theme ?? 'auto')
   .catch(() => 'auto' as const)

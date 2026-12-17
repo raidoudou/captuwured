@@ -1013,6 +1013,7 @@ describe('the add-ons', () => {
       author: true,
       description: true,
       replaces: true,
+      sha256: true,
     })
     expect(ORIGINS).toContain(fixtures.addonFilePreview.replaces?.origin)
     for (const theme of fixtures.addonsThemes) {
@@ -1051,7 +1052,7 @@ describe('the add-ons', () => {
 
     const preview = await api.addonInspectFile('C:\\Downloads\\sauge.cwaddon')
     expect(preview.replaces?.origin).toBe('store')
-    expect((await api.addonInstallFile('C:\\Downloads\\sauge.cwaddon')).origin).toBe('file')
+    expect((await api.addonInstallFile('C:\\Downloads\\sauge.cwaddon', preview.sha256)).origin).toBe('file')
     await expect(api.addonInspectFile('C:\\Downloads\\notes.txt')).rejects.toMatch("can't be installed")
     expect(changes.length).toBeGreaterThanOrEqual(5)
     unlisten()
