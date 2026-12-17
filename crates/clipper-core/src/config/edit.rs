@@ -76,6 +76,7 @@ const CONFIG_KEYS: &[(Option<&str>, &[&str])] = &[
         ],
     ),
     (Some("ui"), &["theme", "language"]),
+    (Some("addons"), &["check_updates", "catalogue", "last_check"]),
 ];
 
 /// The top-level keys of a game file the app writes.
@@ -467,7 +468,8 @@ mod tests {
              mic = true\nvoice = true\n\n\
              [share]\ndefault_destination = \"fireshare\"\ndiscord_limit_mib = 20\n\
              upload_limit_mbps = 5.0\npublic_ok = []\n\n\
-             [ui]\ntheme = \"system-dark\"\nlanguage = \"system\"\n"
+             [ui]\ntheme = \"system-dark\"\nlanguage = \"system\"\n\n\
+             [addons]\ncheck_updates = true\n"
         );
         assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::SystemDark);
         assert_eq!(load_config(&paths).unwrap(), config);

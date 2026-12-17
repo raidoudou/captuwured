@@ -232,10 +232,11 @@ impl AddonStore {
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if (name.contains(".part-") || name.contains(".old-")) && entry.path().is_dir() {
-                if let Err(e) = std::fs::remove_dir_all(entry.path()) {
-                    tracing::warn!("{name} not removed: {e}");
-                }
+            if (name.contains(".part-") || name.contains(".old-"))
+                && entry.path().is_dir()
+                && let Err(e) = std::fs::remove_dir_all(entry.path())
+            {
+                tracing::warn!("{name} not removed: {e}");
             }
         }
     }

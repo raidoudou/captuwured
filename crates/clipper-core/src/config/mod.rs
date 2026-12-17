@@ -75,6 +75,7 @@ pub struct Config {
     pub profile: ProfileOverrides,
     pub share: ShareConfig,
     pub ui: UiConfig,
+    pub addons: AddonsConfig,
 }
 
 /// `[share]`: where shares go and how. Never a secret: the Fireshare token
@@ -224,18 +225,33 @@ impl Default for UiConfig {
 ///
 /// The values of older settings are read: `system` as `auto`, `light` and
 /// `dark` as the Windows 11 themes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
+///
+/// An installed theme add-on is `addon:<id>:light` or `addon:<id>:dark`
+/// ([`Theme::Addon`]); whether it is still installed is checked at start
+/// ([`settle_addon_theme`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Theme {
     #[default]
-    #[serde(alias = "system")]
     Auto,
-    #[serde(alias = "light")]
     SystemLight,
-    #[serde(alias = "dark")]
     SystemDark,
     CaptuwuredLight,
     CaptuwuredDark,
+    Addon {
+        id: String,
+        dark: bool,
+    },
+}
+
+/// An add-on id as `clipper-addons` checks it: lower-case letters, digits
+/// and `-`, 3 to 48 characters, not at an end.
+fn addon_id_ok(id: &str) -> bool {
+    (3..=48).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !id.starts_with('-')
+        && !id.ends_with('-')
 }
 
 impl Theme {
@@ -247,6 +263,126 @@ impl Theme {
             Theme::CaptuwuredLight
         }
     }
+
+    /// Whether the theme shown is dark (`auto`: the first launch one).
+    pub fn is_dark(&self, windows_dark: bool) -> bool {
+        match self {
+            Theme::Auto => windows_dark,
+            Theme::SystemLight | Theme::CaptuwuredLight => false,
+            Theme::SystemDark | Theme::CaptuwuredDark => true,
+            Theme::Addon { dark, .. } => *dark,
+        }
+    }
+
+    /// The built-in theme whose icons (tray, taskbar, shortcuts) go with
+    /// this one: an add-on theme takes the mono mark of its mode.
+    pub fn icon_theme(&self, windows_dark: bool) -> Theme {
+        match self {
+            Theme::Auto => Theme::first_launch(windows_dark),
+            Theme::Addon { dark: true, .. } => Theme::SystemDark,
+            Theme::Addon { dark: false, .. } => Theme::SystemLight,
+            builtin => builtin.clone(),
+        }
+    }
+
+    /// As written in `config.toml`.
+    pub fn as_setting(&self) -> String {
+        match self {
+            Theme::Auto => "auto".into(),
+            Theme::SystemLight => "system-light".into(),
+            Theme::SystemDark => "system-dark".into(),
+            Theme::CaptuwuredLight => "captuwured-light".into(),
+            Theme::CaptuwuredDark => "captuwured-dark".into(),
+            Theme::Addon { id, dark } => {
+                format!("addon:{id}:{}", if *dark { "dark" } else { "light" })
+            }
+        }
+    }
+
+    /// Reads a setting (with the names of older settings).
+    pub fn from_setting(text: &str) -> Option<Theme> {
+        Some(match text {
+            "auto" | "system" => Theme::Auto,
+            "system-light" | "light" => Theme::SystemLight,
+            "system-dark" | "dark" => Theme::SystemDark,
+            "captuwured-light" => Theme::CaptuwuredLight,
+            "captuwured-dark" => Theme::CaptuwuredDark,
+            other => {
+                let rest = other.strip_prefix("addon:")?;
+                let (id, mode) = rest.rsplit_once(':')?;
+                let dark = match mode {
+                    "light" => false,
+                    "dark" => true,
+                    _ => return None,
+                };
+                if !addon_id_ok(id) {
+                    return None;
+                }
+                Theme::Addon { id: id.to_owned(), dark }
+            }
+        })
+    }
+}
+
+impl Serialize for Theme {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.as_setting())
+    }
+}
+
+impl<'de> Deserialize<'de> for Theme {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        Theme::from_setting(&text).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "unknown theme \"{text}\" (system-light, system-dark, captuwured-light, \
+                 captuwured-dark, auto, or addon:<id>:light|dark)"
+            ))
+        })
+    }
+}
+
+/// `[addons]`: the store of add-ons.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AddonsConfig {
+    /// Look for updates of the installed add-ons, once a day at most, at
+    /// start. Off: the app only goes online when the store is opened.
+    pub check_updates: bool,
+    /// A folder holding a catalogue, read instead of the online one (tests
+    /// of the store before it is published). Not shown in the settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalogue: Option<PathBuf>,
+    /// The local date (`YYYY-MM-DD`) of the last update check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_check: Option<String>,
+}
+
+impl Default for AddonsConfig {
+    fn default() -> Self {
+        AddonsConfig { check_updates: true, catalogue: None, last_check: None }
+    }
+}
+
+/// `config` with its theme still installed: an add-on theme whose add-on
+/// `installed` no longer knows becomes the theme of a first launch, written
+/// to `config.toml`; the `bool` says so. Anything else is returned as it is.
+pub fn settle_addon_theme(
+    paths: &ConfigPaths,
+    config: Config,
+    installed: &dyn Fn(&str) -> bool,
+    windows_dark: bool,
+) -> Result<(Config, bool), CoreError> {
+    let Theme::Addon { id, .. } = &config.ui.theme else {
+        return Ok((config, false));
+    };
+    if installed(id) {
+        return Ok((config, false));
+    }
+    let mut chosen = config;
+    chosen.ui.theme = Theme::first_launch(windows_dark);
+    edit::save_config(paths, &chosen)?;
+    Ok((chosen, true))
 }
 
 /// `config` with its theme chosen: when it is [`Theme::Auto`], the one of
@@ -470,6 +606,7 @@ impl Default for Config {
             },
             share: ShareConfig::default(),
             ui: UiConfig::default(),
+            addons: AddonsConfig::default(),
         }
     }
 }
@@ -537,6 +674,7 @@ struct ConfigFile {
     profile: Option<profile::OverridesFile>,
     share: ShareConfig,
     ui: UiConfig,
+    addons: AddonsConfig,
 }
 
 impl Default for ConfigFile {
@@ -550,6 +688,7 @@ impl Default for ConfigFile {
             profile: _,
             share,
             ui,
+            addons,
         } = Config::default();
         ConfigFile {
             library_dir,
@@ -560,6 +699,7 @@ impl Default for ConfigFile {
             profile: None,
             share,
             ui,
+            addons,
         }
     }
 }
@@ -583,6 +723,7 @@ impl From<ConfigFile> for Config {
             profile,
             share: file.share,
             ui: file.ui,
+            addons: file.addons,
         }
     }
 }
@@ -739,6 +880,75 @@ mod tests {
             load_config(&paths).unwrap().ui.theme,
             Theme::CaptuwuredLight
         );
+    }
+
+    #[test]
+    fn addon_theme_round_trips() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[ui]\ntheme = \"addon:theme-sauge:dark\"\n");
+        let config = load_config(&paths).unwrap();
+        let sauge = Theme::Addon { id: "theme-sauge".into(), dark: true };
+        assert_eq!(config.ui.theme, sauge);
+        assert!(config.ui.theme.is_dark(false));
+        assert_eq!(config.ui.theme.icon_theme(false), Theme::SystemDark);
+        let light = Theme::Addon { id: "theme-sauge".into(), dark: false };
+        assert_eq!(light.icon_theme(true), Theme::SystemLight);
+        let mut written = config.clone();
+        written.ui.theme = light.clone();
+        edit::save_config(&paths, &written).unwrap();
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(text.contains("theme = \"addon:theme-sauge:light\""), "{text}");
+        assert_eq!(load_config(&paths).unwrap().ui.theme, light);
+    }
+
+    #[test]
+    fn bad_addon_theme_is_an_error() {
+        let (_temp, paths) = temp_paths();
+        for bad in ["addon:Bad Id:dark", "addon:theme-x:dim", "addon:theme-x", "addon::dark", "nope"] {
+            write_config(&paths, &format!("[ui]\ntheme = \"{bad}\"\n"));
+            assert!(load_config(&paths).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn removed_addon_theme_falls_back() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[ui]\ntheme = \"addon:theme-sauge:dark\"\n");
+        let config = load_config(&paths).unwrap();
+        let (kept, fell) = settle_addon_theme(&paths, config.clone(), &|id| id == "theme-sauge", false).unwrap();
+        assert_eq!((kept, fell), (config.clone(), false));
+        let (settled, fell) = settle_addon_theme(&paths, config, &|_| false, true).unwrap();
+        assert!(fell);
+        assert_eq!(settled.ui.theme, Theme::CaptuwuredDark);
+        assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::CaptuwuredDark);
+        // A built-in theme is never touched.
+        let (same, fell) = settle_addon_theme(&paths, settled.clone(), &|_| false, false).unwrap();
+        assert_eq!((same, fell), (settled, false));
+    }
+
+    #[test]
+    fn addons_section_defaults() {
+        let (_temp, paths) = temp_paths();
+        let config = load_config(&paths).unwrap();
+        assert!(config.addons.check_updates);
+        assert_eq!(config.addons.catalogue, None);
+        assert_eq!(config.addons.last_check, None);
+        write_config(&paths, "[addons]\ncheck_updates = false\ncatalogue = 'X:\\cat'\nlast_check = \"2026-12-17\"\n");
+        let config = load_config(&paths).unwrap();
+        assert!(!config.addons.check_updates);
+        assert_eq!(config.addons.catalogue, Some(PathBuf::from("X:\\cat")));
+        assert_eq!(config.addons.last_check.as_deref(), Some("2026-12-17"));
+        // Written back, kept.
+        let mut written = config;
+        written.addons.last_check = Some("2026-12-18".into());
+        written.addons.check_updates = true;
+        edit::save_config(&paths, &written).unwrap();
+        assert_eq!(load_config(&paths).unwrap(), written);
+        let (_temp, paths) = temp_paths();
+        let mut fresh = load_config(&paths).unwrap();
+        fresh.addons.last_check = Some("2026-12-18".into());
+        edit::save_config(&paths, &fresh).unwrap();
+        assert_eq!(load_config(&paths).unwrap(), fresh);
     }
 
     #[test]

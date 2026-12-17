@@ -1,6 +1,9 @@
 {
   "autostart": false,
   "config": {
+    "addons": {
+      "check_updates": true
+    },
     "detection": {
       "exclude": []
     },

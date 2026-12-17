@@ -63,3 +63,9 @@ public_ok = []           # uploaders whose "public file" warning was accepted
 [ui]
 theme = "auto"           # system-light, system-dark, captuwured-light, captuwured-dark (auto: chosen at the first launch from the mode of Windows)
 language = "system"      # system (follows Windows), en, fr, or the code of a language pack
+
+# Add-ons (Add-ons in the app). The installed ones are in the add-ons folder
+# next to this file.
+[addons]
+check_updates = true     # look for updates once a day at most, at start (false: online only when the store is opened)
+# catalogue = 'C:\path\to\catalogue' # a folder read instead of the online store (tests)

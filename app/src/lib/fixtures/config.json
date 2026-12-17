@@ -1,4 +1,7 @@
 {
+  "addons": {
+    "check_updates": true
+  },
   "detection": {
     "exclude": [
       "obs64.exe"

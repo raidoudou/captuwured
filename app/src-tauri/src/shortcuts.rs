@@ -18,12 +18,12 @@ use std::path::{Path, PathBuf};
 use clipper_core::config::Theme;
 use windows::Win32::Foundation::MAX_PATH;
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-    CoUninitialize, IPersistFile, STGM_READWRITE,
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READWRITE,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM,
-    SHCNF_IDLIST, SHCNF_PATHW, SHChangeNotify, SHGetKnownFolderPath, ShellLink,
+    FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT, SHCNE_ASSOCCHANGED,
+    SHCNE_UPDATEITEM, SHCNF_IDLIST, SHCNF_PATHW, SHChangeNotify, SHGetKnownFolderPath, ShellLink,
 };
 use windows::core::{GUID, HSTRING, Interface};
 
@@ -38,18 +38,20 @@ const PROGRAMS_DEPTH: usize = 2;
 /// On a thread of its own (COM, files): the caller does not wait. A failure
 /// is logged and leaves the shortcuts as they were.
 pub fn follow(theme: Theme, dir: PathBuf) {
-    let spawned = std::thread::Builder::new().name("shortcut-icons".into()).spawn(move || {
-        if let Err(e) = follow_now(theme, &dir) {
-            tracing::warn!("shortcut icons not changed: {e}");
-        }
-    });
+    let spawned = std::thread::Builder::new()
+        .name("shortcut-icons".into())
+        .spawn(move || {
+            if let Err(e) = follow_now(theme, &dir) {
+                tracing::warn!("shortcut icons not changed: {e}");
+            }
+        });
     if let Err(e) = spawned {
         tracing::warn!("shortcut icons not changed: {e}");
     }
 }
 
 fn follow_now(theme: Theme, dir: &Path) -> Result<(), String> {
-    let (name, bytes) = crate::icons::ICO[crate::icons::slot(theme)];
+    let (name, bytes) = crate::icons::ICO[crate::icons::slot(&theme)];
     let icon = write_icon(dir, name, bytes)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let shortcuts = find_shortcuts();
@@ -102,7 +104,8 @@ fn find_shortcuts() -> Vec<PathBuf> {
         collect(&desktop, 1, &mut found);
     }
     if let Some(appdata) = std::env::var_os("APPDATA") {
-        let pins = Path::new(&appdata).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+        let pins = Path::new(&appdata)
+            .join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
         collect(&pins, 1, &mut found);
     }
     found
@@ -111,15 +114,23 @@ fn find_shortcuts() -> Vec<PathBuf> {
 /// The `.lnk` files of `dir`, and of its folders down to `depth` levels in
 /// all. Links to folders (junctions) are not entered.
 fn collect(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
         if kind.is_dir() {
             if depth > 1 {
                 collect(&path, depth - 1, found);
             }
-        } else if kind.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+        } else if kind.is_file()
+            && path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+        {
             found.push(path);
         }
     }
@@ -158,7 +169,12 @@ fn point(shortcut: &Path, exe: &Path, icon: &Path) -> windows::core::Result<bool
         }
         link.SetIconLocation(&HSTRING::from(icon.as_os_str()), 0)?;
         file.Save(&name, true)?;
-        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(name.as_ptr().cast()), None);
+        SHChangeNotify(
+            SHCNE_UPDATEITEM,
+            SHCNF_PATHW,
+            Some(name.as_ptr().cast()),
+            None,
+        );
     }
     Ok(true)
 }
@@ -189,7 +205,11 @@ mod tests {
         let before = std::fs::metadata(&file).unwrap().modified().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
         write_icon(&dir, "a.ico", b"one").unwrap();
-        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), before, "same bytes: not written again");
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            before,
+            "same bytes: not written again"
+        );
         write_icon(&dir, "a.ico", b"two").unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"two");
         assert!(!dir.join("a.ico.part").exists());
@@ -207,7 +227,13 @@ mod tests {
         let mut found = Vec::new();
         collect(root, 2, &mut found);
         found.sort();
-        assert_eq!(found, vec![root.join("Captuwured.lnk"), root.join("Folder").join("Other.LNK")]);
+        assert_eq!(
+            found,
+            vec![
+                root.join("Captuwured.lnk"),
+                root.join("Folder").join("Other.LNK")
+            ]
+        );
     }
 
     #[test]
@@ -217,7 +243,10 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
         let upper = PathBuf::from(file.to_string_lossy().to_uppercase());
         assert!(same_file(&file, &upper));
-        assert!(same_file(&file, &temp.path().join("x").join("..").join("app.exe")));
+        assert!(same_file(
+            &file,
+            &temp.path().join("x").join("..").join("app.exe")
+        ));
         assert!(!same_file(&file, &temp.path().join("other.exe")));
     }
 
@@ -236,28 +265,45 @@ mod tests {
             let path = temp.path().join(name);
             // SAFETY: COM is started on this thread.
             unsafe {
-                let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+                let link: IShellLinkW =
+                    CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
                 link.SetPath(&HSTRING::from(target.as_os_str())).unwrap();
-                link.cast::<IPersistFile>().unwrap().Save(&HSTRING::from(path.as_os_str()), true).unwrap();
+                link.cast::<IPersistFile>()
+                    .unwrap()
+                    .Save(&HSTRING::from(path.as_os_str()), true)
+                    .unwrap();
             }
             path
         };
         let mine = make("Captuwured.lnk", &exe);
         let theirs = make("Other.lnk", &other);
         assert!(point(&mine, &exe, &icon).unwrap(), "changed");
-        assert!(!point(&mine, &exe, &icon).unwrap(), "already pointed: left as it is");
-        assert!(!point(&theirs, &exe, &icon).unwrap(), "another program's shortcut");
+        assert!(
+            !point(&mine, &exe, &icon).unwrap(),
+            "already pointed: left as it is"
+        );
+        assert!(
+            !point(&theirs, &exe, &icon).unwrap(),
+            "another program's shortcut"
+        );
         // Read back: the icon is the theme's.
         // SAFETY: COM is started on this thread.
         let location = unsafe {
-            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
-            link.cast::<IPersistFile>().unwrap().Load(&HSTRING::from(mine.as_os_str()), STGM_READWRITE).unwrap();
+            let link: IShellLinkW =
+                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            link.cast::<IPersistFile>()
+                .unwrap()
+                .Load(&HSTRING::from(mine.as_os_str()), STGM_READWRITE)
+                .unwrap();
             let mut buffer = [0u16; MAX_PATH as usize];
             let mut index = -1;
             link.GetIconLocation(&mut buffer, &mut index).unwrap();
             (from_wide(&buffer), index)
         };
-        assert!(same_file(&location.0, &icon) && location.1 == 0, "{location:?}");
+        assert!(
+            same_file(&location.0, &icon) && location.1 == 0,
+            "{location:?}"
+        );
         // SAFETY: matches the CoInitializeEx above.
         unsafe { CoUninitialize() };
     }

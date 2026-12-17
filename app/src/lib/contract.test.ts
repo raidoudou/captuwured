@@ -324,7 +324,9 @@ describe('fixtures of the core', () => {
       profile: true,
       share: true,
       ui: true,
+      addons: true,
     })
+    expect(fixtures.config.addons).toEqual({ check_updates: true })
     expectKeys<ShareConfig>(fixtures.config.share, {
       default_destination: true,
       fireshare_url: true,

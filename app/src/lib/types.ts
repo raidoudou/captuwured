@@ -199,9 +199,12 @@ export type Resolution = 'native' | '720p' | '900p' | '1080p' | '1440p' | '2160p
 /// `Bitrate`: `"auto"` or whole Mbit/s.
 export type Bitrate = 'auto' | number
 
-/// `Theme`: one of the four themes the app ships, or `auto` (not chosen
-/// yet; the app chooses it at its first launch).
-export type Theme = 'auto' | 'system-light' | 'system-dark' | 'captuwured-light' | 'captuwured-dark'
+/// `Theme`: one of the four themes the app ships, `auto` (not chosen
+/// yet; the app chooses it at its first launch), or an installed theme
+/// add-on in one of its modes.
+export type BuiltinTheme = 'auto' | 'system-light' | 'system-dark' | 'captuwured-light' | 'captuwured-dark'
+export type AddonTheme = `addon:${string}:${'light' | 'dark'}`
+export type Theme = BuiltinTheme | AddonTheme
 
 /// `ProfileOverrides`: what a profile sets; a key left out is inherited.
 export interface ProfileOverrides {
@@ -271,6 +274,9 @@ export interface Config {
   share: ShareConfig
   /// `language`: `system` (that of Windows) or a code (`en`, `fr`, a pack's).
   ui: { theme: Theme; language: string }
+  /// `[addons]`: `catalogue` (a local folder read instead of the store) and
+  /// `last_check` (`YYYY-MM-DD`) only when set.
+  addons: { check_updates: boolean; catalogue?: string; last_check?: string }
 }
 
 /// `LanguageChoice`: a language of the Settings list.

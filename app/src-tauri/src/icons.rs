@@ -99,10 +99,22 @@ static SIZED: [(u32, Set); 7] = [
 /// The bare mark of each theme at every size, as an `.ico` (for the
 /// shortcuts), with the name of its file; in the order of [`slot`].
 pub(crate) static ICO: [(&str, &[u8]); 4] = [
-    ("system-light.ico", include_bytes!("../icons/themes/system-light.ico")),
-    ("system-dark.ico", include_bytes!("../icons/themes/system-dark.ico")),
-    ("captuwured-light.ico", include_bytes!("../icons/themes/captuwured-light.ico")),
-    ("captuwured-dark.ico", include_bytes!("../icons/themes/captuwured-dark.ico")),
+    (
+        "system-light.ico",
+        include_bytes!("../icons/themes/system-light.ico"),
+    ),
+    (
+        "system-dark.ico",
+        include_bytes!("../icons/themes/system-dark.ico"),
+    ),
+    (
+        "captuwured-light.ico",
+        include_bytes!("../icons/themes/captuwured-light.ico"),
+    ),
+    (
+        "captuwured-dark.ico",
+        include_bytes!("../icons/themes/captuwured-dark.ico"),
+    ),
 ];
 
 /// Size of a notification-area icon at 100 %, in pixels.
@@ -110,28 +122,26 @@ const TRAY_PX: f64 = 16.0;
 /// Size of a taskbar icon at 100 %, in pixels (Windows 11).
 const TASKBAR_PX: f64 = 24.0;
 
-/// The theme shown: `auto` (not chosen yet) is the Captuwured theme of the
-/// mode of the Windows apps, as the pages show it.
-pub(crate) fn shown(theme: Theme) -> Theme {
-    match theme {
-        Theme::Auto => Theme::first_launch(apps_are_dark()),
-        chosen => chosen,
-    }
+/// The built-in theme whose icons are shown: `auto` (not chosen yet) is
+/// the Captuwured theme of the mode of the Windows apps, as the pages show
+/// it; an add-on theme takes the mono mark of its mode.
+pub(crate) fn shown(theme: &Theme) -> Theme {
+    theme.icon_theme(apps_are_dark())
 }
 
 /// The place of a theme in [`SIZED`] and [`ICO`].
-pub(crate) fn slot(theme: Theme) -> usize {
+pub(crate) fn slot(theme: &Theme) -> usize {
     match shown(theme) {
         Theme::SystemLight => 0,
         Theme::SystemDark => 1,
         Theme::CaptuwuredDark => 3,
-        Theme::CaptuwuredLight | Theme::Auto => 2,
+        Theme::CaptuwuredLight | Theme::Auto | Theme::Addon { .. } => 2,
     }
 }
 
 /// The smallest rendered size at least `px` wide (the largest one past it),
 /// in the colours of `theme`.
-fn pick(px: f64, theme: Theme) -> Image<'static> {
+fn pick(px: f64, theme: &Theme) -> Image<'static> {
     let wanted = px.ceil() as u32;
     let (_, set) = SIZED
         .iter()
@@ -146,7 +156,7 @@ fn app_theme<R: Runtime>(app: &AppHandle<R>) -> Theme {
     app.try_state::<AppState>()
         .and_then(|state| {
             let config = state.config.lock().unwrap_or_else(|e| e.into_inner());
-            config.as_ref().ok().map(|config| config.ui.theme)
+            config.as_ref().ok().map(|config| config.ui.theme.clone())
         })
         .unwrap_or_default()
 }
@@ -158,14 +168,14 @@ pub fn tray<R: Runtime>(app: &AppHandle<R>) -> Image<'static> {
         .ok()
         .flatten()
         .map_or(1.0, |m| m.scale_factor());
-    pick(TRAY_PX * scale, app_theme(app))
+    pick(TRAY_PX * scale, &app_theme(app))
 }
 
 /// The icon a window gets when it is created, before [`set_window_icon`]
 /// knows its screen: the largest rendered mark. Asked before the settings
 /// are read: the theme of a first launch.
 pub fn default_window() -> Image<'static> {
-    pick(f64::MAX, Theme::Auto)
+    pick(f64::MAX, &Theme::Auto)
 }
 
 /// Gives a window the icon at the scale of its screen (title bar and
@@ -173,7 +183,7 @@ pub fn default_window() -> Image<'static> {
 /// icon.
 pub fn set_window_icon<R: Runtime>(window: &WebviewWindow<R>) {
     let scale = window.scale_factor().unwrap_or(1.0);
-    if let Err(e) = window.set_icon(pick(TASKBAR_PX * scale, app_theme(window.app_handle()))) {
+    if let Err(e) = window.set_icon(pick(TASKBAR_PX * scale, &app_theme(window.app_handle()))) {
         tracing::warn!("window icon not set: {e}");
     }
 }
@@ -186,13 +196,13 @@ static APPLIED: Mutex<Option<Theme>> = Mutex::new(None);
 /// settings are saved, reset or reloaded; does nothing while the theme
 /// shown is the one already given.
 pub fn follow(app: &AppHandle) {
-    let theme = shown(app_theme(app));
+    let theme = shown(&app_theme(app));
     {
         let mut applied = APPLIED.lock().unwrap_or_else(|e| e.into_inner());
-        if *applied == Some(theme) {
+        if applied.as_ref() == Some(&theme) {
             return;
         }
-        *applied = Some(theme);
+        *applied = Some(theme.clone());
     }
     tracing::info!("icons in the theme {theme:?}");
     if let Some(tray) = app.tray_by_id(crate::tray::TRAY_ID)
@@ -203,11 +213,15 @@ pub fn follow(app: &AppHandle) {
     for window in app.webview_windows().values() {
         set_window_icon(window);
     }
-    let dir = app.state::<AppState>().editor_dir.with_file_name(crate::shortcuts::ICONS_DIR);
+    let dir = app
+        .state::<AppState>()
+        .editor_dir
+        .with_file_name(crate::shortcuts::ICONS_DIR);
     crate::shortcuts::follow(theme, dir);
 }
 
-const PERSONALIZE: windows::core::PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+const PERSONALIZE: windows::core::PCWSTR =
+    w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
 
 /// Whether the apps are dark ("app mode" of the colour settings), what the
 /// pages see as `prefers-color-scheme`. Light when the value cannot be read:
@@ -252,11 +266,11 @@ mod tests {
 
     #[test]
     fn picks_the_smallest_size_that_covers_the_screen() {
-        assert_eq!(pick(16.0, Theme::SystemLight).width(), 16);
-        assert_eq!(pick(20.0, Theme::SystemDark).width(), 20);
-        assert_eq!(pick(28.0, Theme::CaptuwuredLight).width(), 32);
-        assert_eq!(pick(36.0, Theme::CaptuwuredDark).width(), 40);
-        assert_eq!(pick(200.0, Theme::SystemLight).width(), 64);
+        assert_eq!(pick(16.0, &Theme::SystemLight).width(), 16);
+        assert_eq!(pick(20.0, &Theme::SystemDark).width(), 20);
+        assert_eq!(pick(28.0, &Theme::CaptuwuredLight).width(), 32);
+        assert_eq!(pick(36.0, &Theme::CaptuwuredDark).width(), 40);
+        assert_eq!(pick(200.0, &Theme::SystemLight).width(), 64);
     }
 
     #[test]
@@ -271,16 +285,43 @@ mod tests {
     #[test]
     fn the_colours_follow_the_theme_of_the_app() {
         // --logo of each theme (theme.css): the left half of the mark.
-        assert_eq!(left_ink(pick(64.0, Theme::SystemLight)), [0x1B, 0x1B, 0x1B]);
-        assert_eq!(left_ink(pick(64.0, Theme::SystemDark)), [0xFF, 0xFF, 0xFF]);
-        assert_eq!(left_ink(pick(64.0, Theme::CaptuwuredLight)), [0x40, 0x26, 0x2A]);
-        assert_eq!(left_ink(pick(64.0, Theme::CaptuwuredDark)), [0xFB, 0xF1, 0xF1]);
+        assert_eq!(
+            left_ink(pick(64.0, &Theme::SystemLight)),
+            [0x1B, 0x1B, 0x1B]
+        );
+        assert_eq!(left_ink(pick(64.0, &Theme::SystemDark)), [0xFF, 0xFF, 0xFF]);
+        assert_eq!(
+            left_ink(pick(64.0, &Theme::CaptuwuredLight)),
+            [0x40, 0x26, 0x2A]
+        );
+        assert_eq!(
+            left_ink(pick(64.0, &Theme::CaptuwuredDark)),
+            [0xFB, 0xF1, 0xF1]
+        );
     }
 
     #[test]
     fn auto_is_shown_as_a_captuwured_theme() {
-        assert!(matches!(shown(Theme::Auto), Theme::CaptuwuredLight | Theme::CaptuwuredDark));
-        assert_eq!(shown(Theme::SystemDark), Theme::SystemDark);
+        assert!(matches!(
+            shown(&Theme::Auto),
+            Theme::CaptuwuredLight | Theme::CaptuwuredDark
+        ));
+        assert_eq!(shown(&Theme::SystemDark), Theme::SystemDark);
+    }
+
+    #[test]
+    fn icons_of_addon_theme_are_system_icons() {
+        let dark = Theme::Addon {
+            id: "theme-sauge".into(),
+            dark: true,
+        };
+        let light = Theme::Addon {
+            id: "theme-sauge".into(),
+            dark: false,
+        };
+        assert_eq!(slot(&dark), 1);
+        assert_eq!(slot(&light), 0);
+        assert_eq!(left_ink(pick(64.0, &dark)), [0xFF, 0xFF, 0xFF]);
     }
 
     #[test]
@@ -288,7 +329,11 @@ mod tests {
         for (name, bytes) in &ICO {
             // ICONDIR: reserved 0, type 1 (icon), then the count of images.
             assert_eq!(&bytes[..4], &[0, 0, 1, 0], "{name}");
-            assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), 8, "{name}: 7 small sizes and 256");
+            assert_eq!(
+                u16::from_le_bytes([bytes[4], bytes[5]]),
+                8,
+                "{name}: 7 small sizes and 256"
+            );
         }
     }
 }
