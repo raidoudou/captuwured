@@ -713,14 +713,14 @@ pub(crate) fn settle_looks(
     };
     let theme = config.ui.theme.clone();
     let installed = |id: &str| theme_installed(state, &theme, id);
-    let (config, fell) = match settle_addon_theme(&state.paths, config.clone(), &installed, windows_dark)
-    {
-        Ok(done) => done,
-        Err(e) => {
-            tracing::warn!("theme not put back: {e}");
-            (config, false)
-        }
-    };
+    let (config, fell) =
+        match settle_addon_theme(&state.paths, config.clone(), &installed, windows_dark) {
+            Ok(done) => done,
+            Err(e) => {
+                tracing::warn!("theme not put back: {e}");
+                (config, false)
+            }
+        };
     let contract_of = |id: &str| style_contract(state, id);
     let (config, dropped) =
         match settle_addon_style(&state.paths, config.clone(), &contract_of, STYLE_CONTRACT) {
@@ -768,6 +768,24 @@ pub(crate) fn style_reset_impl(state: &AppState, events: &dyn Events) -> bool {
     *lock(&state.config) = Ok(config.clone());
     send(events, CONFIG_CHANGED, &config);
     true
+}
+
+/// A style that hid part of the app (the page's health check): Windows 11
+/// saved when it is the style of the settings (a style only tried changes
+/// nothing saved). The name to show.
+pub(crate) fn style_broken_impl(state: &AppState, events: &dyn Events, id: &str) -> String {
+    let saved = matches!(
+        lock(&state.config).as_ref().map(|c| &c.ui.style),
+        Ok(Style::Addon { id: s }) if s == id
+    );
+    if saved {
+        tracing::warn!("style {id} hid part of the app: back to Windows 11");
+        style_reset_impl(state, events);
+    }
+    state
+        .addons
+        .get(id)
+        .map_or_else(|| id.to_string(), |addon| name_of(&addon.manifest))
 }
 
 /// The colours of `manifest`: a theme add-on's, or the matching theme of a
@@ -1133,6 +1151,22 @@ pub async fn addons_styles(app: AppHandle) -> Result<Vec<StyleChoice>, String> {
 pub async fn addon_style_css(app: AppHandle, id: String) -> Result<StyleCssView, String> {
     blocking(app, move |app| {
         addon_style_css_impl(&app.state::<AppState>(), &id)
+    })
+    .await
+}
+
+/// The page's health check found a style hiding part of the app: Windows 11
+/// saved if it was the saved style, every window told, one notice.
+#[tauri::command]
+pub async fn style_broken(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |app| {
+        let name = style_broken_impl(&app.state::<AppState>(), app, &id);
+        refresh_shell(app);
+        crate::host::notify(
+            app,
+            crate::status::Toast::info(tr("addons.style_broken", &[("name", &name)])),
+        );
+        Ok(())
     })
     .await
 }

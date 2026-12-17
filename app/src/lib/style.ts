@@ -70,6 +70,12 @@ function rememberStyle(
   }
 }
 
+/// The key of the page's `StyleControl` in the Svelte context (`Shell`).
+export const STYLE_CONTEXT = Symbol('style')
+
+/// What the context gives: the style off and back.
+export type StyleSwitch = Pick<StyleControl, 'suspend' | 'resume'>
+
 /// What a page needs of `document`.
 type StyleDocument = {
   getElementById(id: string): unknown
@@ -89,6 +95,17 @@ export type StyleControl = {
   resume(): void
   /// The style shown (Windows 11 after a failure).
   current(): StyleSetting
+  /// Resolved once the style of the start is checked.
+  ready: Promise<void>
+}
+
+/// The health check run after an add-on style is shown (`styleHealth.ts`):
+/// `probe` lists the essential parts failing; a style that fails is taken
+/// off and `onBroken` told (the page saves Windows 11 and says so).
+export type StyleHealth = {
+  probe: () => string[]
+  afterFrames: () => Promise<void>
+  onBroken: (id: string, failures: string[]) => void
 }
 
 /// Applies `initial` now with the CSS `initialCss` kept by the last start
@@ -100,6 +117,7 @@ export function startStyle(
   read: (id: string) => Promise<StyleCssView> = addonStyleCss,
   doc: StyleDocument = document as unknown as StyleDocument,
   storage: Pick<Storage, 'setItem' | 'removeItem'> | undefined = globalThis.localStorage,
+  health?: StyleHealth,
 ): StyleControl {
   let sheet = doc.getElementById(STYLE_ELEMENT_ID) as Sheet | null
   if (!sheet) {
@@ -113,8 +131,26 @@ export function startStyle(
   const show = (css: StyleCssView | null) => {
     element.textContent = css ? LAYER_ORDER + css.css : ''
   }
-  show(addonStyle(initial) && initialCss?.id === addonStyle(initial) ? initialCss : null)
+  // After an add-on style is shown: the essential parts still usable, or
+  // the style goes (Windows 11; kept for the next start when it was) and the page is
+  // told. An answer for an older call is dropped.
+  const check = async (call: number, id: string, kept: boolean) => {
+    if (!health) return
+    await health.afterFrames()
+    if (call !== asked || element.disabled) return
+    const failures = health.probe()
+    if (failures.length === 0) return
+    setting = 'windows11'
+    show(null)
+    if (kept) rememberStyle('windows11', null, storage)
+    health.onBroken(id, failures)
+  }
+  const initialId = addonStyle(initial)
+  const kept = initialId && initialCss?.id === initialId ? initialCss : null
+  show(kept)
+  const ready = kept && initialId ? check(asked, initialId, true) : Promise.resolve()
   return {
+    ready,
     async set(next, options) {
       const call = ++asked
       const id = addonStyle(next)
@@ -134,6 +170,7 @@ export function startStyle(
       setting = css ? next : 'windows11'
       show(css)
       if (options?.remember) rememberStyle(setting, css, storage)
+      if (css) await check(call, id, !!options?.remember)
     },
     suspend() {
       element.disabled = true

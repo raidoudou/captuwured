@@ -933,6 +933,34 @@ fn style_reset_goes_back_to_windows11() {
 }
 
 #[test]
+fn a_broken_style_saved_goes_back_to_windows11() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    install_from(
+        &state,
+        &style_package("style-x", "1.0.0", STYLE_CONTRACT, false),
+        Origin::Store,
+    );
+    let mut config = Config::default();
+    config.ui.style = Style::Addon {
+        id: "style-x".into(),
+    };
+    save_config(&state.paths, &config).unwrap();
+    *lock(&state.config) = Ok(config);
+    let events = Recorder::default();
+    // A style tried (not the saved one): only its name, nothing saved.
+    assert_eq!(style_broken_impl(&state, &events, "style-y"), "style-y");
+    assert!(events.names().is_empty());
+    let name = style_broken_impl(&state, &events, "style-x");
+    assert_eq!(name, "Style style-x");
+    assert_eq!(
+        lock(&state.config).as_ref().unwrap().ui.style,
+        Style::Windows11
+    );
+    assert_eq!(events.names(), [CONFIG_CHANGED]);
+}
+
+#[test]
 fn settle_style_at_start_drops_a_missing_style() {
     let temp = tempfile::tempdir().unwrap();
     let state = state_in(temp.path());

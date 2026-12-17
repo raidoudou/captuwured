@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, setContext } from 'svelte'
 
   import type { AddonsTab } from '../addons/addons'
   import AddonsInstalled from '../addons/Installed.svelte'
@@ -27,7 +27,7 @@
     settingsGet,
     type Unlisten,
   } from '../lib/api'
-  import type { StyleControl } from '../lib/style'
+  import { STYLE_CONTEXT, type StyleControl, type StyleSwitch } from '../lib/style'
   import type { ExportEvent, GameTile, MediaKind, Page, Theme } from '../lib/types'
   import LeaveSettings from './LeaveSettings.svelte'
   import { exportNote, navEntries, type GameTab, type Route } from './nav'
@@ -38,6 +38,8 @@
   // page (the column, a link of a page, the tray, « Éditer ») goes through
   // the core, which sends `app-navigate`: the window follows.
   let { theme, style }: { theme: { set(setting: Theme): void }; style: StyleControl } = $props()
+  // The hand-install warning turns the style off while it shows.
+  setContext<StyleSwitch>(STYLE_CONTEXT, { suspend: () => style.suspend(), resume: () => style.resume() })
 
   let route = $state<Route>({ page: 'library', kind: null })
   /// The Type filter of the library (`null`: all), the field of the bar.
@@ -282,7 +284,7 @@
 <AppFrame {nav}>
   {#snippet top()}
     {#if libraryShown}
-      <label class="search">
+      <label class="search" data-part="search">
         <Icon name="search" size={14} />
         <input
           type="search"
@@ -295,7 +297,7 @@
     {/if}
   {/snippet}
 
-  {#if navError}<p class="nav-error" role="alert">{navError}</p>{/if}
+  {#if navError}<p class="nav-error" role="alert" data-part="page-error">{navError}</p>{/if}
   <LibraryPage
     bind:this={library}
     active={libraryShown}
@@ -318,7 +320,7 @@
       }}
     />
   {:else if route.page === 'game' && route.tab === 'profile' && gameTile}
-    <div class="game-page">
+    <div class="game-page" data-part="game-page">
       {@render gameHead(gameTile, 'profile')}
       <!-- By its profile, not its name: a rename keeps the editor. -->
       {#key gameTile.exe?.toLowerCase() ?? gameTile.game}

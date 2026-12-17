@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { getContext, onMount } from 'svelte'
 
   import { t } from '../lib/i18n.svelte'
+  import { STYLE_CONTEXT, type StyleSwitch } from '../lib/style'
   import type { FileInstallPreview } from '../lib/types'
   import { fileDialogLines } from './addons'
 
@@ -23,9 +24,14 @@
   let install = false
   let lines = $derived(fileDialogLines(preview))
 
+  // The warning shows plain: no style add-on may hide or dress it up.
+  const style = getContext<StyleSwitch | undefined>(STYLE_CONTEXT)
+
   onMount(() => {
+    style?.suspend()
     dialog.showModal()
     cancel.focus()
+    return () => style?.resume()
   })
 </script>
 
@@ -34,13 +40,14 @@
   onclose={() => (install ? oninstall() : onclose())}
   aria-labelledby="addon-file-title"
   aria-describedby="addon-file-text"
+  data-part="dialog"
 >
-  <h2 id="addon-file-title" class="display">{t('addons.file.title')}</h2>
-  <div id="addon-file-text">
+  <h2 id="addon-file-title" class="display" data-part="dialog-title">{t('addons.file.title')}</h2>
+  <div id="addon-file-text" data-part="dialog-text">
     <p class="what">{lines[0]}</p>
     {#each lines.slice(1) as line (line)}<p>{line}</p>{/each}
   </div>
-  <div class="actions">
+  <div class="actions" data-part="dialog-actions">
     <button
       class="btn danger"
       onclick={() => {
@@ -58,7 +65,7 @@
       width: 460px;
       padding: 22px 24px 20px;
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: var(--radius-dialog);
       background: var(--dialog);
       color: var(--tx);
       box-shadow: var(--shadow-menu);

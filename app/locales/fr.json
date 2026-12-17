@@ -77,6 +77,7 @@
   "addons.error.no_style": "Le style {id} n'est pas installé ou n'est pas fait pour cette version de Captuwured",
   "addons.note.hidden": "Masqué par languages\\{code}.json",
   "addons.style_fallback": "Le style {name} n'est plus disponible : retour à Windows 11.",
+  "addons.style_broken": "Le style {name} cachait une partie de l'app : retour à Windows 11.",
   "addons.theme_fallback": "Le thème {name} n'est plus installé : Captuwured reprend son thème par défaut.",
   "app.error.game_gone": "{name} n'est plus dans la bibliothèque.",
   "app.leave.confirm": "Quitter",

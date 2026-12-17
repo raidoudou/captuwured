@@ -394,6 +394,7 @@ pub fn run() {
             commands::addons::addons_themes,
             commands::addons::addons_styles,
             commands::addons::addon_style_css,
+            commands::addons::style_broken,
             commands::engine::hotkeys_suspend,
             commands::engine::engine_request,
             commands::engine::engine_status,

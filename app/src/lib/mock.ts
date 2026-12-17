@@ -77,6 +77,7 @@ import type {
   ShareStage,
   ShareStartResult,
   ShownToast,
+  Style,
   SxcuPreview,
   Theme,
   TrackView,
@@ -206,6 +207,9 @@ let settings = clone(settingsViewFixture as SettingsView)
 const THEMES: readonly Theme[] = ['auto', 'system-light', 'system-dark', 'captuwured-light', 'captuwured-dark']
 if (settings.config && THEMES.includes(theme as Theme)) settings.config.ui.theme = theme as Theme
 if (settings.config && languageParam) settings.config.ui.language = languageParam
+// `?style=addon:style-sample`: the sample style chosen (its CSS: `localStorage['mock.style.css']`).
+const styleParam = params.get('style')
+if (settings.config && styleParam?.startsWith('addon:')) settings.config.ui.style = styleParam as Style
 if (brokenConfig) {
   settings = {
     ...settings,
@@ -1340,9 +1344,18 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   addons_themes: (): ThemeChoice[] => clone(themeChoices.filter((t) => addons.some((a) => a.id === t.id))),
   addons_styles: (): StyleChoice[] => [clone(sampleStyle)],
+  style_broken: (args) => {
+    if (settings.config?.ui.style === `addon:${String(args.id)}`) {
+      settings = { ...settings, config: { ...settings.config, ui: { ...settings.config.ui, style: 'windows11' } } }
+      emit('config-changed', settings.config)
+    }
+    console.info('mock toast: style broken', args.id)
+  },
   addon_style_css: (args): StyleCssView => {
     if (args.id !== sampleStyle.id) throw `The style ${String(args.id)} isn't installed`
-    return { id: sampleStyle.id, version: sampleStyle.version, css: '@layer style {}' }
+    // A CSS to try in the browser: `localStorage['mock.style.css']` (wrapped as the core does).
+    const tried = globalThis.localStorage?.getItem('mock.style.css')
+    return { id: sampleStyle.id, version: sampleStyle.version, css: tried ? `@layer style {\n${tried}\n}` : '@layer style {}' }
   },
   share_accept_public: (args) => {
     const name = String(args.name)

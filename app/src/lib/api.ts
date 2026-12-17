@@ -496,6 +496,9 @@ export const addonThemeTokens = (id: string, dark: boolean) =>
 export const addonsThemes = () => call<ThemeChoice[]>('addons_themes')
 export const addonsStyles = () => call<StyleChoice[]>('addons_styles')
 export const addonStyleCss = (id: string) => call<StyleCssView>('addon_style_css', { id })
+/// The page's health check found the style `id` hiding part of the app:
+/// the core saves Windows 11 when it was the saved style, and says so.
+export const styleBroken = (id: string) => call<void>('style_broken', { id })
 
 // Events.
 

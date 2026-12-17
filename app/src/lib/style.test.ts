@@ -126,6 +126,43 @@ describe('style', () => {
     expect(style.current()).toBe('addon:style-fast')
   })
 
+  it('a failing style is undone at start', async () => {
+    const storage = fakeStorage()
+    const doc = fakeDocument()
+    const broken = vi.fn()
+    const style = startStyle('addon:style-x', css('style-x', '1.0.0'), async (id) => css(id, '1.0.0'), doc, storage, {
+      probe: () => ['nav'],
+      afterFrames: () => Promise.resolve(),
+      onBroken: broken,
+    })
+    await style.ready
+    expect(doc.elements[0].textContent).toBe('')
+    expect(style.current()).toBe('windows11')
+    expect(broken).toHaveBeenCalledTimes(1)
+    expect(broken).toHaveBeenCalledWith('style-x', ['nav'])
+  })
+
+  it('a sound style is kept, and set checks again', async () => {
+    const doc = fakeDocument()
+    const broken = vi.fn()
+    let failures: string[] = []
+    const style = startStyle('addon:style-x', css('style-x', '1.0.0'), async (id) => css(id, '1.0.0'), doc, fakeStorage(), {
+      probe: () => failures,
+      afterFrames: () => Promise.resolve(),
+      onBroken: broken,
+    })
+    await style.ready
+    expect(style.current()).toBe('addon:style-x')
+    failures = ['window-controls']
+    await style.set('addon:style-y', { remember: true })
+    expect(style.current()).toBe('windows11')
+    expect(broken).toHaveBeenCalledWith('style-y', ['window-controls'])
+    // Windows 11 is never checked.
+    broken.mockClear()
+    await style.set('windows11')
+    expect(broken).not.toHaveBeenCalled()
+  })
+
   it('suspend and resume toggle the sheet', () => {
     const doc = fakeDocument()
     const style = startStyle('addon:style-x', css('style-x', '1.0.0'), async (id) => css(id, '1.0.0'), doc, fakeStorage())
