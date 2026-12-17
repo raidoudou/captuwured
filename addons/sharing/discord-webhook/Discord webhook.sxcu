@@ -1,0 +1,11 @@
+{
+  "Version": "18.0.2",
+  "Name": "Discord webhook",
+  "DestinationType": "FileUploader",
+  "RequestMethod": "POST",
+  "RequestURL": "{secret:webhook_url}",
+  "Body": "MultipartFormData",
+  "FileFormName": "file",
+  "URL": "{json:attachments[0].url}",
+  "ErrorMessage": "{json:message}"
+}

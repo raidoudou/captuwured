@@ -663,3 +663,80 @@ fn an_unreachable_server_and_a_broken_sxcu_say_their_kind() {
         }
     );
 }
+
+// The whole address as a secret (plan 14: the Discord webhook add-on).
+
+const DISCORD_ADDON_SXCU: &str =
+    include_str!("../../../addons/sharing/discord-webhook/Discord webhook.sxcu");
+
+const WEBHOOK: &str = "https://discord.com/api/webhooks/123456/AbCdEf-token";
+
+fn secret_url_sxcu(url: &str) -> String {
+    format!(
+        r#"{{"Name": "Hook", "RequestURL": "{url}", "Body": "MultipartFormData", "FileFormName": "file", "URL": "{{json:url}}"}}"#
+    )
+}
+
+#[test]
+fn secret_request_url_round_trips() {
+    let u = parse_sxcu(&secret_url_sxcu("{secret:webhook_url}")).unwrap();
+    assert_eq!(u.url, "{secret:webhook_url}");
+    let (public, secrets) = split_secrets(&u);
+    assert_eq!(public.url, "{secret:webhook_url}");
+    assert!(secrets.is_empty());
+    let filled = fill_secrets(&u, &|f| (f == "webhook_url").then(|| WEBHOOK.to_owned())).unwrap();
+    assert_eq!(filled.url, WEBHOOK);
+    assert!(parse_sxcu(&to_sxcu(&public)).is_ok());
+}
+
+#[test]
+fn secret_request_url_must_be_whole() {
+    assert!(parse_sxcu(&secret_url_sxcu("https://x.example/{secret:a}")).is_err());
+    assert!(parse_sxcu(&secret_url_sxcu("{secret:a}/x")).is_err());
+}
+
+#[test]
+fn filled_url_must_be_http() {
+    let u = parse_sxcu(&secret_url_sxcu("{secret:webhook_url}")).unwrap();
+    let err = fill_secrets(&u, &|_| Some("ftp://x/secret-token".to_owned())).unwrap_err();
+    assert!(matches!(err, SxcuError::UrlScheme(_)));
+    assert!(!err.to_string().contains("secret-token"), "{err}");
+    let err = fill_secrets(&u, &|_| Some("https://user:pw@x/y".to_owned())).unwrap_err();
+    assert!(!err.to_string().contains("pw"), "{err}");
+}
+
+#[test]
+fn literal_discord_webhook_is_split() {
+    for url in [
+        WEBHOOK,
+        "https://discordapp.com/api/webhooks/1/t",
+        "https://ptb.discord.com/api/webhooks/1/t",
+    ] {
+        let u = parse_sxcu(&secret_url_sxcu(url)).unwrap();
+        let (public, secrets) = split_secrets(&u);
+        assert_eq!(public.url, "{secret:webhook_url}", "{url}");
+        assert_eq!(secrets, vec![("webhook_url".to_owned(), url.to_owned())]);
+    }
+    let other = parse_sxcu(&secret_url_sxcu("https://discord.com/other/path")).unwrap();
+    assert_eq!(
+        split_secrets(&other).0.url,
+        "https://discord.com/other/path"
+    );
+}
+
+#[test]
+fn discord_addon_sxcu_parses() {
+    let u = parse_sxcu(DISCORD_ADDON_SXCU).unwrap();
+    assert_eq!(u.name, "Discord webhook");
+    assert_eq!(u.url, "{secret:webhook_url}");
+    assert_eq!(
+        u.body,
+        SxcuBody::Multipart {
+            file_field: "file".into()
+        }
+    );
+    assert_eq!(
+        u.link,
+        LinkRule::Json(vec!["attachments".into(), "0".into(), "url".into()])
+    );
+}

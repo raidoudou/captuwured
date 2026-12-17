@@ -23,7 +23,9 @@
 //! name holds `key`, `token`, `auth`, `secret`, `pass` or `hash` (any case),
 //! is replaced by `{secret:<field>}` in the saved uploader ([`split_secrets`])
 //! and put back before sending ([`fill_secrets`]). An upload error never
-//! shows one of these values.
+//! shows one of these values. The whole `RequestURL` may be a secret
+//! (`{secret:<field>}`, nothing around it: the Discord webhook add-on), and
+//! a Discord webhook address written as it is gets split so.
 
 use std::fmt;
 use std::path::Path;
@@ -287,15 +289,27 @@ pub fn parse_sxcu(text: &str) -> Result<Uploader, SxcuError> {
         .map(|u| u.trim().to_owned())
         .filter(|u| !u.is_empty())
         .ok_or(SxcuError::NoUrl)?;
-    // The refusals name the address without its query nor its userinfo:
-    // both may hold a secret.
-    if authority(&url).contains('@') {
-        return Err(SxcuError::UrlCredentials(shown_url(&url)));
+    // A whole address kept as a secret (`{secret:<field>}`): checked once
+    // filled ([`fill_secrets`]). Nothing may be added to it.
+    let secret_url = is_placeholder(&url);
+    if secret_url {
+        if root.get("Parameters").is_some_and(|p| !p.is_null()) {
+            return Err(SxcuError::UrlScheme(url));
+        }
+    } else {
+        check_url(&url)?;
+        // A secret of the query is fine (`split_secrets` writes them); one
+        // inside the address itself is not.
+        if url
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .contains("{secret:")
+        {
+            return Err(SxcuError::UrlScheme(shown_url(&url)));
+        }
+        refuse_syntax("RequestURL", &url, false)?;
     }
-    if !(url.starts_with("https://") || url.starts_with("http://")) || host(&url).is_empty() {
-        return Err(SxcuError::UrlScheme(shown_url(&url)));
-    }
-    refuse_syntax("RequestURL", &url, false)?;
     for (name, value) in pairs(&root, "Parameters")? {
         refuse_syntax("Parameters", &name, false)?;
         refuse_syntax(&format!("Parameters.{name}"), &value, false)?;
@@ -346,6 +360,7 @@ pub fn parse_sxcu(text: &str) -> Result<Uploader, SxcuError> {
 
     let name = match string(&root, "Name")?.map(|n| n.trim().to_owned()) {
         Some(name) if !name.is_empty() => name,
+        _ if secret_url => return Err(SxcuError::UrlScheme(url)),
         _ => host(&url).to_owned(),
     };
     check_name(&name)?;
@@ -391,6 +406,19 @@ pub fn split_secrets(u: &Uploader) -> (Uploader, Vec<(String, String)>) {
     };
 
     let mut public = u.clone();
+    if is_discord_webhook(&u.url) {
+        // Its token is in the path: the whole address is the secret.
+        public.url = keep(DISCORD_WEBHOOK_FIELD, &u.url);
+        for (name, value) in &mut public.headers {
+            *value = keep(name, value);
+        }
+        for (name, value) in &mut public.arguments {
+            if is_secret_name(name) {
+                *value = keep(name, value);
+            }
+        }
+        return (public, secrets);
+    }
     for (name, value) in &mut public.headers {
         *value = keep(name, value);
     }
@@ -428,6 +456,13 @@ pub fn fill_secrets(
     let mut filled = u.clone();
     for (_, value) in filled.headers.iter_mut().chain(filled.arguments.iter_mut()) {
         *value = fill(value)?;
+    }
+    if let Some(field) = field_of(&u.url) {
+        let url = get(field).ok_or_else(|| missing(field))?.trim().to_owned();
+        // Never shown: the whole address is the secret.
+        check_url(&url).map_err(|_| SxcuError::UrlScheme(placeholder(field)))?;
+        filled.url = url;
+        return Ok(filled);
     }
     let mut error = None;
     filled.url = map_query(&u.url, |_, value| match fill(value) {
@@ -813,6 +848,40 @@ fn authority(url: &str) -> &str {
 fn host(url: &str) -> &str {
     let authority = authority(url).rsplit('@').next().unwrap_or_default();
     authority.split(':').next().unwrap_or_default()
+}
+
+/// The secret field of a Discord webhook address.
+const DISCORD_WEBHOOK_FIELD: &str = "webhook_url";
+
+/// Whether `url` is a Discord webhook (`https://[ptb.|canary.]discord[app].com/api/webhooks/…`).
+fn is_discord_webhook(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest
+        .split('/')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let host = host
+        .strip_prefix("ptb.")
+        .or_else(|| host.strip_prefix("canary."))
+        .unwrap_or(&host);
+    matches!(host, "discord.com" | "discordapp.com")
+        && rest[rest.find('/').unwrap_or(rest.len())..].starts_with("/api/webhooks/")
+}
+
+/// An upload address: `http(s)://` with a host and no userinfo. The
+/// refusals name it without its query nor its userinfo: both may hold a
+/// secret.
+fn check_url(url: &str) -> Result<(), SxcuError> {
+    if authority(url).contains('@') {
+        return Err(SxcuError::UrlCredentials(shown_url(url)));
+    }
+    if !(url.starts_with("https://") || url.starts_with("http://")) || host(url).is_empty() {
+        return Err(SxcuError::UrlScheme(shown_url(url)));
+    }
+    Ok(())
 }
 
 /// `url` safe to show: without its query, fragment and userinfo.

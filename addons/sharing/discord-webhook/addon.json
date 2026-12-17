@@ -1,0 +1,14 @@
+{
+  "id": "discord-webhook",
+  "name": "Discord webhook",
+  "name_fr": "Webhook Discord",
+  "type": "sharing",
+  "version": "1.0.0",
+  "min_app": "0.1.0",
+  "author": "Raidtech",
+  "description": "Posts a clip or a screenshot to a Discord channel through a webhook. Paste the webhook address in Settings › Sharing.",
+  "description_fr": "Publie un clip ou un screenshot dans un salon Discord par un webhook. Colle l'adresse du webhook dans Réglages › Partage.",
+  "sharing": {
+    "file": "Discord webhook.sxcu"
+  }
+}
