@@ -126,6 +126,16 @@ describe('style', () => {
     expect(style.current()).toBe('addon:style-fast')
   })
 
+  it('a later set of the same style keeps the remember of an earlier one', async () => {
+    const storage = fakeStorage()
+    const style = startStyle('windows11', undefined, async (id) => css(id, '1.0.0'), fakeDocument(), storage)
+    // `config-changed` (remember) then the settings page showing the same style.
+    const saved = style.set('addon:style-x', { remember: true })
+    const shown = style.set('addon:style-x')
+    await Promise.all([saved, shown])
+    expect(storage.getItem(STYLE_STORAGE_KEY)).toBe('addon:style-x')
+  })
+
   it('a failing style is undone at start', async () => {
     const storage = fakeStorage()
     const doc = fakeDocument()

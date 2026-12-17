@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { ESSENTIAL_PARTS, healthFailures, type PartProbe } from './styleHealth'
+import { ESSENTIAL_PARTS, healthFailures, partsToCheck, type PartProbe } from './styleHealth'
 
 const sound = (part: string): PartProbe => ({
   part,
@@ -27,6 +27,12 @@ describe('style health', () => {
 
   it('healthFailures lists a covered window-controls', () => {
     expect(healthFailures([{ ...sound('window-controls'), hitsItself: false }])).toEqual(['window-controls'])
+  })
+
+  it('the trial banner is checked while it shows', () => {
+    const doc = (banner: boolean) => ({ querySelector: (s: string) => (banner && s === '[data-part="style-trial"]' ? {} : null) })
+    expect(partsToCheck(doc(false))).toEqual([...ESSENTIAL_PARTS])
+    expect(partsToCheck(doc(true))).toEqual([...ESSENTIAL_PARTS, 'style-trial'])
   })
 
   it('healthFailures lists a missing or empty part', () => {

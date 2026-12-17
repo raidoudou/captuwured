@@ -128,13 +128,22 @@ export function startStyle(
   const element = sheet
   let setting: StyleSetting = initial
   let asked = 0
+  // A remember asked and not done yet (a later call for the same style,
+  // without remember, does it), and the style kept for the next start.
+  let wanted: StyleSetting | null = null
+  let remembered: StyleSetting | null = null
+  const keep = (shown: StyleSetting, css: StyleCssView | null) => {
+    rememberStyle(shown, css, storage)
+    remembered = shown
+    wanted = null
+  }
   const show = (css: StyleCssView | null) => {
     element.textContent = css ? LAYER_ORDER + css.css : ''
   }
   // After an add-on style is shown: the essential parts still usable, or
   // the style goes (Windows 11; kept for the next start when it was) and the page is
   // told. An answer for an older call is dropped.
-  const check = async (call: number, id: string, kept: boolean) => {
+  const check = async (call: number, id: string) => {
     if (!health) return
     await health.afterFrames()
     if (call !== asked || element.disabled) return
@@ -142,22 +151,24 @@ export function startStyle(
     if (failures.length === 0) return
     setting = 'windows11'
     show(null)
-    if (kept) rememberStyle('windows11', null, storage)
+    if (remembered === `addon:${id}`) keep('windows11', null)
     health.onBroken(id, failures)
   }
   const initialId = addonStyle(initial)
   const kept = initialId && initialCss?.id === initialId ? initialCss : null
   show(kept)
-  const ready = kept && initialId ? check(asked, initialId, true) : Promise.resolve()
+  if (kept) remembered = initial
+  const ready = kept && initialId ? check(asked, initialId) : Promise.resolve()
   return {
     ready,
     async set(next, options) {
       const call = ++asked
+      if (options?.remember) wanted = next
       const id = addonStyle(next)
       if (!id) {
         setting = 'windows11'
         show(null)
-        if (options?.remember) rememberStyle('windows11', null, storage)
+        if (wanted === next) keep('windows11', null)
         return
       }
       let css: StyleCssView | null = null
@@ -169,8 +180,8 @@ export function startStyle(
       if (call !== asked) return
       setting = css ? next : 'windows11'
       show(css)
-      if (options?.remember) rememberStyle(setting, css, storage)
-      if (css) await check(call, id, !!options?.remember)
+      if (wanted === next) keep(setting, css)
+      if (css) await check(call, id)
     },
     suspend() {
       element.disabled = true

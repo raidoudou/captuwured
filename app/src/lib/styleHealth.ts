@@ -7,6 +7,12 @@
 /// The parts every style must leave usable.
 export const ESSENTIAL_PARTS = ['nav', 'nav-settings', 'window-controls'] as const
 
+/// The parts to check now: the essential ones, and the banner of a style
+/// on trial while it shows (it is the way out).
+export function partsToCheck(doc: Pick<Document, 'querySelector'>): string[] {
+  return doc.querySelector('[data-part="style-trial"]') ? [...ESSENTIAL_PARTS, 'style-trial'] : [...ESSENTIAL_PARTS]
+}
+
 export type PartProbe = {
   part: string
   found: boolean

@@ -5,7 +5,7 @@
 
 import { formatNumber, t } from './i18n.svelte'
 import { applyShareForm, rebaseShare, toShareForm, validateShare, type ShareForm } from './shareForm'
-import type { Codec, Config, HotkeyConfig, ProfileOverrides, Resolution, Theme, Track } from './types'
+import type { Codec, Config, HotkeyConfig, ProfileOverrides, Resolution, Style, Theme, Track } from './types'
 
 /// A track and its title in the language in use (a getter: it follows a
 /// change of language).
@@ -101,6 +101,8 @@ export const RESOLUTIONS: readonly { readonly value: Resolution; readonly label:
 /// `settings_save` beside the `Config`.
 export interface SettingsForm {
   theme: Theme
+  /// `windows11` or a style add-on kept after its trial (Appearance).
+  style: Style
   /// `system` or a language code (`en`, `fr`, a pack's).
   language: string
   /// `null`: the default folder.
@@ -136,6 +138,7 @@ export function toForm(config: Config, autostart = false): SettingsForm {
   const p = { ...DEFAULT_PROFILE, ...config.profile }
   return {
     theme: config.ui.theme,
+    style: config.ui.style,
     language: config.ui.language,
     library_dir: config.library_dir,
     autostart,
@@ -192,7 +195,7 @@ export function fromForm(form: SettingsForm, base: Config): Config {
     hotkeys: { ...form.hotkeys },
     screenshots: { ...base.screenshots, clipboard: form.clipboard },
     detection: { ...base.detection, exclude: [...form.exclude] },
-    ui: { ...base.ui, theme: form.theme, language: form.language },
+    ui: { ...base.ui, theme: form.theme, style: form.style, language: form.language },
     addons: { ...base.addons, check_updates: form.checkUpdates },
   }
 }

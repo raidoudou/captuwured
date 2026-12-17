@@ -194,6 +194,11 @@
     theme.set(form?.theme ?? view?.config?.ui.theme ?? 'auto')
   })
 
+  // The style kept (after its trial) or put back by « Discard » likewise.
+  $effect(() => {
+    void style.set(form?.style ?? view?.config?.ui.style ?? 'windows11')
+  })
+
   // The memory of the buffer with the settings of the form.
   // Only the default profile counts: the text of what would be written,
   // which changes only with it (the effect does not run for a hotkey).
@@ -455,7 +460,7 @@
             {#if section.id === 'general'}
               <General bind:form savedDir={saved.library_dir} currentDir={view.library_dir} />
             {:else if section.id === 'appearance'}
-              <Appearance bind:form />
+              <Appearance bind:form {style} />
             {:else if section.id === 'hotkeys'}
               <Hotkeys bind:hotkeys={form.hotkeys} />
             {:else if section.id === 'recording'}

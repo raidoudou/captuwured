@@ -494,11 +494,16 @@ Options that hold a radio (`segmented-option`, `format-option`, `crop-ratio`,
 | `store-tile-description` | addons/Store (`span`) | — |
 | `store-tile-meta` | addons/Store (`span`) | — |
 | `store-tile-name` | addons/Store (`span`) | — |
-| `style-grid` | settings/Appearance (`div`) | — |
-| `style-tile` | settings/Appearance (`div`) | — |
-| `style-tile-check` | settings/Appearance (`span`) | — |
-| `style-tile-name` | settings/Appearance (`span`) | — |
-| `style-tile-pick` | settings/Appearance (`button`) | `aria-checked` |
+| `style-grid` | settings/StyleGrid (`div`) | — |
+| `style-theme` | settings/Appearance (`button`) | — |
+| `style-tile` | settings/StyleGrid (`div`) | — |
+| `style-tile-check` | settings/StyleGrid (`span`) | — |
+| `style-tile-name` | settings/StyleGrid (`span`) | — |
+| `style-tile-needs-update` | settings/StyleGrid (`span`) | — |
+| `style-tile-pick` | settings/StyleGrid (`button`) | `aria-checked`, `disabled` |
+| `style-tile-preview` | settings/StyleGrid (`img`, `span`) | — |
+| `style-tile-tag` | settings/StyleGrid (`span`) | — |
+| `style-trial` | settings/StyleTrial (`div`) | — |
 | `theme-grid` | settings/ThemeGrid (`div`) | — |
 | `theme-tile` | settings/ThemeGrid (`div`) | — |
 | `theme-tile-check` | settings/ThemeGrid (`span`) | — |

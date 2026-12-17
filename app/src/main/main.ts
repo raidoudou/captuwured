@@ -8,7 +8,7 @@ import '../styles/windows11/controls.css'
 import { addonThemeTokens, onAddonsChanged, onConfigChanged, settingsGet, styleBroken } from '../lib/api'
 import { startLanguage } from '../lib/i18n.svelte'
 import { rememberedStyle, startStyle } from '../lib/style'
-import { afterTwoFrames, ESSENTIAL_PARTS, healthFailures, probeParts } from '../lib/styleHealth'
+import { afterTwoFrames, healthFailures, partsToCheck, probeParts } from '../lib/styleHealth'
 import { rememberedTheme, rememberedTokens, startTheme, withAddonTokens } from '../lib/theme'
 import type { Style } from '../lib/types'
 import Shell from './Shell.svelte'
@@ -32,7 +32,7 @@ const kept = rememberedStyle()
 let markMounted: () => void = () => {}
 const mounted = new Promise<void>((resolve) => (markMounted = resolve))
 const style = startStyle(kept.setting, kept.css ?? undefined, undefined, undefined, undefined, {
-  probe: () => healthFailures(probeParts(document, ESSENTIAL_PARTS)),
+  probe: () => healthFailures(probeParts(document, partsToCheck(document))),
   afterFrames: () => mounted.then(() => afterTwoFrames()),
   onBroken: (id, failures) => {
     console.warn(`style ${id} hid:`, failures)
