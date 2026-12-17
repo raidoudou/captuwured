@@ -9,7 +9,10 @@ pub mod archive;
 pub mod catalogue;
 pub mod manifest;
 pub mod store;
+pub mod style_css;
 pub mod theme_tokens;
+
+pub use style_css::{StyleCssError, check_style_css, rewrite_style_css};
 
 pub use store::{AddonStore, InstalledAddon};
 
@@ -76,4 +79,6 @@ pub enum AddonError {
     Sxcu(String),
     #[error("a style may hold only .woff2, .png, .webp and .txt files: {0}")]
     BadStyleFile(String),
+    #[error("style.css: {0}")]
+    StyleCss(#[from] style_css::StyleCssError),
 }

@@ -131,8 +131,10 @@ pub fn read_package(bytes: &[u8]) -> Result<Package, AddonError> {
         if css.len() > MAX_STYLE_CSS_BYTES {
             return Err(too_large(&spec.css, MAX_STYLE_CSS_BYTES as u64));
         }
-        std::str::from_utf8(css)
+        let text = std::str::from_utf8(css)
             .map_err(|_| AddonError::Json(format!("{}: not UTF-8", spec.css)))?;
+        let names: Vec<&str> = spec.files.iter().map(String::as_str).collect();
+        crate::style_css::check_style_css(text, &names)?;
     }
     Ok(Package {
         manifest,
@@ -397,6 +399,19 @@ pub(crate) mod tests {
             read_package(&z).err(),
             Some(AddonError::BadStyleFile("a.svg".into()))
         );
+    }
+
+    #[test]
+    fn style_package_with_bad_css_is_refused() {
+        let z = style_package(&["a.png"], b"a { color: #f00 }");
+        assert!(matches!(
+            read_package(&z),
+            Err(AddonError::StyleCss(
+                crate::style_css::StyleCssError::Colour { .. }
+            ))
+        ));
+        let ok = style_package(&["a.png"], b"a { background: url(a.png) }");
+        assert!(read_package(&ok).is_ok());
     }
 
     #[test]
