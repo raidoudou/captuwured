@@ -1,0 +1,15 @@
+{
+  "author": "Raidtech",
+  "description": "A quiet desktop look: three small window buttons on the left, a unified toolbar, a source-list sidebar, soft rounded cards.",
+  "description_fr": "Un bureau sobre : trois petits boutons de fenêtre à gauche, une barre d'outils unifiée, une barre latérale en liste de sources, des cartes douces et arrondies.",
+  "id": "style-aluminium",
+  "min_app": "0.1.0",
+  "name": "Aluminium",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": []
+  },
+  "type": "style",
+  "version": "1.0.0"
+}
