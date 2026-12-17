@@ -5,13 +5,15 @@
 //! [`extract_track`], [`waveform`], [`filmstrip`]), the export of a copy
 //! ([`export`], [`render_audio`], [`Writer`]), the preview proxy
 //! ([`make_proxy`]), the export of a screenshot in another picture format
-//! ([`export_image`]) and the looks ([`look_filter`], [`load_looks`]).
+//! ([`export_image`]), the looks ([`look_filter`], [`load_looks`]) and the
+//! edits of a screenshot ([`ImageEditState`], [`export_edited_image`]).
 
 mod audio;
 mod encode;
 mod export;
 pub mod filters;
 mod image;
+mod image_edit;
 mod look;
 mod looks;
 mod model;
@@ -28,6 +30,10 @@ pub use encode::AmfSoftEncoder;
 pub use export::export;
 pub use filters::{even, proxy_filter, video_filter};
 pub use image::{ImageFormat, export_image};
+pub use image_edit::{
+    IMAGE_EDIT_VERSION, ImageEditState, ImageOutput, ImageScale, ImageStamp, MAX_BLUR_ZONES,
+    MAX_IMAGE_SIDE, export_edited_image, image_filter, image_output_size, preview_edited_image,
+};
 pub use look::{
     LOOK_INPUT, Look, LookError, LookValues, NEUTRAL_TEMPERATURE, builtin_looks, look_filter,
 };
@@ -70,6 +76,22 @@ pub enum EditError {
         "a {width}x{height} picture is too large: at most {max} pixels a side in this format, and a bounded number of pixels to decode"
     )]
     TooLarge { width: u32, height: u32, max: u32 },
+    /// The overlay layer is not of the size of the copy (`width` ×
+    /// `height`): it was drawn for another crop, format or size, and is to
+    /// be drawn again, never stretched.
+    #[error(
+        "the overlay layer is {layer_width}x{layer_height}, the copy {width}x{height}"
+    )]
+    OverlaySize {
+        layer_width: u32,
+        layer_height: u32,
+        width: u32,
+        height: u32,
+    },
+    /// The edit has overlays and no overlay layer was given for the copy
+    /// (`width` × `height`).
+    #[error("the overlays of the edit need an overlay layer of {width}x{height}")]
+    OverlayMissing { width: u32, height: u32 },
     #[error(transparent)]
     Core(#[from] clipper_core::CoreError),
     /// The edit keeps less than [`MIN_KEPT_MS`] of the clip.

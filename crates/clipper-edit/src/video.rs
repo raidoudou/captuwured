@@ -606,13 +606,14 @@ fn colours(picture: &frame::Video) -> Option<(ffi::AVColorSpace, ffi::AVColorRan
 
 /// A filter graph from the pictures of the clip to those of the encoder:
 /// NV12, BT.709, limited range (`pal8` for a GIF). Timestamps count pictures
-/// (`1/fps`), in as out.
-struct Filter {
+/// (`1/fps`), in as out. The graph of a screenshot ([`crate::image_edit`])
+/// ends in what its own `spec` says.
+pub(crate) struct Filter {
     graph: filter::Graph,
     shape: Shape,
     colours: Option<(ffi::AVColorSpace, ffi::AVColorRange)>,
-    width: u32,
-    height: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
     /// One picture: the time base of the pictures given, and of those
     /// taken.
     slot: Rational,
@@ -647,7 +648,7 @@ impl Filter {
     /// a GIF, [`GIF_PALETTE_INPUT`]; the overlay layer, [`OVERLAY_INPUT`]):
     /// each is given here, once and for all the pictures, and left to the
     /// caller.
-    fn build(
+    pub(crate) fn build(
         first: &frame::Video,
         fps: Rational,
         spec: &str,
@@ -764,7 +765,7 @@ impl Filter {
     }
 
     /// Gives `picture` (pts: its slot) to the graph.
-    fn push(&mut self, picture: &mut frame::Video) -> Result<(), EditError> {
+    pub(crate) fn push(&mut self, picture: &mut frame::Video) -> Result<(), EditError> {
         let shape = Shape {
             format: picture.format(),
             width: picture.width(),
@@ -799,7 +800,7 @@ impl Filter {
     }
 
     /// Tells the graph that no picture follows.
-    fn finish(&mut self) -> Result<(), EditError> {
+    pub(crate) fn finish(&mut self) -> Result<(), EditError> {
         self.graph
             .get("in")
             .ok_or_else(|| invalid("the filters have no input"))?
@@ -809,7 +810,7 @@ impl Filter {
     }
 
     /// Takes the next filtered picture into `out`; `false`: none is ready.
-    fn pull(&mut self, out: &mut frame::Video) -> Result<bool, EditError> {
+    pub(crate) fn pull(&mut self, out: &mut frame::Video) -> Result<bool, EditError> {
         let mut sink = self
             .graph
             .get("out")
@@ -866,14 +867,30 @@ impl Job<'_> {
 
 /// The overlay layer of a copy of `width` × `height`: the PNG at `path`
 /// (drawn by the page), of exactly that size, as a BGRA picture shown from
-/// the start.
-fn overlay_layer(path: &Path, width: u32, height: u32) -> Result<frame::Video, EditError> {
-    let image = clipper_core::screenshot::decode_png(&std::fs::read(path)?)?;
+/// the start. A layer of another size is refused
+/// ([`EditError::OverlaySize`]), on what its header says first: a stale
+/// layer is not decoded.
+pub(crate) fn overlay_layer(
+    path: &Path,
+    width: u32,
+    height: u32,
+) -> Result<frame::Video, EditError> {
+    let stale = |layer_width: u32, layer_height: u32| EditError::OverlaySize {
+        layer_width,
+        layer_height,
+        width,
+        height,
+    };
+    let png = std::fs::read(path)?;
+    if let Some((layer_width, layer_height)) = clipper_core::screenshot::png_size(&png)
+        && (layer_width, layer_height) != (width, height)
+    {
+        return Err(stale(layer_width, layer_height));
+    }
+    let image = clipper_core::screenshot::decode_png(&png)?;
+    drop(png);
     if (image.width, image.height) != (width, height) {
-        return Err(invalid(format!(
-            "the overlay layer is {}x{}, the copy {width}x{height}",
-            image.width, image.height
-        )));
+        return Err(stale(image.width, image.height));
     }
     let mut layer = frame::Video::new(Pixel::BGRA, width, height);
     let stride = layer.stride(0);
