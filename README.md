@@ -639,7 +639,8 @@ the export with its name.
 - **Blur a zone**: drag on the image to draw a blurred zone (16 at most), to hide names, chat or personal
   information. Each zone is blurred strongly (`avgblur` twice, at least 8 px of the copy), clipped to the crop.
 - **Look** and **Overlays**: the same as for clips (the logo, the game and the date included).
-- **Size**: Original, ½, ⅓, ¼ (for example to bring an enlarged ×2, ×3 or ×4 capture back to the screen's size), or ×2
+- **Size**: Original, ½, ⅓, ¼ (for example to bring an enlarged ×2, ×3 or ×4 capture back to the screen's size: Lanczos
+  then a light `cas` sharpening), or ×2
   (upscale: Lanczos then sharpening with `cas`). A side is 16384 px at most (16383 in WebP): a larger ×2 is refused.
 - **Format**: PNG, JPEG (quality ≈ 95 %) or WebP (lossy, quality 90).
 

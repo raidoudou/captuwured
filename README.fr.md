@@ -646,7 +646,8 @@ fil de l'eau dans `library.db`, liés au screenshot, et « Tout réinitialiser �
   chat ou des informations personnelles. Chaque zone est fortement floutée (`avgblur` deux fois, au moins 8 px de la
   copie), limitée au rognage.
 - **Look** et **Incrustations** : comme pour les clips (logo, jeu et date compris).
-- **Taille** : Originale, ½, ⅓, ¼ (par exemple pour ramener une capture agrandie ×2, ×3 ou ×4 à la taille de l'écran),
+- **Taille** : Originale, ½, ⅓, ¼ (par exemple pour ramener une capture agrandie ×2, ×3 ou ×4 à la taille de l'écran :
+  Lanczos puis légère accentuation par `cas`),
   ou ×2 (agrandir : Lanczos puis accentuation par `cas`). Un côté fait 16384 px au plus (16383 en WebP) : un ×2 plus
   grand est refusé.
 - **Format** : PNG, JPEG (qualité ≈ 95 %) ou WebP (avec perte, qualité 90).

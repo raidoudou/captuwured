@@ -49,6 +49,11 @@ const SCALE_FLAGS: &str = "lanczos+accurate_rnd+full_chroma_int+full_chroma_inp"
 /// planar pictures.
 const DOUBLE_SHARPEN: &str = "format=gbrp,cas=strength=0.4";
 
+/// What follows a reduction (½, ⅓, ¼): Lanczos softens a little what it
+/// shrinks, the most on an enlarged capture brought back to the screen's
+/// size; a light `cas` gives that crispness back.
+const REDUCE_SHARPEN: &str = "format=gbrp,cas=strength=0.25";
+
 /// How the graph ends, and what it works on: opaque packed RGB.
 const RGB: &str = "format=rgb24";
 
@@ -326,8 +331,12 @@ fn graph(state: &ImageEditState, layer: bool, fit: Option<(u32, u32)>) -> String
     if (width, height) != (area.w, area.h) {
         let scale = format!("scale={width}:{height}:flags={SCALE_FLAGS}");
         then(&mut spec, &scale);
-        if state.scale == ImageScale::Double && fit.is_none() {
-            then(&mut spec, DOUBLE_SHARPEN);
+        match state.scale {
+            ImageScale::Double if fit.is_none() => then(&mut spec, DOUBLE_SHARPEN),
+            ImageScale::Half | ImageScale::Third | ImageScale::Quarter => {
+                then(&mut spec, REDUCE_SHARPEN)
+            }
+            _ => {}
         }
     }
     if let Some(look) = look_filter(&state.look) {
@@ -1309,11 +1318,33 @@ mod tests {
                  split=2[blur1_under][blur1_zone];\
                  [blur1_zone]crop=100:80:0:0,format=gbrp,avgblur=sizeX=16,avgblur=sizeX=16[blur1_over];\
                  [blur1_under][blur1_over]overlay=0:0:format=rgb,\
-                 scale=50:40:flags={SCALE_FLAGS},\
+                 scale=50:40:flags={SCALE_FLAGS},{REDUCE_SHARPEN},\
                  {LOOK_INPUT},{look},format=rgb24\
                  [ovl_under];[ovl_under][{OVERLAY_INPUT}]overlay=0:0:format=rgb,format=rgb24"
             )
         );
+    }
+
+    /// A reduced copy (an enlarged capture brought back to the screen's
+    /// size) gets a light sharpening after the Lanczos; Original and a crop
+    /// alone are left as they are, ×2 keeps its own.
+    #[test]
+    fn a_reduced_copy_is_lightly_sharpened() {
+        for scale in [ImageScale::Half, ImageScale::Third, ImageScale::Quarter] {
+            let mut edit = state(240, 120);
+            edit.scale = scale;
+            let spec = image_filter(&edit);
+            assert!(
+                spec.ends_with(&format!("flags={SCALE_FLAGS},{REDUCE_SHARPEN},format=rgb24")),
+                "{scale:?}: {spec}"
+            );
+        }
+        let mut edit = state(240, 120);
+        edit.crop = Some(rect(0, 0, 120, 60));
+        assert!(!image_filter(&edit).contains("cas="));
+        edit.scale = ImageScale::Double;
+        let spec = image_filter(&edit);
+        assert!(spec.contains(DOUBLE_SHARPEN) && !spec.contains(REDUCE_SHARPEN), "{spec}");
     }
 
     #[test]

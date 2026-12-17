@@ -24,7 +24,9 @@ Decided with the user on 2026-12-16. Basis for plan 13.
 - **Crop.**
 - **Upscaling**: classic ×2 (Lanczos plus sharpening, in FFmpeg). No new
   dependency. AI upscaling (Real-ESRGAN) may come later as a store add-on.
-- **Reduce the size**: export an enlarged capture at ×1 or ×½.
+- **Reduce the size**: export an enlarged capture at ×1 or ×½. A reduction
+  (½, ⅓, ¼) gets a light sharpening after the Lanczos (`cas=strength=0.25`,
+  decided 2026-12-17).
 - **Overlays**: the same text / logo / game and date as clips.
 
 ## Shared rules
