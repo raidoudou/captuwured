@@ -393,13 +393,13 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="page">
-  <div class="ph">
-    <h1 class="display" tabindex="-1" bind:this={title}>
+<div class="page" data-part="settings">
+  <div class="ph" data-part="settings-header">
+    <h1 class="display" tabindex="-1" bind:this={title} data-part="settings-title">
       {#if form && saved && view && !view.error}
-        <span class="crumb">{t('settings.title')}</span><span class="sep" aria-hidden="true"
+        <span class="crumb" data-part="settings-crumb">{t('settings.title')}</span><span class="sep" aria-hidden="true" data-part="settings-crumb-sep"
           ><Icon name="chevr" size={16} /></span
-        ><span>{current.label}</span>
+        ><span data-part="settings-section-title">{current.label}</span>
       {:else}
         {t('settings.title')}
       {/if}
@@ -407,18 +407,19 @@
     {#if form}
       {#if errorSection}
         {#if errorSection !== active}
-          <button class="state danger link" onclick={() => void goTo(errorSection!)}>
+          <button class="state danger link" onclick={() => void goTo(errorSection!)} data-part="settings-status">
             {t('settings.status.invalid_in', { section: SECTIONS.find((s) => s.id === errorSection)?.label ?? '' })}
           </button>
         {:else}
-          <span class="state danger">{t('settings.status.invalid')}</span>
+          <span class="state danger" data-part="settings-status">{t('settings.status.invalid')}</span>
         {/if}
       {:else if changed}
-        <span class="state">{t('settings.status.dirty')}</span>
+        <span class="state" data-part="settings-status">{t('settings.status.dirty')}</span>
       {/if}
-      <button class="btn ghost" disabled={!changed || saving} onclick={discard}>{t('settings.discard')}</button>
+      <button class="btn ghost" disabled={!changed || saving} onclick={discard} data-part="settings-discard">{t('settings.discard')}</button>
       <button
         class="btn pri"
+        data-part="settings-save"
         disabled={!canSave}
         aria-busy={saving}
         onclick={save}
@@ -445,12 +446,12 @@
       onreset={() => recover(settingsReset)}
     />
   {:else if form && saved && view}
-    <div class="scroll" bind:this={scroller}>
-      <fieldset disabled={saving} aria-busy={saving}>
+    <div class="scroll" bind:this={scroller} data-part="settings-scroll">
+      <fieldset disabled={saving} aria-busy={saving} data-part="settings-form">
         <legend class="visually-hidden">{t('settings.title')}</legend>
         {#each [current] as section (section.id)}
-          <section aria-label={section.label}>
-            {#if section.note}<p class="lead">{section.note}</p>{/if}
+          <section aria-label={section.label} data-part="settings-section">
+            {#if section.note}<p class="lead" data-part="settings-section-note">{section.note}</p>{/if}
             {#if section.id === 'general'}
               <General bind:form savedDir={saved.library_dir} currentDir={view.library_dir} />
             {:else if section.id === 'appearance'}
@@ -482,6 +483,12 @@
 </div>
 
 <style>
+  @layer base {
+    .scroll {
+      overflow: auto !important;
+    }
+  }
+
   @layer windows11 {
     .page {
       flex: 1;
@@ -539,7 +546,6 @@
     .scroll {
       position: relative;
       flex: 1;
-      overflow: auto;
       padding: 0 32px 40px;
     }
 

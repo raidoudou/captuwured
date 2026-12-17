@@ -17,6 +17,7 @@
 {#snippet mark(aria: boolean)}
   <svg
     class="logo"
+    data-part="logo"
     width={size}
     height={size}
     viewBox="24 22 208 208"
@@ -37,8 +38,8 @@
 
 {#if variant === 'title'}
   <!-- The name is real text: it is what reads the logo aloud. -->
-  <span class="logo-title" style:font-size="{size * 0.56}px">
-    {@render mark(false)}<span class="name">Capt<span class="uwu">UwU</span>red</span>
+  <span class="logo-title" style:font-size="{size * 0.56}px" data-part="logo-title">
+    {@render mark(false)}<span class="name" data-part="logo-name">Capt<span class="uwu">UwU</span>red</span>
   </span>
 {:else}
   {@render mark(true)}
@@ -59,7 +60,7 @@
       align-items: center;
       gap: 0.32em;
       color: var(--logo);
-      font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif;
+      font-family: var(--font-display);
       font-weight: 700;
       letter-spacing: -0.01em;
       line-height: 1;

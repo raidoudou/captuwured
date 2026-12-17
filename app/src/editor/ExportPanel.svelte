@@ -116,13 +116,13 @@
 
 <!-- Not modal (`open`, not `showModal`): the timeline stays visible and usable. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<dialog class="panel" open bind:this={panel} aria-labelledby="export-t" onkeydown={onKey}>
-  <header>
-    <h2 id="export-t" class="display">{t('editor.export.title')}</h2>
-    <button class="btn ghost x" aria-label={t('editor.export.close')} onclick={onclose}><Icon name="x" size={14} /></button>
+<dialog class="panel" data-part="export-panel" open bind:this={panel} aria-labelledby="export-t" onkeydown={onKey}>
+  <header data-part="export-panel-header">
+    <h2 id="export-t" class="display" data-part="export-panel-title">{t('editor.export.title')}</h2>
+    <button class="btn ghost x" data-part="export-panel-close" aria-label={t('editor.export.close')} onclick={onclose}><Icon name="x" size={14} /></button>
   </header>
 
-  <dl>
+  <dl data-part="export-fields">
     <dt>{t('editor.export.format')}</dt>
     <dd>{formatTag(edit.format, view.width, view.height)}</dd>
 
@@ -165,10 +165,10 @@
 
     <dt id="quality-t">{t('editor.export.quality')}</dt>
     <dd>
-      <div class="seg" role="radiogroup" aria-labelledby="quality-t">
+      <div class="seg" data-part="quality-picker" role="radiogroup" aria-labelledby="quality-t">
         {#each qualities as option (option.value)}
           {@const off = option.value === 'fast' && !!refused}
-          <label class:on={quality === option.value} class:off title={off ? (refused ?? '') : undefined}>
+          <label data-part="quality-option" class:on={quality === option.value} class:off title={off ? (refused ?? '') : undefined}>
             <input
               class="visually-hidden"
               type="radio"
@@ -233,7 +233,7 @@
   </dl>
 
   {#if plan && plan.warnings.length > 0}
-    <ul class="warn">
+    <ul class="warn" data-part="export-warnings">
       {#each plan.warnings as warning (warning)}<li><Icon name="warn" size={14} />{warning}</li>{/each}
     </ul>
   {/if}
@@ -247,7 +247,7 @@
     <p class="note">{t('editor.export.busy')}</p>
   {/if}
 
-  <button class="btn pri go" disabled={!plan || busy || blank || starting} onclick={start}>
+  <button class="btn pri go" data-part="export-start" disabled={!plan || busy || blank || starting} onclick={start}>
     {starting ? t('editor.export.starting') : t('editor.export.title')}
   </button>
 </dialog>
@@ -262,7 +262,7 @@
       background: var(--menu);
       color: var(--tx);
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       box-shadow: var(--shadow-menu);
       display: flex;
       flex-direction: column;
@@ -325,7 +325,7 @@
 
     .seg label {
       padding: 3px 14px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       font-size: 12.5px;
       color: var(--mut);
       cursor: pointer;

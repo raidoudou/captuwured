@@ -179,37 +179,38 @@
   })
 </script>
 
-<div class="page">
-  <div class="ph">
-    <h1 class="display">{t('games.title')}</h1>
-    <label class="search">
+<div class="page" data-part="games-page">
+  <div class="ph" data-part="games-header">
+    <h1 class="display" data-part="games-title">{t('games.title')}</h1>
+    <label class="search" data-part="games-search">
       <Icon name="search" size={14} />
-      <input type="search" placeholder={t('games.search')} aria-label={t('games.search')} bind:value={search} />
+      <input data-part="games-search-input" type="search" placeholder={t('games.search')} aria-label={t('games.search')} bind:value={search} />
     </label>
-    <button class="btn" disabled={adding} aria-busy={adding} onclick={addGame}
+    <button class="btn" data-part="games-add" disabled={adding} aria-busy={adding} onclick={addGame}
       ><Icon name="plus" size={14} />{adding ? t('games.adding') : t('games.add')}</button
     >
   </div>
   <Notices {notices} />
 
-  <div class="scroll">
+  <div class="scroll" data-part="games-scroll">
     {#if loading}
-      <p class="muted">{t('games.loading')}</p>
+      <p class="muted" data-part="games-message">{t('games.loading')}</p>
     {:else if !tiles.length && !failure}
-      <div class="empty">
+      <div class="empty" data-part="games-empty">
         <Icon name="game" size={32} weight={1.2} />
         <p>{t('games.empty')}</p>
       </div>
     {:else if !shown.length}
-      <p class="muted">{t('games.no_match', { search: search.trim() })}</p>
+      <p class="muted" data-part="games-message">{t('games.no_match', { search: search.trim() })}</p>
     {:else}
-      <ul class="grid" aria-label={t('games.title')}>
+      <ul class="grid" data-part="games-grid" aria-label={t('games.title')}>
         {#each shown as tile (tile.game)}
           {@const image = tileImage(tile, urls)}
           {@const pictured = !!image && !broken.has(image)}
-          <li>
+          <li data-part="games-grid-item">
             <button
               class="tile"
+              data-part="game-tile"
               aria-label="{gameLabel(tile.game)}, {tn('library.item_count', tile.count)}"
               onclick={() => onopen(tile, 'media')}
               oncontextmenu={(e) => {
@@ -220,6 +221,7 @@
             >
               {#if image && pictured}
                 <img
+                  data-part="game-tile-image"
                   src={image}
                   alt=""
                   loading="lazy"
@@ -227,7 +229,7 @@
                   onerror={() => (broken = new Set([...broken, image]))}
                 />
               {:else}
-                <span class="none">
+                <span class="none" data-part="game-tile-placeholder">
                   {#if tile.icon || tile.exe}
                     <GameIcon icon={tile.icon} name={tile.game} size={64} />
                   {:else}
@@ -235,13 +237,13 @@
                   {/if}
                 </span>
               {/if}
-              <span class="shade"></span>
-              <span class="text">
-                <span class="name">
-                  {#if tile.icon && pictured}<span class="badge"><GameIcon icon={tile.icon} name={tile.game} size={28} /></span>{/if}
-                  <span class="label">{gameLabel(tile.game)}</span>
+              <span class="shade" data-part="game-tile-shade"></span>
+              <span class="text" data-part="game-tile-text">
+                <span class="name" data-part="game-tile-name">
+                  {#if tile.icon && pictured}<span class="badge" data-part="game-tile-icon"><GameIcon icon={tile.icon} name={tile.game} size={28} /></span>{/if}
+                  <span class="label" data-part="game-tile-label">{gameLabel(tile.game)}</span>
                 </span>
-                <span class="meta">{tn('library.item_count', tile.count)} · {formatBytes(tile.bytes)}</span>
+                <span class="meta" data-part="game-tile-meta">{tn('library.item_count', tile.count)} · {formatBytes(tile.bytes)}</span>
               </span>
             </button>
           </li>
@@ -332,7 +334,7 @@
       width: 100%;
       aspect-ratio: 16 / 9;
       padding: 0;
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       overflow: hidden;
       background: var(--sub);
       border: 1px solid var(--line);

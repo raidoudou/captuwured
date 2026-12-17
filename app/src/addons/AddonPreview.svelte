@@ -27,7 +27,7 @@
   let shown = $derived(src !== null && failed !== src)
 </script>
 
-<div class="pv" class:square={size !== null} style:width={size ? `${size}px` : undefined} style:height={size ? `${size}px` : undefined}>
+<div class="pv" data-part="addon-preview" class:square={size !== null} style:width={size ? `${size}px` : undefined} style:height={size ? `${size}px` : undefined}>
   {#if shown}
     <img {src} alt="" loading="lazy" onerror={() => (failed = src)} />
   {:else}
@@ -42,7 +42,7 @@
       display: grid;
       place-items: center;
       overflow: hidden;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       background: var(--sub);
       border: 1px solid var(--line);
     }

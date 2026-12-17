@@ -28,9 +28,11 @@
   })
 </script>
 
-<div class="controls">
+<div class="controls" data-part="window-controls">
   <button
     class="cb"
+    data-part="window-button"
+    data-state="min"
     title={t('frame.minimize')}
     aria-label={t('frame.minimize')}
     onclick={() => win()?.minimize().catch(warn('minimize'))}
@@ -39,6 +41,8 @@
   </button>
   <button
     class="cb"
+    data-part="window-button"
+    data-state="max"
     title={maximized ? t('frame.restore') : t('frame.maximize')}
     aria-label={maximized ? t('frame.restore') : t('frame.maximize')}
     onclick={() => win()?.toggleMaximize().catch(warn('toggle_maximize'))}
@@ -47,6 +51,8 @@
   </button>
   <button
     class="cb close"
+    data-part="window-button"
+    data-state="close"
     title={t('common.close')}
     aria-label={t('common.close')}
     onclick={() => win()?.close().catch(warn('close'))}

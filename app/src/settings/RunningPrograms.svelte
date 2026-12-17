@@ -52,9 +52,9 @@
   }
 </script>
 
-<dialog bind:this={dialog} {onclose} aria-labelledby="running-title" aria-describedby="running-text">
-  <h2 id="running-title" class="display" tabindex="-1" bind:this={title}>{t('settings.running.title')}</h2>
-  <p id="running-text">{t('settings.running.text')}</p>
+<dialog bind:this={dialog} {onclose} aria-labelledby="running-title" aria-describedby="running-text" data-part="dialog">
+  <h2 id="running-title" class="display" tabindex="-1" bind:this={title} data-part="dialog-title">{t('settings.running.title')}</h2>
+  <p id="running-text" data-part="dialog-text">{t('settings.running.text')}</p>
   {#if programs === null}
     <p class="state" aria-live="polite">{t('settings.running.loading')}</p>
   {:else if error}
@@ -62,37 +62,43 @@
   {:else if !programs.length}
     <p class="state">{t('settings.running.empty')}</p>
   {:else}
-    <ul aria-labelledby="running-title">
+    <ul aria-labelledby="running-title" data-part="program-list">
       {#each programs as program (program.exe)}
         {@const done = excluded(program.exe)}
         <li>
-          <button class="row" disabled={done} onclick={() => pick(program.exe)}>
+          <button class="row" disabled={done} onclick={() => pick(program.exe)} data-part="program-item">
             <GameIcon icon={program.icon} name={program.exe} size={20} />
             <span class="text">
               <span class="exe">{program.exe}</span>
               <span class="title">{program.title}</span>
             </span>
-            {#if program.current}<span class="badge">{t('settings.running.detected')}</span>{/if}
+            {#if program.current}<span class="badge" data-part="program-badge">{t('settings.running.detected')}</span>{/if}
             {#if done}<span class="done">{t('settings.running.excluded')}</span>{/if}
           </button>
         </li>
       {/each}
     </ul>
   {/if}
-  <div class="actions">
+  <div class="actions" data-part="dialog-actions">
     <button class="btn ghost" onclick={() => void load()}><Icon name="retry" size={14} />{t('settings.running.refresh')}</button>
     <button class="btn" onclick={() => dialog.close()}>{t('common.close')}</button>
   </div>
 </dialog>
 
 <style>
+  @layer base {
+    ul {
+      overflow-y: auto !important;
+    }
+  }
+
   @layer windows11 {
     dialog {
       width: 520px;
       max-height: min(560px, 85vh);
       padding: 22px 24px 20px;
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       background: var(--dialog);
       color: var(--tx);
       box-shadow: var(--shadow-menu);
@@ -130,7 +136,6 @@
     ul {
       flex: 1;
       min-height: 0;
-      overflow-y: auto;
       list-style: none;
       margin: 12px -8px 0;
       padding: 0;
@@ -144,7 +149,7 @@
       min-height: 44px;
       padding: 4px 8px;
       border: 0;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       background: none;
       color: inherit;
       font: inherit;
@@ -187,7 +192,7 @@
     .badge {
       flex: none;
       padding: 1px 8px;
-      border-radius: 999px;
+      border-radius: var(--radius-pill);
       background: var(--acc-bg);
       color: var(--acc);
       font-size: 12px;

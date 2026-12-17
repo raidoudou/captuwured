@@ -134,16 +134,16 @@
   }
 </script>
 
-<section class="lanes" aria-labelledby="son-t">
-  <div class="head">
+<section class="lanes" data-part="lanes" aria-labelledby="son-t">
+  <div class="head" data-part="lanes-header">
     <div class="side">
-      <span class="lbl" id="son-t">{t('editor.sound.label')}</span>
+      <span class="lbl" data-part="lanes-label" id="son-t">{t('editor.sound.label')}</span>
     </div>
-    <div class="modes">
+    <div class="modes" data-part="lanes-options">
       {#if hasMix && hasSeparate}
-        <div class="seg" role="radiogroup" aria-labelledby="son-t">
+        <div class="seg" data-part="audio-mode-picker" role="radiogroup" aria-labelledby="son-t">
           {#each modes as option (option.value)}
-            <label class:on={mode === option.value}>
+            <label data-part="audio-mode-option" class:on={mode === option.value}>
               <input
                 class="visually-hidden"
                 type="radio"
@@ -163,7 +163,7 @@
       {/if}
       <span class="grow"></span>
       <FadeSelect {edit} {oncommit} />
-      <label class="opt norm">
+      <label class="opt norm" data-part="normalize">
         {t('editor.sound.normalize')}
         <input
           type="checkbox"
@@ -182,11 +182,12 @@
     {@const track = lane.track}
     {@const muted = edit.audio[track].muted}
     {@const percent = percentOf(track)}
-    <div class="lane {track}" class:idle={!heard(track)} class:muted>
-      <div class="side">
-        <span class="nm"><span class="dot"></span>{names[track]}</span>
+    <div class="lane {track}" data-part="lane" class:idle={!heard(track)} class:muted>
+      <div class="side" data-part="lane-controls">
+        <span class="nm" data-part="lane-name"><span class="dot" data-part="lane-dot"></span>{names[track]}</span>
         <button
           class="mute"
+          data-part="lane-mute"
           class:on={muted}
           aria-pressed={muted}
           aria-label={muted
@@ -200,6 +201,7 @@
         <div class="v">
           <input
             class="vol"
+            data-part="lane-volume"
             type="range"
             min="0"
             max="200"
@@ -213,10 +215,10 @@
             oninput={(e) => slide(track, Number(e.currentTarget.value))}
             onchange={(e) => letGo(track, Number(e.currentTarget.value))}
           />
-          <span class="pct">{muted ? t('editor.sound.muted') : percentText(percent)}</span>
+          <span class="pct" data-part="lane-volume-value">{muted ? t('editor.sound.muted') : percentText(percent)}</span>
         </div>
       </div>
-      <canvas class="wave" use:wave={{ levels: lane.waveform, kept: ranges }} aria-hidden="true"></canvas>
+      <canvas class="wave" data-part="lane-wave" use:wave={{ levels: lane.waveform, kept: ranges }} aria-hidden="true"></canvas>
     </div>
   {/each}
 </section>
@@ -262,7 +264,7 @@
 
     .seg label {
       padding: 2px 10px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       font-size: 12px;
       color: var(--mut);
       cursor: pointer;
@@ -360,7 +362,7 @@
     .mute {
       width: 26px;
       height: 24px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       border: 1px solid var(--line);
       background: var(--field);
       color: var(--mut);
@@ -432,7 +434,7 @@
       display: block;
       width: 100%;
       height: 32px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       background: var(--field);
       color: var(--c);
     }

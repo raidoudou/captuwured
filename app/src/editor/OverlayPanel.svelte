@@ -104,10 +104,10 @@
   }
 </script>
 
-<aside class="panel" aria-labelledby="{uid}-t">
-  <h2 id="{uid}-t" class="lbl">{t('editor.overlay.title')}</h2>
+<aside class="panel" data-part="overlay-panel" aria-labelledby="{uid}-t">
+  <h2 id="{uid}-t" class="lbl" data-part="overlay-panel-title">{t('editor.overlay.title')}</h2>
 
-  <div class="row" role="group" aria-label={t('editor.overlay.adds')}>
+  <div class="row" data-part="overlay-adds" role="group" aria-label={t('editor.overlay.adds')}>
     <button class="btn sm" disabled={full} onclick={() => add(newText())}>
       <Icon name="plus" size={14} />{t('editor.overlay.add_text')}
     </button>
@@ -124,9 +124,9 @@
   {#if edit.overlays.length === 0}
     <p class="hint">{t('editor.overlay.empty')}</p>
   {:else}
-    <div class="list" role="group" aria-label={t('editor.overlay.list')}>
+    <div class="list" data-part="overlay-list" role="group" aria-label={t('editor.overlay.list')}>
       {#each edit.overlays as overlay, i (i)}
-        <button class="item" class:on={selected === i} aria-pressed={selected === i} onclick={() => onselect(selected === i ? null : i)}>
+        <button class="item" data-part="overlay-item" class:on={selected === i} aria-pressed={selected === i} onclick={() => onselect(selected === i ? null : i)}>
           <Icon name={overlay.content.kind === 'image' ? 'image' : overlay.content.kind === 'game_date' ? 'game' : 'rename'} size={14} />
           <span class="name">{nameOf(overlay)}</span>
         </button>
@@ -137,7 +137,7 @@
   {#if chosen && selected !== null}
     {@const index = selected}
     {@const content = chosen.content}
-    <div class="settings">
+    <div class="settings" data-part="overlay-settings">
       {#if content.kind === 'text'}
         <label class="name" for="{uid}-text">{t('editor.overlay.text')}</label>
         <input
@@ -179,11 +179,12 @@
           </button>
         </div>
         <span class="name" id="{uid}-color">{t('editor.overlay.color')}</span>
-        <div class="swatches" role="radiogroup" aria-labelledby="{uid}-color">
+        <div class="swatches" data-part="overlay-swatches" role="radiogroup" aria-labelledby="{uid}-color">
           {#each colours as swatch (swatch.key)}
             {@const on = content.color.toUpperCase() === swatch.color.toUpperCase()}
             <button
               class="swatch"
+              data-part="overlay-swatch"
               class:on
               role="radio"
               aria-checked={on}
@@ -195,7 +196,7 @@
           {/each}
         </div>
       {/if}
-      <div class="slider">
+      <div class="slider" data-part="overlay-opacity">
         <label class="name" for="{uid}-opacity">{t('editor.overlay.opacity')}</label>
         <span class="val">{formatNumber(chosen.opacity, { style: 'percent' })}</span>
         <input
@@ -213,7 +214,7 @@
       </div>
       <!-- Undone by « Undo », as every change of the edit: no confirmation. -->
       <!-- ui-craft-detect-ignore-next-line -->
-      <button class="btn sm del" onclick={() => remove(index)}>
+      <button class="btn sm del" data-part="overlay-delete" onclick={() => remove(index)}>
         <Icon name="trash" size={14} />{t('editor.overlay.delete')}
       </button>
     </div>
@@ -221,6 +222,13 @@
 </aside>
 
 <style>
+  /* The panel scrolls when taller than the image. */
+  @layer base {
+    .panel {
+      overflow-y: auto !important;
+    }
+  }
+
   @layer windows11 {
     .panel {
       width: 280px;
@@ -232,7 +240,6 @@
       border-radius: 7px;
       background: var(--card);
       border: 1px solid var(--card-line);
-      overflow-y: auto;
       min-height: 0;
     }
 
@@ -288,7 +295,7 @@
       gap: 8px;
       height: 32px;
       padding: 0 8px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       font-size: 12.5px;
       text-align: left;
       color: var(--tx);

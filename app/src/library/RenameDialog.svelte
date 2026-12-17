@@ -62,12 +62,13 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onclose} aria-labelledby="rename-title">
-  <form onsubmit={submit}>
-    <h2 id="rename-title" class="display">{t('library.action.rename')}</h2>
-    <div class="field" class:bad={error}>
+<dialog data-part="dialog" bind:this={dialog} onclose={onclose} aria-labelledby="rename-title">
+  <form data-part="dialog-form" onsubmit={submit}>
+    <h2 data-part="dialog-title" id="rename-title" class="display">{t('library.action.rename')}</h2>
+    <div class="field" data-part="dialog-field" class:bad={error}>
       <input
         bind:this={input}
+        data-part="dialog-input"
         bind:value={name}
         maxlength={MAX_LENGTH}
         aria-label={t('library.rename.label')}
@@ -75,12 +76,12 @@
         aria-describedby={described}
         spellcheck="false"
       />
-      <span class="ext">{extension}</span>
+      <span class="ext" data-part="dialog-input-suffix">{extension}</span>
     </div>
-    {#if error}<p class="error" id="rename-error" role="alert">{error}</p>{/if}
-    {#if typedExtension}<p class="hint" id="rename-ext">{t('library.rename.extension', { extension })}</p>{/if}
-    {#if forbidden}<p class="hint" id="rename-chars">{t('library.rename.forbidden')}</p>{/if}
-    <div class="actions">
+    {#if error}<p class="error" data-part="dialog-error" id="rename-error" role="alert">{error}</p>{/if}
+    {#if typedExtension}<p class="hint" data-part="dialog-hint" id="rename-ext">{t('library.rename.extension', { extension })}</p>{/if}
+    {#if forbidden}<p class="hint" data-part="dialog-hint" id="rename-chars">{t('library.rename.forbidden')}</p>{/if}
+    <div class="actions" data-part="dialog-actions">
       <button class="btn pri" type="submit" disabled={busy || !stripExtension(name, extension)}>{t('library.action.rename')}</button>
       <button class="btn" type="button" onclick={() => dialog.close()}>{t('common.cancel')}</button>
     </div>
@@ -93,7 +94,7 @@
       width: 440px;
       padding: 0;
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: var(--radius-dialog);
       background: var(--dialog);
       color: var(--tx);
       box-shadow: var(--shadow-menu);

@@ -35,25 +35,26 @@
   }
 </script>
 
-<div class="gh">
-  <button class="back" onclick={onback}><Icon name="back" size={14} />{t('games.title')}</button>
-  <div class="who">
+<div class="gh" data-part="game-page">
+  <button class="back" data-part="game-back" onclick={onback}><Icon name="back" size={14} />{t('games.title')}</button>
+  <div class="who" data-part="game-identity">
     <GameIcon icon={tile.icon} name={gameLabel(tile.game)} size={56} />
-    <div class="text">
-      <h1 class="display">{gameLabel(tile.game)}</h1>
-      <p class="meta">
+    <div class="text" data-part="game-heading">
+      <h1 class="display" data-part="game-title">{gameLabel(tile.game)}</h1>
+      <p class="meta" data-part="game-meta">
         {tn('library.item_count', tile.count)} · {formatBytes(tile.bytes)}{#if tile.exe}{' · '}<span
-            class="exe">{tile.exe}</span
+            class="exe" data-part="game-exe">{tile.exe}</span
           >{/if}
       </p>
     </div>
   </div>
-  <div class="tabs" role="tablist" aria-label={t('games.tab.list')} tabindex="-1" onkeydown={keydown}>
+  <div class="tabs" data-part="game-tabs" role="tablist" aria-label={t('games.tab.list')} tabindex="-1" onkeydown={keydown}>
     {#each TABS as entry (entry.id)}
       <button
         id="game-tab-{entry.id}"
         role="tab"
         class="tab"
+        data-part="game-tab"
         class:on={tab === entry.id}
         aria-selected={tab === entry.id}
         tabindex={tab === entry.id ? 0 : -1}
@@ -77,7 +78,7 @@
       padding: 0 8px 0 4px;
       margin-left: -4px;
       border: 0;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       background: transparent;
       color: var(--mut);
       font-size: 13px;
@@ -163,7 +164,7 @@
     .tab:focus-visible {
       outline: 2px solid var(--acc);
       outline-offset: -2px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
     }
   }
 </style>

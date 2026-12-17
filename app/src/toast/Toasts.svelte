@@ -70,9 +70,9 @@
   onDestroy(() => unlisten.forEach((u) => u()))
 </script>
 
-<div class="stack" bind:this={stack}>
+<div class="stack" data-part="toast-stack" bind:this={stack}>
   {#each cards as card (card.id)}
-    <div class="slot" transition:fly={{ x: reducedMotion ? 0 : 40, duration: reducedMotion ? 0 : 180 }}>
+    <div class="slot" data-part="toast-slot" transition:fly={{ x: reducedMotion ? 0 : 40, duration: reducedMotion ? 0 : 180 }}>
       <ToastCard {card} {passive} ondismiss={dismiss} />
     </div>
   {/each}

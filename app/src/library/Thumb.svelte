@@ -56,9 +56,9 @@
 </script>
 
 {#if failed}
-  <span class="fallback"><Icon name={item.kind === 'clip' ? 'clip' : 'cam'} size={icon} weight={1.2} /></span>
+  <span class="fallback" data-part="thumb-fallback"><Icon name={item.kind === 'clip' ? 'clip' : 'cam'} size={icon} weight={1.2} /></span>
 {:else if asked}
-  <img src={source} alt="" loading="lazy" decoding="async" draggable="false" onerror={thumbFailed} />
+  <img data-part="thumb-image" src={source} alt="" loading="lazy" decoding="async" draggable="false" onerror={thumbFailed} />
 {/if}
 
 <style>

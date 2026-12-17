@@ -62,15 +62,16 @@
   }
 </script>
 
-<div class="page">
-  <div class="ph">
-    <h1 class="display">{t('addons.store.title')}</h1>
-    <div class="tabs" role="tablist" aria-label={t('addons.store.title')} tabindex="-1" onkeydown={keydown}>
+<div class="page" data-part="store">
+  <div class="ph" data-part="addons-header">
+    <h1 class="display" data-part="addons-title">{t('addons.store.title')}</h1>
+    <div class="tabs" role="tablist" aria-label={t('addons.store.title')} tabindex="-1" onkeydown={keydown} data-part="store-tabs">
       {#each STORE_TABS as type (type)}
         <button
           id="store-tab-{type}"
           role="tab"
           class="tab"
+          data-part="store-tab"
           class:on={tab === type}
           aria-selected={tab === type}
           aria-controls="store-panel"
@@ -80,30 +81,31 @@
       {/each}
     </div>
   </div>
-  <div class="scroll" id="store-panel" role="tabpanel" aria-labelledby="store-tab-{tab}">
+  <div class="scroll" id="store-panel" role="tabpanel" aria-labelledby="store-tab-{tab}" data-part="addons-scroll">
     {#if loading}
-      <p class="state" role="status">{t('addons.store.loading')}</p>
+      <p class="state" role="status" data-part="addons-state">{t('addons.store.loading')}</p>
     {:else if failure}
-      <div class="state failed" role="alert">
+      <div class="state failed" role="alert" data-part="addons-state">
         <Icon name="cloud" size={48} />
         <p>{failure}</p>
         <button class="btn" onclick={load}><Icon name="retry" size={14} />{t('addons.store.retry')}</button>
       </div>
     {:else if content}
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
+      {#if error}<p class="error" role="alert" data-part="addons-error">{error}</p>{/if}
       {#if content.empty}
-        <p class="state">{content.empty}</p>
+        <p class="state" data-part="addons-state">{content.empty}</p>
       {:else}
-        <ul class="grid">
+        <ul class="grid" data-part="store-grid">
           {#each content.items as addon (addon.id)}
             {@const action = storeAction(addon)}
-            <li class="tile">
+            <li class="tile" data-part="store-tile">
               <AddonPreview src={addon.preview} type={addon.type} />
-              <span class="title">{addon.name}</span>
-              <span class="meta">{typeName(addon.type)} · v{addon.version} · {addon.author}</span>
-              <span class="desc">{addon.description}</span>
+              <span class="title" data-part="store-tile-name">{addon.name}</span>
+              <span class="meta" data-part="store-tile-meta">{typeName(addon.type)} · v{addon.version} · {addon.author}</span>
+              <span class="desc" data-part="store-tile-description">{addon.description}</span>
               <button
                 class="btn sm"
+                data-part="store-tile-action"
                 class:pri={action.primary}
                 disabled={action.disabled || (!!busy && busy !== addon.id)}
                 aria-busy={busy === addon.id}
@@ -119,6 +121,12 @@
 </div>
 
 <style>
+  @layer base {
+    .scroll {
+      overflow: auto !important;
+    }
+  }
+
   @layer windows11 {
     .page {
       flex: 1;
@@ -179,13 +187,12 @@
     .tab:focus-visible {
       outline: 2px solid var(--acc);
       outline-offset: -2px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
     }
 
     .scroll {
       flex: 1;
       min-height: 0;
-      overflow: auto;
       padding: 18px 32px 32px;
     }
 

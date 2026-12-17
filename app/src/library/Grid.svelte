@@ -125,41 +125,42 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   class="scroll"
+  data-part="media-scroll"
   data-near-root
   bind:this={scroller}
   style:--card-size="{view.size}px"
   onclick={(e) => e.target === e.currentTarget && onclear()}
 >
   {#if view.mode === 'details'}
-    <div class="heads">
+    <div class="heads" data-part="media-columns">
       <span></span><span></span>
       {#each columnList as column (column.label)}
         {#if column.key}
           {@const key = column.key}
           {@const way = columnSort(sort, key)}
-          <button class="head" class:on={way !== 'none'} title={sortTitle(key)} onclick={() => onsort(sortByColumn(sort, key))}
+          <button class="head" data-part="media-column" class:on={way !== 'none'} title={sortTitle(key)} onclick={() => onsort(sortByColumn(sort, key))}
             >{column.label}{#if way !== 'none'}<Icon name={way === 'ascending' ? 'chevu' : 'chev'} size={12} /><span class="sr"
                 >, {way === 'ascending' ? t('library.column.ascending') : t('library.column.descending')}</span
               >{/if}</button
           >
         {:else}
-          <span class="head opt">{column.label}</span>
+          <span class="head opt" data-part="media-column">{column.label}</span>
         {/if}
       {/each}
       <span></span>
     </div>
   {/if}
   {#each groups as group (group.game)}
-    <section>
-      <h2 class="gh">
-        <button class="fold" aria-expanded={!folded.has(group.game)} onclick={() => onfold(group.game)}>
+    <section data-part="media-group">
+      <h2 class="gh" data-part="media-group-header">
+        <button class="fold" data-part="media-group-toggle" aria-expanded={!folded.has(group.game)} onclick={() => onfold(group.game)}>
           <Icon name={folded.has(group.game) ? 'chevr' : 'chev'} size={14} />
-          <span class="display">{gameLabel(group.game)}</span>
+          <span class="display" data-part="media-group-title">{gameLabel(group.game)}</span>
         </button>
-        <span class="meta">{tn('library.item_count', group.count)}, {formatBytes(group.bytes)}</span>
+        <span class="meta" data-part="media-group-meta">{tn('library.item_count', group.count)}, {formatBytes(group.bytes)}</span>
         {#if onprofile}
           {@const profileOf = t('library.group.profile_of', { game: gameLabel(group.game) })}
-          <button class="btn ghost prof" aria-label={profileOf} title={profileOf} onclick={() => onprofile(group.game)}
+          <button class="btn ghost prof" data-part="media-group-profile" aria-label={profileOf} title={profileOf} onclick={() => onprofile(group.game)}
             ><Icon name="gear" size={14} />{t('library.group.profile')}</button
           >
         {/if}
@@ -168,7 +169,7 @@
         <!-- A click beside the cards clears the selection (Escape does it from the keyboard). -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
         {#if view.mode === 'grid'}
-          <div class="grid" role="group" aria-label={gameLabel(group.game)} onclick={(e) => e.target === e.currentTarget && onclear()}>
+          <div class="grid" data-part="media-grid" role="group" aria-label={gameLabel(group.game)} onclick={(e) => e.target === e.currentTarget && onclear()}>
             {#each group.items as item (item.id)}
               <MediaCard
                 {item}
@@ -184,7 +185,7 @@
             {/each}
           </div>
         {:else}
-          <div class="rows" role="group" aria-label={gameLabel(group.game)}>
+          <div class="rows" data-part="media-list" role="group" aria-label={gameLabel(group.game)}>
             {#each group.items as item (item.id)}
               <MediaRow
                 {item}
@@ -207,10 +208,15 @@
 </div>
 
 <style>
+  @layer base {
+    .scroll {
+      overflow: auto !important;
+    }
+  }
+
   @layer windows11 {
     .scroll {
       flex: 1;
-      overflow: auto;
       padding: 0 32px 32px;
       min-height: 0;
     }

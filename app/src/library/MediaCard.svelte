@@ -64,9 +64,10 @@
   }
 </script>
 
-<div class="card" class:sel={selected} data-id={item.id} title={tooltip} use:nearScreen={(isNear) => (near = isNear)}>
+<div class="card" data-part="media-card" class:sel={selected} data-id={item.id} title={tooltip} use:nearScreen={(isNear) => (near = isNear)}>
   <button
     class="hit"
+    data-part="media-hit"
     tabindex={tabbable ? 0 : -1}
     aria-pressed={selected}
     aria-label="{stem(item.name)}, {date}"
@@ -78,41 +79,53 @@
     }}
     onkeydown={keydown}
   ></button>
-  <div class="th">
+  <div class="th" data-part="thumb">
     <Thumb {item} {near} />
     {#if badge}
-      <span class="badge {badge.tone}">
+      <span class="badge {badge.tone}" data-part="share-badge">
         {#if badge.tone === 'ok'}<Icon name="check" size={12} weight={1.8} />{:else if badge.tone === 'ko'}<Icon
             name="warn"
             size={12}
             weight={1.8}
           />{/if}{badge.label}
-        {#if badge.tone === 'up'}<i class="bar"><i style:width="{Math.round((badge.progress ?? 0) * 100)}%"></i></i>{/if}
+        {#if badge.tone === 'up'}<i class="bar" data-part="share-badge-progress"><i style:width="{Math.round((badge.progress ?? 0) * 100)}%"></i></i>{/if}
       </span>
     {/if}
-    <span class="pill">{item.kind === 'clip' && item.duration_ms !== null ? formatDuration(item.duration_ms) : item.kind === 'clip' ? 'MP4' : 'PNG'}</span>
+    <span class="pill" data-part="media-duration">{item.kind === 'clip' && item.duration_ms !== null ? formatDuration(item.duration_ms) : item.kind === 'clip' ? 'MP4' : 'PNG'}</span>
     <button
       class="ck"
+      data-part="media-check"
       tabindex="-1"
       aria-label={selected ? t('library.item.unselect') : t('library.item.select')}
       onclick={ontoggle}
       ondblclick={(e) => e.stopPropagation()}>{#if selected}<Icon name="check" size={14} weight={2.4} exact />{/if}</button
     >
-    <button class="more" tabindex="-1" aria-label={t('library.item.actions')} onclick={more} ondblclick={(e) => e.stopPropagation()}><Icon name="more" /></button>
+    <button class="more" data-part="media-more" tabindex="-1" aria-label={t('library.item.actions')} onclick={more} ondblclick={(e) => e.stopPropagation()}><Icon name="more" /></button>
   </div>
-  <div class="tx">
-    <div class="n">{stem(item.name)}</div>
-    <div class="m"><span>{formatTakenAt(item.taken_at, THIS_YEAR)}</span><span>{formatBytes(item.bytes)}</span></div>
+  <div class="tx" data-part="media-text">
+    <div class="n" data-part="media-name">{stem(item.name)}</div>
+    <div class="m" data-part="media-meta"><span data-part="media-date">{formatTakenAt(item.taken_at, THIS_YEAR)}</span><span data-part="media-size">{formatBytes(item.bytes)}</span></div>
   </div>
 </div>
 
 <style>
+  @layer base {
+    .card {
+      position: relative !important;
+    }
+
+    .hit {
+      position: absolute !important;
+      inset: 0 !important;
+      z-index: 1 !important;
+    }
+  }
+
   @layer windows11 {
     .card {
-      position: relative;
       background: var(--card);
       border: 1px solid var(--card-line);
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       box-shadow: var(--shadow);
       cursor: default;
       user-select: none;
@@ -135,10 +148,7 @@
 
     /* The whole card is the button; the box and « … » sit above it. */
     .hit {
-      position: absolute;
-      inset: 0;
-      z-index: 1;
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       cursor: default;
     }
 
@@ -164,7 +174,7 @@
       font-size: 11.5px;
       font-weight: 600;
       padding: 1px 6px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
     }
 
     .badge {
@@ -225,7 +235,7 @@
       left: 6px;
       width: 20px;
       height: 20px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       border: 1px solid var(--mut);
     }
 

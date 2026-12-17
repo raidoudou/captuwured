@@ -64,12 +64,12 @@
   })
 </script>
 
-<div class="tools">
+<div class="tools" data-part="image-toolbar">
   {#if cropping}
-    <span class="lbl" id="image-crop-t">{t('editor.crop.label')}</span>
-    <div class="seg" role="radiogroup" aria-labelledby="image-crop-t">
+    <span class="lbl" data-part="toolbar-label" id="image-crop-t">{t('editor.crop.label')}</span>
+    <div class="seg" data-part="crop-ratios" role="radiogroup" aria-labelledby="image-crop-t">
       {#each ASPECTS as option (option.ratio)}
-        <label class:on={ratio === option.ratio}>
+        <label data-part="crop-ratio" class:on={ratio === option.ratio}>
           <input
             class="visually-hidden"
             type="radio"
@@ -81,12 +81,12 @@
       {/each}
     </div>
     <button class="btn sm" onclick={onwhole}>{t('editor.crop.whole')}</button>
-    <span class="hint">{t('editor.crop.hint')}</span>
+    <span class="hint" data-part="toolbar-hint">{t('editor.crop.hint')}</span>
     <span class="grow"></span>
     <button class="btn sm" onclick={oncropcancel}>{t('common.cancel')}</button>
     <button class="btn sm pri" onclick={oncropapply}><Icon name="check" size={14} />{t('editor.crop.apply')}</button>
   {:else if blurring}
-    <span class="hint">{t('image_editor.blur.hint')}</span>
+    <span class="hint" data-part="toolbar-hint">{t('image_editor.blur.hint')}</span>
     <span class="grow"></span>
     <button class="btn sm" disabled={!canUndo} onclick={onundo}
       title={t('common.with_shortcut', { label: t('editor.undo'), shortcut: 'Ctrl+Z' })}>
@@ -99,11 +99,11 @@
     <button class="btn sm pri" onclick={onblur}><Icon name="check" size={14} />{t('image_editor.blur.done')}</button>
   {:else}
     <button class="btn sm" onclick={oncrop}><Icon name="crop" size={14} />{t('editor.crop.open')}</button>
-    <button class="btn sm" onclick={onblur}><Icon name="eye" size={14} />{t('image_editor.blur')}</button>
-    <button class="btn sm" class:on={lookOpen} aria-pressed={lookOpen} onclick={onlook}>
+    <button class="btn sm" data-part="blur-toggle" onclick={onblur}><Icon name="eye" size={14} />{t('image_editor.blur')}</button>
+    <button class="btn sm" data-part="look-toggle" class:on={lookOpen} aria-pressed={lookOpen} onclick={onlook}>
       <Icon name="palette" size={14} />{t('editor.look.open')}
     </button>
-    <button class="btn sm" class:on={overlayOpen} aria-pressed={overlayOpen} onclick={onoverlay}>
+    <button class="btn sm" data-part="overlay-toggle" class:on={overlayOpen} aria-pressed={overlayOpen} onclick={onoverlay}>
       <Icon name="image" size={14} />{t('editor.overlay.open')}
     </button>
     <span class="grow"></span>
@@ -123,13 +123,14 @@
 {#if confirming}
   <dialog
     bind:this={dialog}
+    data-part="reset-dialog"
     onclose={() => (confirming = false)}
     aria-labelledby="image-reset-t"
     aria-describedby="image-reset-d"
   >
-    <h2 id="image-reset-t" class="display">{t('editor.reset.title')}</h2>
-    <p id="image-reset-d">{t('image_editor.reset.text')}</p>
-    <div class="actions">
+    <h2 id="image-reset-t" class="display" data-part="reset-dialog-title">{t('editor.reset.title')}</h2>
+    <p id="image-reset-d" data-part="reset-dialog-text">{t('image_editor.reset.text')}</p>
+    <div class="actions" data-part="reset-dialog-actions">
       <button
         class="btn danger"
         onclick={() => {
@@ -198,7 +199,7 @@
 
     .seg label {
       padding: 3px 10px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       font-size: 12px;
       color: var(--mut);
       cursor: pointer;
@@ -226,7 +227,7 @@
       width: 460px;
       padding: 22px 24px 20px;
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       background: var(--dialog);
       color: var(--tx);
       box-shadow: var(--shadow-menu);

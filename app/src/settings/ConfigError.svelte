@@ -23,13 +23,13 @@
   } = $props()
 </script>
 
-<section class="state" aria-labelledby="config-error-t" aria-busy={busy}>
+<section class="state" aria-labelledby="config-error-t" aria-busy={busy} data-part="config-error">
   <Icon name="warn" size={32} weight={1.2} />
-  <h2 class="display" id="config-error-t" tabindex="-1">{t('settings.config_error.title')}</h2>
+  <h2 class="display" id="config-error-t" tabindex="-1" data-part="config-error-title">{t('settings.config_error.title')}</h2>
   <p>{t('settings.config_error.text')}</p>
-  <pre aria-label={t('settings.config_error.label')}>{error}</pre>
-  <span class="file">{configFile}</span>
-  <div class="actions">
+  <pre aria-label={t('settings.config_error.label')} data-part="config-error-detail">{error}</pre>
+  <span class="file" data-part="config-error-file">{configFile}</span>
+  <div class="actions" data-part="config-error-actions">
     <button class="btn pri" disabled={busy} onclick={onopen}
       ><Icon name="open" size={14} />{t('settings.config_error.open')}</button
     >
@@ -42,6 +42,16 @@
 </section>
 
 <style>
+  @layer base {
+    .state {
+      overflow: auto !important;
+    }
+
+    pre {
+      overflow: auto !important;
+    }
+  }
+
   @layer windows11 {
     .state {
       flex: 1;
@@ -53,7 +63,6 @@
       padding: 32px;
       text-align: center;
       color: var(--mut);
-      overflow: auto;
     }
 
     .state > :global(.ic) {
@@ -79,7 +88,6 @@
     pre {
       margin: 8px 0 0;
       max-width: min(720px, 100%);
-      overflow: auto;
       padding: 12px 14px;
       background: var(--danger-bg);
       border: 1px solid var(--line);

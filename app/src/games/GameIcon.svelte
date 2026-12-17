@@ -17,9 +17,9 @@
 </script>
 
 {#if url && !broken}
-  <img class="gi" src={url} alt="" width={size} height={size} decoding="async" onerror={() => (broken = true)} />
+  <img class="gi" data-part="game-icon" src={url} alt="" width={size} height={size} decoding="async" onerror={() => (broken = true)} />
 {:else}
-  <span class="gi ini" aria-hidden="true" style:width="{size}px" style:height="{size}px" style:font-size="{Math.round(size * 0.36)}px"
+  <span class="gi ini" data-part="game-icon" aria-hidden="true" style:width="{size}px" style:height="{size}px" style:font-size="{Math.round(size * 0.36)}px"
     >{nameInitials(name)}</span
   >
 {/if}

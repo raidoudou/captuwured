@@ -75,7 +75,7 @@
   <button class="btn" onclick={browse}><Icon name="folder" size={14} />{t('settings.general.library.browse')}</button>
   {#snippet below()}
     {#if dirChanged}
-      <div class="move">
+      <div class="move" data-part="library-move-option">
         <label class="check">
           <input type="checkbox" bind:checked={form.moveFiles} aria-describedby="move-files-d" />
           {t('settings.general.library.move')}

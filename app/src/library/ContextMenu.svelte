@@ -167,21 +167,22 @@
 
 {#snippet item(entry: NonNullable<MenuEntry>)}
   <Icon name={entry.icon} />{entry.label}
-  {#if entry.checked}<span class="chk"><Icon name="check" size={14} weight={2} /><span class="sr">, {t('library.menu.already_shared')}</span></span>{/if}
+  {#if entry.checked}<span class="chk" data-part="context-menu-check"><Icon name="check" size={14} weight={2} /><span class="sr">, {t('library.menu.already_shared')}</span></span>{/if}
   {#if entry.hint || entry.shortcut || entry.submenu !== undefined}
-    <span class="r">
+    <span class="r" data-part="context-menu-hint">
       {#if entry.hint}{entry.hint}{/if}{#if entry.hint && entry.shortcut}{' · '}{/if}{#if entry.shortcut}<em>{entry.shortcut}</em>{/if}
       {#if entry.submenu !== undefined}<Icon name="chevr" size={12} />{/if}
     </span>
   {/if}
 {/snippet}
 
-<div class="ctx" role="menu" tabindex="-1" bind:this={menu} style:left="{left}px" style:top="{top}px" onkeydown={keydown}>
+<div class="ctx" data-part="context-menu" role="menu" tabindex="-1" bind:this={menu} style:left="{left}px" style:top="{top}px" onkeydown={keydown}>
   {#each entries as entry, i (i)}
     {#if entry}
       {#if entry.submenu !== undefined}
         <button
           role="menuitem"
+          data-part="context-menu-item"
           data-index={i}
           aria-haspopup="menu"
           aria-expanded={open?.index === i}
@@ -194,6 +195,7 @@
       {:else}
         <button
           role="menuitem"
+          data-part="context-menu-item"
           data-index={i}
           class:danger={entry.danger}
           class:dim={entry.dim}
@@ -204,39 +206,44 @@
         </button>
       {/if}
     {:else}
-      <hr />
+      <hr data-part="context-menu-separator" />
     {/if}
   {/each}
 </div>
 
 {#if open}
   {@const parent = entries[open.index]}
-  <div class="ctx sub" role="menu" tabindex="-1" bind:this={sub} style:left="{open.left}px" style:top="{open.top}px" onkeydown={subKeydown}>
+  <div class="ctx sub" data-part="context-submenu" role="menu" tabindex="-1" bind:this={sub} style:left="{open.left}px" style:top="{open.top}px" onkeydown={subKeydown}>
     {#if parent?.submenu}
       {#each parent.submenu as entry, i (i)}
         {#if entry}
-          <button role="menuitem" class:danger={entry.danger} class:dim={entry.dim} onclick={() => run(entry)}>
+          <button role="menuitem" data-part="context-menu-item" class:danger={entry.danger} class:dim={entry.dim} onclick={() => run(entry)}>
             {@render item(entry)}
           </button>
         {:else}
-          <hr />
+          <hr data-part="context-menu-separator" />
         {/if}
       {/each}
     {:else}
-      <button role="menuitem" disabled>{t('library.menu.loading')}</button>
+      <button role="menuitem" data-part="context-menu-item" disabled>{t('library.menu.loading')}</button>
     {/if}
   </div>
 {/if}
 
 <style>
+  @layer base {
+    .ctx {
+      position: fixed !important;
+    }
+  }
+
   @layer windows11 {
     .ctx {
-      position: fixed;
       z-index: 10;
       min-width: 250px;
       background: var(--menu);
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       padding: 4px;
       box-shadow: var(--shadow-menu);
       font-size: 13.5px;
@@ -253,7 +260,7 @@
       gap: 12px;
       height: 34px;
       padding: 0 10px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       text-align: left;
       white-space: nowrap;
     }

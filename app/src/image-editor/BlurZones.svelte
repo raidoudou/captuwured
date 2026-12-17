@@ -66,12 +66,13 @@
   }
 </script>
 
-<div class="zones" style:width="{width}px" style:height="{height}px">
+<div class="zones" data-part="blur-zones" style:width="{width}px" style:height="{height}px">
   {#if crop}
-    <div class="crop" style:left={px(crop.x)} style:top={px(crop.y)} style:width={px(crop.w)} style:height={px(crop.h)}></div>
+    <div class="crop" data-part="blur-crop" style:left={px(crop.x)} style:top={px(crop.y)} style:width={px(crop.w)} style:height={px(crop.h)}></div>
   {/if}
   <div
     class="surface"
+    data-part="blur-surface"
     class:full
     role="application"
     aria-label={t('image_editor.blur.draw')}
@@ -85,8 +86,8 @@
     }}
   ></div>
   {#each zones as zone, i (i)}
-    <div class="zone" style:left={px(zone.x)} style:top={px(zone.y)} style:width={px(zone.w)} style:height={px(zone.h)}>
-      <button class="del" aria-label={t('image_editor.blur.delete', { n: i + 1 })} title={t('image_editor.blur.delete', { n: i + 1 })} onclick={() => onremove(i)}>
+    <div class="zone" data-part="blur-zone" style:left={px(zone.x)} style:top={px(zone.y)} style:width={px(zone.w)} style:height={px(zone.h)}>
+      <button class="del" data-part="blur-zone-delete" aria-label={t('image_editor.blur.delete', { n: i + 1 })} title={t('image_editor.blur.delete', { n: i + 1 })} onclick={() => onremove(i)}>
         <Icon name="x" size={12} exact />
       </button>
     </div>
@@ -94,6 +95,7 @@
   {#if drawing}
     <div
       class="zone new"
+      data-part="blur-zone-draft"
       style:left={px(drawing.x)}
       style:top={px(drawing.y)}
       style:width={px(drawing.w)}
@@ -103,24 +105,44 @@
 </div>
 
 <style>
-  @layer windows11 {
+  /* The zones the script places, the drawing surface under them, and
+     their delete buttons that still take the clicks. */
+  @layer base {
     .zones {
-      position: relative;
-      overflow: hidden;
+      position: relative !important;
+      overflow: hidden !important;
     }
 
     .crop {
-      position: absolute;
-      border: 2px dashed var(--acc);
-      box-shadow: 0 0 0 9999px var(--scrim);
-      pointer-events: none;
+      position: absolute !important;
+      pointer-events: none !important;
     }
 
     .surface {
-      position: absolute;
-      inset: 0;
+      position: absolute !important;
+      inset: 0 !important;
+      touch-action: none !important;
+    }
+
+    .zone {
+      position: absolute !important;
+      pointer-events: none !important;
+    }
+
+    .del {
+      position: absolute !important;
+      pointer-events: auto !important;
+    }
+  }
+
+  @layer windows11 {
+    .crop {
+      border: 2px dashed var(--acc);
+      box-shadow: 0 0 0 9999px var(--scrim);
+    }
+
+    .surface {
       cursor: crosshair;
-      touch-action: none;
     }
 
     .surface.full {
@@ -129,11 +151,9 @@
 
     /* Frosted: roughly what the copy will show. */
     .zone {
-      position: absolute;
       border: 2px solid var(--acc);
       border-radius: 2px;
       backdrop-filter: blur(8px);
-      pointer-events: none;
     }
 
     .zone.new {
@@ -141,7 +161,6 @@
     }
 
     .del {
-      position: absolute;
       right: -1px;
       top: -1px;
       width: 22px;
@@ -151,7 +170,6 @@
       border-radius: 0 0 0 4px;
       background: var(--acc);
       color: var(--on-acc);
-      pointer-events: auto;
     }
 
     .del:hover {

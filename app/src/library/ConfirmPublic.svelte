@@ -35,13 +35,13 @@
   })
 </script>
 
-<dialog bind:this={dialog} onclose={onclose} aria-labelledby="public-title" aria-describedby="public-text">
-  <h2 id="public-title" class="display">{title ?? t('library.public.title', { name })}</h2>
-  <p id="public-text">
+<dialog data-part="dialog" bind:this={dialog} onclose={onclose} aria-labelledby="public-title" aria-describedby="public-text">
+  <h2 data-part="dialog-title" id="public-title" class="display">{title ?? t('library.public.title', { name })}</h2>
+  <p data-part="dialog-text" id="public-text">
     {t('library.public.text', { name })}
   </p>
-  {#if note}<p class="note">{note}</p>{/if}
-  <div class="actions">
+  {#if note}<p class="note" data-part="dialog-text">{note}</p>{/if}
+  <div class="actions" data-part="dialog-actions">
     <button
       class="btn pri"
       onclick={() => {
@@ -59,7 +59,7 @@
       width: 460px;
       padding: 22px 24px 20px;
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: var(--radius-dialog);
       background: var(--dialog);
       color: var(--tx);
       box-shadow: var(--shadow-menu);

@@ -170,18 +170,18 @@
   }
 </script>
 
-<div class="scroll">
-  <div class="body">
+<div class="scroll" data-part="game-profile">
+  <div class="body" data-part="game-profile-body">
     {#if loadError}
-      <div class="msg danger" role="alert">
+      <div class="msg danger" data-part="game-profile-error" role="alert">
         <Icon name="warn" size={14} />
         <span class="grow"><b>{t('games.profile.unavailable')}</b> <span class="detail">{loadError}</span></span>
         <button class="btn" onclick={load}>{t('common.retry')}</button>
       </div>
     {:else if !profiles}
-      <p class="muted" role="status">{t('games.profile.loading')}</p>
+      <p class="muted" data-part="game-profile-message" role="status">{t('games.profile.loading')}</p>
     {:else if profile && draft}
-      <p class="lead">
+      <p class="lead" data-part="game-profile-lead">
         {t('games.profile.lead')}
       </p>
       <ProfileEditor
@@ -203,20 +203,20 @@
         ondelete={() => (confirming = true)}
       />
     {:else if isDesktop(tile.game)}
-      <div class="none">
+      <div class="none" data-part="game-profile-empty">
         <Icon name="monitor" size={32} weight={1.2} />
-        <h2 class="display">{t('games.profile.desktop.title')}</h2>
-        <p>{t('games.profile.desktop.text')}</p>
+        <h2 class="display" data-part="game-profile-empty-title">{t('games.profile.desktop.title')}</h2>
+        <p data-part="game-profile-empty-text">{t('games.profile.desktop.text')}</p>
       </div>
     {:else}
-      <div class="none">
+      <div class="none" data-part="game-profile-empty">
         <Icon name="gear" size={32} weight={1.2} />
-        <h2 class="display">{t('games.profile.none.title')}</h2>
-        <p>{t('games.profile.none.text')}</p>
-        <button class="btn pri" disabled={creating} aria-busy={creating} onclick={create}
+        <h2 class="display" data-part="game-profile-empty-title">{t('games.profile.none.title')}</h2>
+        <p data-part="game-profile-empty-text">{t('games.profile.none.text')}</p>
+        <button class="btn pri" data-part="game-profile-create" disabled={creating} aria-busy={creating} onclick={create}
           ><Icon name="folder" size={14} />{creating ? t('games.profile.creating') : t('games.profile.create')}</button
         >
-        <p class="err" aria-live="polite">{#if createError}<Icon name="warn" size={13} />{createError}{/if}</p>
+        <p class="err" data-part="game-profile-create-error" aria-live="polite">{#if createError}<Icon name="warn" size={13} />{createError}{/if}</p>
       </div>
     {/if}
   </div>
@@ -225,6 +225,7 @@
 {#if confirming && profile}
   {@const target = profile}
   <dialog
+    data-part="dialog"
     use:modal
     oncancel={(e) => {
       e.preventDefault()
@@ -234,11 +235,11 @@
     aria-labelledby="gpdel-t"
     aria-describedby="gpdel-d"
   >
-    <h2 id="gpdel-t" class="display">{t('games.profile.delete.title', { game: displayName(target) })}</h2>
-    <p id="gpdel-d">
+    <h2 id="gpdel-t" class="display" data-part="dialog-title">{t('games.profile.delete.title', { game: displayName(target) })}</h2>
+    <p id="gpdel-d" data-part="dialog-text">
       {t('games.profile.delete.text')}
     </p>
-    <div class="actions">
+    <div class="actions" data-part="dialog-actions">
       <button class="btn danger" disabled={deleting} onclick={remove}>{t('library.action.delete')}</button>
       <button class="btn" data-cancel onclick={() => (confirming = false)}>{t('common.cancel')}</button>
     </div>
@@ -332,7 +333,7 @@
       width: 440px;
       padding: 22px 24px 20px;
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       background: var(--dialog);
       color: var(--tx);
       box-shadow: var(--shadow-menu);

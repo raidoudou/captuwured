@@ -98,17 +98,19 @@
 
 <div
   class="ovl"
+  data-part="overlay-layer"
   style:left="{frame.x}px"
   style:top="{frame.y}px"
   style:width="{frame.w}px"
   style:height="{frame.h}px"
 >
-  <canvas bind:this={canvas} aria-hidden="true"></canvas>
+  <canvas bind:this={canvas} data-part="overlay-canvas" aria-hidden="true"></canvas>
   {#each boxes as box, i (i)}
     {@const overlay = shown[i]}
     {@const missing = imageMissing(overlay, env)}
     <div
       class="box"
+      data-part="overlay-box"
       class:missing
       class:on={selected === i}
       class:moving={moving?.index === i}
@@ -128,11 +130,12 @@
     >
       {#if missing && overlay.content.kind === 'image'}
         <!-- An image that cannot be shown: its place and its name. -->
-        <span class="file" aria-hidden="true">{overlay.content.file}</span>
+        <span class="file" data-part="overlay-box-file" aria-hidden="true">{overlay.content.file}</span>
       {/if}
       {#if selected === i}
         <button
           class="grip"
+          data-part="overlay-grip"
           aria-label={t('editor.overlay.resize', { name: name(overlay) })}
           onpointerdown={(e) => grab(e, i, 'size')}
           onpointermove={drag}
@@ -146,25 +149,40 @@
 </div>
 
 <style>
-  @layer windows11 {
+  /* The boxes the script places and drags; outside them a click reaches
+     the video. */
+  @layer base {
     .ovl {
-      position: absolute;
-      overflow: hidden;
-      pointer-events: none;
+      position: absolute !important;
+      overflow: hidden !important;
+      pointer-events: none !important;
     }
 
     canvas {
-      position: absolute;
-      inset: 0;
+      position: absolute !important;
+      inset: 0 !important;
+    }
+
+    .box {
+      position: absolute !important;
+      pointer-events: auto !important;
+      touch-action: none !important;
+    }
+
+    .grip {
+      position: absolute !important;
+      touch-action: none !important;
+    }
+  }
+
+  @layer windows11 {
+    canvas {
       width: 100%;
       height: 100%;
     }
 
     .box {
-      position: absolute;
-      pointer-events: auto;
       cursor: move;
-      touch-action: none;
       border-radius: 2px;
     }
 
@@ -208,7 +226,6 @@
     /* The corner that sizes it, inside the box (an overlay on the edge of the
        frame keeps it whole). */
     .grip {
-      position: absolute;
       right: 0;
       bottom: 0;
       width: 12px;
@@ -217,7 +234,6 @@
       background: var(--acc);
       border: 1px solid var(--stage);
       cursor: nwse-resize;
-      touch-action: none;
       transform: translate(4px, 4px);
     }
 

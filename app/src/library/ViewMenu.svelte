@@ -62,18 +62,19 @@
 <svelte:window onpointerdown={outside} onblur={() => close()} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="view" bind:this={root} onkeydown={keydown}>
-  <button class="dd" aria-expanded={open} aria-controls="view-panel" title={t('library.view.button')} onclick={toggle}>
+<div class="view" data-part="view-menu" bind:this={root} onkeydown={keydown}>
+  <button class="dd" data-part="view-menu-button" aria-expanded={open} aria-controls="view-panel" title={t('library.view.button')} onclick={toggle}>
     <Icon name={icon(view)} size={14} />{current}<Icon name="chev" size={12} />
   </button>
   {#if open}
     <!-- A panel anchored to its button, not modal: Escape and a click elsewhere close it. -->
-    <div class="panel" id="view-panel" role="group" aria-label={t('library.view.title')}>
-      <div class="stops">
+    <div class="panel" data-part="view-menu-panel" id="view-panel" role="group" aria-label={t('library.view.title')}>
+      <div class="stops" data-part="view-menu-stops">
         {#each stops as stop (stop.label)}
           {@const at = toSlider(stop.to) / SLIDER_MAX}
           <button
             class="stop"
+            data-part="view-menu-stop"
             class:on={stop.label === current}
             style:top="calc({at} * (100% - 24px))"
             onclick={() => (view = stop.to)}
@@ -84,6 +85,7 @@
       </div>
       <input
         bind:this={slider}
+        data-part="view-menu-slider"
         type="range"
         min="0"
         max={SLIDER_MAX}
@@ -103,10 +105,25 @@
 </div>
 
 <style>
-  @layer windows11 {
+  @layer base {
     .view {
-      position: relative;
+      position: relative !important;
     }
+
+    .panel {
+      position: absolute !important;
+    }
+
+    .stops {
+      position: relative !important;
+    }
+
+    .stop {
+      position: absolute !important;
+    }
+  }
+
+  @layer windows11 {
 
     .dd {
       height: 32px;
@@ -119,7 +136,7 @@
       border: 1px solid var(--ctl-line);
       border-top-color: var(--ctl-top);
       border-bottom-color: var(--ctl-bottom);
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       font-size: 14px;
       white-space: nowrap;
     }
@@ -140,7 +157,6 @@
     }
 
     .panel {
-      position: absolute;
       z-index: 10;
       top: calc(100% + 6px);
       right: 0;
@@ -149,18 +165,16 @@
       padding: 12px 10px 12px 6px;
       background: var(--menu);
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       box-shadow: var(--shadow-menu);
     }
 
     .stops {
-      position: relative;
       width: 190px;
       height: 240px;
     }
 
     .stop {
-      position: absolute;
       left: 0;
       right: 0;
       height: 24px;
@@ -168,7 +182,7 @@
       align-items: center;
       gap: 10px;
       padding: 0 8px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       color: var(--tx);
       font-size: 13px;
       white-space: nowrap;

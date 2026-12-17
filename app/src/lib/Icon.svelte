@@ -52,6 +52,7 @@
 
 <svg
   class="ic"
+  data-part="icon"
   width={px}
   height={px}
   viewBox="0 0 20 20"

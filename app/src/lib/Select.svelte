@@ -157,6 +157,7 @@
   bind:this={button}
   {id}
   type="button"
+  data-part="select"
   class="sel {extra}"
   class:open
   class:invalid
@@ -170,13 +171,14 @@
   onclick={() => (open ? hide() : void show())}
   onkeydown={buttonKey}
 >
-  {@render lead?.()}<span class="txt">{text}</span><Icon name="chev" size={12} />
+  {@render lead?.()}<span class="txt" data-part="select-text">{text}</span><Icon name="chev" size={12} />
 </button>
 
 <div
   bind:this={list}
   id="{uid}-list"
   class="list"
+  data-part="select-menu"
   popover="auto"
   role="listbox"
   tabindex="-1"
@@ -190,6 +192,7 @@
     <div
       id="{uid}-o{i}"
       class="opt"
+      data-part="select-option"
       class:on={i === index}
       class:active={open && i === active}
       role="option"
@@ -209,6 +212,16 @@
 </div>
 
 <style>
+  @layer base {
+    /* Placed by script (left, top) over its button, scrolled by script to
+       the chosen entry. */
+    .list {
+      position: fixed !important;
+      inset: auto !important;
+      overflow-y: auto !important;
+    }
+  }
+
   @layer windows11 {
     .sel {
       height: 32px;
@@ -222,7 +235,7 @@
       border: 1px solid var(--ctl-line);
       border-top-color: var(--ctl-top);
       border-bottom-color: var(--ctl-bottom);
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       font-size: 14px;
       text-align: left;
       white-space: nowrap;
@@ -256,16 +269,13 @@
     /* The list: a flyout of Windows 11, corner of 8 px, its entries of
        32 px with the corner of 4 px. */
     .list {
-      position: fixed;
-      inset: auto;
       margin: 0;
       max-height: calc(100vh - 16px);
-      overflow-y: auto;
       padding: 4px 0;
       background: var(--menu);
       color: var(--tx);
       border: 1px solid var(--card-line);
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       box-shadow: var(--shadow-menu);
       font-size: 14px;
     }
@@ -281,7 +291,7 @@
       align-items: center;
       margin: 2px 4px;
       padding: 0 12px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       white-space: nowrap;
       cursor: default;
     }

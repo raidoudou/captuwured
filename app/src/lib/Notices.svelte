@@ -25,14 +25,19 @@
 </script>
 
 {#each notices as notice (notice.key)}
-  <div class="notice" class:danger={notice.tone === 'danger'} role={notice.tone === 'danger' ? 'alert' : 'status'}>
+  <div
+    class="notice"
+    class:danger={notice.tone === 'danger'}
+    role={notice.tone === 'danger' ? 'alert' : 'status'}
+    data-part="notice"
+  >
     <Icon name={notice.tone === 'danger' ? 'warn' : 'info'} />
-    <div class="body">
-      {#if notice.title}<b>{notice.title}</b>{/if}
+    <div class="body" data-part="notice-body">
+      {#if notice.title}<b data-part="notice-title">{notice.title}</b>{/if}
       {#if notice.text}{notice.text}{/if}
-      {#if notice.detail}<span class="detail">{notice.detail}</span>{/if}
+      {#if notice.detail}<span class="detail" data-part="notice-detail">{notice.detail}</span>{/if}
       {#if notice.lines?.length}
-        <ul>
+        <ul data-part="notice-lines">
           {#each notice.lines as line, i (i)}<li><span class="name">{line.name}</span> : <span class="reason">{line.reason}</span></li>{/each}
         </ul>
       {/if}
@@ -41,7 +46,7 @@
       <button class="btn" onclick={notice.action.run}>{notice.action.label}</button>
     {/if}
     {#if notice.dismiss}
-      <button class="btn ghost close" aria-label={t('common.close')} onclick={notice.dismiss}><Icon name="x" size={14} /></button>
+      <button class="btn ghost close" data-part="notice-close" aria-label={t('common.close')} onclick={notice.dismiss}><Icon name="x" size={14} /></button>
     {/if}
   </div>
 {/each}

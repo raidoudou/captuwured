@@ -115,48 +115,50 @@
   {@const status = shareStatus(share)}
   {@const item = media.get(share.media_id)}
   {@const sending = (share.stage === 'copying' || share.stage === 'uploading') && !share.waits_for_game}
-  <div class="it">
-    <span class="mini">{#if item}<img src={thumbUrl(item)} alt="" loading="lazy" draggable="false" />{/if}</span>
-    <div class="n" title={share.media_name}>{stem(share.media_name)}</div>
-    <span class="act">
+  <div class="it" data-part="share-item">
+    <span class="mini" data-part="share-thumb">{#if item}<img src={thumbUrl(item)} alt="" loading="lazy" draggable="false" />{/if}</span>
+    <div class="n" data-part="share-name" title={share.media_name}>{stem(share.media_name)}</div>
+    <span class="act" data-part="share-actions">
       {#if share.stage === 'done' && share.destination === 'discord'}
-        <button class="btn ghost ib" title={t('shares.copy_again')} aria-label={t('shares.copy_again')} onclick={() => oncopy(share)}
+        <button class="btn ghost ib" data-part="share-action" title={t('shares.copy_again')} aria-label={t('shares.copy_again')} onclick={() => oncopy(share)}
           ><Icon name="copy" size={14} /></button
         >
       {:else if share.stage === 'done' && share.url}
-        <button class="btn ghost ib" title={t('library.action.copy_link')} aria-label={t('library.action.copy_link')} onclick={() => oncopy(share)}
+        <button class="btn ghost ib" data-part="share-action" title={t('library.action.copy_link')} aria-label={t('library.action.copy_link')} onclick={() => oncopy(share)}
           ><Icon name="link" size={14} /></button
         >
       {/if}
       {#if share.stage === 'failed' || share.stage === 'cancelled'}
-        <button class="btn ghost ib" title={t('common.retry')} aria-label={t('common.retry')} onclick={() => onretry(share)}
+        <button class="btn ghost ib" data-part="share-action" title={t('common.retry')} aria-label={t('common.retry')} onclick={() => onretry(share)}
           ><Icon name="retry" size={14} /></button
         >
       {:else if isOpen(share.stage) && share.next_try_ms !== null}
-        <button class="btn ghost ib" title={t('shares.retry_now')} aria-label={t('shares.retry_now')} onclick={() => onretry(share)}
+        <button class="btn ghost ib" data-part="share-action" title={t('shares.retry_now')} aria-label={t('shares.retry_now')} onclick={() => onretry(share)}
           ><Icon name="retry" size={14} /></button
         >
       {/if}
       {#if isOpen(share.stage)}
-        <button class="btn ghost ib" title={t('common.cancel')} aria-label={t('common.cancel')} onclick={() => oncancel(share)}
+        <button class="btn ghost ib" data-part="share-action" title={t('common.cancel')} aria-label={t('common.cancel')} onclick={() => oncancel(share)}
           ><Icon name="x" size={14} /></button
         >
       {/if}
       <button
         class="btn ghost ib"
+        data-part="share-action"
         title={t('shares.show_in_library')}
         aria-label={t('shares.show_in_library')}
         onclick={() => onshow(share)}><Icon name="lib" size={14} /></button
       >
     </span>
-    <div class="st" class:ok={status.tone === 'ok'} class:ko={status.tone === 'ko'}>
-      <span class="dest"><Icon name={destinationIcon(share.destination)} size={12} />{share.destination_label}</span>
+    <div class="st" data-part="share-status" class:ok={status.tone === 'ok'} class:ko={status.tone === 'ko'}>
+      <span class="dest" data-part="share-destination"><Icon name={destinationIcon(share.destination)} size={12} />{share.destination_label}</span>
       <span class="sep" aria-hidden="true">·</span>
-      <span class="txt" title={status.text}>{status.text}</span>
+      <span class="txt" data-part="share-status-text" title={status.text}>{status.text}</span>
     </div>
     {#if sending}
       <div
         class="bar"
+        data-part="share-progress"
         role="progressbar"
         aria-label={t('shares.progress')}
         aria-valuenow={Math.round(share.progress * 100)}
@@ -170,46 +172,48 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<aside class="panel shares-panel" aria-labelledby="shares-t" bind:this={panel} onkeydown={keydown}>
-  <header>
-    <h2 id="shares-t" class="display" tabindex="-1" bind:this={heading}>{t('shares.title')}</h2>
+<aside class="panel shares-panel" data-part="shares-panel" aria-labelledby="shares-t" bind:this={panel} onkeydown={keydown}>
+  <header data-part="shares-header">
+    <h2 id="shares-t" class="display" data-part="shares-title" tabindex="-1" bind:this={heading}>{t('shares.title')}</h2>
     <button
       class="btn ghost x"
+      data-part="shares-close"
       bind:this={closeButton}
       title={t('common.with_shortcut', { label: t('common.close'), shortcut: t('common.key.escape') })}
       aria-label={t('shares.close')}
       onclick={onclose}><Icon name="x" size={14} /></button
     >
   </header>
-  <div class="pl">
+  <div class="pl" data-part="shares-list">
     {#if parts.open.length}
-      <h3 class="grp">{t('shares.open')}</h3>
+      <h3 class="grp" data-part="shares-group-title">{t('shares.open')}</h3>
       {#each parts.open as share (share.id)}{@render line(share)}{/each}
     {/if}
     {#if parts.recent.length}
-      <h3 class="grp">{t('shares.recent')}</h3>
+      <h3 class="grp" data-part="shares-group-title">{t('shares.recent')}</h3>
       {#each parts.recent as share (share.id)}{@render line(share)}{/each}
     {/if}
     {#if !shares.length}
-      <div class="empty">{t('shares.empty')}</div>
+      <div class="empty" data-part="shares-empty">{t('shares.empty')}</div>
     {/if}
   </div>
-  <footer>
-    <p class="note">{t('shares.resume_note')}</p>
+  <footer data-part="shares-footer">
+    <p class="note" data-part="shares-note">{t('shares.resume_note')}</p>
     {#if confirming}
-      <div class="confirm" role="group" aria-labelledby="shares-confirm">
+      <div class="confirm" data-part="shares-confirm" role="group" aria-labelledby="shares-confirm">
         <p id="shares-confirm">{t('shares.clear_history.confirm')}</p>
-        <div class="actions">
+        <div class="actions" data-part="shares-actions">
           <button class="btn danger" disabled={clearing} onclick={(e) => void clear('history', e.currentTarget)}>{t('shares.clear_history.yes')}</button>
           <button class="btn" bind:this={cancelButton} disabled={clearing} onclick={() => void keepHistory()}>{t('common.cancel')}</button>
         </div>
       </div>
     {:else}
-      <div class="actions">
+      <div class="actions" data-part="shares-actions">
         <!-- aria-disabled, not disabled, while clearing: a disabled button
              drops the focus to <body> (the `clearing` guard refuses the click). -->
         <button
           class="btn"
+          data-part="shares-remove-unavailable"
           bind:this={unavailableButton}
           disabled={counts.history === 0}
           aria-disabled={clearing}
@@ -217,23 +221,29 @@
         >
         <button
           class="btn ghost danger-text"
+          data-part="shares-clear-history"
           bind:this={historyButton}
           disabled={clearing || counts.history === 0}
           onclick={() => void askHistory()}>{t('shares.clear_history')}</button
         >
       </div>
     {/if}
-    <p class="said" role="status">{said === null ? '' : said === 0 ? t('shares.removed_none') : tn('shares.removed', said)}</p>
+    <p class="said" data-part="shares-message" role="status">{said === null ? '' : said === 0 ? t('shares.removed_none') : tn('shares.removed', said)}</p>
     {#if failure}
-      <p class="error" role="alert">{failure}</p>
+      <p class="error" data-part="shares-error" role="alert">{failure}</p>
     {/if}
   </footer>
 </aside>
 
 <style>
+  @layer base {
+    .panel {
+      position: fixed !important;
+    }
+  }
+
   @layer windows11 {
     .panel {
-      position: fixed;
       top: 56px;
       right: 8px;
       bottom: 8px;
@@ -245,7 +255,7 @@
       background: var(--menu);
       color: var(--tx);
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       box-shadow: var(--shadow-menu);
       font-size: 13px;
       overflow: hidden;

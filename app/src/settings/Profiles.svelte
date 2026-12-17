@@ -51,7 +51,7 @@
 </script>
 
 {#if loadError}
-  <div class="msg danger" role="alert">
+  <div class="msg danger" role="alert" data-part="settings-message">
     <Icon name="warn" size={14} />
     <span class="grow"><b>{t('settings.profiles.unavailable')}</b> <span class="detail">{loadError}</span></span>
     <button class="btn" onclick={load}>{t('common.retry')}</button>
@@ -59,7 +59,7 @@
 {/if}
 
 {#if warnings.length}
-  <div class="msg danger" role="alert">
+  <div class="msg danger" role="alert" data-part="settings-message">
     <Icon name="warn" size={14} />
     <span class="grow">
       <b>{t('settings.profiles.problems.title')}</b>
@@ -77,8 +77,8 @@
   </div>
 {/if}
 
-<div class="gm">
-  <span class="ini" aria-hidden="true">{t('settings.profiles.default.initials')}</span>
+<div class="gm" data-part="default-profile">
+  <span class="ini" aria-hidden="true" data-part="default-profile-badge">{t('settings.profiles.default.initials')}</span>
   <span class="who">
     <span class="name">{t('settings.profiles.default.name')}</span>
     <span class="exe">{t('settings.profiles.default.where')}</span>
@@ -92,7 +92,7 @@
   <button class="btn ghost" onclick={ondefault}>{t('settings.profiles.default.edit')}</button>
 </div>
 
-<div class="games">
+<div class="games" data-part="games-link">
   <span class="who">
     <span class="title">{t('settings.profiles.games.title')}</span>
     <span class="desc">{t('settings.profiles.games.text')}</span>

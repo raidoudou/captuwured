@@ -39,16 +39,16 @@
   })
 </script>
 
-<h2 class="label">{t('settings.appearance.theme')}</h2>
+<h2 class="label" data-part="settings-group-title">{t('settings.appearance.theme')}</h2>
 <ThemeGrid {list} bind:value={form.theme} />
 
-<h2 class="label">{t('settings.appearance.style')}</h2>
-<div class="styles" role="radiogroup" aria-label={t('settings.appearance.style')}>
-  <div class="tile on">
-    <button class="pick" role="radio" aria-checked="true">
+<h2 class="label" data-part="settings-group-title">{t('settings.appearance.style')}</h2>
+<div class="styles" role="radiogroup" aria-label={t('settings.appearance.style')} data-part="style-grid">
+  <div class="tile on" data-part="style-tile">
+    <button class="pick" role="radio" aria-checked="true" data-part="style-tile-pick">
       {#if shown}<MiniApp tokens={shown} />{/if}
-      <span class="name"
-        >{t('settings.appearance.windows11')}<span class="check"
+      <span class="name" data-part="style-tile-name"
+        >{t('settings.appearance.windows11')}<span class="check" data-part="style-tile-check"
           ><Icon name="check" size={12} /><span class="visually-hidden">{t('settings.appearance.chosen')}</span></span
         ></span
       >
@@ -92,7 +92,7 @@
       background: transparent;
       color: var(--tx);
       text-align: left;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
     }
 
     .pick:focus-visible {

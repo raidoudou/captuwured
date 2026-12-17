@@ -28,17 +28,17 @@
   } = $props()
 </script>
 
-<div class="row" class:invalid={!!error} class:with-icon={!!icon}>
-  {#if icon}<span class="lead"><Icon name={icon} /></span>{/if}
-  <div class="text">
-    <label class="title" id="{id}-t" for={id}>{title}</label>
-    {#if description}<div class="desc" id="{id}-d">{description}</div>{/if}
-    <div class="error" id="{id}-e" aria-live="polite">
+<div class="row" class:invalid={!!error} class:with-icon={!!icon} data-part="setting-row">
+  {#if icon}<span class="lead" data-part="setting-icon"><Icon name={icon} /></span>{/if}
+  <div class="text" data-part="setting-text">
+    <label class="title" id="{id}-t" for={id} data-part="setting-title">{title}</label>
+    {#if description}<div class="desc" id="{id}-d" data-part="setting-description">{description}</div>{/if}
+    <div class="error" id="{id}-e" aria-live="polite" data-part="setting-error">
       {#if error}<Icon name="warn" size={13} />{error}{/if}
     </div>
   </div>
-  <div class="control">{@render children()}</div>
-  {#if below}<div class="below">{@render below()}</div>{/if}
+  <div class="control" data-part="setting-control">{@render children()}</div>
+  {#if below}<div class="below" data-part="setting-below">{@render below()}</div>{/if}
 </div>
 
 <style>
@@ -52,7 +52,7 @@
       padding: 12px 16px;
       background: var(--card);
       border: 1px solid var(--card-line);
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       margin-bottom: 4px;
     }
 

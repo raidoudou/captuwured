@@ -30,14 +30,15 @@
   }
 </script>
 
-<div class="grid" role="radiogroup" aria-label={t('settings.appearance.theme')}>
+<div class="grid" role="radiogroup" aria-label={t('settings.appearance.theme')} data-part="theme-grid">
   {#each list as family, index (family.key)}
     {@const on = selected?.index === index}
     {@const only = modeLabel(family)}
-    <div class="tile" class:on>
+    <div class="tile" class:on data-part="theme-tile">
       <button
         bind:this={tiles[index]}
         class="pick"
+        data-part="theme-tile-pick"
         role="radio"
         aria-checked={on}
         tabindex={index === current ? 0 : -1}
@@ -45,24 +46,25 @@
         onkeydown={(e) => keydown(e, index)}
         onfocus={() => (focusIndex = index)}
       >
-        <span class="pair">
+        <span class="pair" data-part="theme-tile-previews">
           {#if family.modes.light}<MiniApp tokens={family.modes.light} />{/if}
           {#if family.modes.dark}<MiniApp tokens={family.modes.dark} />{/if}
         </span>
-        <span class="name"
-          >{family.name}{#if family.addon}<span class="tag">{t('settings.appearance.addon')}</span>{/if}{#if on}<span
-              class="check"><Icon name="check" size={12} /><span class="visually-hidden">{t('settings.appearance.chosen')}</span></span
+        <span class="name" data-part="theme-tile-name"
+          >{family.name}{#if family.addon}<span class="tag" data-part="theme-tile-tag">{t('settings.appearance.addon')}</span>{/if}{#if on}<span
+              class="check" data-part="theme-tile-check"><Icon name="check" size={12} /><span class="visually-hidden">{t('settings.appearance.chosen')}</span></span
             >{/if}</span
         >
       </button>
       {#if only}
-        <span class="only">{only}</span>
+        <span class="only" data-part="theme-tile-mode-only">{only}</span>
       {:else}
         <!-- The mode of the tile: its own buttons, in the tab order of the
              tile chosen only (the others are reached by the arrows). -->
-        <div class="seg" role="group" aria-label={t('settings.appearance.modes')}>
+        <div class="seg" role="group" aria-label={t('settings.appearance.modes')} data-part="theme-tile-modes">
           {#each ['light', 'dark'] as const as mode (mode)}
             <button
+              data-part="theme-tile-mode"
               class:on={on && selected?.mode === mode}
               aria-pressed={on && selected?.mode === mode}
               tabindex={on ? 0 : -1}
@@ -107,7 +109,7 @@
       background: transparent;
       color: var(--tx);
       text-align: left;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
     }
 
     .pick:focus-visible {
@@ -130,7 +132,7 @@
 
     .tag {
       padding: 0 6px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       background: var(--ctl);
       color: var(--mut);
       font-size: 11px;
@@ -147,7 +149,7 @@
       display: flex;
       gap: 2px;
       padding: 2px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       background: var(--ctl);
     }
 

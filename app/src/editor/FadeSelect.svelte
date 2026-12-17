@@ -22,7 +22,7 @@
   let fade = $derived(edit.fade_in_ms)
 </script>
 
-<span class="opt" id="{uid}-fade">{t('editor.fade.label')}</span>
+<span class="opt" data-part="fade-label" id="{uid}-fade">{t('editor.fade.label')}</span>
 <Select class="fade" labelledby="{uid}-fade" value={fade} options={fades} onchange={(ms) => oncommit(setFades(edit, ms))} />
 
 <style>

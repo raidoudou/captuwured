@@ -89,30 +89,31 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <article
   class="card"
+  data-part="toast"
   class:error={card.error}
   class:passive
   onmouseenter={enter}
   onmouseleave={leave}
   aria-live={card.error ? 'assertive' : 'polite'}
 >
-  <header>
-    <span class="ic"><Icon name={icon} size={16} /></span>
-    <div class="text">
-      <strong>{card.title}</strong>
-      <span class="body" title={card.body}>{card.body}</span>
+  <header data-part="toast-header">
+    <span class="ic" data-part="toast-icon"><Icon name={icon} size={16} /></span>
+    <div class="text" data-part="toast-text">
+      <strong data-part="toast-title">{card.title}</strong>
+      <span class="body" data-part="toast-body" title={card.body}>{card.body}</span>
     </div>
-    <button class="close" aria-label={t('app.toast.close')} onclick={() => ondismiss(card.id)}>
+    <button class="close" data-part="toast-close" aria-label={t('app.toast.close')} onclick={() => ondismiss(card.id)}>
       <Icon name="x" size={12} />
     </button>
   </header>
 
   {#if card.media}
-    <div class="media">
+    <div class="media" data-part="toast-media">
       {#if item}
-        <button class="thumb" aria-label={t('shares.show_in_library')} onclick={() => act(() => libraryShow(item.id))}>
+        <button class="thumb" data-part="toast-thumb" aria-label={t('shares.show_in_library')} onclick={() => act(() => libraryShow(item.id))}>
           <img src={thumbUrl(item)} alt="" />
         </button>
-        <div class="actions">
+        <div class="actions" data-part="toast-actions">
           <button aria-label={t('library.action.open')} title={t('library.action.open')} onclick={() => act(() => libraryOpen(item.id))}>
             <Icon name="open" size={16} />
           </button>
@@ -136,15 +137,22 @@
           </button>
         </div>
       {:else}
-        <div class="thumb pending"></div>
+        <div class="thumb pending" data-part="toast-thumb-pending"></div>
       {/if}
     </div>
   {/if}
 
-  <div class="time"><div class="bar" bind:this={bar}></div></div>
+  <div class="time" data-part="toast-timer"><div class="bar" data-part="toast-timer-bar" bind:this={bar}></div></div>
 </article>
 
 <style>
+  /* The script runs the bar down with `scaleX`, from its left end. */
+  @layer base {
+    .bar {
+      transform-origin: left !important;
+    }
+  }
+
   @layer windows11 {
     .card {
       position: relative;
@@ -152,7 +160,7 @@
       background: var(--card);
       color: var(--tx);
       border: 1px solid var(--line-strong);
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       box-shadow: var(--shadow-menu);
     }
 
@@ -309,7 +317,6 @@
     .bar {
       height: 100%;
       background: var(--acc);
-      transform-origin: left;
     }
 
     .error .bar {

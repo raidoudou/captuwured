@@ -54,15 +54,15 @@
   }
 </script>
 
-<div class="card">
-  <div class="head">
+<div class="card" data-part="exclusions">
+  <div class="head" data-part="exclusions-header">
     <span class="title" id="exclude-t">{t('settings.detection.title')}</span>
     <span class="desc" id="exclude-d">{t('settings.detection.description')}</span>
   </div>
   {#if exclude.length}
-    <ul class="excluded" aria-labelledby="exclude-t">
+    <ul class="excluded" aria-labelledby="exclude-t" data-part="exclusions-list">
       {#each exclude as exe, i (i)}
-        <li>
+        <li data-part="exclusions-item">
           <span class="exe">{exe}</span>
           <!-- An edit of the form, undone until « Save »: no confirmation. ui-craft-detect-ignore-next-line -->
           <button class="btn ghost" aria-label={t('settings.detection.remove_label', { exe })} onclick={() => remove(i)}><Icon name="x" size={14} />{t('settings.detection.remove')}</button>
@@ -70,9 +70,9 @@
       {/each}
     </ul>
   {:else}
-    <p class="empty">{t('settings.detection.empty')}</p>
+    <p class="empty" data-part="exclusions-empty">{t('settings.detection.empty')}</p>
   {/if}
-  <form class="add" onsubmit={add}>
+  <form class="add" onsubmit={add} data-part="exclusions-add">
     <input
       bind:this={input}
       class="fld"
@@ -87,7 +87,7 @@
       ><Icon name="plus" size={14} />{t('settings.detection.add')}</button
     >
   </form>
-  <div class="more">
+  <div class="more" data-part="exclusions-more">
     <button class="btn" bind:this={runningButton} aria-haspopup="dialog" onclick={() => (running = true)}
       ><Icon name="game" size={14} />{t('settings.detection.running')}</button
     >

@@ -859,11 +859,11 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="win">
-  <header class="tb">
-    <h1 class="display t">{t('editor.title')}</h1>
-    {#if shot !== null && shotName}<span class="sep" aria-hidden="true">—</span><span class="file">{shotName}</span>
-    {:else if view}<span class="sep" aria-hidden="true">—</span><span class="file">{view.item.name}</span>{/if}
+<div class="win" data-part="editor">
+  <header class="tb" data-part="editor-header">
+    <h1 class="display t" data-part="editor-title">{t('editor.title')}</h1>
+    {#if shot !== null && shotName}<span class="sep" aria-hidden="true">—</span><span class="file" data-part="editor-file">{shotName}</span>
+    {:else if view}<span class="sep" aria-hidden="true">—</span><span class="file" data-part="editor-file">{view.item.name}</span>{/if}
   </header>
 
   {#if shot !== null}
@@ -873,7 +873,7 @@
   {:else if view && edit && player}
     {@const shown = view}
     {@const state = edit}
-    <div class="body">
+    <div class="body" data-part="editor-body">
       <Toolbar
         kind={state.format.kind}
         width={shown.width}
@@ -913,7 +913,7 @@
       />
 
       {#if exportOpen}
-        <div class="export">
+        <div class="export" data-part="export-popover">
           <ExportPanel
             view={shown}
             {presets}
@@ -954,10 +954,10 @@
         </div>
       {/if}
 
-      {#if notices.length > 0}<div class="notices"><Notices {notices} /></div>{/if}
+      {#if notices.length > 0}<div class="notices" data-part="editor-notices"><Notices {notices} /></div>{/if}
 
-      <div class="view">
-        <div class="picture">
+      <div class="view" data-part="editor-view">
+        <div class="picture" data-part="editor-picture">
           {#key view}
             <Preview view={shown} {player} format={state.format} look={lookCss}>
               {#snippet overlay({ width, height, video })}
@@ -991,7 +991,7 @@
               {/snippet}
             </Preview>
           {/key}
-          {#if looked}<p class="approx">{t('editor.look.note')}</p>{/if}
+          {#if looked}<p class="approx" data-part="look-note">{t('editor.look.note')}</p>{/if}
         </div>
         {#if lookOpen}
           <LookPanel
@@ -1019,9 +1019,10 @@
         {/if}
       </div>
 
-      <div class="ctrl">
+      <div class="ctrl" data-part="play-bar">
         <button
           class="play"
+          data-part="play-button"
           aria-label={playing ? t('editor.pause') : t('editor.play')}
           title={t('common.with_shortcut', {
             label: playing ? t('editor.pause') : t('editor.play'),
@@ -1031,7 +1032,7 @@
         >
           <Icon name={playing ? 'pause' : 'play'} size={14} />
         </button>
-        <span class="tc">
+        <span class="tc" data-part="timecode">
           {formatClock(outputMsIn(ranges, position, spans))} / {formatClock(total)}{#if changed}&nbsp;{t(changed === 'cuts' ? 'editor.after_cuts' : changed === 'speed' ? 'editor.after_speed' : 'editor.after_cuts_speed')}{/if}
         </span>
         <span class="grow"></span>
@@ -1042,7 +1043,7 @@
         {/if}
         {#if headFrom !== null}
           {@const from = headFrom}
-          <span class="lbl-sm" aria-hidden="true">{t('editor.speed.label')}</span>
+          <span class="lbl-sm" data-part="speed-label" aria-hidden="true">{t('editor.speed.label')}</span>
           <Select
             class="sm"
             label={t('editor.speed.aria', { from: formatClock(from) })}
@@ -1055,6 +1056,7 @@
           {@const index = selected}
           <button
             class="btn sm"
+            data-part="piece-action"
             class:pri={!piece.removed}
             title={t('common.key.delete')}
             onclick={() => toggle(index)}
@@ -1062,18 +1064,18 @@
             {pieceAction}
           </button>
         {/if}
-        <button class="btn sm" title="S" onclick={() => edit && commit(splitAt(edit, position))}>
+        <button class="btn sm" data-part="split-here" title="S" onclick={() => edit && commit(splitAt(edit, position))}>
           <Icon name="scissors" size={14} />{t('editor.split_here')}
         </button>
-        <button class="btn sm" title="I" onclick={() => moveStart(position)}>
+        <button class="btn sm" data-part="start-here" title="I" onclick={() => moveStart(position)}>
           <Icon name="mark-in" size={14} />{t('editor.start_here')}
         </button>
-        <button class="btn sm" title="O" onclick={() => moveEnd(position)}>
+        <button class="btn sm" data-part="end-here" title="O" onclick={() => moveEnd(position)}>
           {t('editor.end_here')}<Icon name="mark-out" size={14} />
         </button>
       </div>
 
-      <div class="track-grid">
+      <div class="track-grid" data-part="timeline-row">
         <span></span>
         <Timeline
           duration={shown.duration_ms}
@@ -1094,7 +1096,7 @@
       {/if}
     </div>
   {:else}
-    <div class="empty">
+    <div class="empty" data-part="editor-empty">
       {#if error}
         <p class="error" role="alert">{error}</p>
       {:else if loading}

@@ -111,6 +111,7 @@
 
 <div
   class="status"
+  data-part="export-status"
   class:danger={event.phase === 'failed'}
   role={event.phase === 'failed' ? 'alert' : 'status'}
   aria-live="polite"
@@ -122,7 +123,7 @@
     <button class="btn sm" onclick={oncancel}>{t('common.cancel')}</button>
   {:else if event.phase === 'running'}
     <span class="text">{label}</span>
-    <progress max="100" value={percent} aria-label={t('editor.status.progress')}></progress>
+    <progress data-part="export-progress" max="100" value={percent} aria-label={t('editor.status.progress')}></progress>
     <span class="pct">{formatNumber(percent / 100, { style: 'percent' })}</span>
     <button class="btn sm" onclick={oncancel}>{t('common.cancel')}</button>
   {:else if event.phase === 'done'}
@@ -154,6 +155,7 @@
 {#if offer !== null && (shareInfo || line)}
   <div
     class="status share"
+    data-part="export-share-status"
     class:danger={!shareInfo && line?.tone === 'ko'}
     role={!shareInfo && line?.tone === 'ko' ? 'alert' : 'status'}
     aria-live="polite"
@@ -172,7 +174,7 @@
       {/if}
       <span class="text" title={line.text}>{line.text}</span>
       {#if line.progress !== null}
-        <progress max="100" value={Math.round(line.progress * 100)} aria-label={t('editor.status.share_progress')}></progress>
+        <progress data-part="export-share-progress" max="100" value={Math.round(line.progress * 100)} aria-label={t('editor.status.share_progress')}></progress>
       {/if}
       {#if line.open}
         <button class="btn sm ghost" onclick={() => cancelShare(shareId)}>{t('common.cancel')}</button>
@@ -180,7 +182,7 @@
     {/if}
   </div>
 {/if}
-{#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+{#if problem}<p class="problem" data-part="export-problem" role="alert">{problem}</p>{/if}
 
 <style>
   @layer windows11 {

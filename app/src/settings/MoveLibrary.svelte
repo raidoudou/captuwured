@@ -43,9 +43,9 @@
   }
 </script>
 
-<section class="move" aria-labelledby="move-t">
+<section class="move" aria-labelledby="move-t" data-part="library-move">
   {#if !report}
-    <div class="head">
+    <div class="head" data-part="library-move-header">
       <Icon name="folder" />
       <h2 id="move-t">{t('settings.move.title')}</h2>
       <span class="count"
@@ -56,6 +56,7 @@
     </div>
     <div
       class="bar"
+      data-part="library-move-progress"
       role="progressbar"
       aria-labelledby="move-t"
       aria-valuemin="0"
@@ -69,7 +70,7 @@
     {/if}
     <p class="note">{t('settings.move.note')}</p>
   {:else}
-    <div class="head" class:failed={report.failed.length > 0 || report.source_kept.length > 0}>
+    <div class="head" class:failed={report.failed.length > 0 || report.source_kept.length > 0} data-part="library-move-header">
       <Icon name={report.failed.length || report.source_kept.length ? 'warn' : 'check'} />
       <h2 id="move-t">
         {tn('settings.move.moved', report.moved.length)}{report.failed.length
@@ -82,7 +83,7 @@
       <p class="sub">
         {from ? t('settings.move.left_in', { folder: from }) : t('settings.move.left_in_unknown')}
       </p>
-      <ul>
+      <ul data-part="library-move-list">
         {#each report.failed as [path, reason] (path)}
           <li>
             <span class="name" title={path}>{fileName(path)}</span>{t('common.colon')}<span class="reason">{reason}</span>
@@ -92,12 +93,12 @@
     {/if}
     {#if report.source_kept.length}
       <p class="sub">{t('settings.move.kept')}</p>
-      <ul>
+      <ul data-part="library-move-list">
         {#each report.source_kept as path (path)}<li><span class="name">{path}</span></li>{/each}
       </ul>
     {/if}
     {#if report.failed.length}
-      <div class="actions">
+      <div class="actions" data-part="library-move-actions">
         <button class="btn" onclick={revealOld}><Icon name="folder" size={14} />{t('settings.move.open_old')}</button>
         <span class="err" aria-live="polite">{revealError ?? ''}</span>
       </div>
@@ -111,6 +112,12 @@
 </section>
 
 <style>
+  @layer base {
+    ul {
+      overflow: auto !important;
+    }
+  }
+
   @layer windows11 {
     .move {
       margin: 8px 32px 0;
@@ -185,7 +192,6 @@
       margin: 4px 0 0;
       padding-left: 18px;
       max-height: 160px;
-      overflow: auto;
     }
 
     .name {

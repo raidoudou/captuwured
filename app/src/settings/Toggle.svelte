@@ -6,8 +6,8 @@
   let { id, checked = $bindable(), disabled = false }: { id: string; checked: boolean; disabled?: boolean } = $props()
 </script>
 
-<span class="state" aria-hidden="true">{checked ? t('common.on') : t('common.off')}</span>
-<input type="checkbox" role="switch" class="tg" {id} {disabled} bind:checked aria-describedby="{id}-d {id}-e" />
+<span class="state" aria-hidden="true" data-part="toggle-state">{checked ? t('common.on') : t('common.off')}</span>
+<input type="checkbox" role="switch" class="tg" data-part="toggle" {id} {disabled} bind:checked aria-describedby="{id}-d {id}-e" />
 
 <style>
   @layer windows11 {

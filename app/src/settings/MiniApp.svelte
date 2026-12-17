@@ -9,6 +9,7 @@
 
 <div
   class="mini"
+  data-part="mini-app"
   aria-hidden="true"
   style:--m-bg={tokens['--mica']}
   style:--m-main={tokens['--main'] ?? tokens['--mica']}
@@ -29,7 +30,7 @@
       height: 64px;
       display: flex;
       overflow: hidden;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       background: var(--m-bg);
       border: 1px solid var(--m-line);
     }

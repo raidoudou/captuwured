@@ -157,11 +157,12 @@
   }
 </script>
 
-<div class="ov" style:width="{width}px" style:height="{height}px">
+<div class="ov" data-part="frame-overlay" style:width="{width}px" style:height="{height}px">
   {#if format.kind === 'vertical_blur' && video}
     <!-- As strong as the export's (`avgblur` 10 twice at 270 px wide): about 3 % of the width. -->
     <canvas
       class="blur"
+      data-part="frame-blur"
       width="90"
       height="160"
       style:filter="blur({Math.max(2, width * 0.03)}px)"
@@ -171,6 +172,7 @@
   {:else if frame}
     <div
       class="vframe"
+      data-part="vertical-frame"
       class:moving={sliding !== null}
       style:left={px(frame.x)}
       style:top={px(frame.y)}
@@ -193,6 +195,7 @@
   {:else if shown}
     <div
       class="crop"
+      data-part="crop-frame"
       class:editing={draft !== null}
       style:left={px(shown.x)}
       style:top={px(shown.y)}
@@ -202,6 +205,7 @@
       {#if draft}
         <button
           class="body"
+          data-part="crop-move"
           aria-label={t('editor.frame.crop', { size: `${draft.w}×${draft.h}` })}
           onpointerdown={(e) => grabCrop(e, 'move')}
           onpointermove={pullCrop}
@@ -209,11 +213,12 @@
           onpointercancel={() => (pull = null)}
           onkeydown={(e) => cropKey(e, 'move')}
         ></button>
-        <span class="third v1"></span><span class="third v2"></span><span class="third h1"></span><span class="third h2"></span>
+        <span class="third v1" data-part="crop-third"></span><span class="third v2" data-part="crop-third"></span><span class="third h1" data-part="crop-third"></span><span class="third h2" data-part="crop-third"></span>
         {#each GRIPS as grip (grip)}
           {#if grip === 'se'}
             <button
               class="grip se"
+              data-part="crop-grip"
               aria-label={t('editor.frame.corner')}
               onpointerdown={(e) => grabCrop(e, grip)}
               onpointermove={pullCrop}
@@ -224,6 +229,7 @@
           {:else}
             <div
               class="grip {grip}"
+              data-part="crop-grip"
               aria-hidden="true"
               onpointerdown={(e) => grabCrop(e, grip)}
               onpointermove={pullCrop}
@@ -232,23 +238,64 @@
             ></div>
           {/if}
         {/each}
-        <span class="size" aria-hidden="true">{draft.w}×{draft.h}</span>
+        <span class="size" data-part="crop-size" aria-hidden="true">{draft.w}×{draft.h}</span>
       {/if}
     </div>
   {/if}
 </div>
 
 <style>
-  @layer windows11 {
+  /* The frames the script places and drags, and what lets the clicks
+     through to the video. */
+  @layer base {
     .ov {
-      position: relative;
-      overflow: hidden;
-      pointer-events: none;
+      position: relative !important;
+      overflow: hidden !important;
+      pointer-events: none !important;
     }
 
     .blur {
-      position: absolute;
-      inset: 0;
+      position: absolute !important;
+      inset: 0 !important;
+    }
+
+    .vframe,
+    .crop {
+      position: absolute !important;
+    }
+
+    .vframe {
+      pointer-events: auto !important;
+      touch-action: none !important;
+    }
+
+    .crop.editing {
+      pointer-events: auto !important;
+    }
+
+    .body {
+      position: absolute !important;
+      inset: 0 !important;
+      touch-action: none !important;
+    }
+
+    .third {
+      position: absolute !important;
+      pointer-events: none !important;
+    }
+
+    .grip {
+      position: absolute !important;
+      touch-action: none !important;
+    }
+
+    .size {
+      pointer-events: none !important;
+    }
+  }
+
+  @layer windows11 {
+    .blur {
       width: 100%;
       height: 100%;
       /* The blurred edges stay outside the box. */
@@ -257,15 +304,12 @@
 
     .vframe,
     .crop {
-      position: absolute;
       border: 2px solid var(--acc);
       box-shadow: 0 0 0 9999px var(--scrim);
     }
 
     .vframe {
-      pointer-events: auto;
       cursor: grab;
-      touch-action: none;
     }
 
     .vframe.moving {
@@ -303,21 +347,12 @@
       border-style: dashed;
     }
 
-    .crop.editing {
-      pointer-events: auto;
-    }
-
     .body {
-      position: absolute;
-      inset: 0;
       cursor: move;
-      touch-action: none;
     }
 
     .third {
-      position: absolute;
       background: color-mix(in srgb, var(--on-stage) 35%, transparent);
-      pointer-events: none;
     }
 
     .third.v1,
@@ -352,13 +387,11 @@
 
     /* Inside the frame, so a frame on the edge of the image keeps them whole. */
     .grip {
-      position: absolute;
       width: 12px;
       height: 12px;
       border-radius: 2px;
       background: var(--acc);
       border: 1px solid var(--stage);
-      touch-action: none;
       transform: translate(var(--gx, -6px), var(--gy, -6px));
     }
 
@@ -450,11 +483,10 @@
       left: 6px;
       top: 6px;
       padding: 2px 6px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       background: var(--scrim);
       color: var(--on-scrim);
       font-size: 11.5px;
-      pointer-events: none;
     }
   }
 </style>

@@ -2,9 +2,9 @@
 // `import.meta.env.DEV`): the computed style of every element of the page,
 // to prove that moving CSS around changed nothing on screen.
 //
-// `__styleSnapshot()` returns it: key, a stable path of the element (tag,
-// `data-part` when it has one, else its index among its siblings, from
-// `<body>`); value, every computed property, `::before` and `::after`
+// `__styleSnapshot()` returns it: key, a stable path of the element (tag
+// and index among its siblings, from `<body>`; never the `data-part`, so
+// naming parts keeps the keys); value, every computed property, `::before` and `::after`
 // included. `__styleBaseline` keeps snapshots in IndexedDB (they are too
 // large for the result of a tool) and compares a new one with the kept one:
 // `record(name)`, `diff(name)` (the differences only).
@@ -13,10 +13,15 @@ type Snapshot = Record<string, Record<string, string>>
 
 function path(element: Element): string {
   const steps: string[] = []
+  // A `display: contents` wrapper (a part with no box, such as `nav-column`)
+  // is left out: its child takes its place, so wrapping changes no key.
+  const contents = (e: Element | null) => !!e && e !== document.body && getComputedStyle(e).display === 'contents'
   for (let e: Element | null = element; e && e !== document.body; e = e.parentElement) {
-    const part = e.getAttribute('data-part')
-    const index = e.parentElement ? [...e.parentElement.children].indexOf(e) : 0
-    steps.push(`${e.tagName.toLowerCase()}${part ? `[${part}]` : ''}:${index}`)
+    if (contents(e)) continue
+    let at: Element = e
+    while (contents(at.parentElement)) at = at.parentElement!
+    const index = at.parentElement ? [...at.parentElement.children].indexOf(at) : 0
+    steps.push(`${e.tagName.toLowerCase()}:${index}`)
   }
   return steps.reverse().join('>')
 }
@@ -31,9 +36,19 @@ function computed(element: Element, pseudo: string | null): Record<string, strin
   return out
 }
 
+// A page of another origin (a reference build on another port, framed by
+// the page that compares) answers a snapshot on request.
+window.addEventListener('message', (event) => {
+  if (event.data === 'captuwured-style-snapshot' && event.source) {
+    ;(event.source as Window).postMessage({ snapshot: styleSnapshot() }, event.origin)
+  }
+})
+
 export function styleSnapshot(): Snapshot {
   const snapshot: Snapshot = {}
   for (const element of document.body.querySelectorAll('*')) {
+    // No box, nothing on screen (and its path is its parent's).
+    if (getComputedStyle(element).display === 'contents') continue
     const key = path(element)
     snapshot[key] = computed(element, null)
     for (const pseudo of ['::before', '::after']) {

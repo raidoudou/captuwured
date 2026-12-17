@@ -59,6 +59,7 @@
 
 <div
   class="row"
+  data-part="media-row"
   class:details
   class:sel={selected}
   data-id={item.id}
@@ -67,6 +68,7 @@
 >
   <button
     class="hit"
+    data-part="media-hit"
     tabindex={tabbable ? 0 : -1}
     aria-pressed={selected}
     aria-label="{stem(item.name)}, {formatTakenAt(item.taken_at)}"
@@ -78,41 +80,53 @@
     }}
     onkeydown={keydown}
   ></button>
-  <span class="cell box">
+  <span class="cell box" data-part="media-check-cell">
     <button
       class="ck"
+      data-part="media-check"
       tabindex="-1"
       aria-label={selected ? t('library.item.unselect') : t('library.item.select')}
       onclick={ontoggle}
       ondblclick={(e) => e.stopPropagation()}>{#if selected}<Icon name="check" size={12} weight={2.4} exact />{/if}</button
     >
   </span>
-  <span class="th"><Thumb {item} {near} icon={details ? 14 : 18} /></span>
+  <span class="th" data-part="thumb"><Thumb {item} {near} icon={details ? 14 : 18} /></span>
   {#if details}
-    <span class="cell n">{stem(item.name)}</span>
-    <span class="cell m">{date}</span>
-    <span class="cell m num">{duration}</span>
-    <span class="cell m num opt">{resolution}</span>
-    <span class="cell m num">{formatBytes(item.bytes)}</span>
-    <span class="cell share opt">{#if badge}<span class="badge {badge.tone}">{badge.label}</span>{/if}</span>
+    <span class="cell n" data-part="media-name">{stem(item.name)}</span>
+    <span class="cell m" data-part="media-date">{date}</span>
+    <span class="cell m num" data-part="media-duration">{duration}</span>
+    <span class="cell m num opt" data-part="media-resolution">{resolution}</span>
+    <span class="cell m num" data-part="media-size">{formatBytes(item.bytes)}</span>
+    <span class="cell share opt" data-part="media-share-cell">{#if badge}<span class="badge {badge.tone}" data-part="share-badge">{badge.label}</span>{/if}</span>
   {:else}
-    <span class="cell tx">
-      <span class="n">{stem(item.name)}</span>
-      <span class="m">{date} · {duration} · {formatBytes(item.bytes)}</span>
+    <span class="cell tx" data-part="media-text">
+      <span class="n" data-part="media-name">{stem(item.name)}</span>
+      <span class="m" data-part="media-meta">{date} · {duration} · {formatBytes(item.bytes)}</span>
     </span>
-    <span class="cell share">{#if badge}<span class="badge {badge.tone}">{badge.label}</span>{/if}</span>
+    <span class="cell share" data-part="media-share-cell">{#if badge}<span class="badge {badge.tone}" data-part="share-badge">{badge.label}</span>{/if}</span>
   {/if}
-  <span class="cell end">
-    <button class="more" tabindex="-1" aria-label={t('library.item.actions')} onclick={more} ondblclick={(e) => e.stopPropagation()}
+  <span class="cell end" data-part="media-more-cell">
+    <button class="more" data-part="media-more" tabindex="-1" aria-label={t('library.item.actions')} onclick={more} ondblclick={(e) => e.stopPropagation()}
       ><Icon name="more" /></button
     >
   </span>
 </div>
 
 <style>
+  @layer base {
+    .row {
+      position: relative !important;
+    }
+
+    .hit {
+      position: absolute !important;
+      inset: 0 !important;
+      z-index: 1 !important;
+    }
+  }
+
   @layer windows11 {
     .row {
-      position: relative;
       display: grid;
       grid-template-columns: 28px 72px minmax(0, 1fr) auto 36px;
       align-items: center;
@@ -143,9 +157,6 @@
     }
 
     .hit {
-      position: absolute;
-      inset: 0;
-      z-index: 1;
       border-radius: 6px;
       cursor: default;
     }
@@ -165,7 +176,7 @@
       aspect-ratio: 16 / 9;
       width: 100%;
       overflow: hidden;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       background: var(--sub);
     }
 
@@ -188,7 +199,7 @@
     .ck {
       width: 18px;
       height: 18px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       border: 1px solid var(--mut);
       background: var(--card);
     }

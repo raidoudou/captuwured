@@ -37,14 +37,16 @@
 </script>
 
 {#if status && tone}
-  <div class="info {tone}" role="status">
-    <span class="dot"><Icon name={tone === 'ok' ? 'check' : tone === 'danger' ? 'x' : 'info'} size={11} weight={2} /></span>
-    <span class="text">
+  <div class="info {tone}" role="status" data-part="status-banner">
+    <span class="dot" data-part="status-dot"
+      ><Icon name={tone === 'ok' ? 'check' : tone === 'danger' ? 'x' : 'info'} size={11} weight={2} /></span
+    >
+    <span class="text" data-part="status-text">
       {#if starting}
         <b>{t('app.status.starting')}</b> {t('app.status.starting_text')}
       {:else if tone === 'danger'}
         <b>{t('app.status.stopped')}</b> {t('app.status.stopped_text')}
-        {#if status.error}<span class="detail">{status.error}</span>{/if}
+        {#if status.error}<span class="detail" data-part="status-detail">{status.error}</span>{/if}
       {:else if status.buffer}
         <b>{t('app.status.recording', { subject })}</b>
         {t('app.status.memory', { length: formatBufferLength(status.buffer.seconds), size: formatBytes(memory) })}
@@ -55,9 +57,9 @@
       {/if}
     </span>
     {#if status.running && keys.length}
-      <span class="keys">
+      <span class="keys" data-part="status-keys">
         {#each keys as hotkey (hotkey.label)}
-          <span
+          <span data-part="status-key"
             >{#each hotkey.keys as key, i (i)}{#if i > 0}<span class="plus">+</span>{/if}<span class="kc">{key}</span>{/each}
             {hotkey.label}</span
           >
@@ -66,9 +68,9 @@
     {/if}
   </div>
   {#if status.pending_settings}
-    <div class="info idle" role="status">
-      <span class="dot"><Icon name="info" size={11} weight={2} /></span>
-      <span class="text">{t('app.status.pending')}</span>
+    <div class="info idle" role="status" data-part="status-banner">
+      <span class="dot" data-part="status-dot"><Icon name="info" size={11} weight={2} /></span>
+      <span class="text" data-part="status-text">{t('app.status.pending')}</span>
     </div>
   {/if}
 {/if}

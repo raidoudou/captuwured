@@ -136,12 +136,12 @@
   }
 </script>
 
-<aside class="panel" aria-labelledby="look-t">
-  <h2 id="look-t" class="lbl">{t('editor.look.title')}</h2>
+<aside class="panel" data-part="look-panel" aria-labelledby="look-t">
+  <h2 id="look-t" class="lbl" data-part="look-panel-title">{t('editor.look.title')}</h2>
 
-  <div class="chips" role="group" aria-label={t('editor.look.looks')}>
+  <div class="chips" data-part="look-chips" role="group" aria-label={t('editor.look.looks')}>
     {#each [...builtins, ...own] as look (look.name)}
-      <button class="chip" class:on={look.name === lookName} aria-pressed={look.name === lookName} onclick={() => choose(look)}>
+      <button class="chip" data-part="look-chip" class:on={look.name === lookName} aria-pressed={look.name === lookName} onclick={() => choose(look)}>
         {look.label}
       </button>
     {/each}
@@ -159,7 +159,7 @@
   </div>
   {#if chosen && !chosen.builtin && confirming === chosen.name}
     {@const look = chosen}
-    <div class="confirm" role="group" aria-labelledby="look-del-t">
+    <div class="confirm" data-part="look-delete-confirm" role="group" aria-labelledby="look-del-t">
       <p id="look-del-t">{t('editor.look.delete_ask', { name: look.label })}</p>
       <div class="row">
         <button
@@ -174,15 +174,16 @@
     </div>
   {/if}
 
-  <div class="sliders">
+  <div class="sliders" data-part="look-sliders">
     {#each SLIDERS as meta (meta.key)}
       {@const value = valueOf(meta.key)}
       {@const label = t(`editor.look.slider.${meta.key}`)}
-      <div class="slider">
-        <label class="name" for="look-{meta.key}">{label}</label>
-        <span class="val">{valueText(meta, value)}</span>
+      <div class="slider" data-part="look-slider">
+        <label class="name" data-part="look-slider-name" for="look-{meta.key}">{label}</label>
+        <span class="val" data-part="look-slider-value">{valueText(meta, value)}</span>
         <button
           class="reset"
+          data-part="look-slider-reset"
           disabled={value === meta.neutral}
           aria-label={t('editor.look.reset', { name: label })}
           title={t('editor.look.reset', { name: label })}
@@ -193,6 +194,7 @@
         <input
           id="look-{meta.key}"
           class="range"
+          data-part="look-slider-range"
           type="range"
           min={meta.min}
           max={meta.max}
@@ -211,7 +213,7 @@
   </div>
 
   {#if naming}
-    <form class="save" onsubmit={save}>
+    <form class="save" data-part="look-save" onsubmit={save}>
       <label class="name" for="look-name">{t('editor.look.save_name')}</label>
       <input
         id="look-name"
@@ -242,6 +244,13 @@
 </aside>
 
 <style>
+  /* The panel scrolls when taller than the image. */
+  @layer base {
+    .panel {
+      overflow-y: auto !important;
+    }
+  }
+
   @layer windows11 {
     .panel {
       width: 280px;
@@ -253,7 +262,6 @@
       border-radius: 7px;
       background: var(--card);
       border: 1px solid var(--card-line);
-      overflow-y: auto;
       min-height: 0;
     }
 
@@ -339,7 +347,7 @@
     .reset {
       width: 22px;
       height: 22px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       display: grid;
       place-items: center;
       color: var(--mut);

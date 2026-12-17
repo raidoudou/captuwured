@@ -16,10 +16,10 @@
   })
 </script>
 
-<dialog bind:this={dialog} onclose={onclose} aria-labelledby="delete-title" aria-describedby="delete-text">
-  <h2 id="delete-title" class="display">{tn('library.delete.title', count)}</h2>
-  <p id="delete-text">{t('library.delete.text')}</p>
-  <div class="actions">
+<dialog data-part="dialog" bind:this={dialog} onclose={onclose} aria-labelledby="delete-title" aria-describedby="delete-text">
+  <h2 data-part="dialog-title" id="delete-title" class="display">{tn('library.delete.title', count)}</h2>
+  <p data-part="dialog-text" id="delete-text">{t('library.delete.text')}</p>
+  <div class="actions" data-part="dialog-actions">
     <button
       class="btn danger"
       onclick={() => {
@@ -37,7 +37,7 @@
       width: 440px;
       padding: 22px 24px 20px;
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: var(--radius-dialog);
       background: var(--dialog);
       color: var(--tx);
       box-shadow: var(--shadow-menu);

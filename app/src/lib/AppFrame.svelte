@@ -40,34 +40,58 @@
   let { nav, top, children }: { nav: NavEntry[]; top?: Snippet; children: Snippet } = $props()
 </script>
 
+{#snippet entryContent(item: NavEntry)}
+  <Icon name={item.icon} color />{item.label}
+  {#if item.badge}<span class="badge" aria-label={tn('app.nav.updates', item.badge)} data-part="nav-badge"
+      >{item.badge}</span
+    >{/if}
+{/snippet}
+
 {#snippet entry(item: NavEntry)}
   <!-- A parent whose child is active is only marked by its text: the bar
        goes to the child. -->
   {@const inChild = !!item.children?.some((child) => child.active)}
-  <button
-    class="nav"
-    class:on={item.active && !inChild}
-    class:parent={item.active && inChild}
-    aria-current={item.active && !inChild ? 'page' : undefined}
-    onclick={item.onclick}
-  >
-    <Icon name={item.icon} color />{item.label}
-    {#if item.badge}<span class="badge" aria-label={tn('app.nav.updates', item.badge)}>{item.badge}</span>{/if}
-  </button>
+  <!-- Settings (its gear) is a part of its own: a style may set it apart. -->
+  {#if item.icon === 'gear'}
+    <button
+      class="nav"
+      class:on={item.active && !inChild}
+      class:parent={item.active && inChild}
+      aria-current={item.active && !inChild ? 'page' : undefined}
+      onclick={item.onclick}
+      data-part="nav-settings"
+    >
+      {@render entryContent(item)}
+    </button>
+  {:else}
+    <button
+      class="nav"
+      class:on={item.active && !inChild}
+      class:parent={item.active && inChild}
+      aria-current={item.active && !inChild ? 'page' : undefined}
+      onclick={item.onclick}
+      data-part="nav-item"
+    >
+      {@render entryContent(item)}
+    </button>
+  {/if}
   {#if item.note}
     {@const note = item.note}
     <!-- Only the phase is announced: the percent changes too often. -->
-    <div class="note {note.tone}">
+    <div class="note {note.tone}" data-part="nav-note">
       <span class="note-text" role={note.tone === 'danger' ? 'alert' : 'status'}>{note.text}</span>
       {#if note.progress !== null}
-        <span class="bar" aria-hidden="true"><span style:transform="scaleX({note.progress})"></span></span>
+        <span class="bar" aria-hidden="true" data-part="nav-progress"
+          ><span style:transform="scaleX({note.progress})"></span></span
+        >
       {/if}
     </div>
   {/if}
   {#if item.children?.length}
-    <div class="children" role="group" aria-label={item.label}>
+    <div class="children" role="group" aria-label={item.label} data-part="nav-group">
       {#each item.children as child (child.label)}
         <button
+          data-part="nav-item"
           class="nav child"
           class:on={child.active}
           aria-current={child.active ? 'page' : undefined}
@@ -80,25 +104,45 @@
   {/if}
 {/snippet}
 
-<div class="frame">
-  <header class="tb" data-tauri-drag-region>
-    <div class="brand" data-tauri-drag-region>
+<div class="frame" data-part="app-frame">
+  <header class="tb" data-tauri-drag-region data-part="title-bar">
+    <div class="brand" data-tauri-drag-region data-part="title-brand">
       <Logo variant="title" size={28} />
     </div>
-    <div class="center" data-tauri-drag-region>{@render top?.()}</div>
-    <div class="end" data-tauri-drag-region><WindowControls /></div>
+    <div class="center" data-tauri-drag-region data-part="title-center">{@render top?.()}</div>
+    <div class="end" data-tauri-drag-region data-part="title-end"><WindowControls /></div>
   </header>
-  <div class="body">
-    <nav class="side">
-      {#each nav.filter((n) => !n.bottom) as item (item.label)}{@render entry(item)}{/each}
-      <span class="grow"></span>
-      {#each nav.filter((n) => n.bottom) as item (item.label)}{@render entry(item)}{/each}
-    </nav>
-    <main class="main">{@render children()}</main>
+  <div class="body" data-part="frame-body">
+    <!-- The column around the navigation: no box of its own in Windows 11
+         (`display: contents`), a style may give it one. -->
+    <div class="column" data-part="nav-column">
+      <nav class="side" data-part="nav">
+        {#each nav.filter((n) => !n.bottom) as item (item.label)}{@render entry(item)}{/each}
+        <span class="grow" data-part="nav-spacer"></span>
+        {#each nav.filter((n) => n.bottom) as item (item.label)}{@render entry(item)}{/each}
+      </nav>
+    </div>
+    <main class="main" data-part="page">{@render children()}</main>
   </div>
 </div>
 
 <style>
+  @layer base {
+    /* The brand drags the window: its logo and name are not targets. */
+    .brand > * {
+      pointer-events: none !important;
+    }
+
+    .side {
+      overflow-y: auto !important;
+    }
+
+    /* The bar of the export grows from its start (scaleX set by script). */
+    .bar span {
+      transform-origin: left !important;
+    }
+  }
+
   @layer windows11 {
     .frame {
       height: 100%;
@@ -129,10 +173,6 @@
       padding-left: 18px;
     }
 
-    .brand > * {
-      pointer-events: none;
-    }
-
     .end {
       display: flex;
       justify-content: flex-end;
@@ -154,12 +194,15 @@
       min-height: 0;
     }
 
+    .column {
+      display: contents;
+    }
+
     .side {
       padding: 4px 8px 12px 12px;
       display: flex;
       flex-direction: column;
       gap: 4px;
-      overflow-y: auto;
     }
 
     .grow {
@@ -174,7 +217,7 @@
       gap: 16px;
       height: 36px;
       padding: 0 12px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       text-align: left;
       color: var(--tx);
       transition: background-color 0.083s linear;
@@ -254,7 +297,6 @@
       display: block;
       height: 100%;
       background: var(--acc);
-      transform-origin: left;
       transition: transform 0.2s linear;
     }
 

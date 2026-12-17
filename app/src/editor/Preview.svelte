@@ -128,9 +128,10 @@
   })
 </script>
 
-<div class="stage" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
+<div class="stage" data-part="preview" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
   <video
     bind:this={video}
+    data-part="preview-video"
     class:portrait={blur}
     style:width={blur ? `${box.width}px` : null}
     style:height={blur ? `${box.height}px` : null}
@@ -148,6 +149,7 @@
   {#if look.vignette > 0 && box.width > 0}
     <div
       class="vignette"
+      data-part="preview-vignette"
       style:width="{box.width}px"
       style:height="{box.height}px"
       style:opacity={look.vignette}
@@ -155,31 +157,61 @@
     ></div>
   {/if}
   {#if overlay && mounted && box.width > 0}
-    <div class="layer" class:under={blur} style:width="{box.width}px" style:height="{box.height}px">
+    <div class="layer" data-part="preview-layer" class:under={blur} style:width="{box.width}px" style:height="{box.height}px">
       {@render overlay({ ...box, video: mounted })}
     </div>
   {/if}
   {#if above && box.width > 0}
-    <div class="layer" style:width="{box.width}px" style:height="{box.height}px">
+    <div class="layer" data-part="preview-layer" style:width="{box.width}px" style:height="{box.height}px">
       {@render above(box)}
     </div>
   {/if}
-  <span class="tag">{tag}</span>
+  <span class="tag" data-part="preview-tag">{tag}</span>
   {#if failure}
-    <div class="message" role="alert">{failure}</div>
+    <div class="message" data-part="preview-message" role="alert">{failure}</div>
   {:else if proxy === 'making'}
-    <div class="message" role="status">
+    <div class="message" data-part="preview-message" role="status">
       <span>{t('editor.preview.making')}</span>
-      <progress max="1" value={progress} aria-label={t('editor.preview.proxy')}></progress>
+      <progress data-part="preview-progress" max="1" value={progress} aria-label={t('editor.preview.proxy')}></progress>
       <span class="pct">{formatNumber(Math.round(progress * 100) / 100, { style: 'percent' })}</span>
     </div>
   {/if}
 </div>
 
 <style>
+  /* The video stage: the boxes the script sizes are placed in it. */
+  @layer base {
+    .stage {
+      position: relative !important;
+    }
+
+    video {
+      position: absolute !important;
+      inset: 0 !important;
+    }
+
+    video.portrait {
+      inset: auto !important;
+      position: relative !important;
+    }
+
+    .vignette {
+      position: relative !important;
+      pointer-events: none !important;
+    }
+
+    .layer {
+      position: relative !important;
+      pointer-events: none !important;
+    }
+
+    .tag {
+      pointer-events: none !important;
+    }
+  }
+
   @layer windows11 {
     .stage {
-      position: relative;
       flex: 1;
       min-height: 0;
       border-radius: 7px;
@@ -191,8 +223,6 @@
     }
 
     video {
-      position: absolute;
-      inset: 0;
       width: 100%;
       height: 100%;
       object-fit: contain;
@@ -200,27 +230,22 @@
 
     /* The 9:16 composition: the image at the width of the box, centred. */
     video.portrait {
-      inset: auto;
-      position: relative;
       z-index: 1;
       grid-area: 1 / 1;
     }
 
     /* The vignette of the look: the corners darkened, over the image. */
     .vignette {
-      position: relative;
       grid-area: 1 / 1;
       z-index: 1;
-      pointer-events: none;
       background: radial-gradient(ellipse at center, transparent 45%, var(--stage) 110%);
     }
 
+    /* A click outside the frames reaches the video (play / pause):
+       `pointer-events: none` in the base layer. */
     .layer {
-      position: relative;
       grid-area: 1 / 1;
       z-index: 2;
-      /* A click outside the frames reaches the video (play / pause). */
-      pointer-events: none;
     }
 
     .layer.under {
@@ -232,11 +257,10 @@
       left: 10px;
       top: 10px;
       padding: 3px 8px;
-      border-radius: 4px;
+      border-radius: var(--radius-ctl);
       background: var(--scrim);
       color: var(--on-scrim);
       font-size: 12px;
-      pointer-events: none;
       z-index: 3;
     }
 
