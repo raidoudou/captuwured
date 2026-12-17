@@ -660,14 +660,21 @@ pub(crate) fn uploaders_dir(paths: &ConfigPaths) -> PathBuf {
 }
 
 /// The uploader `name` (`catbox.moe`: built in; another one: read from
-/// `<settings>\uploaders\<name>.sxcu`), its secrets filled. The error, in
-/// the language in use, holds no secret.
+/// `<settings>\uploaders\<name>.sxcu`, else from the sharing add-on that
+/// has it), its secrets filled. The error, in the language in use, holds
+/// no secret.
 pub(crate) fn load_uploader(env: &dyn ShareEnv, name: &str) -> Result<Uploader, String> {
     let catbox = sxcu::catbox();
     if name == catbox.name {
         return Ok(catbox);
     }
-    let file = uploaders_dir(&env.app_state().paths).join(format!("{name}.sxcu"));
+    let state = env.app_state();
+    let hand = uploaders_dir(&state.paths).join(format!("{name}.sxcu"));
+    let file = if hand.is_file() {
+        hand
+    } else {
+        crate::addons::addon_uploader(&state.addons, name).unwrap_or(hand)
+    };
     let unknown = || tr("error.share.not_configured", &[("name", &name)]);
     let size = std::fs::metadata(&file).map_err(|_| unknown())?.len();
     if size > sxcu::MAX_SXCU_BYTES as u64 {

@@ -320,12 +320,22 @@ fn share_settings() -> ShareSettingsView {
         config,
         fireshare_token_set: true,
         fireshare_password_set: false,
-        uploaders: vec![UploaderView {
-            name: "Zipline".into(),
-            url: "https://zipline.example.com/api/upload".into(),
-            secrets: vec!["Authorization".into()],
-            secrets_saved: vec!["Authorization".into()],
-        }],
+        uploaders: vec![
+            UploaderView {
+                name: "Zipline".into(),
+                url: "https://zipline.example.com/api/upload".into(),
+                secrets: vec!["Authorization".into()],
+                secrets_saved: vec!["Authorization".into()],
+                addon: None,
+            },
+            UploaderView {
+                name: "Discord webhook".into(),
+                url: "{secret:webhook_url}".into(),
+                secrets: vec!["webhook_url".into()],
+                secrets_saved: vec![],
+                addon: Some("Discord webhook".into()),
+            },
+        ],
     }
 }
 

@@ -13,6 +13,7 @@
   "fireshare_token_set": true,
   "uploaders": [
     {
+      "addon": null,
       "name": "Zipline",
       "secrets": [
         "Authorization"
@@ -21,6 +22,15 @@
         "Authorization"
       ],
       "url": "https://zipline.example.com/api/upload"
+    },
+    {
+      "addon": "Discord webhook",
+      "name": "Discord webhook",
+      "secrets": [
+        "webhook_url"
+      ],
+      "secrets_saved": [],
+      "url": "{secret:webhook_url}"
     }
   ]
 }

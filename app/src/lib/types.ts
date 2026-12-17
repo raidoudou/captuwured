@@ -804,6 +804,9 @@ export interface UploaderView {
   secrets: string[]
   /// Those of `secrets` saved in the Credential Manager now (names only).
   secrets_saved: string[]
+  /// The name of the add-on it comes from (removed from Add-ons, not in
+  /// Sharing); `null`: imported by hand.
+  addon: string | null
 }
 
 /// `SxcuPreview` of `share_preview_sxcu`: what importing a `.sxcu` would

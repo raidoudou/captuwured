@@ -458,11 +458,13 @@ describe('fixtures of the shares', () => {
     })
     expect(typeof view.fireshare_token_set).toBe('boolean')
     for (const uploader of view.uploaders) {
-      expectKeys<UploaderView>(uploader, { name: true, url: true, secrets: true, secrets_saved: true })
+      expectKeys<UploaderView>(uploader, { name: true, url: true, secrets: true, secrets_saved: true, addon: true })
       expect(uploader.url).not.toContain('?')
     }
     expect(view.uploaders[0].secrets).toEqual(['Authorization'])
     expect(view.uploaders[0].secrets_saved).toEqual(['Authorization'])
+    expect(view.uploaders[0].addon).toBeNull()
+    expect(view.uploaders[1].addon).toBe('Discord webhook')
   })
 
   it('the preview of a .sxcu before its import: names, never a value', () => {
@@ -854,7 +856,13 @@ describe('outside Tauri, the fake backend answers', () => {
     await expect(api.shareCopyLink(clip.id)).rejects.toBe('This media has no link yet')
 
     const destinations = await api.shareDestinations(null)
-    expect(destinations.map((d) => d.id)).toEqual(['fireshare', 'discord', 'sxcu:catbox.moe', 'sxcu:Zipline'])
+    expect(destinations.map((d) => d.id)).toEqual([
+      'fireshare',
+      'discord',
+      'sxcu:catbox.moe',
+      'sxcu:Zipline',
+      'sxcu:Discord webhook',
+    ])
     expect(destinations.every((d) => !d.done)).toBe(true)
 
     const settings = await api.shareSettings()
@@ -890,8 +898,10 @@ describe('outside Tauri, the fake backend answers', () => {
     await api.shareRemoveUploader('Zipline')
     unlistenConfig()
     expect(configs.at(-1)?.share.public_ok).toEqual(['catbox.moe'])
-    expect((await api.shareSettings()).uploaders).toEqual([])
+    // The add-on one stays: it is removed from Add-ons.
+    expect((await api.shareSettings()).uploaders.map((u) => u.name)).toEqual(['Discord webhook'])
     await expect(api.shareRemoveUploader('Zipline')).rejects.toMatch("isn't imported")
+    await expect(api.shareRemoveUploader('Discord webhook')).rejects.toMatch('remove it from Add-ons')
 
     // Clearing: the failed and cancelled ones, then every share over; the
     // open ones stay. `shares-cleared` only when something went.

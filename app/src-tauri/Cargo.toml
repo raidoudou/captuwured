@@ -13,6 +13,7 @@ name = "clipper_app"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+clipper-addons = { path = "../../crates/clipper-addons" }
 clipper-core = { path = "../../crates/clipper-core" }
 clipper-edit = { path = "../../crates/clipper-edit" }
 clipper-library = { path = "../../crates/clipper-library" }

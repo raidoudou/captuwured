@@ -450,6 +450,7 @@ dependencies = [
 name = "captuwured"
 version = "0.1.0"
 dependencies = [
+ "clipper-addons",
  "clipper-core",
  "clipper-edit",
  "clipper-library",

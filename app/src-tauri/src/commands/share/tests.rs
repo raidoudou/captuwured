@@ -148,6 +148,7 @@ fn an_uploader_is_imported_without_its_secrets() {
             url: "https://zipline.example.com/api/upload".into(),
             secrets: vec!["Authorization".into(), "apikey".into()],
             secrets_saved: vec!["Authorization".into(), "apikey".into()],
+            addon: None,
         }
     );
     // The values went to the Credential Manager, as written (the query
@@ -1257,5 +1258,112 @@ fn the_json_forms_of_the_share_commands() {
             "id": "discord", "label": "Discord", "configured": true, "done": false,
             "needs_public_ok": false
         })
+    );
+}
+
+/// The Discord webhook add-on of the repository, installed in `state`.
+fn install_discord_addon(state: &AppState) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addons/sharing/discord-webhook");
+    let manifest = std::fs::read_to_string(root.join("addon.json")).unwrap();
+    let sxcu = std::fs::read(root.join("Discord webhook.sxcu")).unwrap();
+    let bytes =
+        clipper_addons::write_package(&manifest, &[("Discord webhook.sxcu", &sxcu)]).unwrap();
+    let package = clipper_addons::read_package(&bytes).unwrap();
+    state
+        .addons
+        .install(&package, clipper_addons::Origin::Store)
+        .unwrap();
+}
+
+#[test]
+fn addon_uploader_is_listed() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    install_discord_addon(&state);
+
+    let view = share_settings_impl(&state, &secrets).unwrap();
+    assert_eq!(
+        view.uploaders,
+        [UploaderView {
+            name: "Discord webhook".into(),
+            url: "{secret:webhook_url}".into(),
+            secrets: vec!["webhook_url".into()],
+            secrets_saved: vec![],
+            addon: Some("Discord webhook".into()),
+        }]
+    );
+    // Not set up until its address is saved, then a destination like another.
+    let configured = |state: &AppState| {
+        share_destinations_impl(state, &secrets, None)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.id == "sxcu:Discord webhook")
+            .map(|d| d.configured)
+    };
+    assert_eq!(configured(&state), Some(false));
+    let url = "https://discord.com/api/webhooks/1/SECRET-token";
+    share_set_secret_impl(
+        &state,
+        &secrets,
+        "uploader/Discord webhook/webhook_url",
+        Some(url),
+    )
+    .unwrap();
+    assert_eq!(configured(&state), Some(true));
+    // The share queue finds it, its address filled.
+    let found = crate::addons::addon_uploader(&state.addons, "Discord webhook").unwrap();
+    let filled = sxcu::fill_secrets(&read_sxcu(&found).unwrap(), &|f| {
+        secrets.value(&uploader_key("Discord webhook", f))
+    })
+    .unwrap();
+    assert_eq!(filled.url, url);
+}
+
+#[test]
+fn hand_uploader_wins_over_addon() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    install_discord_addon(&state);
+    let hand = ZIPLINE.replace("\"Zipline\"", "\"Discord webhook\"");
+    let path = file(temp.path(), "mine.sxcu", &hand);
+    share_import_sxcu_impl(&state, &Recorder::default(), &secrets, &path).unwrap();
+
+    let uploaders = share_settings_impl(&state, &secrets).unwrap().uploaders;
+    assert_eq!(uploaders.len(), 1);
+    assert_eq!(uploaders[0].addon, None);
+    assert_eq!(uploaders[0].url, "https://zipline.example.com/api/upload");
+    let ids: Vec<String> = share_destinations_impl(&state, &secrets, None)
+        .unwrap()
+        .into_iter()
+        .map(|d| d.id)
+        .filter(|id| id == "sxcu:Discord webhook")
+        .collect();
+    assert_eq!(ids.len(), 1);
+}
+
+#[test]
+fn addon_uploader_cannot_be_removed_here() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let secrets = FakeSecrets::default();
+    install_discord_addon(&state);
+    let error =
+        share_remove_uploader_impl(&state, &Recorder::default(), &secrets, "Discord webhook")
+            .unwrap_err();
+    assert!(
+        error.contains(&tr(
+            "error.share.addon_uploader",
+            &[("name", &"Discord webhook")]
+        )),
+        "{error}"
+    );
+    assert_eq!(
+        share_settings_impl(&state, &secrets)
+            .unwrap()
+            .uploaders
+            .len(),
+        1
     );
 }

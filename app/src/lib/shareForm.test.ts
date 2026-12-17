@@ -330,6 +330,7 @@ describe('importSxcu', () => {
     url: 'https://zipline.example.com/api/upload',
     secrets: ['Authorization'],
     secrets_saved: ['Authorization'],
+    addon: null,
   }
 
   function deps(answer: boolean, preview: SxcuPreview = structuredClone(sxcuPreviewFixture as SxcuPreview)) {

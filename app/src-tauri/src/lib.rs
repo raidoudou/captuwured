@@ -3,6 +3,7 @@
 //! with toasts, and opens the library, settings and editor windows on demand
 //! ([`windows`]). With no window open, only the engine works.
 
+pub mod addons;
 pub mod commands;
 pub mod covers;
 pub mod edit_protocol;
@@ -134,9 +135,14 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     let config = load_config(&paths)
         .map(|config| commands::settings::first_theme(&paths, config))
         .map_err(|e| e.to_string());
-    // Before anything is shown: the language packs, then the language of
-    // the settings (that of Windows when they cannot be read).
-    i18n::init(&paths.dir.join(i18n::PACKS_DIR), &[]);
+    // Before anything is shown: the language packs (by hand, then of the
+    // add-ons), then the language of the settings (that of Windows when
+    // they cannot be read).
+    let addon_store = clipper_addons::AddonStore::new(addons::addons_dir(&paths));
+    i18n::init(
+        &paths.dir.join(i18n::PACKS_DIR),
+        &addons::addon_language_packs(&addon_store),
+    );
     let language = config
         .as_ref()
         .map_or(clipper_core::config::LANGUAGE_SYSTEM, |c| c.ui.language.as_str());
@@ -186,6 +192,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         shares: shares::ShareQueue::new(shares_dir),
         library_select: Default::default(),
         pending_page: Default::default(),
+        addons: addon_store,
     });
     app.manage(protocol::ThumbPool::default());
     app.manage(edit_protocol::EditPool::default());

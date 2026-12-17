@@ -35,6 +35,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use clipper_addons::AddonStore;
 use clipper_core::CoreError;
 use clipper_core::config::{Config, ConfigPaths};
 use clipper_core::library::default_library_dir;
@@ -85,6 +86,8 @@ pub struct AppState {
     /// The page the window is to show, for a page not listening yet (see
     /// [crate::windows::navigate]); forgotten when the window closes.
     pub pending_page: Mutex<Option<crate::windows::Page>>,
+    /// The add-ons installed (`<settings>\addons`): see [`crate::addons`].
+    pub addons: AddonStore,
 }
 
 /// Held while the library moves to another folder; dropped, the move is
@@ -257,6 +260,7 @@ impl AppState {
             shares: ShareQueue::new(dir.join("shares")),
             library_select: Mutex::default(),
             pending_page: Mutex::default(),
+            addons: AddonStore::new(dir.join("config").join(crate::addons::ADDONS_DIR)),
         }
     }
 }
@@ -282,6 +286,7 @@ mod tests {
             exports: ExportJobs::default(),
             library_select: Mutex::default(),
             pending_page: Mutex::default(),
+            addons: AddonStore::new(PathBuf::from("unused-addons")),
         }
     }
 

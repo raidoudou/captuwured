@@ -1207,6 +1207,7 @@ const commands: Record<string, (args: Args) => unknown> = {
       url: `https://${name.toLowerCase()}.example.com/api/upload`,
       secrets: ['Authorization'],
       secrets_saved: [],
+      addon: null,
     }
     // As the app: a host imported (again) is warned about again.
     forgetPublicOk(name)
@@ -1217,8 +1218,12 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   share_remove_uploader: (args) => {
     const name = String(args.name)
-    if (!shareSettings.uploaders.some((u) => u.name === name)) {
+    const found = shareSettings.uploaders.find((u) => u.name === name)
+    if (!found) {
       throw `The uploader wasn't removed: ${name} isn't imported`
+    }
+    if (found.addon) {
+      throw `The uploader wasn't removed: ${name} comes from an add-on: remove it from Add-ons`
     }
     forgetPublicOk(name)
     shareSettings.uploaders = shareSettings.uploaders.filter((u) => u.name !== name)
@@ -1270,9 +1275,11 @@ const OPEN_STAGES: ShareStage[] = ['pending', 'copying', 'uploading', 'linking',
 const shares: ShareItem[] = [clone(shareItemFixture as ShareItem), clone(shareEventFixture as ShareItem)]
 const shareSettings = clone(shareSettingsFixture as ShareSettingsView)
 /// Secrets of the uploaders saved (`uploader/<name>/<field>`): an uploader
-/// is configured once all of its are. Those of the fixture are; one
-/// imported has none yet, as in the app.
-const uploaderSecrets = new Set(shareSettings.uploaders.flatMap((u) => u.secrets.map((field) => `uploader/${u.name}/${field}`)))
+/// is configured once all of its are. Those the fixture says are saved;
+/// one imported has none yet, as in the app.
+const uploaderSecrets = new Set(
+  shareSettings.uploaders.flatMap((u) => u.secrets_saved.map((field) => `uploader/${u.name}/${field}`)),
+)
 /// The last run of each share started.
 const runs = new Map<number, number>()
 

@@ -410,17 +410,23 @@
   {@const missing = missingSecrets(uploader).length > 0}
   <div class="line" class:missing>
     <div class="text">
-      <span class="title">{uploader.name}</span>
+      <span class="title"
+        >{uploader.name}{#if uploader.addon}<span class="origin">{t('settings.sharing.uploader.addon')}</span>{/if}</span
+      >
       <span class="desc">{uploader.url} · {secretsText(uploader)}</span>
     </div>
-    <!-- ui-craft-detect-ignore-rule: dark-pattern/destructive-no-confirm (opens the confirmation dialog below) -->
-    <button
-      class="btn sm ghost"
-      aria-label={t('settings.sharing.uploader.remove_label', { name: uploader.name })}
-      onclick={() => (removing = uploader)}
-    >
-      {t('settings.sharing.uploader.remove')}
-    </button>
+    {#if uploader.addon}
+      <span class="note">{t('settings.sharing.uploader.addon_remove')}</span>
+    {:else}
+      <!-- ui-craft-detect-ignore-rule: dark-pattern/destructive-no-confirm (opens the confirmation dialog below) -->
+      <button
+        class="btn sm ghost"
+        aria-label={t('settings.sharing.uploader.remove_label', { name: uploader.name })}
+        onclick={() => (removing = uploader)}
+      >
+        {t('settings.sharing.uploader.remove')}
+      </button>
+    {/if}
     {#if uploader.secrets.length}
       <div class="secrets">
         {#each uploader.secrets as field, f (field)}
@@ -663,6 +669,16 @@
 
   .title {
     font-size: 14px;
+  }
+
+  /* An uploader of an add-on: removed from Add-ons, not here. */
+  .origin {
+    margin-left: 8px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--ctl);
+    color: var(--mut);
+    font-size: 12px;
   }
 
   .desc {

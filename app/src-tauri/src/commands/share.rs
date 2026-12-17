@@ -172,6 +172,9 @@ pub struct UploaderView {
     pub secrets: Vec<String>,
     /// Those of `secrets` saved in the Credential Manager now (names only).
     pub secrets_saved: Vec<String>,
+    /// The name of the add-on it comes from (removed from Add-ons, not
+    /// here); `None`: imported by hand.
+    pub addon: Option<String>,
 }
 
 /// What importing a `.sxcu` would do (`share_preview_sxcu`), read without
@@ -351,7 +354,12 @@ fn secret_fields(uploader: &Uploader) -> Vec<String> {
     fields.into_inner()
 }
 
-fn uploader_view(name: &str, uploader: &Uploader, secrets: &dyn SecretStore) -> UploaderView {
+fn uploader_view(
+    name: &str,
+    uploader: &Uploader,
+    addon: Option<&str>,
+    secrets: &dyn SecretStore,
+) -> UploaderView {
     let url = uploader.url.split(['?', '#']).next().unwrap_or_default();
     let fields = secret_fields(uploader);
     let secrets_saved = fields
@@ -364,6 +372,7 @@ fn uploader_view(name: &str, uploader: &Uploader, secrets: &dyn SecretStore) -> 
         url: url.to_owned(),
         secrets: fields,
         secrets_saved,
+        addon: addon.map(str::to_owned),
     }
 }
 
@@ -381,9 +390,42 @@ fn url_host(url: &str) -> String {
     }
 }
 
-/// The uploaders imported, by name (that of their file); a file that
-/// cannot be read is left out (logged).
-fn saved_uploaders(state: &AppState) -> Vec<(String, Uploader)> {
+/// An uploader the app knows besides catbox.moe: its name, itself, and the
+/// name of the add-on it comes from (`None`: imported by hand).
+type SavedUploader = (String, Uploader, Option<String>);
+
+/// The uploaders imported by hand and those of the sharing add-ons, by
+/// name. One imported by hand hides an add-on one of the same name
+/// (logged); a file that cannot be read is left out (logged).
+fn saved_uploaders(state: &AppState) -> Vec<SavedUploader> {
+    let mut found: Vec<SavedUploader> = hand_uploaders(state)
+        .into_iter()
+        .map(|(name, uploader)| (name, uploader, None))
+        .collect();
+    for (name, file, addon) in crate::addons::addon_uploader_files(&state.addons) {
+        if check_uploader_name(&name).is_err() || is_builtin(&name) {
+            tracing::warn!("add-on {addon}: uploader {name} left out (not a valid name)");
+            continue;
+        }
+        if found
+            .iter()
+            .any(|(known, _, _)| known.eq_ignore_ascii_case(&name))
+        {
+            tracing::info!("add-on {addon}: uploader {name} hidden by the one imported by hand");
+            continue;
+        }
+        match read_sxcu(&file) {
+            Ok(uploader) => found.push((name, uploader, Some(addon))),
+            Err(e) => tracing::warn!("{} left out: {e}", file.display()),
+        }
+    }
+    found.sort_by_key(|(name, _, _)| name.to_lowercase());
+    found
+}
+
+/// The uploaders imported by hand, by name (that of their file); a file
+/// that cannot be read is left out (logged).
+fn hand_uploaders(state: &AppState) -> Vec<(String, Uploader)> {
     let dir = shares::uploaders_dir(&state.paths);
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Vec::new();
@@ -413,12 +455,22 @@ fn saved_uploaders(state: &AppState) -> Vec<(String, Uploader)> {
     found
 }
 
-/// The uploader imported as `name`, if any.
-fn saved_uploader(state: &AppState, name: &str) -> Option<Uploader> {
+/// The uploader imported by hand as `name`, if any.
+fn hand_uploader(state: &AppState, name: &str) -> Option<Uploader> {
     if check_uploader_name(name).is_err() || is_builtin(name) {
         return None;
     }
     read_sxcu(&uploader_file(state, name)).ok()
+}
+
+/// The uploader `name`, imported by hand or else of a sharing add-on.
+fn saved_uploader(state: &AppState, name: &str) -> Option<Uploader> {
+    hand_uploader(state, name).or_else(|| {
+        if check_uploader_name(name).is_err() || is_builtin(name) {
+            return None;
+        }
+        read_sxcu(&crate::addons::addon_uploader(&state.addons, name)?).ok()
+    })
 }
 
 fn config_of(state: &AppState) -> Result<Config, String> {
@@ -714,7 +766,7 @@ pub(crate) fn share_destinations_impl(
         view("discord".into(), true),
         view(format!("sxcu:{}", sxcu::catbox().name), true),
     ];
-    for (name, uploader) in saved_uploaders(state) {
+    for (name, uploader, _) in saved_uploaders(state) {
         let configured = secret_fields(&uploader)
             .iter()
             .all(|field| secrets.has(&uploader_key(&name, field)));
@@ -734,7 +786,7 @@ pub(crate) fn share_settings_impl(
         fireshare_password_set: secrets.has(FIRESHARE_PASSWORD),
         uploaders: saved_uploaders(state)
             .iter()
-            .map(|(name, uploader)| uploader_view(name, uploader, secrets))
+            .map(|(name, uploader, addon)| uploader_view(name, uploader, addon.as_deref(), secrets))
             .collect(),
     })
 }
@@ -859,7 +911,7 @@ pub(crate) fn share_import_sxcu_impl(
     check_uploader_name(&name).map_err(|e| titled(&not_imported(), e))?;
     let (public, values) = sxcu::split_secrets(&uploader);
     let file = uploader_file(state, &name);
-    let old_fields = saved_uploader(state, &name)
+    let old_fields = hand_uploader(state, &name)
         .map(|old| secret_fields(&old))
         .unwrap_or_default();
     forget_public_ok(state, events, &name).map_err(|e| titled(&not_imported(), e))?;
@@ -897,7 +949,7 @@ pub(crate) fn share_import_sxcu_impl(
         }
     }
     tracing::info!("uploader {name} imported ({} secrets)", values.len());
-    Ok(uploader_view(&name, &public, secrets))
+    Ok(uploader_view(&name, &public, None, secrets))
 }
 
 /// What importing the `.sxcu` file `path` would do, read as the import
@@ -924,7 +976,7 @@ pub(crate) fn share_preview_sxcu_impl(
         },
         secrets: secret_fields(&public),
         builtin,
-        replaces: !builtin && saved_uploader(state, &name).is_some(),
+        replaces: !builtin && hand_uploader(state, &name).is_some(),
         name,
     })
 }
@@ -983,11 +1035,13 @@ pub(crate) fn share_remove_uploader_impl(
             tr("error.share.builtin_remove", &[("name", &name)]),
         ));
     }
-    let uploader = saved_uploader(state, name).ok_or_else(|| {
-        titled(
-            &not_removed(),
-            tr("error.share.not_an_import", &[("name", &name)]),
-        )
+    let uploader = hand_uploader(state, name).ok_or_else(|| {
+        let why = if crate::addons::addon_uploader(&state.addons, name).is_some() {
+            tr("error.share.addon_uploader", &[("name", &name)])
+        } else {
+            tr("error.share.not_an_import", &[("name", &name)])
+        };
+        titled(&not_removed(), why)
     })?;
     forget_public_ok(state, events, name).map_err(|e| titled(&not_removed(), e))?;
     for field in secret_fields(&uploader) {
