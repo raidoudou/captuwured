@@ -10,12 +10,15 @@ import {
   drawLayer,
   gameDateText,
   hitTest,
+  imagedLayer,
+  imageMissing,
   keyed,
   MAX_OVERLAYS,
   newGameDate,
   newImage,
   newText,
   outputFrame,
+  OVERLAY_IMAGE,
   overlayBox,
   placed,
   removeOverlay,
@@ -179,6 +182,15 @@ describe('placing', () => {
     expect(hitTest(boxes, 10, 10)).toBeNull()
   })
 
+  it('tells an image overlay that cannot be shown (the preview marks it)', () => {
+    expect(imageMissing(newImage('logo.png'), env)).toBe(false)
+    expect(imageMissing(newImage('gone.png'), env)).toBe(true)
+    const empty = { ...env, images: new Map([['logo.png', { naturalWidth: 0, naturalHeight: 0 } as HTMLImageElement]]) }
+    expect(imageMissing(newImage('logo.png'), empty)).toBe(true)
+    expect(imageMissing(text(), env)).toBe(false)
+    expect(imageMissing(newGameDate(), env)).toBe(false)
+  })
+
   it('places the layer on the output frame of the preview', () => {
     const box = { width: 640, height: 360 }
     expect(outputFrame({ kind: 'original', crop: null }, 1280, 720, box)).toEqual({ x: 0, y: 0, w: 640, h: 360 })
@@ -280,6 +292,48 @@ describe('the export', () => {
       [plan.width, plan.height],
     ])
     await api.editorExportCancel()
+  })
+
+  it('an unreadable image means no export', async () => {
+    const overlays = [text(), newImage('logo.png'), newImage('gone.png'), newImage('logo.png')]
+    const put = vi.fn(async (_png: Uint8Array | null) => {})
+    const run = vi.fn(async () => 'stamped')
+    const steps = (load: (file: string) => Promise<HTMLImageElement>) => ({
+      size: async () => ({ width: 1280, height: 720, has_video: true }),
+      draw: (width: number, height: number) => imagedLayer(overlays, width, height, load, () => env),
+      put,
+      run,
+    })
+    // The read of an image refused: no layer drawn, nothing sent, no export,
+    // and the refusal names the image (the export panel shows `message`).
+    const refused = withLayer(
+      steps(async (file) => {
+        if (file === 'gone.png') throw { code: null, message: "The image can't be read" }
+        return image
+      }),
+    )
+    await expect(refused).rejects.toEqual({ code: OVERLAY_IMAGE, message: 'The image “gone.png” couldn\'t be read' })
+    expect(put).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+    expect(FakeCanvas.made).toEqual([])
+    // An image read but not decoded: the same.
+    const empty = { naturalWidth: 0, naturalHeight: 0 } as HTMLImageElement
+    await expect(withLayer(steps(async (file) => (file === 'gone.png' ? empty : image)))).rejects.toMatchObject({
+      code: OVERLAY_IMAGE,
+    })
+    expect(run).not.toHaveBeenCalled()
+
+    // Every image read (each once): drawn, sent, exported.
+    const load = vi.fn(async () => image)
+    const readable = { ...env, images: new Map([['logo.png', image], ['gone.png', image]]) }
+    const done = await withLayer({
+      ...steps(load),
+      draw: (width, height) => imagedLayer(overlays, width, height, load, () => readable),
+    })
+    expect(done).toBe('stamped')
+    expect(load.mock.calls).toEqual([['logo.png'], ['gone.png']])
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(FakeCanvas.made[0].context.drawn.map((d) => d.op)).toEqual(['fillText', 'drawImage', 'drawImage', 'drawImage'])
   })
 
   it('sends no layer for a copy without picture', async () => {

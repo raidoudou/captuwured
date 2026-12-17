@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from '../lib/i18n.svelte'
   import type { Overlay } from '../lib/types'
-  import { drawOverlay, keyed, overlayBox, placed, sized, type Box, type OverlayEnv } from './overlays'
+  import { drawOverlay, imageMissing, keyed, overlayBox, placed, sized, type Box, type OverlayEnv } from './overlays'
 
   // The overlays on the preview, over the output frame (`frame`, CSS pixels
   // in the box of the image): drawn in a canvas by the same code as the
@@ -106,8 +106,10 @@
   <canvas bind:this={canvas} aria-hidden="true"></canvas>
   {#each boxes as box, i (i)}
     {@const overlay = shown[i]}
+    {@const missing = imageMissing(overlay, env)}
     <div
       class="box"
+      class:missing
       class:on={selected === i}
       class:moving={moving?.index === i}
       style:left="{box.x}px"
@@ -124,6 +126,10 @@
       onpointercancel={drop}
       onkeydown={(e) => key(e, i, 'move')}
     >
+      {#if missing && overlay.content.kind === 'image'}
+        <!-- An image that cannot be shown: its place and its name. -->
+        <span class="file" aria-hidden="true">{overlay.content.file}</span>
+      {/if}
       {#if selected === i}
         <button
           class="grip"
@@ -163,6 +169,26 @@
 
   .box:hover {
     outline: 1px dashed color-mix(in srgb, var(--on-stage) 70%, transparent);
+  }
+
+  /* An image that cannot be shown: a dashed box with its file name. */
+  .box.missing {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 4px;
+    border: 1px dashed var(--on-stage);
+    background: color-mix(in srgb, var(--stage) 50%, transparent);
+  }
+
+  .file {
+    overflow: hidden;
+    max-width: 100%;
+    color: var(--on-stage);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .box.on {

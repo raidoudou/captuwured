@@ -889,9 +889,11 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   overlay_image_read: (args): string => {
     const file = String(args.file)
-    if (!file || /[/\\:]/.test(file) || file.includes('..')) throw `“${file}” isn't the name of an overlay image`
+    // As the app: a `CommandError`, with no code.
+    const refused = (message: string) => ({ code: null, message })
+    if (!file || /[/\\:]/.test(file) || file.includes('..')) throw refused(`“${file}” isn't the name of an overlay image`)
     const url = overlayImages.get(file)
-    if (!url) throw "The image can't be read: file not found"
+    if (!url) throw refused("The image can't be read: file not found")
     return url
   },
   library_show: (args) => {

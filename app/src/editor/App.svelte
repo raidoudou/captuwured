@@ -92,7 +92,7 @@
   import {
     addOverlay,
     captureDate,
-    drawLayer,
+    imagedLayer,
     loadImage,
     newImage,
     outputFrame,
@@ -497,17 +497,23 @@
 
   // Overlays.
 
-  /// The image `file` of the overlays folder, loaded once.
-  async function overlayImage(file: string): Promise<HTMLImageElement | null> {
+  /// The image `file` of the overlays folder, loaded once (a failure is
+  /// tried again at the next call). Rejects when it cannot be read.
+  async function loadOverlayImage(file: string): Promise<HTMLImageElement> {
     const have = images.get(file)
     if (have) return have
+    const image = await loadImage(await overlayImageRead(file))
+    images = new Map(images).set(file, image)
+    return image
+  }
+
+  /// `loadOverlayImage` for the preview: a failure is said, the overlay
+  /// stays marked in its place.
+  async function overlayImage(file: string): Promise<void> {
     try {
-      const image = await loadImage(await overlayImageRead(file))
-      images = new Map(images).set(file, image)
-      return image
+      await loadOverlayImage(file)
     } catch (e) {
       actionError = refusal(t('editor.overlay.error.read', { file }), e)
-      return null
     }
   }
 
@@ -540,11 +546,10 @@
   }
 
   /// The overlays of `state` drawn at `width` × `height`, every image
-  /// loaded first.
-  async function overlayLayer(state: EditState, width: number, height: number): Promise<Uint8Array | null> {
-    const files = state.overlays.flatMap((o) => (o.content.kind === 'image' ? [o.content.file] : []))
-    await Promise.all(files.map(overlayImage))
-    return drawLayer(state.overlays, width, height, overlayEnv)
+  /// loaded first; an image that cannot be read refuses the export (the
+  /// export panel says which), never a copy without it.
+  function overlayLayer(state: EditState, width: number, height: number): Promise<Uint8Array | null> {
+    return imagedLayer(state.overlays, width, height, loadOverlayImage, () => overlayEnv)
   }
 
   // Tout réinitialiser, Fermer.

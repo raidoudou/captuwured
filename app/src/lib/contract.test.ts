@@ -667,7 +667,11 @@ describe('outside Tauri, the fake backend answers', () => {
     const image = (await api.overlayImageAdd())!
     expect(image.data_url).toMatch(/^data:image\/png;base64,/)
     expect(await api.overlayImageRead(image.file)).toBe(image.data_url)
-    await expect(api.overlayImageRead('../secret.png')).rejects.toBe("“../secret.png” isn't the name of an overlay image")
+    // Refused as a `CommandError` without a code.
+    const refused = await api.overlayImageRead('../secret.png').catch((e: unknown) => e)
+    expect(refused).toEqual({ code: null, message: "“../secret.png” isn't the name of an overlay image" })
+    expect(api.errorCode(refused)).toBeNull()
+    expect(api.errorText(refused)).toBe("“../secret.png” isn't the name of an overlay image")
 
     // A layer of another size than the copy: `overlay_size`, then the right one.
     const items = await api.libraryList()

@@ -230,17 +230,61 @@ fn over(chain: &str) -> String {
     }
 }
 
-/// `filter` (one of the plan, [`finished`]: at the size of the copy, with
-/// its look and fades) with the overlay layer drawn over its pictures, after
-/// the look and the fades and before the SAR and pixel-format tail. The
-/// layer enters by a second input, [`OVERLAY_INPUT`].
-pub fn overlaid(filter: &str) -> String {
+/// `filter` (one of [`finished`]'s) with its fades taken out, and its fades
+/// ([`FADE_INPUT`] and the `fade` filters, which [`finished`] puts last
+/// before the tail), if any.
+fn without_fades(filter: &str) -> (String, Option<String>) {
+    let Some(at) = filter.rfind(FADE_INPUT) else {
+        return (filter.to_string(), None);
+    };
+    let before = &filter[..at];
+    let before = before.strip_suffix(',').unwrap_or(before);
+    let rest = &filter[at..];
     for tail in [TAIL, "format=nv12"] {
-        if let Some(head) = filter.strip_suffix(tail) {
-            return format!("{},{tail}", over(head));
+        if let Some(fades) = rest.strip_suffix(tail) {
+            let fades = fades.strip_suffix(',').unwrap_or(fades);
+            let sep = if before.is_empty() { "" } else { "," };
+            return (format!("{before}{sep}{tail}"), Some(fades.to_string()));
         }
     }
-    over(filter)
+    (before.to_string(), Some(rest.to_string()))
+}
+
+/// `filter` (one of the plan, [`finished`]: at the size of the copy, with
+/// its look and fades) with the overlay layer drawn over its pictures, after
+/// the look and before the fades (the layer fades to and from black with
+/// the picture) and the SAR and pixel-format tail. The layer enters by a
+/// second input, [`OVERLAY_INPUT`].
+pub fn overlaid(filter: &str) -> String {
+    let (filter, fades) = without_fades(filter);
+    let fades = fades.map(|fades| format!(",{fades}")).unwrap_or_default();
+    for tail in [TAIL, "format=nv12"] {
+        if let Some(head) = filter.strip_suffix(tail) {
+            return format!("{}{fades},{tail}", over(head));
+        }
+    }
+    format!("{}{fades}", over(&filter))
+}
+
+/// What goes before the fades of a GIF once its overlay layer is drawn: its
+/// pictures are RGB with an alpha channel there, and a fade to black on
+/// packed RGBA fades the alpha too (the GIF would end transparent, not
+/// black). Opaque RGB has no range to set, its black is 0.
+const GIF_FADE_INPUT: &str = "format=rgb24";
+
+/// The pictures of a GIF (see [`gif_pictures`]) with the overlay layer drawn
+/// over them once they have the rate and the size of the GIF, then the
+/// fades of `base`: the layer fades to and from black with the picture.
+fn gif_overlaid(base: &str, width: u32, height: u32, fps: (i32, i32)) -> String {
+    let (base, fades) = without_fades(base);
+    let pictures = over(&gif_pictures(&base, width, height, fps));
+    match fades {
+        Some(fades) => {
+            let fades = fades.strip_prefix(FADE_INPUT).unwrap_or(&fades);
+            format!("{pictures},{GIF_FADE_INPUT}{fades}")
+        }
+        None => pictures,
+    }
 }
 
 /// Name of the input of [`gif_filter_at`] that takes the palette.
@@ -279,7 +323,8 @@ pub fn gif_palette_filter_at(base: &str, width: u32, height: u32, fps: (i32, i32
 
 /// [`gif_palette_filter_at`], the overlay layer drawn over the pictures
 /// once they have the rate and the size of the GIF when `overlay` (see
-/// [`overlaid`]): the palette has its colours.
+/// [`overlaid`]): the palette has its colours. The fades of `base` then go
+/// after the layer, which fades with the picture.
 pub fn gif_palette_filter_over(
     base: &str,
     width: u32,
@@ -287,8 +332,11 @@ pub fn gif_palette_filter_over(
     fps: (i32, i32),
     overlay: bool,
 ) -> String {
-    let pictures = gif_pictures(base, width, height, fps);
-    let pictures = if overlay { over(&pictures) } else { pictures };
+    let pictures = if overlay {
+        gif_overlaid(base, width, height, fps)
+    } else {
+        gif_pictures(base, width, height, fps)
+    };
     format!("{pictures},palettegen=stats_mode=full")
 }
 
@@ -316,11 +364,10 @@ pub fn gif_filter_over(
     fps: (i32, i32),
     overlay: bool,
 ) -> String {
-    let pictures = gif_pictures(base, width, height, fps);
     let pictures = if overlay {
-        over(&pictures)
+        gif_overlaid(base, width, height, fps)
     } else {
-        format!("[in]{pictures}")
+        format!("[in]{}", gif_pictures(base, width, height, fps))
     };
     format!("{pictures}[gif_v];[gif_v][{GIF_PALETTE_INPUT}]paletteuse=dither=bayer:bayer_scale=4")
 }
@@ -666,7 +713,8 @@ mod tests {
             overlaid("setsar=1,format=nv12"),
             "[in][ovl]overlay=0:0:format=auto,setsar=1,format=nv12"
         );
-        // After the crop, the look and the fades.
+        // After the crop and the look, before the fades (the layer fades to
+        // black with the picture).
         let finish = Finish {
             look: Some("exposure=exposure=0.5"),
             fade_in_ms: 500,
@@ -687,7 +735,19 @@ mod tests {
         assert_eq!(
             overlaid(&filter),
             format!(
-                "[in]crop=640:360:100:50,{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=in:st=0:d=0.5{over},setsar=1,format=nv12"
+                "[in]crop=640:360:100:50,{LOOK_INPUT},exposure=exposure=0.5{over},{FADE_INPUT},fade=t=in:st=0:d=0.5,setsar=1,format=nv12"
+            )
+        );
+        // Fades without a look: the layer straight over the input, then the
+        // fades.
+        let fades = Finish {
+            look: None,
+            ..finish
+        };
+        assert_eq!(
+            overlaid(&finished("setsar=1,format=nv12", &fades)),
+            format!(
+                "[in][ovl]overlay=0:0:format=auto,{FADE_INPUT},fade=t=in:st=0:d=0.5,setsar=1,format=nv12"
             )
         );
         // The blurred layout: its own labels are kept, its tail too.
@@ -697,25 +757,52 @@ mod tests {
             blur.ends_with(&format!("[b][f]overlay=0:(H-h)/2{over},format=nv12")),
             "{blur}"
         );
+        // With a look and fades: the layer between them.
+        let blur = overlaid(&finished(
+            &video_filter(&Format::VerticalBlur, 1280, 720),
+            &finish,
+        ));
+        assert!(blur.starts_with("[in]split=2[bg][fg];"), "{blur}");
+        assert!(
+            blur.ends_with(&format!(
+                "[b][f]overlay=0:(H-h)/2,{LOOK_INPUT},exposure=exposure=0.5{over},{FADE_INPUT},fade=t=in:st=0:d=0.5,format=nv12"
+            )),
+            "{blur}"
+        );
         // No tail: the layer is the end.
         assert_eq!(overlaid("null"), format!("[in]null{over}"));
 
         // A GIF: over its pictures once they have their rate and size, in
-        // both passes (the palette has the colours of the layer).
+        // both passes (the palette has the colours of the layer), the fades
+        // after the layer.
         let base = finished("setsar=1,format=nv12", &finish);
         let pictures = format!(
-            "{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=in:st=0:d=0.5,setsar=1,fps=15,scale=640:360:flags=lanczos"
+            "{LOOK_INPUT},exposure=exposure=0.5,setsar=1,fps=15,scale=640:360:flags=lanczos"
+        );
+        let fade = format!("{GIF_FADE_INPUT},fade=t=in:st=0:d=0.5");
+        assert_eq!(
+            gif_palette_filter_over(&base, 640, 360, (15, 1), true),
+            format!("[in]{pictures}{over},{fade},palettegen=stats_mode=full")
+        );
+        assert_eq!(
+            gif_filter_over(&base, 640, 360, (15, 1), true),
+            format!(
+                "[in]{pictures}{over},{fade}[gif_v];[gif_v][pal]paletteuse=dither=bayer:bayer_scale=4"
+            )
+        );
+        // A GIF without a fade: the layer is the end of its pictures.
+        let base = finished(
+            "setsar=1,format=nv12",
+            &Finish {
+                fade_in_ms: 0,
+                ..finish
+            },
         );
         assert_eq!(
             gif_palette_filter_over(&base, 640, 360, (15, 1), true),
             format!("[in]{pictures}{over},palettegen=stats_mode=full")
         );
-        assert_eq!(
-            gif_filter_over(&base, 640, 360, (15, 1), true),
-            format!(
-                "[in]{pictures}{over}[gif_v];[gif_v][pal]paletteuse=dither=bayer:bayer_scale=4"
-            )
-        );
+        let base = finished("setsar=1,format=nv12", &finish);
         // Without a layer: as before.
         assert_eq!(
             gif_palette_filter_over(&base, 640, 360, (15, 1), false),

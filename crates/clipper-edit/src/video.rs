@@ -731,7 +731,8 @@ impl Filter {
             // SAFETY: `input` is a configured `buffer` of the graph and
             // `still` holds a valid frame, of which the graph takes a
             // reference of its own: the caller's is left as it is.
-            let given = unsafe { ffi::av_buffersrc_write_frame(input.as_mut_ptr(), still.as_ptr()) };
+            let given =
+                unsafe { ffi::av_buffersrc_write_frame(input.as_mut_ptr(), still.as_ptr()) };
             if given < 0 {
                 return Err(cannot()(ff::Error::from(given)));
             }
@@ -853,7 +854,10 @@ struct Job<'a> {
 impl Job<'_> {
     /// The still pictures of the graph of the job: the palette of a GIF
     /// (its second pass), then the overlay layer.
-    fn stills<'s>(&'s self, palette: Option<&'s frame::Video>) -> Vec<(&'static str, &'s frame::Video)> {
+    fn stills<'s>(
+        &'s self,
+        palette: Option<&'s frame::Video>,
+    ) -> Vec<(&'static str, &'s frame::Video)> {
         let palette = palette.map(|palette| (GIF_PALETTE_INPUT, palette));
         let overlay = self.overlay.map(|layer| (OVERLAY_INPUT, layer));
         palette.into_iter().chain(overlay).collect()
@@ -1954,7 +1958,9 @@ mod tests {
                 // half transparent.
                 let red = nv12_at(picture, 40, 30);
                 assert!(
-                    red.iter().zip([63u8, 102, 240]).all(|(&g, w)| g.abs_diff(w) <= 4),
+                    red.iter()
+                        .zip([63u8, 102, 240])
+                        .all(|(&g, w)| g.abs_diff(w) <= 4),
                     "{what}: {red:?}"
                 );
                 for (x, y) in [(280, 30), (40, 150)] {
@@ -1968,6 +1974,148 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The overlay layer fades to and from black with the picture: where it
+    /// is opaque, the first and the last pictures of a copy with fades are
+    /// black, in every layout and after a look.
+    #[test]
+    fn the_overlay_fades_with_the_picture() {
+        let black = [16, 128, 128];
+        let look = crate::LookValues {
+            saturation: -1.0,
+            ..crate::LookValues::default()
+        };
+        let source = (640, 360);
+        for format in [Format::Original { crop: None }, Format::VerticalBlur] {
+            for look in [None, Some(&look)] {
+                let base = video_filter(&format, source.0, source.1);
+                let filter = finished_with(&base, look, (250, 250), 1000, (30, 1));
+                let spec = graph_spec(&crate::filters::overlaid(&filter));
+                let first = flat(Pixel::YUV420P, source.0, source.1, [120, 128, 128], 0);
+                // The layer at the size of the copy.
+                let size = match format {
+                    Format::VerticalBlur => (1080, 1920),
+                    _ => source,
+                };
+                let layer = red_layer(size.0, size.1);
+                let mut graph = Filter::build(
+                    &first,
+                    Rational(30, 1),
+                    &spec,
+                    &[(crate::filters::OVERLAY_INPUT, &layer)],
+                )
+                .unwrap();
+                let mut out = Vec::new();
+                let mut take = |graph: &mut Filter| {
+                    let mut filtered = frame::Video::empty();
+                    while graph.pull(&mut filtered).unwrap() {
+                        out.push(nv12_at(&filtered, 40, 30));
+                    }
+                };
+                for pts in 0..30 {
+                    let mut picture =
+                        flat(Pixel::YUV420P, source.0, source.1, [120, 128, 128], pts);
+                    graph.push(&mut picture).unwrap();
+                    take(&mut graph);
+                }
+                graph.finish().unwrap();
+                take(&mut graph);
+                let case = format!("{format:?}, {look:?}: {spec}");
+                assert_eq!(out.len(), 30, "{case}");
+                assert!(near(out[0], black), "{case}: starts with {:?}", out[0]);
+                assert!(near(out[29], black), "{case}: ends with {:?}", out[29]);
+                // Red in the middle of the copy.
+                let red = out[15];
+                assert!(
+                    red.iter()
+                        .zip([63u8, 102, 240])
+                        .all(|(&g, w)| g.abs_diff(w) <= 4),
+                    "{case}: {red:?}"
+                );
+            }
+        }
+    }
+
+    /// A GIF with an overlay and a fade to black, really run through both
+    /// passes: the last picture is black where the layer is opaque.
+    #[test]
+    fn a_gif_overlay_fades_with_the_picture() {
+        let look = crate::LookValues {
+            saturation: -1.0,
+            ..crate::LookValues::default()
+        };
+        for look in [None, Some(&look)] {
+            a_gif_overlay_fades_with(look);
+        }
+    }
+
+    fn a_gif_overlay_fades_with(look: Option<&crate::LookValues>) {
+        let (source, size) = ((1280, 720), (852, 480));
+        let base = crate::filters::lanczos_scaled_to(
+            &video_filter(&Format::Original { crop: None }, source.0, source.1),
+            source,
+            size.0,
+            size.1,
+        );
+        // 10 pictures at 15 a second, the last 250 ms fading to black.
+        let base = finished_with(&base, look, (0, 250), 667, (15, 1));
+        let layer = red_layer(size.0, size.1);
+        let green = |slot| {
+            let mut picture = flat(Pixel::YUV420P, source.0, source.1, GREEN, slot);
+            // SAFETY: `picture` holds a valid frame.
+            unsafe { (*picture.as_mut_ptr()).duration = 512 };
+            picture
+        };
+        let spec = crate::filters::gif_palette_filter_over(&base, size.0, size.1, (15, 1), true);
+        let first = green(0);
+        let inputs = [(crate::filters::OVERLAY_INPUT, &layer)];
+        let mut graph = Filter::build(&first, Rational(15, 1), &spec, &inputs).unwrap();
+        let mut palette = frame::Video::empty();
+        for slot in 0..10 {
+            graph.push(&mut green(slot)).unwrap();
+            assert!(!graph.pull(&mut palette).unwrap(), "a palette at {slot}");
+        }
+        graph.finish().unwrap();
+        assert!(graph.pull(&mut palette).unwrap(), "no palette");
+        palette.set_pts(Some(0));
+
+        let spec = crate::filters::gif_filter_over(&base, size.0, size.1, (15, 1), true);
+        let inputs = [
+            (GIF_PALETTE_INPUT, &palette),
+            (crate::filters::OVERLAY_INPUT, &layer),
+        ];
+        let mut graph = Filter::build(&first, Rational(15, 1), &spec, &inputs).unwrap();
+        let mut out = frame::Video::empty();
+        let mut seen = Vec::new();
+        let mut take = |graph: &mut Filter| {
+            while graph.pull(&mut out).unwrap() {
+                let colours = palette_of(&out);
+                let index = usize::from(out.data(0)[100 * out.stride(0) + 100]);
+                let [b, g, r, alpha] = colours[index * 4..][..4] else {
+                    unreachable!()
+                };
+                seen.push((r, g, b, alpha));
+            }
+        };
+        for slot in 0..10 {
+            graph.push(&mut green(slot)).unwrap();
+            take(&mut graph);
+        }
+        graph.finish().unwrap();
+        take(&mut graph);
+        assert_eq!(seen.len(), 10, "{spec}");
+        let (r, g, b, alpha) = seen[0];
+        assert!(
+            r > 200 && g < 60 && b < 60 && alpha == 255,
+            "not red first: {seen:?} ({spec})"
+        );
+        // Black, not transparent.
+        let (r, g, b, alpha) = seen[9];
+        assert!(
+            r < 24 && g < 24 && b < 24 && alpha == 255,
+            "not black last: {seen:?} ({spec})"
+        );
     }
 
     /// A GIF with an overlay, really run through both passes: the palette

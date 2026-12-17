@@ -975,11 +975,12 @@ fn write_free(asked: &Path, bytes: &[u8]) -> Result<std::path::PathBuf, String> 
 pub(crate) fn overlay_image_add_impl(
     state: &AppState,
     picked: Option<&Path>,
-) -> Result<Option<OverlayImage>, String> {
+) -> Result<Option<OverlayImage>, CommandError> {
     let Some(file) = picked else {
         return Ok(None);
     };
-    let not_added = |why: String| titled(&tr("error.overlay.image_not_added", &[]), why);
+    let not_added =
+        |why: String| CommandError::from(titled(&tr("error.overlay.image_not_added", &[]), why));
     let png = read_overlay_image(file).map_err(not_added)?;
     if decode_png(&png).is_err() {
         return Err(not_added(tr("error.overlay.image_not_png", &[])));
@@ -1000,13 +1001,16 @@ pub(crate) fn overlay_image_add_impl(
 /// The image `file` of the overlays as a `data:` URL. A name that is not
 /// that of a file of the folder (a path, `..`, a drive, a stream) is
 /// refused.
-pub(crate) fn overlay_image_read_impl(state: &AppState, file: &str) -> Result<String, String> {
+pub(crate) fn overlay_image_read_impl(
+    state: &AppState,
+    file: &str,
+) -> Result<String, CommandError> {
     if !is_overlay_image_name(file) {
-        return Err(tr("error.overlay.image_name", &[("name", &file)]));
+        return Err(tr("error.overlay.image_name", &[("name", &file)]).into());
     }
     read_overlay_image(&overlays_dir(state).join(file))
         .map(|png| png_data_url(&png))
-        .map_err(|why| titled(&tr("error.overlay.image_unreadable", &[]), why))
+        .map_err(|why| titled(&tr("error.overlay.image_unreadable", &[]), why).into())
 }
 
 /// The overlay layer drawn by the window (a PNG of the size of the copy,
@@ -1071,14 +1075,12 @@ fn overlay_copy(
     if png_size(&png) != Some((width, height)) {
         return Err(stale());
     }
-    let copy = state
+    let asked = state
         .editor_dir
         .join(format!("overlay-{}.png", editor::new_token()));
-    std::fs::write(&copy, &png).map_err(|e| {
-        let _ = std::fs::remove_file(&copy);
-        CommandError::from(failed(e))
-    })?;
-    Ok(copy)
+    // Through a `.part` file, then renamed: never a half-written layer.
+    write_free(&asked, &png)
+        .map_err(|why| CommandError::from(titled(&tr("error.export.failed", &[]), why)))
 }
 
 /// Makes a preview proxy ([`make_proxy`], or a fake in the tests).
@@ -1328,7 +1330,7 @@ pub async fn look_delete(app: AppHandle, name: String) -> Result<(), String> {
 /// The file picker of Windows (`.png`), then [`overlay_image_add_impl`];
 /// cancelled: `None`.
 #[tauri::command]
-pub async fn overlay_image_add(app: AppHandle) -> Result<Option<OverlayImage>, String> {
+pub async fn overlay_image_add(app: AppHandle) -> Result<Option<OverlayImage>, CommandError> {
     blocking(app, |app| {
         let picked = pick_file(
             app,
@@ -1336,14 +1338,14 @@ pub async fn overlay_image_add(app: AppHandle) -> Result<Option<OverlayImage>, S
             tr("overlay.image.filter", &[]),
             &["png"],
         )
-        .map_err(|e| titled(&tr("error.overlay.image_not_added", &[]), e))?;
+        .map_err(|e| CommandError::from(titled(&tr("error.overlay.image_not_added", &[]), e)))?;
         overlay_image_add_impl(&app.state::<AppState>(), picked.as_deref())
     })
     .await
 }
 
 #[tauri::command]
-pub async fn overlay_image_read(app: AppHandle, file: String) -> Result<String, String> {
+pub async fn overlay_image_read(app: AppHandle, file: String) -> Result<String, CommandError> {
     blocking(app, move |app| {
         overlay_image_read_impl(&app.state::<AppState>(), &file)
     })
@@ -2649,7 +2651,10 @@ pub(crate) mod tests {
         ] {
             assert_eq!(
                 overlay_image_read_impl(&state, bad).unwrap_err(),
-                format!("“{bad}” isn't the name of an overlay image"),
+                CommandError {
+                    code: None,
+                    message: format!("“{bad}” isn't the name of an overlay image"),
+                },
                 "{bad}"
             );
         }
@@ -2659,8 +2664,9 @@ pub(crate) mod tests {
             format!("data:image/png;base64,{}", base64(&logo))
         );
         let missing = overlay_image_read_impl(&state, "gone.png").unwrap_err();
+        assert_eq!(missing.code, None);
         assert!(
-            missing.starts_with("The image can't be read: "),
+            missing.message.starts_with("The image can't be read: "),
             "{missing}"
         );
 
@@ -2685,7 +2691,10 @@ pub(crate) mod tests {
         std::fs::write(picked.join("fake.png"), b"not a png").unwrap();
         assert_eq!(
             overlay_image_add_impl(&state, Some(&picked.join("fake.png"))).unwrap_err(),
-            "The image wasn't added: only PNG images can be used"
+            CommandError {
+                code: None,
+                message: "The image wasn't added: only PNG images can be used".into(),
+            }
         );
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
         assert_eq!(overlay_image_add_impl(&state, None).unwrap(), None);

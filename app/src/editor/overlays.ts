@@ -136,6 +136,12 @@ function imageOf(content: OverlayContent, env: OverlayEnv): HTMLImageElement | n
   return image && image.naturalWidth > 0 && image.naturalHeight > 0 ? image : null
 }
 
+/// Whether `overlay` is an image that is not loaded (its file gone or not
+/// readable): the preview marks its place, the export refuses it.
+export function imageMissing(overlay: Overlay, env: OverlayEnv): boolean {
+  return overlay.content.kind === 'image' && imageOf(overlay.content, env) === null
+}
+
 /// The box of `overlay` on a `width` × `height` frame: its width as set,
 /// its height that of its content (a line of text filling the width, the
 /// image in its proportions; a square while the image is not loaded).
@@ -201,6 +207,28 @@ export async function drawLayer(
   for (const overlay of overlays) drawOverlay(g, overlay, width, height, ctx)
   const blob = await canvas.convertToBlob({ type: 'image/png' })
   return new Uint8Array(await blob.arrayBuffer())
+}
+
+/// Code of a layer not drawn because an overlay image could not be read
+/// (a refusal of the page, as the `CommandError` of a command).
+export const OVERLAY_IMAGE = 'overlay_image'
+
+/// The layer of the export (`drawLayer`), each image of `overlays` loaded
+/// first by `load` (once per file); then drawn with `env()`, which has them.
+/// An image that cannot be loaded refuses the layer with `OVERLAY_IMAGE`
+/// and a message naming it: never a copy without its logo.
+export async function imagedLayer(
+  overlays: Overlay[],
+  width: number,
+  height: number,
+  load: (file: string) => Promise<HTMLImageElement>,
+  env: () => OverlayEnv,
+): Promise<Uint8Array | null> {
+  const files = [...new Set(overlays.flatMap((o) => (o.content.kind === 'image' ? [o.content.file] : [])))]
+  const loaded = await Promise.allSettled(files.map((file) => load(file)))
+  const failed = loaded.findIndex((r) => r.status === 'rejected' || !(r.value.naturalWidth > 0 && r.value.naturalHeight > 0))
+  if (failed >= 0) throw { code: OVERLAY_IMAGE, message: t('editor.overlay.error.read', { file: files[failed] }) }
+  return drawLayer(overlays, width, height, env())
 }
 
 /// Where the output frame is in the box of the preview (`box`, CSS pixels)
