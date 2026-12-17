@@ -137,8 +137,12 @@ export function startStyle(
     remembered = shown
     wanted = null
   }
+  // Off under the hand-install warning; new text makes a new sheet, which
+  // the browser enables, so the flag is put back after each change.
+  let suspended = false
   const show = (css: StyleCssView | null) => {
     element.textContent = css ? LAYER_ORDER + css.css : ''
+    element.disabled = suspended
   }
   // After an add-on style is shown: the essential parts still usable, or
   // the style goes (Windows 11; kept for the next start when it was) and the page is
@@ -184,9 +188,11 @@ export function startStyle(
       if (css) await check(call, id)
     },
     suspend() {
+      suspended = true
       element.disabled = true
     },
     resume() {
+      suspended = false
       element.disabled = false
     },
     current: () => setting,

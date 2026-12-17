@@ -20,7 +20,21 @@ function fakeDocument() {
   return {
     elements,
     getElementById: (id: string) => elements.find((e) => e.id === id) ?? null,
-    createElement: () => ({ id: '', textContent: '', disabled: false }),
+    // As in a browser: new text makes a new sheet, which is enabled.
+    createElement: () => {
+      let text = ''
+      return {
+        id: '',
+        disabled: false,
+        get textContent() {
+          return text
+        },
+        set textContent(value: string) {
+          text = value
+          this.disabled = false
+        },
+      }
+    },
     head: { appendChild: (e: { id: string; textContent: string; disabled: boolean }) => void elements.push(e) },
   }
 }
@@ -177,6 +191,17 @@ describe('style', () => {
     const doc = fakeDocument()
     const style = startStyle('addon:style-x', css('style-x', '1.0.0'), async (id) => css(id, '1.0.0'), doc, fakeStorage())
     style.suspend()
+    expect(doc.elements[0].disabled).toBe(true)
+    style.resume()
+    expect(doc.elements[0].disabled).toBe(false)
+  })
+
+  it('a set while suspended stays off until resume', async () => {
+    const doc = fakeDocument()
+    const style = startStyle('addon:style-x', css('style-x', '1.0.0'), async (id) => css(id, '1.1.0', '@layer style { .new {} }'), doc, fakeStorage())
+    style.suspend()
+    await style.set('addon:style-x')
+    expect(doc.elements[0].textContent).toContain('.new')
     expect(doc.elements[0].disabled).toBe(true)
     style.resume()
     expect(doc.elements[0].disabled).toBe(false)

@@ -122,6 +122,14 @@ fn build(p: &mut Parser<'_>, depth: usize) -> Result<Vec<Node>, StyleCssError> {
             Token::CurlyBracketBlock => Some(Kind::Curly),
             _ => None,
         };
+        // A closer the parser hands back is one with no opener: it would
+        // close the `@layer style` the sheet is wrapped in.
+        if matches!(
+            token,
+            Token::CloseCurlyBracket | Token::CloseParenthesis | Token::CloseSquareBracket
+        ) {
+            return Err(StyleCssError::Parse { line });
+        }
         let Some(kind) = kind else {
             let end = p.position().byte_index();
             nodes.push(Node::Tok {
@@ -198,6 +206,22 @@ impl Checker<'_> {
 
     fn item(&self, item: &[&Node], block: Option<&Vec<Node>>) -> Result<(), StyleCssError> {
         let item: Vec<&Node> = item.iter().copied().skip_while(|n| n.is_space()).collect();
+        // An at-rule is only ever at the start of an item: one further on
+        // (after a stray token) is refused like an unknown one.
+        if let Some(Node::Tok {
+            tk: Tk::AtKeyword(name),
+            ..
+        }) = item.iter().skip(1).find(|n| {
+            matches!(
+                n,
+                Node::Tok {
+                    tk: Tk::AtKeyword(_),
+                    ..
+                }
+            )
+        }) {
+            return Err(StyleCssError::AtRule(name.to_ascii_lowercase()));
+        }
         if let Some(Node::Tok {
             tk: Tk::AtKeyword(name),
             ..
@@ -477,6 +501,28 @@ mod tests {
         let css = "a { border-color: rgb(0 0 0 / .4) rgba(255,255,255,.6) white black; \
                    box-shadow: inset 1px 1px rgb(100% 100% 100%); }";
         assert_eq!(check(css), Ok(()));
+    }
+
+    #[test]
+    fn refuses_a_stray_closing_brace() {
+        // It would close `@layer style` early once the sheet is wrapped.
+        let escape = "a{gap:1px} } @layer base { [data-part=nav] { display:none !important } }";
+        assert!(check(escape).is_err());
+        assert!(check("} [data-part=nav]{display:none}").is_err());
+        assert!(check("a { gap: 1px; ) }").is_err());
+        assert!(check("a ] { gap: 1px }").is_err());
+    }
+
+    #[test]
+    fn refuses_an_at_rule_after_a_stray_token() {
+        assert!(matches!(
+            check("x @layer base { a { gap: 1px } }"),
+            Err(StyleCssError::AtRule(_))
+        ));
+        assert!(matches!(
+            check("x; @import \"a.css\";"),
+            Err(StyleCssError::AtRule(_))
+        ));
     }
 
     #[test]
