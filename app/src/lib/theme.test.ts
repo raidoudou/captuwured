@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { isDark, resolveTheme, startTheme } from './theme'
+import { isDark, rememberedTheme, resolveTheme, startTheme, THEME_STORAGE_KEY } from './theme'
 
 // Read from the disk: Vitest empties the CSS it imports, `?raw` included.
 const themeCss = readFileSync(new URL('./theme.css', import.meta.url), 'utf8')
@@ -60,6 +60,8 @@ describe('startTheme', () => {
       documentElement: { setAttribute: (name: string, value: string) => attributes.set(name, value) },
     })
     vi.stubGlobal('matchMedia', system.matchMedia)
+    // `set` keeps the setting: a storage of the test, not Node's.
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
   })
 
   afterEach(() => {
@@ -88,6 +90,34 @@ describe('startTheme', () => {
     expect(theme()).toBe('captuwured-dark')
   })
 
+  it('keeps the last setting for the next start', () => {
+    const kept = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => kept.set(key, value),
+    })
+    expect(rememberedTheme()).toBe('auto')
+    const control = startTheme(rememberedTheme())
+    expect(kept.size).toBe(0)
+    control.set('system-dark')
+    expect(kept.get(THEME_STORAGE_KEY)).toBe('system-dark')
+    expect(rememberedTheme()).toBe('system-dark')
+    startTheme(rememberedTheme())
+    expect(theme()).toBe('system-dark')
+  })
+
+  it('reads an unknown or unreadable kept setting as auto', () => {
+    expect(rememberedTheme({ getItem: () => 'pink' })).toBe('auto')
+    expect(
+      rememberedTheme({
+        getItem: () => {
+          throw new Error('refused')
+        },
+      }),
+    ).toBe('auto')
+    expect(rememberedTheme(undefined)).toBe('auto')
+  })
+
   it('stops listening to Windows when stopped', () => {
     const control = startTheme('auto')
     expect(system.listening()).toBe(1)
@@ -95,6 +125,44 @@ describe('startTheme', () => {
     expect(system.listening()).toBe(0)
     system.switchTo(true)
     expect(theme()).toBe('captuwured-light')
+  })
+})
+
+describe('theme-boot.js', () => {
+  const boot = readFileSync(new URL('../../public/theme-boot.js', import.meta.url), 'utf8')
+
+  /// The theme the boot script shows before the first paint.
+  function bootTheme(kept: string | null, dark: boolean, storageFails = false): string | undefined {
+    let shown: string | undefined
+    const storage = {
+      getItem: () => {
+        if (storageFails) throw new Error('refused')
+        return kept
+      },
+    }
+    const html = { setAttribute: (_: string, value: string) => (shown = value) }
+    new Function('localStorage', 'matchMedia', 'document', boot)(storage, () => ({ matches: dark }), {
+      documentElement: html,
+    })
+    return shown
+  }
+
+  it('shows the kept setting as theme.ts reads it', () => {
+    for (const kept of THEMES) {
+      for (const dark of [false, true]) expect(bootTheme(kept, dark)).toBe(resolveTheme(kept as never, dark))
+    }
+  })
+
+  it('shows the theme of a first launch with nothing kept, auto, or an unknown value', () => {
+    for (const kept of [null, 'auto', 'pink']) {
+      expect(bootTheme(kept, true)).toBe('captuwured-dark')
+      expect(bootTheme(kept, false)).toBe('captuwured-light')
+    }
+    expect(bootTheme('system-dark', true, true)).toBe('captuwured-dark')
+  })
+
+  it('reads the key theme.ts writes', () => {
+    expect(boot).toContain(`'${THEME_STORAGE_KEY}'`)
   })
 })
 
