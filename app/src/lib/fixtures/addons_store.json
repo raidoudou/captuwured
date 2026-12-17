@@ -1,0 +1,52 @@
+{
+  "addons": [
+    {
+      "author": "Raidtech",
+      "availability": "update",
+      "description": "An add-on",
+      "id": "theme-sauge",
+      "name": "theme-sauge",
+      "needs": null,
+      "preview": "http://thumb.localhost/addon-store/theme-sauge@1.1.0",
+      "size": 2048,
+      "type": "theme",
+      "version": "1.1.0"
+    },
+    {
+      "author": "Raidtech",
+      "availability": "install",
+      "description": "An add-on",
+      "id": "theme-nuit",
+      "name": "theme-nuit",
+      "needs": null,
+      "preview": "http://thumb.localhost/addon-store/theme-nuit@1.1.0",
+      "size": 2048,
+      "type": "theme",
+      "version": "1.1.0"
+    },
+    {
+      "author": "Raidtech",
+      "availability": "installed",
+      "description": "An add-on",
+      "id": "discord-webhook",
+      "name": "discord-webhook",
+      "needs": null,
+      "preview": "http://thumb.localhost/addon-store/discord-webhook@1.1.0",
+      "size": 2048,
+      "type": "sharing",
+      "version": "1.1.0"
+    },
+    {
+      "author": "Raidtech",
+      "availability": "needs_app",
+      "description": "An add-on",
+      "id": "language-es",
+      "name": "language-es",
+      "needs": "0.9.0",
+      "preview": "http://thumb.localhost/addon-store/language-es@1.1.0",
+      "size": 2048,
+      "type": "language",
+      "version": "1.1.0"
+    }
+  ]
+}

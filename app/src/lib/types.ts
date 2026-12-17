@@ -855,3 +855,92 @@ export interface FireshareTest {
 /// Keys `shareSetSecret` takes: the Fireshare token and password, and the
 /// secret fields of an imported uploader.
 export type SecretKey = 'fireshare/token' | 'fireshare/password' | `uploader/${string}/${string}`
+
+
+// Add-ons.
+
+/// The types of add-on (`style` and `tool` are reserved: none yet).
+export type AddonType = 'theme' | 'sharing' | 'language' | 'style' | 'tool'
+
+/// Where an add-on installed came from: the store, or a file (« Not
+/// verified », never updated from the store).
+export type AddonOrigin = 'store' | 'file'
+
+/// `InstalledItem`: an add-on installed, as Add-ons › Installed shows it.
+export interface InstalledAddon {
+  id: string
+  /// In the language in use when the add-on has it.
+  name: string
+  type: AddonType
+  version: string
+  author: string
+  description: string
+  origin: AddonOrigin
+  /// The newer version of the store (as last read), if any.
+  update: string | null
+  /// The theme or the language in use.
+  in_use: boolean
+  /// Something to know, in the language in use.
+  note: string | null
+  /// `http://thumb.localhost/addon/<id>@<version>`, if it has a preview.
+  preview: string | null
+}
+
+/// `InstalledView` of `addons_installed`, and payload of `addons-changed`.
+export interface InstalledView {
+  addons: InstalledAddon[]
+  /// How many have an update (the badge).
+  updates: number
+}
+
+/// What the store offers for an add-on.
+export type StoreAvailability = 'install' | 'installed' | 'update' | 'needs_app'
+
+/// `StoreItem`: an add-on of the store.
+export interface StoreAddon {
+  id: string
+  name: string
+  type: AddonType
+  version: string
+  author: string
+  description: string
+  /// Of the download, in bytes.
+  size: number
+  /// `http://thumb.localhost/addon-store/<id>@<version>`, if any.
+  preview: string | null
+  availability: StoreAvailability
+  /// The version of Captuwured it needs (`needs_app`).
+  needs: string | null
+}
+
+/// `StoreView` of `addons_store`.
+export interface StoreView {
+  addons: StoreAddon[]
+}
+
+/// `FileInstallPreview` of `addon_inspect_file`: the file read and checked,
+/// nothing installed.
+export interface FileInstallPreview {
+  id: string
+  name: string
+  type: AddonType
+  version: string
+  author: string
+  description: string
+  /// The add-on of that id installed now: the install replaces it.
+  replaces: { name: string; version: string; origin: AddonOrigin } | null
+}
+
+/// `ThemeTokensView` of `addon_theme_tokens`: the colours of one mode of a
+/// theme add-on, over the built-in theme `base`.
+export interface ThemeTokensView {
+  base: 'system-light' | 'system-dark'
+  tokens: Record<string, string>
+}
+
+/// `ThemeChoice` of `addons_themes`: a theme add-on and its modes.
+export interface ThemeChoice {
+  id: string
+  name: string
+  modes: { light: ThemeTokensView | null; dark: ThemeTokensView | null }
+}

@@ -80,6 +80,34 @@ pub fn verify_catalogue(
     Ok(catalogue)
 }
 
+/// The secret half of the development key (committed: only for the local
+/// test catalogue and the tests, never for a release).
+#[cfg(feature = "sign")]
+pub const DEV_SECRET_KEY: &str = include_str!("../tests/fixtures/dev.key");
+
+/// The signature (`.minisig` text) of `data` with `secret_key`, the text of
+/// a minisign secret key file; `password` for an encrypted one (the user's
+/// real key), `None` for the development key.
+#[cfg(feature = "sign")]
+pub fn sign(data: &[u8], secret_key: &str, password: Option<String>) -> Result<String, AddonError> {
+    let sig = |e: minisign::PError| AddonError::Signature(e.to_string());
+    let key_box = minisign::SecretKeyBox::from_string(secret_key).map_err(sig)?;
+    let key = match password {
+        Some(password) => key_box.into_secret_key(Some(password)),
+        None => key_box.into_unencrypted_secret_key(),
+    }
+    .map_err(sig)?;
+    let signature = minisign::sign(
+        None,
+        &key,
+        std::io::Cursor::new(data),
+        Some("captuwured add-ons"),
+        None,
+    )
+    .map_err(sig)?;
+    Ok(signature.into_string())
+}
+
 /// What the store offers for an add-on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Availability {
@@ -128,6 +156,15 @@ pub(crate) mod tests {
         )
         .unwrap()
         .into_string()
+    }
+
+    #[cfg(feature = "sign")]
+    #[test]
+    fn sign_gives_what_verify_accepts() {
+        let json = br#"{"version": 1, "addons": []}"#;
+        let signature = super::sign(json, super::DEV_SECRET_KEY, None).unwrap();
+        assert!(verify_catalogue(json, &signature, DEV_PUBLIC_KEY).is_ok());
+        assert!(verify_catalogue(b"{}", &signature, DEV_PUBLIC_KEY).is_err());
     }
 
     pub(crate) fn entry(id: &str, version: &str, min_app: &str) -> CatalogueEntry {

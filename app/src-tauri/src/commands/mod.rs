@@ -13,6 +13,7 @@
 //! copies them, and the contract test of this module keeps the copies in
 //! step (`app/src/lib/fixtures/`).
 
+pub mod addons;
 pub mod editor;
 pub mod engine;
 pub mod library;

@@ -88,6 +88,9 @@ pub struct AppState {
     pub pending_page: Mutex<Option<crate::windows::Page>>,
     /// The add-ons installed (`<settings>\addons`): see [`crate::addons`].
     pub addons: AddonStore,
+    /// The catalogue of the store last read and its previews
+    /// (`%LOCALAPPDATA%\Captuwured\addons-cache`).
+    pub addons_cache: PathBuf,
 }
 
 /// Held while the library moves to another folder; dropped, the move is
@@ -261,6 +264,7 @@ impl AppState {
             library_select: Mutex::default(),
             pending_page: Mutex::default(),
             addons: AddonStore::new(dir.join("config").join(crate::addons::ADDONS_DIR)),
+            addons_cache: dir.join("addons-cache"),
         }
     }
 }
@@ -287,6 +291,7 @@ mod tests {
             library_select: Mutex::default(),
             pending_page: Mutex::default(),
             addons: AddonStore::new(PathBuf::from("unused-addons")),
+            addons_cache: PathBuf::from("unused-addons-cache"),
         }
     }
 

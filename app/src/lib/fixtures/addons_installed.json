@@ -1,0 +1,44 @@
+{
+  "addons": [
+    {
+      "author": "Raidtech",
+      "description": "A soft green theme",
+      "id": "theme-sauge",
+      "in_use": true,
+      "name": "Sauge",
+      "note": null,
+      "origin": "store",
+      "preview": "http://thumb.localhost/addon/theme-sauge@1.0.0",
+      "type": "theme",
+      "update": "1.1.0",
+      "version": "1.0.0"
+    },
+    {
+      "author": "Raidtech",
+      "description": "Send to a Discord channel",
+      "id": "discord-webhook",
+      "in_use": false,
+      "name": "Discord webhook",
+      "note": null,
+      "origin": "file",
+      "preview": null,
+      "type": "sharing",
+      "update": null,
+      "version": "1.0.0"
+    },
+    {
+      "author": "Raidtech",
+      "description": "German",
+      "id": "language-de",
+      "in_use": false,
+      "name": "Deutsch",
+      "note": "Hidden by languages\\de.json",
+      "origin": "store",
+      "preview": null,
+      "type": "language",
+      "update": null,
+      "version": "1.0.0"
+    }
+  ],
+  "updates": 1
+}

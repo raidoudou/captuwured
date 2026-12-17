@@ -5,8 +5,13 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Signing of catalogues: clipper-cli (addon publish) and the tests of the app.
+sign = ["dep:minisign"]
+
 [dependencies]
 clipper-upload = { path = "../clipper-upload" }
+minisign = { workspace = true, optional = true }
 minisign-verify.workspace = true
 png.workspace = true
 serde.workspace = true

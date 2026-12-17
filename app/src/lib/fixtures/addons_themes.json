@@ -1,0 +1,39 @@
+[
+  {
+    "id": "theme-sauge",
+    "modes": {
+      "dark": {
+        "base": "system-dark",
+        "tokens": {
+          "--acc": "#7FC8A0",
+          "--main": "#F4F7F2",
+          "--tx": "#1B1F1A"
+        }
+      },
+      "light": {
+        "base": "system-light",
+        "tokens": {
+          "--acc": "#2E7D5B",
+          "--main": "#F4F7F2",
+          "--tx": "#1B1F1A"
+        }
+      }
+    },
+    "name": "Sauge"
+  },
+  {
+    "id": "theme-nuit",
+    "modes": {
+      "dark": {
+        "base": "system-dark",
+        "tokens": {
+          "--acc": "#8AB4F8",
+          "--main": "#F4F7F2",
+          "--tx": "#1B1F1A"
+        }
+      },
+      "light": null
+    },
+    "name": "Nuit"
+  }
+]

@@ -11,6 +11,10 @@ import frCatalog from '../../locales/fr.json'
 import { keptMs, keptRanges, pieces, speedOf } from '../editor/edit'
 import { isNeutral } from '../editor/look'
 import type { Backend, InvokeArgs, Unlisten } from './api'
+import addonFilePreviewFixture from './fixtures/addon_file_preview.json'
+import addonsInstalledFixture from './fixtures/addons_installed.json'
+import addonsStoreFixture from './fixtures/addons_store.json'
+import addonsThemesFixture from './fixtures/addons_themes.json'
 import editorViewFixture from './fixtures/editor_view.json'
 import engineStatusFixture from './fixtures/engine_status.json'
 import exportPlanFixture from './fixtures/export_plan.json'
@@ -24,6 +28,12 @@ import shareSettingsFixture from './fixtures/share_settings.json'
 import type {
   AssignResult,
   Config,
+  FileInstallPreview,
+  InstalledAddon,
+  InstalledView,
+  StoreView,
+  ThemeChoice,
+  ThemeTokensView,
   Container,
   Cover,
   DeleteResult,
@@ -1229,6 +1239,104 @@ const commands: Record<string, (args: Args) => unknown> = {
     shareSettings.uploaders = shareSettings.uploaders.filter((u) => u.name !== name)
     for (const key of [...uploaderSecrets]) if (key.startsWith(`uploader/${name}/`)) uploaderSecrets.delete(key)
   },
+  // Add-ons, as the app: the store is that of the fixture; `?store=offline`
+  // and `?store=unsigned` show its errors.
+  addons_installed: (): InstalledView => installedView(),
+  addons_store: (): StoreView => {
+    storeRead()
+    for (const item of store.addons) {
+      const installed = addons.find((a) => a.id === item.id)
+      item.availability =
+        item.availability === 'needs_app'
+          ? 'needs_app'
+          : !installed
+            ? 'install'
+            : installed.origin === 'store' && installed.version !== item.version
+              ? 'update'
+              : 'installed'
+    }
+    emit('addons-changed', installedView())
+    return clone(store)
+  },
+  addon_install: (args): InstalledAddon => {
+    storeRead()
+    const item = store.addons.find((a) => a.id === args.id)
+    if (!item) throw `The add-on wasn't installed: ${String(args.id)} isn't in the store`
+    if (item.availability === 'needs_app') {
+      throw `The add-on wasn't installed: it needs Captuwured ${item.needs} or later`
+    }
+    return installAddon({
+      id: item.id,
+      name: item.name,
+      type: item.type,
+      version: item.version,
+      author: item.author,
+      description: item.description,
+      origin: 'store',
+      update: null,
+      in_use: false,
+      note: null,
+      preview: item.preview?.replace('/addon-store/', '/addon/') ?? null,
+    })
+  },
+  addons_update_all: (): InstalledAddon[] => {
+    storeRead()
+    const done: InstalledAddon[] = []
+    for (const addon of [...addons]) {
+      if (addon.update) done.push(commands.addon_install({ id: addon.id }) as InstalledAddon)
+    }
+    return done
+  },
+  addon_remove: (args) => {
+    const addon = addons.find((a) => a.id === args.id)
+    if (!addon) throw `The add-on wasn't removed: ${String(args.id)} isn't installed`
+    addons = addons.filter((a) => a !== addon)
+    if (addon.type === 'theme' && settings.config?.ui.theme.startsWith(`addon:${addon.id}:`)) {
+      const dark = settings.config.ui.theme.endsWith(':dark')
+      settings = {
+        ...settings,
+        config: { ...settings.config, ui: { ...settings.config.ui, theme: dark ? 'captuwured-dark' : 'captuwured-light' } },
+      }
+      emit('config-changed', settings.config)
+    }
+    if (addon.type === 'sharing') {
+      const name = addon.name
+      shareSettings.uploaders = shareSettings.uploaders.filter((u) => u.addon !== name)
+      for (const key of [...uploaderSecrets]) if (key.startsWith(`uploader/${name}/`)) uploaderSecrets.delete(key)
+    }
+    emit('addons-changed', installedView())
+  },
+  addon_inspect_file: (args): FileInstallPreview => {
+    const path = String(args.path)
+    if (!/\.cwaddon$/i.test(path)) throw "This file can't be installed: not an add-on"
+    const preview = clone(addonFilePreviewFixture as FileInstallPreview)
+    const old = addons.find((a) => a.id === preview.id)
+    preview.replaces = old ? { name: old.name, version: old.version, origin: old.origin } : null
+    return preview
+  },
+  addon_install_file: (args): InstalledAddon => {
+    const preview = commands.addon_inspect_file(args) as FileInstallPreview
+    return installAddon({
+      id: preview.id,
+      name: preview.name,
+      type: preview.type,
+      version: preview.version,
+      author: preview.author,
+      description: preview.description,
+      origin: 'file',
+      update: null,
+      in_use: false,
+      note: null,
+      preview: null,
+    })
+  },
+  addon_theme_tokens: (args): ThemeTokensView => {
+    const theme = themeChoices.find((t) => t.id === args.id && addons.some((a) => a.id === t.id))
+    const mode = theme && (args.dark ? theme.modes.dark : theme.modes.light)
+    if (!mode) throw `The theme ${String(args.id)} isn't installed`
+    return clone(mode)
+  },
+  addons_themes: (): ThemeChoice[] => clone(themeChoices.filter((t) => addons.some((a) => a.id === t.id))),
   share_accept_public: (args) => {
     const name = String(args.name)
     if (name !== 'catbox.moe' && !shareSettings.uploaders.some((u) => u.name === name)) {
@@ -1238,6 +1346,49 @@ const commands: Record<string, (args: Args) => unknown> = {
     if (share.public_ok.includes(name)) return
     setPublicOk([...share.public_ok, name])
   },
+}
+
+// Add-ons.
+
+let addons: InstalledAddon[] = clone((addonsInstalledFixture as InstalledView).addons)
+const store = clone(addonsStoreFixture as StoreView)
+const themeChoices = clone(addonsThemesFixture as ThemeChoice[])
+const storeCase = params.get('store')
+
+/// The store read: its errors as the app sends them.
+function storeRead(): void {
+  if (storeCase === 'offline') {
+    throw {
+      code: 'addons.unreachable',
+      message: "The add-on store can't be reached right now. Check your connection, then try again.",
+    }
+  }
+  if (storeCase === 'unsigned') {
+    throw {
+      code: 'addons.signature',
+      message: "The add-on store sent a list that isn't signed by Captuwured: nothing was installed.",
+    }
+  }
+}
+
+/// Installed, with the updates of the store and the theme in use.
+function installedView(): InstalledView {
+  const theme = settings.config?.ui.theme ?? ''
+  const list = addons.map((addon) => {
+    const item = store.addons.find((s) => s.id === addon.id)
+    const update = addon.origin === 'store' && item && item.version !== addon.version ? item.version : null
+    const in_use = addon.type === 'theme' ? theme.startsWith(`addon:${addon.id}:`) : addon.in_use
+    return { ...addon, update, in_use }
+  })
+  return { addons: list, updates: list.filter((a) => a.update).length }
+}
+
+/// `addon` installed (in place of the one of its id), then told.
+function installAddon(addon: InstalledAddon): InstalledAddon {
+  addons = [...addons.filter((a) => a.id !== addon.id), addon]
+  const view = installedView()
+  emit('addons-changed', view)
+  return view.addons.find((a) => a.id === addon.id)!
 }
 
 /// Saves `[share] public_ok` as the app does (`config-changed`).

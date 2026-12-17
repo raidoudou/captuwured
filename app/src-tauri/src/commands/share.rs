@@ -1054,6 +1054,28 @@ pub(crate) fn share_remove_uploader_impl(
     Ok(())
 }
 
+/// Forgets what the app kept for the uploader `name` of a sharing add-on
+/// about to be removed (its `.sxcu` is `file`): its « fichier public »
+/// warning and its secrets. Nothing when one imported by hand has that
+/// name: the add-on one was hidden, the kept values are the hand one's.
+pub(crate) fn forget_addon_uploader(
+    state: &AppState,
+    events: &dyn Events,
+    secrets: &dyn SecretStore,
+    name: &str,
+    file: &Path,
+) -> Result<(), String> {
+    if hand_uploader(state, name).is_some() {
+        return Ok(());
+    }
+    forget_public_ok(state, events, name)?;
+    let uploader = read_sxcu(file)?;
+    for field in secret_fields(&uploader) {
+        secrets.delete(&uploader_key(name, &field))?;
+    }
+    Ok(())
+}
+
 /// The « fichier public » warning of the uploader `name` is accepted:
 /// added to `[share] public_ok` and written to `config.toml`
 /// (`config-changed`). Holds `saving`, as a save of the settings.

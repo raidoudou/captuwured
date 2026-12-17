@@ -15,6 +15,15 @@ pub(crate) fn addons_dir(paths: &ConfigPaths) -> PathBuf {
     paths.dir.join(ADDONS_DIR)
 }
 
+/// `%LOCALAPPDATA%\Captuwured\addons-cache`: the catalogue last read and
+/// the previews of the store (nothing that cannot be read again).
+pub(crate) fn default_cache_dir() -> Result<PathBuf, String> {
+    let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
+    Ok(PathBuf::from(local)
+        .join(clipper_core::app_dirs::APP_DIR_NAME)
+        .join("addons-cache"))
+}
+
 /// The `.sxcu` of every sharing add-on installed: the uploader's name (the
 /// file's, as for one imported by hand), its file, the add-on's name.
 pub(crate) fn addon_uploader_files(store: &AddonStore) -> Vec<(String, PathBuf, String)> {

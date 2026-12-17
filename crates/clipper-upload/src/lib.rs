@@ -19,7 +19,8 @@ use std::io;
 use std::time::Duration;
 
 pub use http::{
-    Control, Http, IDLE_TIMEOUT, Part, PartValue, Response, classify, mime_for, redact,
+    Control, DownloadError, Http, IDLE_TIMEOUT, Part, PartValue, Response, classify, download,
+    mime_for, redact,
 };
 pub use throttle::Throttle;
 

@@ -1,0 +1,13 @@
+{
+  "author": "Someone",
+  "description": "A soft green theme",
+  "id": "theme-sauge",
+  "name": "Sauge",
+  "replaces": {
+    "name": "Sauge",
+    "origin": "store",
+    "version": "1.0.0"
+  },
+  "type": "theme",
+  "version": "1.2.0"
+}

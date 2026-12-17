@@ -340,6 +340,47 @@ impl Http {
     }
 }
 
+/// Why [`download`] failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadError {
+    /// No answer, or a status other than 2xx (`404`: not published).
+    Unreachable(String),
+    /// More than the bytes allowed.
+    TooLarge,
+}
+
+/// The body of `GET url` (https only, redirects followed: a GitHub release
+/// sends its files elsewhere), at most `max` bytes. For the store of
+/// add-ons: nothing secret is sent.
+pub fn download(url: &str, max: u64) -> Result<Vec<u8>, DownloadError> {
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(5)
+        .tls_config(tls)
+        .user_agent(USER_AGENT)
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_per_read(Some(IDLE_TIMEOUT))
+        .build()
+        .new_agent();
+    let mut response = agent.get(url).call().map_err(|e| match e {
+        ureq::Error::StatusCode(code) => DownloadError::Unreachable(format!("HTTP {code}")),
+        other => DownloadError::Unreachable(error_kind(&other).to_owned()),
+    })?;
+    response
+        .body_mut()
+        .with_config()
+        .limit(max)
+        .read_to_vec()
+        .map_err(|e| match e {
+            ureq::Error::BodyExceedsLimit(_) => DownloadError::TooLarge,
+            other => DownloadError::Unreachable(error_kind(&other).to_owned()),
+        })
+}
+
 /// Sorts a response by its status: `None` for a success (2xx), else the error
 /// it stands for.
 ///

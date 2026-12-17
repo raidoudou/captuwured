@@ -17,6 +17,12 @@ import { t } from './i18n.svelte'
 import type {
   AppNavigate,
   AssignResult,
+  FileInstallPreview,
+  InstalledAddon,
+  InstalledView,
+  StoreView,
+  ThemeChoice,
+  ThemeTokensView,
   CommandError,
   Config,
   Cover,
@@ -451,6 +457,31 @@ export const shareRemoveUploader = (name: string) => call<void>('share_remove_up
 /// in `share.public_ok`, `config-changed`).
 export const shareAcceptPublic = (name: string) => call<void>('share_accept_public', { name })
 
+// Add-ons.
+
+/// Add-ons › Installed. Reads nothing online: the updates are those of the
+/// store as last read.
+export const addonsInstalled = () => call<InstalledView>('addons_installed')
+/// Add-ons › Store, read now. Fails with the code `addons.unreachable`
+/// (offline) or `addons.signature` (a list not signed by Captuwured).
+export const addonsStore = () => call<StoreView>('addons_store')
+/// Installs or updates `id` from the store (checked against its list).
+export const addonInstall = (id: string) => call<InstalledAddon>('addon_install', { id })
+/// Installs every update of the store; those installed.
+export const addonsUpdateAll = () => call<InstalledAddon[]>('addons_update_all')
+/// Removes `id`. Its theme in use: back to the default theme; its
+/// language in use: English; its uploader: its secrets forgotten.
+export const addonRemove = (id: string) => call<void>('addon_remove', { id })
+/// What installing the `.cwaddon` file `path` would do; nothing installed.
+export const addonInspectFile = (path: string) => call<FileInstallPreview>('addon_inspect_file', { path })
+/// Installs the `.cwaddon` file `path` (« Not verified »).
+export const addonInstallFile = (path: string) => call<InstalledAddon>('addon_install_file', { path })
+/// The colours of the theme add-on `id`, light or dark.
+export const addonThemeTokens = (id: string, dark: boolean) =>
+  call<ThemeTokensView>('addon_theme_tokens', { id, dark })
+/// The theme add-ons installed, for Settings › Appearance.
+export const addonsThemes = () => call<ThemeChoice[]>('addons_themes')
+
 // Events.
 
 export const onEditorLoad = (callback: (load: EditorLoad) => void) => on<EditorLoad>('editor-load', callback)
@@ -465,6 +496,9 @@ export const onLibrarySelect = (callback: (select: LibrarySelect) => void) =>
   on<LibrarySelect>('library-select', callback)
 /// A share changed (asked, progress, stage, done…).
 export const onShareChanged = (callback: (item: ShareItem) => void) => on<ShareItem>('share-changed', callback)
+/// The add-ons installed or their updates changed (the badge).
+export const onAddonsChanged = (callback: (view: InstalledView) => void) =>
+  on<InstalledView>('addons-changed', callback)
 /// Shares removed (`sharesClear`): their ids.
 export const onSharesCleared = (callback: (ids: number[]) => void) =>
   on<{ ids: number[] }>('shares-cleared', ({ ids }) => callback(ids))

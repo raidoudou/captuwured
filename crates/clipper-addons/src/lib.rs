@@ -13,10 +13,10 @@ pub mod theme_tokens;
 
 pub use store::{AddonStore, InstalledAddon};
 
-pub use archive::{Package, read_package, sha256_hex, write_package};
+pub use archive::{MAX_PACKAGE_BYTES, Package, read_package, sha256_hex, write_package};
 pub use catalogue::{
-    Availability, Catalogue, CatalogueEntry, DEV_PUBLIC_KEY, RELEASE_PUBLIC_KEY, availability,
-    verify_catalogue,
+    Availability, Catalogue, CatalogueEntry, DEV_PUBLIC_KEY, MAX_CATALOGUE_BYTES,
+    RELEASE_PUBLIC_KEY, availability, verify_catalogue,
 };
 
 /// Where an installed add-on came from: the store (signed, updated from the
@@ -29,7 +29,7 @@ pub enum Origin {
 }
 
 pub use manifest::{
-    AddonType, LanguageSpec, Manifest, Mode, SharingSpec, ThemeSpec, Version, parse_manifest,
+    AddonType, LanguageSpec, Manifest, Mode, SharingSpec, ThemeSpec, Version, id_ok, parse_manifest,
 };
 
 /// Why an add-on, its archive or the catalogue was refused.

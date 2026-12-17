@@ -1,0 +1,966 @@
+//! Commands of Add-ons: the add-ons installed, the store, installing from
+//! the store or from a file, updates, removal, and the daily update check.
+//!
+//! The catalogue (`catalogue.json`, signed: `catalogue.json.minisig`) and
+//! the `.cwaddon` files are read from an [`AddonSource`]: the store online
+//! ([`CATALOGUE_URL`]), or a folder on disk when `[addons] catalogue` is set
+//! (tests before anything is published). Nothing is read from it until the
+//! Store is opened, an add-on is installed or updated, or the update check
+//! runs (once a day at most, at start, when `[addons] check_updates`).
+//!
+//! Every download is checked before anything is installed: the signature
+//! of the catalogue, the SHA-256 of the archive against it, then the
+//! archive itself ([`clipper_addons::read_package`]). The catalogue last
+//! read is kept (`addons-cache`), signature and all, and checked again when
+//! read back: the updates shown survive a restart.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use clipper_addons::{
+    AddonError, AddonType, Availability, Catalogue, CatalogueEntry, InstalledAddon, Manifest, Mode,
+    Origin, Package, RELEASE_PUBLIC_KEY, Version, availability, read_package, sha256_hex,
+    verify_catalogue,
+};
+use clipper_core::config::edit::save_config;
+use clipper_core::config::{Config, Theme, settle_addon_theme};
+use clipper_upload::DownloadError;
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+
+use super::share::{CredentialManager, SecretStore, forget_addon_uploader};
+use super::{CONFIG_CHANGED, CommandError, Events, blocking, send, titled};
+use crate::i18n::{self, LANGUAGE_CHANGED, tr};
+use crate::state::{AppState, lock};
+
+#[cfg(test)]
+mod tests;
+
+/// Event sent when the add-ons installed or their updates change; payload
+/// [`InstalledView`].
+pub const ADDONS_CHANGED: &str = "addons-changed";
+
+/// Where the store is published.
+// TODO(user): the repository `captuwured-addons` and its release, when the
+// add-ons are published; until then the store answers "not available".
+pub const CATALOGUE_URL: &str =
+    "https://github.com/raidoudou/captuwured-addons/releases/latest/download";
+
+/// The catalogue and its signature, in the store.
+const CATALOGUE_FILE: &str = "catalogue.json";
+const SIGNATURE_FILE: &str = "catalogue.json.minisig";
+
+/// Largest signature read, in bytes.
+const MAX_SIGNATURE_BYTES: u64 = 4096;
+
+/// Largest preview read from the store, in bytes.
+const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
+
+/// Error codes a window tells apart (`CommandError::code`).
+pub const UNREACHABLE: &str = "addons.unreachable";
+pub const SIGNATURE: &str = "addons.signature";
+
+/// Where the store's files are read: the store online, or a folder.
+pub(crate) trait AddonSource: Send + Sync {
+    /// The file `name` of the store (a plain file name), at most `max`
+    /// bytes.
+    fn read(&self, name: &str, max: u64) -> Result<Vec<u8>, DownloadError>;
+}
+
+/// The store online, under [`CATALOGUE_URL`].
+pub(crate) struct Online(pub String);
+
+impl AddonSource for Online {
+    fn read(&self, name: &str, max: u64) -> Result<Vec<u8>, DownloadError> {
+        if !plain_name(name) {
+            return Err(DownloadError::Unreachable(format!(
+                "{name}: not a file name"
+            )));
+        }
+        clipper_upload::download(&format!("{}/{name}", self.0), max)
+    }
+}
+
+/// A folder holding a catalogue and its files.
+pub(crate) struct Folder(pub PathBuf);
+
+impl AddonSource for Folder {
+    fn read(&self, name: &str, max: u64) -> Result<Vec<u8>, DownloadError> {
+        if !plain_name(name) {
+            return Err(DownloadError::Unreachable(format!(
+                "{name}: not a file name"
+            )));
+        }
+        let file = self.0.join(name);
+        let size = std::fs::metadata(&file)
+            .map_err(|e| DownloadError::Unreachable(e.to_string()))?
+            .len();
+        if size > max {
+            return Err(DownloadError::TooLarge);
+        }
+        std::fs::read(&file).map_err(|e| DownloadError::Unreachable(e.to_string()))
+    }
+}
+
+/// A file name of the store: no folder, no `..`, no drive.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', ':'])
+        && !name.starts_with('.')
+}
+
+/// The source `config` names: its `[addons] catalogue` folder, else the
+/// store online.
+pub(crate) fn source_of(config: Option<&Config>) -> Box<dyn AddonSource> {
+    match config.and_then(|c| c.addons.catalogue.clone()) {
+        Some(folder) => Box::new(Folder(folder)),
+        None => Box::new(Online(CATALOGUE_URL.into())),
+    }
+}
+
+/// The version of the app, as the catalogue writes `min_app`.
+pub(crate) fn app_version() -> Version {
+    env!("CARGO_PKG_VERSION").parse().unwrap_or(Version {
+        major: 0,
+        minor: 0,
+        patch: 0,
+    })
+}
+
+// What the windows get.
+
+/// An add-on installed, as Add-ons › Installed shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InstalledItem {
+    pub id: String,
+    /// In the language in use when the add-on has it.
+    pub name: String,
+    pub r#type: AddonType,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    /// `file`: installed by hand ("Not verified"), never updated from the
+    /// store.
+    pub origin: Origin,
+    /// The newer version of the store, when there is one.
+    pub update: Option<String>,
+    /// The theme or the language in use.
+    pub in_use: bool,
+    /// Something to know (a language hidden by a pack put by hand), in the
+    /// language in use.
+    pub note: Option<String>,
+    /// `http://thumb.localhost/addon/…`, when it has a preview.
+    pub preview: Option<String>,
+}
+
+/// Add-ons › Installed: every add-on installed, by type then name, and how
+/// many have an update. Payload of [`ADDONS_CHANGED`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InstalledView {
+    pub addons: Vec<InstalledItem>,
+    pub updates: u32,
+}
+
+/// What the store offers for an add-on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoreAvailability {
+    Install,
+    Installed,
+    Update,
+    NeedsApp,
+}
+
+/// An add-on of the store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StoreItem {
+    pub id: String,
+    pub name: String,
+    pub r#type: AddonType,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    /// Of the download, in bytes.
+    pub size: u64,
+    /// `http://thumb.localhost/addon-store/…`, read from the store when
+    /// shown.
+    pub preview: Option<String>,
+    pub availability: StoreAvailability,
+    /// The version of Captuwured it needs (`needs_app`).
+    pub needs: Option<String>,
+}
+
+/// Add-ons › Store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StoreView {
+    pub addons: Vec<StoreItem>,
+}
+
+/// What installing a file would do (`addon_inspect_file`): read and
+/// checked whole, nothing installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileInstallPreview {
+    pub id: String,
+    pub name: String,
+    pub r#type: AddonType,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    /// The add-on of that id installed now (its name, version and origin):
+    /// the install replaces it.
+    pub replaces: Option<Replaced>,
+}
+
+/// The add-on an install from a file replaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Replaced {
+    pub name: String,
+    pub version: String,
+    pub origin: Origin,
+}
+
+/// The colours of one mode of a theme add-on: `base` is the built-in theme
+/// under them (the tokens an add-on does not set come from it).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ThemeTokensView {
+    pub base: &'static str,
+    pub tokens: BTreeMap<String, String>,
+}
+
+/// The modes of a theme add-on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ThemeModes {
+    pub light: Option<ThemeTokensView>,
+    pub dark: Option<ThemeTokensView>,
+}
+
+/// A theme add-on installed, for the grid of Settings › Appearance (the
+/// built-in themes are drawn from `theme.css` by the page).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ThemeChoice {
+    pub id: String,
+    pub name: String,
+    pub modes: ThemeModes,
+}
+
+// Words.
+
+fn unreachable_error(why: DownloadError) -> CommandError {
+    tracing::warn!("add-on store not read: {why:?}");
+    CommandError::coded(UNREACHABLE, tr("addons.error.unreachable", &[]))
+}
+
+fn signature_error(why: impl std::fmt::Display) -> CommandError {
+    tracing::warn!("add-on catalogue refused: {why}");
+    CommandError::coded(SIGNATURE, tr("addons.error.signature", &[]))
+}
+
+fn not_installed_error(why: impl std::fmt::Display) -> CommandError {
+    titled(&tr("addons.error.not_installed", &[]), why).into()
+}
+
+fn needs_app(version: &Version) -> String {
+    tr("addons.error.needs_app", &[("version", &version)])
+}
+
+/// The name of `manifest` in the language in use.
+fn name_of(manifest: &Manifest) -> String {
+    match &manifest.name_fr {
+        Some(name) if i18n::language() == "fr" => name.clone(),
+        _ => manifest.name.clone(),
+    }
+}
+
+fn description_of(manifest: &Manifest) -> String {
+    match &manifest.description_fr {
+        Some(text) if i18n::language() == "fr" => text.clone(),
+        _ => manifest.description.clone(),
+    }
+}
+
+// The catalogue.
+
+/// Where the catalogue last read is kept.
+fn catalogue_cache(state: &AppState) -> (PathBuf, PathBuf) {
+    (
+        state.addons_cache.join(CATALOGUE_FILE),
+        state.addons_cache.join(SIGNATURE_FILE),
+    )
+}
+
+/// The catalogue of `source`, signature checked, kept for later.
+fn fetch_catalogue(state: &AppState, source: &dyn AddonSource) -> Result<Catalogue, CommandError> {
+    let json = source
+        .read(CATALOGUE_FILE, clipper_addons::MAX_CATALOGUE_BYTES)
+        .map_err(unreachable_error)?;
+    let signature = source
+        .read(SIGNATURE_FILE, MAX_SIGNATURE_BYTES)
+        .map_err(unreachable_error)?;
+    let signature = String::from_utf8(signature).map_err(signature_error)?;
+    let catalogue =
+        verify_catalogue(&json, &signature, RELEASE_PUBLIC_KEY).map_err(signature_error)?;
+    let (json_file, signature_file) = catalogue_cache(state);
+    let kept = std::fs::create_dir_all(&state.addons_cache)
+        .and_then(|()| std::fs::write(&json_file, &json))
+        .and_then(|()| std::fs::write(&signature_file, signature.as_bytes()));
+    if let Err(e) = kept {
+        tracing::warn!("add-on catalogue not kept: {e}");
+    }
+    Ok(catalogue)
+}
+
+/// The catalogue last read, checked again; `None` if there is none (or it
+/// no longer checks).
+fn cached_catalogue(state: &AppState) -> Option<Catalogue> {
+    let (json_file, signature_file) = catalogue_cache(state);
+    let json = std::fs::read(json_file).ok()?;
+    let signature = std::fs::read_to_string(signature_file).ok()?;
+    verify_catalogue(&json, &signature, RELEASE_PUBLIC_KEY).ok()
+}
+
+/// The newer version of the store for `addon`, if any.
+fn update_of(addon: &InstalledAddon, catalogue: Option<&Catalogue>) -> Option<Version> {
+    let entry = catalogue?
+        .addons
+        .iter()
+        .find(|entry| entry.id == addon.manifest.id)?;
+    match availability(
+        entry,
+        Some((addon.manifest.version, addon.origin)),
+        &app_version(),
+    ) {
+        Availability::Update { .. } => Some(entry.version),
+        _ => None,
+    }
+}
+
+// Installed.
+
+fn preview_url(addon: &InstalledAddon) -> Option<String> {
+    addon.dir.join("preview.png").is_file().then(|| {
+        format!(
+            "http://{}.localhost/addon/{}@{}",
+            crate::protocol::SCHEME,
+            addon.manifest.id,
+            addon.manifest.version
+        )
+    })
+}
+
+fn installed_item(
+    state: &AppState,
+    addon: &InstalledAddon,
+    catalogue: Option<&Catalogue>,
+) -> InstalledItem {
+    let manifest = &addon.manifest;
+    let theme = lock(&state.config)
+        .as_ref()
+        .ok()
+        .map(|config| config.ui.theme.clone());
+    let (in_use, note) = match manifest.r#type {
+        AddonType::Theme => (
+            matches!(theme, Some(Theme::Addon { ref id, .. }) if *id == manifest.id),
+            None,
+        ),
+        AddonType::Language => {
+            let code = manifest
+                .language
+                .as_ref()
+                .map(|l| l.code.clone())
+                .unwrap_or_default();
+            let hidden = i18n::hidden_addon_languages()
+                .iter()
+                .any(|hidden| hidden.eq_ignore_ascii_case(&code));
+            (
+                !hidden && i18n::language().eq_ignore_ascii_case(&code),
+                hidden.then(|| tr("addons.note.hidden", &[("code", &code)])),
+            )
+        }
+        _ => (false, None),
+    };
+    InstalledItem {
+        id: manifest.id.clone(),
+        name: name_of(manifest),
+        r#type: manifest.r#type,
+        version: manifest.version.to_string(),
+        author: manifest.author.clone(),
+        description: description_of(manifest),
+        origin: addon.origin,
+        update: update_of(addon, catalogue).map(|v| v.to_string()),
+        in_use,
+        note,
+        preview: preview_url(addon),
+    }
+}
+
+/// Add-ons › Installed. Reads no network: the updates are those of the
+/// catalogue last read.
+pub(crate) fn addons_installed_impl(state: &AppState) -> InstalledView {
+    let catalogue = cached_catalogue(state);
+    let addons: Vec<InstalledItem> = state
+        .addons
+        .list()
+        .iter()
+        .map(|addon| installed_item(state, addon, catalogue.as_ref()))
+        .collect();
+    let updates = addons.iter().filter(|a| a.update.is_some()).count() as u32;
+    InstalledView { addons, updates }
+}
+
+fn changed(state: &AppState, events: &dyn Events) {
+    send(events, ADDONS_CHANGED, &addons_installed_impl(state));
+}
+
+// The store.
+
+/// Add-ons › Store: the catalogue read now, each add-on with what can be
+/// done with it.
+pub(crate) fn addons_store_impl(
+    state: &AppState,
+    events: &dyn Events,
+    source: &dyn AddonSource,
+) -> Result<StoreView, CommandError> {
+    let catalogue = fetch_catalogue(state, source)?;
+    let app = app_version();
+    let addons = catalogue
+        .addons
+        .iter()
+        .map(|entry| {
+            let installed = state
+                .addons
+                .get(&entry.id)
+                .map(|addon| (addon.manifest.version, addon.origin));
+            let (availability, needs) = match availability(entry, installed, &app) {
+                Availability::Install => (StoreAvailability::Install, None),
+                Availability::Installed => (StoreAvailability::Installed, None),
+                Availability::Update { .. } => (StoreAvailability::Update, None),
+                Availability::NeedsApp(version) => {
+                    (StoreAvailability::NeedsApp, Some(version.to_string()))
+                }
+            };
+            StoreItem {
+                id: entry.id.clone(),
+                name: match &entry.name_fr {
+                    Some(name) if i18n::language() == "fr" => name.clone(),
+                    _ => entry.name.clone(),
+                },
+                r#type: entry.r#type,
+                version: entry.version.to_string(),
+                author: entry.author.clone(),
+                description: match &entry.description_fr {
+                    Some(text) if i18n::language() == "fr" => text.clone(),
+                    _ => entry.description.clone(),
+                },
+                size: entry.size,
+                preview: entry.preview.as_ref().map(|_| {
+                    format!(
+                        "http://{}.localhost/addon-store/{}@{}",
+                        crate::protocol::SCHEME,
+                        entry.id,
+                        entry.version
+                    )
+                }),
+                availability,
+                needs,
+            }
+        })
+        .collect();
+    // The updates found go to the badge at once.
+    changed(state, events);
+    Ok(StoreView { addons })
+}
+
+/// After an add-on is installed or removed: a language add-on takes effect
+/// now (the languages read again, the windows told).
+fn after_change(state: &AppState, events: &dyn Events, r#type: AddonType) {
+    if r#type == AddonType::Language {
+        i18n::reload(
+            &state.paths.dir.join(i18n::PACKS_DIR),
+            &crate::addons::addon_language_packs(&state.addons),
+        );
+        send(events, LANGUAGE_CHANGED, &i18n::view());
+    }
+}
+
+/// Installs `package` (checked already), `origin` given, then tells.
+fn install_package(
+    state: &AppState,
+    events: &dyn Events,
+    package: &Package,
+    origin: Origin,
+) -> Result<InstalledItem, CommandError> {
+    if package.manifest.min_app > app_version() {
+        return Err(not_installed_error(needs_app(&package.manifest.min_app)));
+    }
+    let addon = state
+        .addons
+        .install(package, origin)
+        .map_err(not_installed_error)?;
+    tracing::info!(
+        "add-on {} {} installed ({origin:?})",
+        addon.manifest.id,
+        addon.manifest.version
+    );
+    after_change(state, events, addon.manifest.r#type);
+    changed(state, events);
+    Ok(installed_item(
+        state,
+        &addon,
+        cached_catalogue(state).as_ref(),
+    ))
+}
+
+/// Installs `entry` of `catalogue` from `source`: its download checked
+/// against the catalogue, then whole.
+fn install_entry(
+    state: &AppState,
+    events: &dyn Events,
+    source: &dyn AddonSource,
+    entry: &CatalogueEntry,
+) -> Result<InstalledItem, CommandError> {
+    if entry.min_app > app_version() {
+        return Err(not_installed_error(needs_app(&entry.min_app)));
+    }
+    let bytes = source
+        .read(&entry.file, clipper_addons::MAX_PACKAGE_BYTES)
+        .map_err(|e| match e {
+            DownloadError::TooLarge => not_installed_error(AddonError::TooLarge {
+                what: "the add-on".into(),
+                max: clipper_addons::MAX_PACKAGE_BYTES,
+            }),
+            other => unreachable_error(other),
+        })?;
+    if sha256_hex(&bytes) != entry.sha256.to_ascii_lowercase() {
+        tracing::warn!(
+            "add-on {}: the download is not the one of the catalogue",
+            entry.id
+        );
+        return Err(not_installed_error(tr(
+            "addons.error.hash",
+            &[("name", &entry.name)],
+        )));
+    }
+    let package = read_package(&bytes).map_err(not_installed_error)?;
+    if package.manifest.id != entry.id || package.manifest.version != entry.version {
+        return Err(not_installed_error(tr(
+            "addons.error.hash",
+            &[("name", &entry.name)],
+        )));
+    }
+    install_package(state, events, &package, Origin::Store)
+}
+
+/// Installs (or updates) the add-on `id` from the store.
+pub(crate) fn addon_install_impl(
+    state: &AppState,
+    events: &dyn Events,
+    source: &dyn AddonSource,
+    id: &str,
+) -> Result<InstalledItem, CommandError> {
+    let catalogue = fetch_catalogue(state, source)?;
+    let entry = catalogue
+        .addons
+        .iter()
+        .find(|entry| entry.id == id)
+        .ok_or_else(|| not_installed_error(tr("addons.error.not_in_store", &[("id", &id)])))?;
+    install_entry(state, events, source, entry)
+}
+
+/// Installs every update the store has. Stops at the first failure (those
+/// before it stay installed).
+pub(crate) fn addons_update_all_impl(
+    state: &AppState,
+    events: &dyn Events,
+    source: &dyn AddonSource,
+) -> Result<Vec<InstalledItem>, CommandError> {
+    let catalogue = fetch_catalogue(state, source)?;
+    let mut done = Vec::new();
+    for addon in state.addons.list() {
+        if update_of(&addon, Some(&catalogue)).is_none() {
+            continue;
+        }
+        if let Some(entry) = catalogue.addons.iter().find(|e| e.id == addon.manifest.id) {
+            done.push(install_entry(state, events, source, entry)?);
+        }
+    }
+    Ok(done)
+}
+
+/// Removes the add-on `id`. Its theme in use: the theme of a first launch
+/// (Captuwured, light or dark as Windows: `windows_dark`), saved. Its
+/// language in use: English. Its uploader: its warning and secrets
+/// forgotten.
+pub(crate) fn addon_remove_impl(
+    state: &AppState,
+    events: &dyn Events,
+    secrets: &dyn SecretStore,
+    id: &str,
+    windows_dark: bool,
+) -> Result<(), String> {
+    let not_removed = |e: &dyn std::fmt::Display| titled(&tr("addons.error.not_removed", &[]), e);
+    let addon = state
+        .addons
+        .get(id)
+        .ok_or_else(|| not_removed(&tr("addons.error.unknown", &[("id", &id)])))?;
+    if addon.manifest.r#type == AddonType::Sharing
+        && let Some(sharing) = &addon.manifest.sharing
+    {
+        let file = addon.dir.join(&sharing.file);
+        if let Some(stem) = Path::new(&sharing.file).file_stem() {
+            forget_addon_uploader(state, events, secrets, &stem.to_string_lossy(), &file)
+                .map_err(|e| not_removed(&e))?;
+        }
+    }
+    state.addons.remove(id).map_err(|e| not_removed(&e))?;
+    tracing::info!("add-on {id} removed");
+    if addon.manifest.r#type == AddonType::Theme {
+        settle_theme(state, events, windows_dark);
+    }
+    after_change(state, events, addon.manifest.r#type);
+    changed(state, events);
+    Ok(())
+}
+
+/// The theme of the settings still installed: else the theme of a first
+/// launch, saved and sent. Whether it fell back.
+pub(crate) fn settle_theme(state: &AppState, events: &dyn Events, windows_dark: bool) -> bool {
+    let _saving = lock(&state.saving);
+    let Ok(config) = lock(&state.config).clone() else {
+        return false;
+    };
+    let theme = config.ui.theme.clone();
+    let installed = |id: &str| theme_installed(state, &theme, id);
+    match settle_addon_theme(&state.paths, config, &installed, windows_dark) {
+        Ok((settled, true)) => {
+            *lock(&state.config) = Ok(settled.clone());
+            send(events, CONFIG_CHANGED, &settled);
+            true
+        }
+        Ok((_, false)) => false,
+        Err(e) => {
+            tracing::warn!("theme not put back: {e}");
+            false
+        }
+    }
+}
+
+/// Whether the theme add-on `id` is installed with the mode `theme` asks.
+fn theme_installed(state: &AppState, theme: &Theme, id: &str) -> bool {
+    let Some(addon) = state.addons.get(id) else {
+        return false;
+    };
+    let mode = match theme {
+        Theme::Addon { dark: true, .. } => Mode::Dark,
+        _ => Mode::Light,
+    };
+    addon.manifest.r#type == AddonType::Theme
+        && addon
+            .manifest
+            .theme
+            .as_ref()
+            .is_some_and(|spec| spec.modes.contains_key(&mode))
+}
+
+// From a file.
+
+/// Reads and checks the add-on file `path` whole.
+fn read_file(path: &Path) -> Result<Package, String> {
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > clipper_addons::MAX_PACKAGE_BYTES {
+        return Err(AddonError::TooLarge {
+            what: "the add-on".into(),
+            max: clipper_addons::MAX_PACKAGE_BYTES,
+        }
+        .to_string());
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let package = read_package(&bytes).map_err(|e| e.to_string())?;
+    if package.manifest.min_app > app_version() {
+        return Err(needs_app(&package.manifest.min_app));
+    }
+    Ok(package)
+}
+
+/// What installing the file `path` would do; nothing installed.
+pub(crate) fn addon_inspect_file_impl(
+    state: &AppState,
+    path: &Path,
+) -> Result<FileInstallPreview, String> {
+    let package = read_file(path).map_err(|e| titled(&tr("addons.error.file", &[]), e))?;
+    let manifest = &package.manifest;
+    Ok(FileInstallPreview {
+        id: manifest.id.clone(),
+        name: name_of(manifest),
+        r#type: manifest.r#type,
+        version: manifest.version.to_string(),
+        author: manifest.author.clone(),
+        description: description_of(manifest),
+        replaces: state.addons.get(&manifest.id).map(|old| Replaced {
+            name: name_of(&old.manifest),
+            version: old.manifest.version.to_string(),
+            origin: old.origin,
+        }),
+    })
+}
+
+/// Installs the file `path` (checked again), as installed by hand.
+pub(crate) fn addon_install_file_impl(
+    state: &AppState,
+    events: &dyn Events,
+    path: &Path,
+) -> Result<InstalledItem, String> {
+    let package = read_file(path).map_err(|e| titled(&tr("addons.error.file", &[]), e))?;
+    install_package(state, events, &package, Origin::File).map_err(|e| e.message)
+}
+
+// Themes.
+
+fn tokens_view(manifest: &Manifest, mode: Mode) -> Option<ThemeTokensView> {
+    let tokens = manifest.theme.as_ref()?.modes.get(&mode)?.clone();
+    Some(ThemeTokensView {
+        base: match mode {
+            Mode::Light => "system-light",
+            Mode::Dark => "system-dark",
+        },
+        tokens,
+    })
+}
+
+/// The colours of the theme add-on `id` in one mode.
+pub(crate) fn addon_theme_tokens_impl(
+    state: &AppState,
+    id: &str,
+    dark: bool,
+) -> Result<ThemeTokensView, String> {
+    let mode = if dark { Mode::Dark } else { Mode::Light };
+    state
+        .addons
+        .get(id)
+        .filter(|addon| addon.manifest.r#type == AddonType::Theme)
+        .and_then(|addon| tokens_view(&addon.manifest, mode))
+        .ok_or_else(|| tr("addons.error.no_theme", &[("id", &id)]))
+}
+
+/// The theme add-ons installed, by name.
+pub(crate) fn addons_themes_impl(state: &AppState) -> Vec<ThemeChoice> {
+    state
+        .addons
+        .list()
+        .iter()
+        .filter(|addon| addon.manifest.r#type == AddonType::Theme)
+        .map(|addon| ThemeChoice {
+            id: addon.manifest.id.clone(),
+            name: name_of(&addon.manifest),
+            modes: ThemeModes {
+                light: tokens_view(&addon.manifest, Mode::Light),
+                dark: tokens_view(&addon.manifest, Mode::Dark),
+            },
+        })
+        .collect()
+}
+
+// The update check.
+
+/// Today, `YYYY-MM-DD`, local time.
+pub(crate) fn today() -> String {
+    let t = clipper_core::library::local_now();
+    format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay)
+}
+
+/// The update check of a start: only with `[addons] check_updates`, and
+/// once on `today` at most. The day is written to `[addons] last_check`
+/// once the catalogue is read; the badge follows ([`ADDONS_CHANGED`]).
+/// Whether the store was read.
+pub(crate) fn update_check_impl(
+    state: &AppState,
+    events: &dyn Events,
+    source: &dyn AddonSource,
+    today: &str,
+) -> bool {
+    let Ok(config) = lock(&state.config).clone() else {
+        return false;
+    };
+    if !config.addons.check_updates || config.addons.last_check.as_deref() == Some(today) {
+        return false;
+    }
+    if let Err(e) = fetch_catalogue(state, source) {
+        tracing::info!("add-on updates not checked: {}", e.message);
+        return false;
+    }
+    {
+        let _saving = lock(&state.saving);
+        let current = lock(&state.config).clone();
+        if let Ok(mut config) = current {
+            config.addons.last_check = Some(today.to_owned());
+            match save_config(&state.paths, &config) {
+                Ok(()) => {
+                    *lock(&state.config) = Ok(config.clone());
+                    send(events, CONFIG_CHANGED, &config);
+                }
+                Err(e) => tracing::warn!("add-on update check not noted: {e}"),
+            }
+        }
+    }
+    changed(state, events);
+    true
+}
+
+/// At start, before the windows: the leftovers of an install that did not
+/// end are removed. Then, on a thread, the update check.
+pub(crate) fn start(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    state.addons.clean_leftovers();
+    let app = app.clone();
+    crate::spawn("addons-update-check", move || {
+        let state = app.state::<AppState>();
+        let source = source_of(lock(&state.config).as_ref().ok());
+        update_check_impl(&state, &app, source.as_ref(), &today());
+    });
+}
+
+/// After a change that may touch the tray menu (a language) or the icons
+/// (a theme): both follow.
+fn refresh_shell(app: &AppHandle) {
+    app.state::<AppState>().host.republish(app);
+    crate::icons::follow(app);
+}
+
+// The commands.
+
+#[tauri::command]
+pub async fn addons_installed(app: AppHandle) -> Result<InstalledView, String> {
+    blocking(app, |app| {
+        Ok(addons_installed_impl(&app.state::<AppState>()))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn addons_store(app: AppHandle) -> Result<StoreView, CommandError> {
+    blocking(app, |app| {
+        let state = app.state::<AppState>();
+        let source = source_of(lock(&state.config).as_ref().ok());
+        addons_store_impl(&state, app, source.as_ref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn addon_install(app: AppHandle, id: String) -> Result<InstalledItem, CommandError> {
+    blocking(app, move |app| {
+        let state = app.state::<AppState>();
+        let source = source_of(lock(&state.config).as_ref().ok());
+        let done = addon_install_impl(&state, app, source.as_ref(), &id);
+        refresh_shell(app);
+        done
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn addons_update_all(app: AppHandle) -> Result<Vec<InstalledItem>, CommandError> {
+    blocking(app, |app| {
+        let state = app.state::<AppState>();
+        let source = source_of(lock(&state.config).as_ref().ok());
+        let done = addons_update_all_impl(&state, app, source.as_ref());
+        refresh_shell(app);
+        done
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn addon_remove(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |app| {
+        let state = app.state::<AppState>();
+        let dark = crate::icons::apps_are_dark();
+        let done = addon_remove_impl(&state, app, &CredentialManager, &id, dark);
+        refresh_shell(app);
+        done
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn addon_inspect_file(
+    app: AppHandle,
+    path: String,
+) -> Result<FileInstallPreview, String> {
+    blocking(app, move |app| {
+        addon_inspect_file_impl(&app.state::<AppState>(), Path::new(&path))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn addon_install_file(app: AppHandle, path: String) -> Result<InstalledItem, String> {
+    blocking(app, move |app| {
+        let done = addon_install_file_impl(&app.state::<AppState>(), app, Path::new(&path));
+        refresh_shell(app);
+        done
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn addon_theme_tokens(
+    app: AppHandle,
+    id: String,
+    dark: bool,
+) -> Result<ThemeTokensView, String> {
+    blocking(app, move |app| {
+        addon_theme_tokens_impl(&app.state::<AppState>(), &id, dark)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn addons_themes(app: AppHandle) -> Result<Vec<ThemeChoice>, String> {
+    blocking(app, |app| Ok(addons_themes_impl(&app.state::<AppState>()))).await
+}
+
+// Previews (served by the `thumb` protocol).
+
+/// The preview of the add-on installed `id` (`/addon/<id>@<version>`).
+pub(crate) fn installed_preview(state: &AppState, id: &str) -> Option<Vec<u8>> {
+    let addon = state.addons.get(id)?;
+    std::fs::read(addon.dir.join("preview.png")).ok()
+}
+
+/// The preview of the add-on of the store `id` at `version`
+/// (`/addon-store/<id>@<version>`): kept once read. Blocks while it is
+/// read from the store.
+pub(crate) fn store_preview(state: &AppState, id: &str, version: &str) -> Option<Vec<u8>> {
+    if !clipper_addons::id_ok(id) || version.parse::<Version>().is_err() {
+        return None;
+    }
+    let dir = state.addons_cache.join("previews");
+    let file = dir.join(format!("{id}@{version}.png"));
+    if let Ok(bytes) = std::fs::read(&file) {
+        return Some(bytes);
+    }
+    let catalogue = cached_catalogue(state)?;
+    let entry = catalogue
+        .addons
+        .iter()
+        .find(|e| e.id == id && e.version.to_string() == version)?;
+    let source = source_of(lock(&state.config).as_ref().ok());
+    let bytes = source
+        .read(entry.preview.as_deref()?, MAX_PREVIEW_BYTES)
+        .ok()?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return None;
+    }
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, &bytes)) {
+        tracing::debug!("preview of {id} not kept: {e}");
+    }
+    Some(bytes)
+}
+
+/// `(id, version)` of `<id>@<version>`.
+pub(crate) fn parse_preview_key(key: &str) -> Option<(&str, &str)> {
+    let (id, version) = key.split_once('@')?;
+    (clipper_addons::id_ok(id) && version.parse::<Version>().is_ok()).then_some((id, version))
+}

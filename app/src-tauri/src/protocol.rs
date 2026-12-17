@@ -147,15 +147,45 @@ pub(crate) fn exe_icon_response(state: &AppState, key: &str, mtime_ms: i64) -> R
     response
 }
 
+/// The preview of an add-on: `/addon/<id>@<version>` (installed) or
+/// `/addon-store/<id>@<version>` (of the store, read from it once). Not
+/// kept by the page: an add-on updated or removed shows at once.
+pub(crate) fn addon_preview_response(state: &AppState, path: &str) -> Response<Vec<u8>> {
+    use crate::commands::addons::{installed_preview, parse_preview_key, store_preview};
+    let found = if let Some(key) = path.strip_prefix("/addon/") {
+        parse_preview_key(key).and_then(|(id, _)| installed_preview(state, id))
+    } else if let Some(key) = path.strip_prefix("/addon-store/") {
+        parse_preview_key(key).and_then(|(id, version)| store_preview(state, id, version))
+    } else {
+        None
+    };
+    let Some(bytes) = found else {
+        return empty(StatusCode::NOT_FOUND);
+    };
+    let mut response = Response::new(bytes);
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, "image/png".parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+    response
+}
+
 /// The handler of the protocol: the request is queued for the pool, never
-/// served on the thread that received it. A cover or an exe icon is a file
-/// read: served on a thread of its own.
+/// served on the thread that received it. A cover, an exe icon or the
+/// preview of an add-on is a file read: served on a thread of its own.
 pub fn handle(
     ctx: UriSchemeContext<'_, tauri::Wry>,
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
     let app = ctx.app_handle();
+    let path = request.uri().path();
+    if path.starts_with("/addon/") || path.starts_with("/addon-store/") {
+        let (app, path) = (app.clone(), path.to_owned());
+        crate::spawn("clipper-app-addon-preview", move || {
+            responder.respond(addon_preview_response(&app.state::<AppState>(), &path));
+        });
+        return;
+    }
     if let Some((key, mtime_ms)) = parse_cover_path(request.uri().path()) {
         let (app, key) = (app.clone(), key.to_owned());
         crate::spawn("clipper-app-cover", move || {

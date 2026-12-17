@@ -178,6 +178,11 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     editor::clean_leftovers(&editor_dir);
     let shares_dir = shares::default_shares_dir()
         .map_err(|e| titled(&i18n::tr("fatal.shares_folder", &[]), e))?;
+    // Only what can be read again: a temporary folder will do.
+    let addons_cache_dir = addons::default_cache_dir().unwrap_or_else(|e| {
+        tracing::warn!("add-on cache: {e}");
+        std::env::temp_dir().join("captuwured-addons-cache")
+    });
     app.manage(AppState {
         paths: paths.clone(),
         config: Mutex::new(config.clone()),
@@ -193,6 +198,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         library_select: Default::default(),
         pending_page: Default::default(),
         addons: addon_store,
+        addons_cache: addons_cache_dir,
     });
     app.manage(protocol::ThumbPool::default());
     app.manage(edit_protocol::EditPool::default());
@@ -208,6 +214,16 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         tracing::error!("{message}");
         notify(app, Toast::error(message.clone()));
     }
+    // A theme add-on that is gone: the theme of a first launch, said once.
+    let theme_before = config.as_ref().ok().map(|c| c.ui.theme.clone());
+    if commands::addons::settle_theme(&state, app, icons::apps_are_dark()) {
+        icons::follow(app);
+        if let Some(clipper_core::config::Theme::Addon { id, .. }) = theme_before {
+            notify(app, Toast::info(i18n::tr("addons.theme_fallback", &[("name", &id)])));
+        }
+    }
+    let config = state::lock(&state.config).clone();
+    commands::addons::start(app);
     let config_ok = config.is_ok();
     match config {
         Ok(config) => state.host.start(app, config, paths),
@@ -360,6 +376,15 @@ pub fn run() {
             commands::settings::profile_delete,
             commands::settings::hotkeys_check,
             commands::settings::language_get,
+            commands::addons::addons_installed,
+            commands::addons::addons_store,
+            commands::addons::addon_install,
+            commands::addons::addons_update_all,
+            commands::addons::addon_remove,
+            commands::addons::addon_inspect_file,
+            commands::addons::addon_install_file,
+            commands::addons::addon_theme_tokens,
+            commands::addons::addons_themes,
             commands::engine::hotkeys_suspend,
             commands::engine::engine_request,
             commands::engine::engine_status,

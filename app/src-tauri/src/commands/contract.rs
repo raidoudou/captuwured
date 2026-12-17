@@ -25,6 +25,12 @@ use clipper_edit::{
     builtin_preset, builtin_presets, plan_export,
 };
 
+use clipper_addons::{AddonType, Origin};
+
+use super::addons::{
+    FileInstallPreview, InstalledItem, InstalledView, Replaced, StoreAvailability, StoreItem,
+    StoreView, ThemeChoice, ThemeModes, ThemeTokensView,
+};
 use super::editor::{EditorView, ImageEditorView, ImageExport, LookView, LooksView, TrackView};
 use super::engine::RunningProgram;
 use super::library::{AssignResult, DeleteResult, GameTile, KeptMedia, LibraryRescan};
@@ -612,6 +618,153 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
                 error: None,
             }),
         ),
+        ("addons_installed", json(installed_view())),
+        ("addons_store", json(store_view())),
+        ("addon_file_preview", json(file_preview())),
+        ("addons_themes", json(theme_choices())),
+    ]
+}
+
+/// Add-ons › Installed: a theme from the store with an update, a language
+/// hidden by a hand pack, the Discord webhook installed by hand.
+fn installed_view() -> InstalledView {
+    InstalledView {
+        addons: vec![
+            InstalledItem {
+                id: "theme-sauge".into(),
+                name: "Sauge".into(),
+                r#type: AddonType::Theme,
+                version: "1.0.0".into(),
+                author: "Raidtech".into(),
+                description: "A soft green theme".into(),
+                origin: Origin::Store,
+                update: Some("1.1.0".into()),
+                in_use: true,
+                note: None,
+                preview: Some("http://thumb.localhost/addon/theme-sauge@1.0.0".into()),
+            },
+            InstalledItem {
+                id: "discord-webhook".into(),
+                name: "Discord webhook".into(),
+                r#type: AddonType::Sharing,
+                version: "1.0.0".into(),
+                author: "Raidtech".into(),
+                description: "Send to a Discord channel".into(),
+                origin: Origin::File,
+                update: None,
+                in_use: false,
+                note: None,
+                preview: None,
+            },
+            InstalledItem {
+                id: "language-de".into(),
+                name: "Deutsch".into(),
+                r#type: AddonType::Language,
+                version: "1.0.0".into(),
+                author: "Raidtech".into(),
+                description: "German".into(),
+                origin: Origin::Store,
+                update: None,
+                in_use: false,
+                note: Some(r"Hidden by languages\de.json".into()),
+                preview: None,
+            },
+        ],
+        updates: 1,
+    }
+}
+
+/// Add-ons › Store: one of each availability.
+fn store_view() -> StoreView {
+    let item = |id: &str, r#type, availability, needs: Option<&str>| StoreItem {
+        id: id.into(),
+        name: id.into(),
+        r#type,
+        version: "1.1.0".into(),
+        author: "Raidtech".into(),
+        description: "An add-on".into(),
+        size: 2048,
+        preview: Some(format!("http://thumb.localhost/addon-store/{id}@1.1.0")),
+        availability,
+        needs: needs.map(str::to_owned),
+    };
+    StoreView {
+        addons: vec![
+            item(
+                "theme-sauge",
+                AddonType::Theme,
+                StoreAvailability::Update,
+                None,
+            ),
+            item(
+                "theme-nuit",
+                AddonType::Theme,
+                StoreAvailability::Install,
+                None,
+            ),
+            item(
+                "discord-webhook",
+                AddonType::Sharing,
+                StoreAvailability::Installed,
+                None,
+            ),
+            item(
+                "language-es",
+                AddonType::Language,
+                StoreAvailability::NeedsApp,
+                Some("0.9.0"),
+            ),
+        ],
+    }
+}
+
+/// `addon_inspect_file` of a theme that replaces the store one.
+fn file_preview() -> FileInstallPreview {
+    FileInstallPreview {
+        id: "theme-sauge".into(),
+        name: "Sauge".into(),
+        r#type: AddonType::Theme,
+        version: "1.2.0".into(),
+        author: "Someone".into(),
+        description: "A soft green theme".into(),
+        replaces: Some(Replaced {
+            name: "Sauge".into(),
+            version: "1.0.0".into(),
+            origin: Origin::Store,
+        }),
+    }
+}
+
+/// The theme add-ons of Appearance: one in both modes, one dark only.
+fn theme_choices() -> Vec<ThemeChoice> {
+    let tokens = |acc: &str| ThemeTokensView {
+        base: if acc == "#2E7D5B" {
+            "system-light"
+        } else {
+            "system-dark"
+        },
+        tokens: [("--acc", acc), ("--main", "#F4F7F2"), ("--tx", "#1B1F1A")]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+    };
+    vec![
+        ThemeChoice {
+            id: "theme-sauge".into(),
+            name: "Sauge".into(),
+            modes: ThemeModes {
+                light: Some(tokens("#2E7D5B")),
+                dark: Some(tokens("#7FC8A0")),
+            },
+        },
+        ThemeChoice {
+            id: "theme-nuit".into(),
+            name: "Nuit".into(),
+            modes: ThemeModes {
+                light: None,
+                dark: Some(tokens("#8AB4F8")),
+            },
+        },
     ]
 }
 

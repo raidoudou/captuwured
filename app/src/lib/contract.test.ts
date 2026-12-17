@@ -7,6 +7,10 @@
 import { describe, expect, it } from 'vitest'
 
 import * as api from './api'
+import addonFilePreview from './fixtures/addon_file_preview.json'
+import addonsInstalled from './fixtures/addons_installed.json'
+import addonsStore from './fixtures/addons_store.json'
+import addonsThemes from './fixtures/addons_themes.json'
 import assignResult from './fixtures/assign_result.json'
 import commandError from './fixtures/command_error.json'
 import config from './fixtures/config.json'
@@ -37,7 +41,17 @@ import shareStartFixture from './fixtures/share_start.json'
 import sxcuPreviewFixture from './fixtures/sxcu_preview.json'
 import { MOCK_MEDIA_COUNT } from './mock'
 import type {
+  AddonOrigin,
+  AddonType,
   AssignResult,
+  FileInstallPreview,
+  InstalledAddon,
+  InstalledView,
+  StoreAddon,
+  StoreAvailability,
+  StoreView,
+  ThemeChoice,
+  ThemeTokensView,
   AudioCodec,
   CommandError,
   AudioMode,
@@ -100,6 +114,10 @@ type Loose<T> = T extends string
 // Type-level part: a missing field, a wrong type or a misnamed field of a
 // fixture fails `npm run check`.
 const fixtures = {
+  addonFilePreview: addonFilePreview satisfies Loose<FileInstallPreview>,
+  addonsInstalled: addonsInstalled satisfies Loose<InstalledView>,
+  addonsStore: addonsStore satisfies Loose<StoreView>,
+  addonsThemes: addonsThemes satisfies Loose<ThemeChoice[]>,
   assignResult: assignResult satisfies Loose<AssignResult>,
   commandError: commandError satisfies Loose<CommandError>,
   config: config satisfies Loose<Config>,
@@ -941,5 +959,101 @@ describe('outside Tauri, the fake backend answers', () => {
     )
     const profile = await api.profileAdd('C:\\Games\\Game.exe', 'Le Jeu')
     expect(profile.exe).toBe('Game.exe')
+  })
+})
+
+describe('the add-ons', () => {
+  const TYPES: AddonType[] = ['theme', 'sharing', 'language', 'style', 'tool']
+  const ORIGINS: AddonOrigin[] = ['store', 'file']
+  const AVAILABILITIES: StoreAvailability[] = ['install', 'installed', 'update', 'needs_app']
+
+  it('have the fields of their types', () => {
+    for (const addon of fixtures.addonsInstalled.addons) {
+      expectKeys<InstalledAddon>(addon, {
+        id: true,
+        name: true,
+        type: true,
+        version: true,
+        author: true,
+        description: true,
+        origin: true,
+        update: true,
+        in_use: true,
+        note: true,
+        preview: true,
+      })
+      expect(TYPES).toContain(addon.type)
+      expect(ORIGINS).toContain(addon.origin)
+    }
+    expect(fixtures.addonsInstalled.updates).toBe(
+      fixtures.addonsInstalled.addons.filter((a) => a.update !== null).length,
+    )
+    for (const addon of fixtures.addonsStore.addons) {
+      expectKeys<StoreAddon>(addon, {
+        id: true,
+        name: true,
+        type: true,
+        version: true,
+        author: true,
+        description: true,
+        size: true,
+        preview: true,
+        availability: true,
+        needs: true,
+      })
+      expect(AVAILABILITIES).toContain(addon.availability)
+      expect(addon.needs !== null).toBe(addon.availability === 'needs_app')
+    }
+    expect(fixtures.addonsStore.addons.map((a) => a.availability).sort()).toEqual([...AVAILABILITIES].sort())
+    expectKeys<FileInstallPreview>(fixtures.addonFilePreview, {
+      id: true,
+      name: true,
+      type: true,
+      version: true,
+      author: true,
+      description: true,
+      replaces: true,
+    })
+    expect(ORIGINS).toContain(fixtures.addonFilePreview.replaces?.origin)
+    for (const theme of fixtures.addonsThemes) {
+      for (const mode of [theme.modes.light, theme.modes.dark]) {
+        if (!mode) continue
+        expectKeys<ThemeTokensView>(mode, { base: true, tokens: true })
+        expect(['system-light', 'system-dark']).toContain(mode.base)
+      }
+    }
+  })
+
+  it('install, update and remove in the fake backend as in the app', async () => {
+    const changes: InstalledView[] = []
+    const unlisten = await api.onAddonsChanged((view) => changes.push(view))
+    const before = await api.addonsInstalled()
+    expect(before.updates).toBe(1)
+    const store = await api.addonsStore()
+    expect(store.addons.find((a) => a.id === 'theme-nuit')?.availability).toBe('install')
+
+    const nuit = await api.addonInstall('theme-nuit')
+    expect(nuit.origin).toBe('store')
+    expect((await api.addonsThemes()).map((t) => t.id)).toContain('theme-nuit')
+    await expect(api.addonThemeTokens('theme-nuit', false)).rejects.toMatch("isn't installed")
+    expect((await api.addonThemeTokens('theme-nuit', true)).base).toBe('system-dark')
+    await expect(api.addonInstall('language-es')).rejects.toMatch('0.9.0')
+
+    const updated = await api.addonsUpdateAll()
+    expect(updated.map((a) => a.id)).toEqual(['theme-sauge'])
+    expect((await api.addonsInstalled()).updates).toBe(0)
+
+    // The Discord webhook removed: its uploader goes with it.
+    await api.addonRemove('discord-webhook')
+    const sharing = await api.shareSettings()
+    expect(sharing.uploaders.some((u) => u.addon !== null)).toBe(false)
+    await expect(api.addonRemove('discord-webhook')).rejects.toMatch("isn't installed")
+
+    const preview = await api.addonInspectFile('C:\\Downloads\\sauge.cwaddon')
+    expect(preview.replaces?.origin).toBe('store')
+    expect((await api.addonInstallFile('C:\\Downloads\\sauge.cwaddon')).origin).toBe('file')
+    await expect(api.addonInspectFile('C:\\Downloads\\notes.txt')).rejects.toMatch("can't be installed")
+    expect(changes.length).toBeGreaterThanOrEqual(5)
+    unlisten()
   })
 })
