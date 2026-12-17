@@ -20,6 +20,10 @@ pub const MAX_ENTRIES: usize = 64;
 pub const PREVIEW_MAX: (u32, u32) = (512, 320);
 /// Largest language pack, in bytes.
 pub const MAX_LANGUAGE_BYTES: u64 = 512 * 1024;
+/// Largest stylesheet of a style, in bytes.
+pub const MAX_STYLE_CSS_BYTES: usize = 512 * 1024;
+/// The kinds of file a style may hold besides its stylesheet.
+const STYLE_FILE_KINDS: [&str; 4] = [".woff2", ".png", ".webp", ".txt"];
 
 /// An add-on read and checked: its manifest, the files it names, its preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +119,20 @@ pub fn read_package(bytes: &[u8]) -> Result<Package, AddonError> {
                 spec.file
             )));
         }
+    }
+    if let Some(spec) = &manifest.style {
+        for file in &spec.files {
+            let lower = file.to_ascii_lowercase();
+            if !STYLE_FILE_KINDS.iter().any(|k| lower.ends_with(k)) {
+                return Err(AddonError::BadStyleFile(file.clone()));
+            }
+        }
+        let css = &files[&spec.css];
+        if css.len() > MAX_STYLE_CSS_BYTES {
+            return Err(too_large(&spec.css, MAX_STYLE_CSS_BYTES as u64));
+        }
+        std::str::from_utf8(css)
+            .map_err(|_| AddonError::Json(format!("{}: not UTF-8", spec.css)))?;
     }
     Ok(Package {
         manifest,
@@ -348,6 +366,44 @@ pub(crate) mod tests {
         let bad =
             write_package(&language_with("de"), &[("de.json", br#"{"app.title": 3}"#)]).unwrap();
         assert!(matches!(read_package(&bad), Err(AddonError::Json(_))));
+    }
+
+    fn style_package(names: &[&str], css: &[u8]) -> Vec<u8> {
+        let list = names
+            .iter()
+            .map(|n| format!("\"{n}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let manifest =
+            crate::manifest::tests::sample_style("").replace("\"a.woff2\", \"b.png\"", &list);
+        let mut files: Vec<(&str, &[u8])> = vec![("style.css", css)];
+        for n in names {
+            files.push((n, b"x"));
+        }
+        write_package(&manifest, &files).unwrap()
+    }
+
+    #[test]
+    fn style_package_accepts_fonts_and_images() {
+        let z = style_package(&["a.woff2", "b.png", "c.webp", "OFL.txt"], b"");
+        let p = read_package(&z).unwrap();
+        assert_eq!(p.files.len(), 5);
+    }
+
+    #[test]
+    fn style_package_refuses_svg() {
+        let z = style_package(&["a.svg"], b"");
+        assert_eq!(
+            read_package(&z).err(),
+            Some(AddonError::BadStyleFile("a.svg".into()))
+        );
+    }
+
+    #[test]
+    fn style_css_over_limit_is_refused() {
+        let css = vec![b' '; MAX_STYLE_CSS_BYTES + 1];
+        let z = style_package(&[], &css);
+        assert!(matches!(read_package(&z), Err(AddonError::TooLarge { .. })));
     }
 
     #[test]

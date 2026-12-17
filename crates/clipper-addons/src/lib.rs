@@ -14,7 +14,7 @@ pub mod theme_tokens;
 pub use store::{AddonStore, InstalledAddon};
 
 pub use archive::{
-    MAX_PACKAGE_BYTES, Package, manifest_min_app, read_package, sha256_hex, write_package,
+    MAX_PACKAGE_BYTES, MAX_STYLE_CSS_BYTES, Package, manifest_min_app, read_package, sha256_hex, write_package,
 };
 pub use catalogue::{
     Availability, Catalogue, CatalogueEntry, DEV_PUBLIC_KEY, MAX_CATALOGUE_BYTES,
@@ -31,7 +31,8 @@ pub enum Origin {
 }
 
 pub use manifest::{
-    AddonType, LanguageSpec, Manifest, Mode, SharingSpec, ThemeSpec, Version, id_ok, parse_manifest,
+    AddonType, LanguageSpec, Manifest, Mode, STYLE_CONTRACT, SharingSpec, StyleSpec, ThemeSpec, Version,
+    id_ok, parse_manifest,
 };
 
 /// Why an add-on, its archive or the catalogue was refused.
@@ -73,4 +74,6 @@ pub enum AddonError {
     Io(String),
     #[error("the ShareX uploader: {0}")]
     Sxcu(String),
+    #[error("a style may hold only .woff2, .png, .webp and .txt files: {0}")]
+    BadStyleFile(String),
 }
