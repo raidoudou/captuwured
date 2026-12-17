@@ -64,6 +64,7 @@
   "app.nav.updates.other": "{count} updates",
   "app.picker.cwaddon": "Captuwured add-ons",
   "addons.error.unreachable": "The add-on store can't be reached right now. Check your connection, then try again.",
+  "addons.error.uploader_taken": "Another add-on already has a share destination named {name}: remove it first.",
   "addons.error.signature": "The add-on store sent a list that isn't signed by Captuwured: nothing was installed.",
   "addons.error.hash": "The download of {name} doesn't match the store's list: nothing was installed.",
   "addons.error.not_installed": "The add-on wasn't installed",

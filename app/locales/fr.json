@@ -64,6 +64,7 @@
   "app.nav.updates.other": "{count} mises à jour",
   "app.picker.cwaddon": "Add-ons Captuwured",
   "addons.error.unreachable": "La boutique d'add-ons est injoignable pour le moment. Vérifiez votre connexion, puis réessayez.",
+  "addons.error.uploader_taken": "Un autre add-on a déjà une destination de partage nommée {name} : retirez-le d'abord.",
   "addons.error.signature": "La boutique d'add-ons a envoyé une liste qui n'est pas signée par Captuwured : rien n'a été installé.",
   "addons.error.hash": "Le téléchargement de {name} ne correspond pas à la liste de la boutique : rien n'a été installé.",
   "addons.error.not_installed": "L'add-on n'a pas été installé",

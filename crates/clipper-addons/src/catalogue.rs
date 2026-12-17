@@ -12,14 +12,15 @@ pub const MAX_CATALOGUE_BYTES: u64 = 1024 * 1024;
 /// secret half (`tests/fixtures/dev.key`, committed, never for a release).
 pub const DEV_PUBLIC_KEY: &str = include_str!("../tests/fixtures/dev.pub");
 
-/// The key the app trusts.
-// TODO(user): replace with the real key (made by the user, with a password)
-// when the add-ons are published.
-pub const RELEASE_PUBLIC_KEY: &str = DEV_PUBLIC_KEY;
+/// The key the store online is trusted with: none until the release key is
+/// made (`minisign -G`, with a password; see `addons/README.md`). Until
+/// then the store online is refused as not signed, whatever it serves; the
+/// development key is only ever trusted for a local store
+/// (`[addons] catalogue`).
+pub const RELEASE_PUBLIC_KEY: Option<&str> = None;
 
 /// `catalogue.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Catalogue {
     /// The format: 1.
     pub version: u32,
@@ -28,7 +29,6 @@ pub struct Catalogue {
 
 /// An add-on of the catalogue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CatalogueEntry {
     pub id: String,
     pub name: String,
@@ -69,15 +69,35 @@ pub fn verify_catalogue(
     let key = minisign_verify::PublicKey::decode(public_key).map_err(sig)?;
     let signature = minisign_verify::Signature::decode(minisig).map_err(sig)?;
     key.verify(json, &signature, false).map_err(sig)?;
-    let catalogue: Catalogue =
+    // Read loosely: a later store may add fields, or add-ons of a type this
+    // app does not know; those entries are left out, the rest is offered.
+    #[derive(Deserialize)]
+    struct Loose {
+        version: u32,
+        addons: Vec<serde_json::Value>,
+    }
+    let loose: Loose =
         serde_json::from_slice(json).map_err(|e| AddonError::Json(format!("catalogue: {e}")))?;
-    if catalogue.version != 1 {
+    if loose.version != 1 {
         return Err(AddonError::Json(format!(
             "catalogue format {} is not known",
-            catalogue.version
+            loose.version
         )));
     }
-    Ok(catalogue)
+    let addons = loose
+        .addons
+        .into_iter()
+        .filter_map(
+            |entry| match serde_json::from_value::<CatalogueEntry>(entry) {
+                Ok(entry) => Some(entry),
+                Err(e) => {
+                    tracing::info!("catalogue entry left out: {e}");
+                    None
+                }
+            },
+        )
+        .collect();
+    Ok(Catalogue { version: 1, addons })
 }
 
 /// The secret half of the development key (committed: only for the local

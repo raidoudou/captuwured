@@ -273,8 +273,7 @@ impl Http {
         own: &[(&str, String)],
         body: impl ureq::AsSendBody,
     ) -> Result<Response, UploadError> {
-        // The query may carry a key of the uploader: it stays out of the log.
-        let logged = url.split(['?', '#']).next().unwrap_or_default();
+        let logged = logged_url(url);
         let mut request = ureq::http::Request::builder().method(method).uri(url);
         for (name, value) in headers {
             if !own.iter().any(|(mine, _)| name.eq_ignore_ascii_case(mine)) {
@@ -645,9 +644,30 @@ impl Read for StreamBody<'_, '_> {
     }
 }
 
+/// What of `url` may be logged: its scheme and host. The path may carry a
+/// secret (the token of a Discord webhook), the query a key.
+fn logged_url(url: &str) -> &str {
+    let after_scheme = url.find("://").map_or(0, |i| i + 3);
+    let end = url[after_scheme..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |i| after_scheme + i);
+    &url[..end]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_host_of_an_address_is_logged() {
+        // A Discord webhook carries its token in the path.
+        assert_eq!(
+            logged_url("https://discord.com/api/webhooks/1/token?wait=true"),
+            "https://discord.com"
+        );
+        assert_eq!(logged_url("http://host:8080#x"), "http://host:8080");
+        assert_eq!(logged_url("no scheme/secret"), "no scheme");
+    }
 
     #[test]
     fn a_request_without_response_says_its_kind() {

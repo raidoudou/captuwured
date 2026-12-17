@@ -138,6 +138,9 @@ impl AddonSource for Counting {
         self.1.fetch_add(1, Ordering::SeqCst);
         self.0.read(name, max)
     }
+    fn trusted_keys(&self) -> Vec<&'static str> {
+        self.0.trusted_keys()
+    }
 }
 
 impl Counting {
@@ -712,5 +715,95 @@ fn the_views_as_json() {
     assert_eq!(
         serde_json::to_value(StoreAvailability::NeedsApp).unwrap(),
         "needs_app"
+    );
+}
+
+#[test]
+fn a_future_addon_with_fields_this_app_does_not_know_needs_a_newer_app() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    // Made for a later Captuwured: a field and a token this one refuses.
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&theme_manifest("theme-x", "1.0.0", "99.0.0", &["dark"])).unwrap();
+    manifest["badge"] = serde_json::json!("new");
+    manifest["theme"]["modes"]["dark"]["--glow"] = serde_json::json!("#FFFFFF");
+    let file = temp.path().join("future.cwaddon");
+    std::fs::write(&file, write_package(&manifest.to_string(), &[]).unwrap()).unwrap();
+    let error = addon_inspect_file_impl(&state, &file).unwrap_err();
+    assert!(error.contains("99.0.0"), "{error}");
+    let error = addon_install_file_impl(&state, &Recorder::default(), &file).unwrap_err();
+    assert!(error.contains("99.0.0"), "{error}");
+    assert!(state.addons.list().is_empty());
+}
+
+#[test]
+fn a_catalogue_with_what_this_app_does_not_know_is_still_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let mut store = Store::new(&temp.path().join("store"));
+    store.add(&theme_package("theme-new", "1.0.0"), "0.1.0");
+    store.publish();
+    // A later store: a field of its own, a field per entry, a type unknown.
+    let path = store.dir.join(CATALOGUE_FILE);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    json["updated"] = serde_json::json!("2027-01-01");
+    json["addons"][0]["tags"] = serde_json::json!(["green"]);
+    let mut widget = json["addons"][0].clone();
+    widget["id"] = serde_json::json!("widget-clock");
+    widget["type"] = serde_json::json!("widget");
+    json["addons"].as_array_mut().unwrap().push(widget);
+    let bytes = serde_json::to_vec_pretty(&json).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    std::fs::write(
+        store.dir.join(SIGNATURE_FILE),
+        sign(&bytes, DEV_SECRET_KEY, None).unwrap(),
+    )
+    .unwrap();
+    let view = addons_store_impl(&state, &Recorder::default(), &store.source()).unwrap();
+    let ids: Vec<&str> = view.addons.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["theme-new"]);
+}
+
+#[test]
+fn a_sharing_addon_whose_uploader_name_is_taken_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    install_from(&state, &discord_package(), Origin::Store);
+    // Another add-on with an uploader of the same name (case aside): its
+    // shares would use the secrets of Discord webhook.
+    let other = DISCORD_MANIFEST.replace("\"discord-webhook\"", "\"discord-copy\"");
+    let file = temp.path().join("copy.cwaddon");
+    std::fs::write(
+        &file,
+        write_package(
+            &other.replace("Discord webhook.sxcu", "discord WEBHOOK.sxcu"),
+            &[("discord WEBHOOK.sxcu", SXCU.as_bytes())],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let error = addon_inspect_file_impl(&state, &file).unwrap_err();
+    assert!(error.contains("discord WEBHOOK"), "{error}");
+    assert!(addon_install_file_impl(&state, &Recorder::default(), &file).is_err());
+    assert!(state.addons.get("discord-copy").is_none());
+    // The same add-on from a file: it replaces itself, fine.
+    let file = temp.path().join("same.cwaddon");
+    std::fs::write(&file, discord_package()).unwrap();
+    assert!(addon_install_file_impl(&state, &Recorder::default(), &file).is_ok());
+}
+
+#[test]
+fn the_online_store_never_trusts_the_development_key() {
+    assert!(
+        !Online(String::new())
+            .trusted_keys()
+            .contains(&clipper_addons::DEV_PUBLIC_KEY)
+    );
+    // A local store (`[addons] catalogue`, set by hand): the development key.
+    assert!(
+        Folder(PathBuf::new())
+            .trusted_keys()
+            .contains(&clipper_addons::DEV_PUBLIC_KEY)
     );
 }

@@ -163,6 +163,8 @@ choose is refused.
 
 ## Publishing (Raidtech)
 
+Once: make the release key (`minisign -G`, with a password), put its public half in `RELEASE_PUBLIC_KEY` (`crates/clipper-addons/src/catalogue.rs`) and the address of the repository in `CATALOGUE_URL` (`app/src-tauri/src/commands/addons.rs`). Until then the store online refuses every catalogue: the development key is only trusted for a local store (`[addons] catalogue`).
+
 `addon publish` with the release key (`--key`, it asks for the key's
 password), then put the folder it wrote in the `captuwured-addons`
 repository: `catalogue.json`, `catalogue.json.minisig`, the `.cwaddon`

@@ -13,7 +13,9 @@ pub mod theme_tokens;
 
 pub use store::{AddonStore, InstalledAddon};
 
-pub use archive::{MAX_PACKAGE_BYTES, Package, read_package, sha256_hex, write_package};
+pub use archive::{
+    MAX_PACKAGE_BYTES, Package, manifest_min_app, read_package, sha256_hex, write_package,
+};
 pub use catalogue::{
     Availability, Catalogue, CatalogueEntry, DEV_PUBLIC_KEY, MAX_CATALOGUE_BYTES,
     RELEASE_PUBLIC_KEY, availability, verify_catalogue,

@@ -43,6 +43,9 @@ pub struct AddonStore {
     /// Tests: fail an install once its files are unpacked.
     #[doc(hidden)]
     pub fail_after_unpack: AtomicBool,
+    /// Held by an install or a removal: the index is read, changed and
+    /// written whole, one change at a time.
+    writing: std::sync::Mutex<()>,
 }
 
 fn io(e: std::io::Error) -> AddonError {
@@ -62,6 +65,7 @@ impl AddonStore {
         AddonStore {
             root,
             fail_after_unpack: AtomicBool::new(false),
+            writing: std::sync::Mutex::new(()),
         }
     }
 
@@ -128,6 +132,7 @@ impl AddonStore {
     /// Installs `package` (a new add-on, or another version of one): its
     /// files are in place, or nothing changed.
     pub fn install(&self, package: &Package, origin: Origin) -> Result<InstalledAddon, AddonError> {
+        let _writing = self.writing.lock().unwrap_or_else(|e| e.into_inner());
         let id = &package.manifest.id;
         if !id_ok(id) {
             return Err(AddonError::BadId(id.clone()));
@@ -211,6 +216,7 @@ impl AddonStore {
 
     /// Removes the add-on `id`; one not installed is not an error.
     pub fn remove(&self, id: &str) -> Result<(), AddonError> {
+        let _writing = self.writing.lock().unwrap_or_else(|e| e.into_inner());
         if !id_ok(id) {
             return Err(AddonError::BadId(id.to_owned()));
         }

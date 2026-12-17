@@ -65,6 +65,8 @@ pub(crate) trait AddonSource: Send + Sync {
     /// The file `name` of the store (a plain file name), at most `max`
     /// bytes.
     fn read(&self, name: &str, max: u64) -> Result<Vec<u8>, DownloadError>;
+    /// The keys a catalogue of this source may be signed with.
+    fn trusted_keys(&self) -> Vec<&'static str>;
 }
 
 /// The store online, under [`CATALOGUE_URL`].
@@ -78,6 +80,12 @@ impl AddonSource for Online {
             )));
         }
         clipper_upload::download(&format!("{}/{name}", self.0), max)
+    }
+
+    /// The release key only: never the development one, public with its
+    /// secret half.
+    fn trusted_keys(&self) -> Vec<&'static str> {
+        RELEASE_PUBLIC_KEY.into_iter().collect()
     }
 }
 
@@ -99,6 +107,14 @@ impl AddonSource for Folder {
             return Err(DownloadError::TooLarge);
         }
         std::fs::read(&file).map_err(|e| DownloadError::Unreachable(e.to_string()))
+    }
+
+    /// A folder set by hand in `config.toml` (a store being made, signed
+    /// with the development key), or a copy of the real store.
+    fn trusted_keys(&self) -> Vec<&'static str> {
+        let mut keys = vec![clipper_addons::DEV_PUBLIC_KEY];
+        keys.extend(RELEASE_PUBLIC_KEY);
+        keys
     }
 }
 
@@ -290,6 +306,18 @@ fn catalogue_cache(state: &AppState) -> (PathBuf, PathBuf) {
     )
 }
 
+/// `json` read if one of `keys` signed it.
+fn verify_with(json: &[u8], signature: &str, keys: &[&str]) -> Result<Catalogue, AddonError> {
+    let mut refused = AddonError::Signature("no key is trusted for this store".into());
+    for key in keys {
+        match verify_catalogue(json, signature, key) {
+            Ok(catalogue) => return Ok(catalogue),
+            Err(e) => refused = e,
+        }
+    }
+    Err(refused)
+}
+
 /// The catalogue of `source`, signature checked, kept for later.
 fn fetch_catalogue(state: &AppState, source: &dyn AddonSource) -> Result<Catalogue, CommandError> {
     let json = source
@@ -300,7 +328,7 @@ fn fetch_catalogue(state: &AppState, source: &dyn AddonSource) -> Result<Catalog
         .map_err(unreachable_error)?;
     let signature = String::from_utf8(signature).map_err(signature_error)?;
     let catalogue =
-        verify_catalogue(&json, &signature, RELEASE_PUBLIC_KEY).map_err(signature_error)?;
+        verify_with(&json, &signature, &source.trusted_keys()).map_err(signature_error)?;
     let (json_file, signature_file) = catalogue_cache(state);
     let kept = std::fs::create_dir_all(&state.addons_cache)
         .and_then(|()| std::fs::write(&json_file, &json))
@@ -317,7 +345,11 @@ fn cached_catalogue(state: &AppState) -> Option<Catalogue> {
     let (json_file, signature_file) = catalogue_cache(state);
     let json = std::fs::read(json_file).ok()?;
     let signature = std::fs::read_to_string(signature_file).ok()?;
-    verify_catalogue(&json, &signature, RELEASE_PUBLIC_KEY).ok()
+    // Kept only once checked with the keys of the source it came from; read
+    // back, any key of a source will do (it guards against a file changed
+    // on the disk, not against a source).
+    let keys = Folder(PathBuf::new()).trusted_keys();
+    verify_with(&json, &signature, &keys).ok()
 }
 
 /// The newer version of the store for `addon`, if any.
@@ -494,6 +526,9 @@ fn install_package(
     if package.manifest.min_app > app_version() {
         return Err(not_installed_error(needs_app(&package.manifest.min_app)));
     }
+    if let Some(why) = uploader_taken(state, &package.manifest) {
+        return Err(not_installed_error(why));
+    }
     let addon = state
         .addons
         .install(package, origin)
@@ -663,6 +698,24 @@ fn theme_installed(state: &AppState, theme: &Theme, id: &str) -> bool {
             .is_some_and(|spec| spec.modes.contains_key(&mode))
 }
 
+/// Why `manifest` cannot be installed beside the add-ons installed: its
+/// uploader has the name (case aside) of another add-on's. Its shares would
+/// use that one's secrets, and removing either would forget them.
+fn uploader_taken(state: &AppState, manifest: &Manifest) -> Option<String> {
+    let stem = |m: &Manifest| {
+        let file = &m.sharing.as_ref()?.file;
+        Some(Path::new(file).file_stem()?.to_string_lossy().into_owned())
+    };
+    let name = stem(manifest)?;
+    state
+        .addons
+        .list()
+        .iter()
+        .filter(|other| other.manifest.id != manifest.id)
+        .any(|other| stem(&other.manifest).is_some_and(|s| s.eq_ignore_ascii_case(&name)))
+        .then(|| tr("addons.error.uploader_taken", &[("name", &name)]))
+}
+
 // From a file.
 
 /// Reads and checks the add-on file `path` whole.
@@ -676,6 +729,13 @@ fn read_file(path: &Path) -> Result<Package, String> {
         .to_string());
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    // Made for a later Captuwured: that is the reason, before whatever of
+    // it this one cannot read.
+    if let Some(min_app) = clipper_addons::manifest_min_app(&bytes)
+        && min_app > app_version()
+    {
+        return Err(needs_app(&min_app));
+    }
     let package = read_package(&bytes).map_err(|e| e.to_string())?;
     if package.manifest.min_app > app_version() {
         return Err(needs_app(&package.manifest.min_app));
@@ -690,6 +750,9 @@ pub(crate) fn addon_inspect_file_impl(
 ) -> Result<FileInstallPreview, String> {
     let package = read_file(path).map_err(|e| titled(&tr("addons.error.file", &[]), e))?;
     let manifest = &package.manifest;
+    if let Some(why) = uploader_taken(state, manifest) {
+        return Err(titled(&tr("addons.error.file", &[]), why));
+    }
     Ok(FileInstallPreview {
         id: manifest.id.clone(),
         name: name_of(manifest),

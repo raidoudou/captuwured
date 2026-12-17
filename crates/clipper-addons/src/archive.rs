@@ -138,6 +138,27 @@ fn check_preview(bytes: &[u8]) -> Result<(), AddonError> {
     Ok(())
 }
 
+/// The `min_app` of the add-on `bytes`, read before anything is checked: an
+/// add-on made for a later Captuwured may use fields or tokens this one
+/// refuses, and "needs Captuwured x.y" is then the true reason. `None` when
+/// it cannot be read.
+pub fn manifest_min_app(bytes: &[u8]) -> Option<crate::Version> {
+    if bytes.len() as u64 > MAX_PACKAGE_BYTES {
+        return None;
+    }
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
+    let file = zip.by_name("addon.json").ok()?;
+    let mut text = Vec::new();
+    file.take(crate::manifest::MAX_MANIFEST_BYTES as u64 + 1)
+        .read_to_end(&mut text)
+        .ok()?;
+    if text.len() > crate::manifest::MAX_MANIFEST_BYTES {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(&text).ok()?;
+    value.get("min_app")?.as_str()?.parse().ok()
+}
+
 /// Writes a `.cwaddon`: `addon.json` then `files`, deflated. The result is
 /// not checked: [`read_package`] does that.
 pub fn write_package(manifest_json: &str, files: &[(&str, &[u8])]) -> Result<Vec<u8>, AddonError> {
