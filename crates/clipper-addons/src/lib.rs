@@ -8,7 +8,10 @@
 pub mod archive;
 pub mod catalogue;
 pub mod manifest;
+pub mod store;
 pub mod theme_tokens;
+
+pub use store::{AddonStore, InstalledAddon};
 
 pub use archive::{Package, read_package, sha256_hex, write_package};
 pub use catalogue::{
