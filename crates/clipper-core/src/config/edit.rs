@@ -452,7 +452,7 @@ mod tests {
         let (_temp, paths) = temp_paths();
         write_config(&paths, "# mes réglages\nfeedback_sound = false\n");
         let mut config = load_config(&paths).unwrap();
-        config.ui.theme = Theme::Dark;
+        config.ui.theme = Theme::SystemDark;
         save_config(&paths, &config).unwrap();
         let text = read_config(&paths);
         assert_eq!(
@@ -467,9 +467,9 @@ mod tests {
              mic = true\nvoice = true\n\n\
              [share]\ndefault_destination = \"fireshare\"\ndiscord_limit_mib = 20\n\
              upload_limit_mbps = 5.0\npublic_ok = []\n\n\
-             [ui]\ntheme = \"dark\"\nlanguage = \"system\"\n"
+             [ui]\ntheme = \"system-dark\"\nlanguage = \"system\"\n"
         );
-        assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::Dark);
+        assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::SystemDark);
         assert_eq!(load_config(&paths).unwrap(), config);
     }
 
@@ -664,7 +664,7 @@ mod tests {
         let crlf = DEFAULT_CONFIG.replace("\r\n", "\n").replace('\n', "\r\n");
         write_config(&paths, &crlf);
         let mut config = Config::default();
-        config.ui.theme = Theme::Light;
+        config.ui.theme = Theme::SystemLight;
         config.library_dir = Some(PathBuf::from(r"D:\Clips"));
         save_config(&paths, &config).unwrap();
         let text = read_config(&paths);
@@ -707,7 +707,7 @@ mod tests {
             upload_limit_mbps: 2.5,
             public_ok: vec!["catbox.moe".into()],
         };
-        config.ui.theme = Theme::Light;
+        config.ui.theme = Theme::SystemLight;
         config.ui.language = "fr".into();
         save_config(&paths, &config).unwrap();
         assert_eq!(load_config(&paths).unwrap(), config);

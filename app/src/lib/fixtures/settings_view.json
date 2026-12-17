@@ -44,7 +44,7 @@
     },
     "ui": {
       "language": "system",
-      "theme": "system"
+      "theme": "auto"
     }
   },
   "config_file": "C:\\Users\\Exemple\\AppData\\Roaming\\Captuwured\\config.toml",

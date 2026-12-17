@@ -114,6 +114,27 @@ def svg(sectors, colour, title, size=256, box=(0, 0, 256)):
             f'width="{size}" height="{size}">\n<title>{title}</title>\n{paths}\n</svg>\n')
 
 
+def title_svg(ink, accent, title, mark=None):
+    """logo-title: the mark followed by the name, « UwU » in the accent.
+
+    Lockup n°13 of docs/design/logos/gen7.py. 100 units high: the mark's box
+    (ICON_BOX) fills the height, the name (Segoe UI Variable Display bold,
+    the app's display font) has a cap height of ~0.39 of the ring and starts
+    after a gap of ~0.17 of it. `mark`: the colours of the three pieces
+    (left half, inner arc, right half) for a palette; by default all `ink`,
+    like the app's logo.
+    """
+    x0, y0, w = ICON_BOX
+    k = 100 / w
+    paths = "".join(f'<path fill="{c}" d="{path(s)}"/>' for s, c in zip(MARK, mark or (ink,) * 3))
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 428 100" width="428" height="100">\n'
+            f"<title>{title}</title>\n"
+            f'<g transform="scale({k:.6f}) translate({-x0} {-y0})">{paths}</g>\n'
+            '<text x="114" y="70" font-family="Segoe UI Variable Display, Segoe UI, sans-serif" '
+            f'font-size="54" font-weight="700" fill="{ink}" textLength="310" lengthAdjust="spacingAndGlyphs">'
+            f'Capt<tspan fill="{accent}">UwU</tspan>red</text>\n</svg>\n')
+
+
 def mark_mask(sectors, box, side, offset, canvas):
     """A mask of canvas × canvas (supersampled) pixels with the sectors drawn:
     the square box of the drawing mapped onto a square of `side` pixels at
@@ -184,6 +205,16 @@ def tile_svg():
             f"{paths}</g>\n</svg>\n")
 
 
+def title_files():
+    return {
+        # The base themes: Mono (light) and Mono inversé (dark), « UwU »
+        # included; a palette gives title_svg its three colours instead.
+        HERE / "logo-title.svg": title_svg("currentColor", "currentColor", "CaptUwUred (couleur du thème)"),
+        HERE / "logo-title-light.svg": title_svg(INK_LIGHT, INK_LIGHT, "CaptUwUred, Mono (thème clair)"),
+        HERE / "logo-title-dark.svg": title_svg(INK_DARK, INK_DARK, "CaptUwUred, Mono inversé (thème sombre)"),
+    }
+
+
 def main():
     icon = tile_svg()
     files = {
@@ -192,6 +223,7 @@ def main():
         HERE / "logo-dark.svg": svg(MARK, INK_DARK, "Raidtech Clipper, thème sombre"),
         HERE / "app-icon.svg": icon,
         ICONS / "source.svg": icon,
+        **title_files(),
     }
     for file, text in files.items():
         file.write_text(text, encoding="utf-8")

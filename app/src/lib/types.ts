@@ -199,8 +199,9 @@ export type Resolution = 'native' | '720p' | '900p' | '1080p' | '1440p' | '2160p
 /// `Bitrate`: `"auto"` or whole Mbit/s.
 export type Bitrate = 'auto' | number
 
-/// `Theme`.
-export type Theme = 'system' | 'light' | 'dark'
+/// `Theme`: one of the four themes the app ships, or `auto` (not chosen
+/// yet; the app chooses it at its first launch).
+export type Theme = 'auto' | 'system-light' | 'system-dark' | 'captuwured-light' | 'captuwured-dark'
 
 /// `ProfileOverrides`: what a profile sets; a key left out is inherited.
 export interface ProfileOverrides {

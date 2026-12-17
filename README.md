@@ -178,8 +178,11 @@ licences, then commit it:
 
 The logo ("Anneau tranché", sliced ring) comes from `docs\design\logo\`. `python docs\design\logo\make.py` (with
 Pillow) writes its files and all the app icons: `app\src-tauri\icons\` (through `npm run tauri icon`), the small sizes
-fitted to the pixel grid (`icons\sized\`, `icon.ico`) and the favicon. The logo has a single colour: black in the light
-theme, white in the dark theme (`--logo` in the interface). The icons of the notification area and of the windows follow
+fitted to the pixel grid (`icons\sized\`, `icon.ico`) and the favicon, and `logo-title` (the logo followed by the name,
+top left of the app). In the interface the logo takes the three colours of the theme (`--logo`, `--logo-arc`,
+`--logo-acc`). The app has four themes: Captuwured light (palette Rose poudre) and Captuwured dark (Rose poudre nuit),
+System light and System dark (the look of Windows 11, black or white logo). At its first launch it takes Captuwured
+light or dark from the mode of the Windows apps, then keeps the choice. The icons of the notification area and of the windows follow
 the Windows taskbar theme and change live; the one of the `.exe` and of the installer (Start menu, Explorer) is fixed
 at build time: a white mark on a dark rounded tile with an outline.
 

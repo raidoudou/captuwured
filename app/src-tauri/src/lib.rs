@@ -129,7 +129,10 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         i18n::apply(clipper_core::config::LANGUAGE_SYSTEM);
         titled(&i18n::tr("fatal.settings_folder", &[]), e)
     })?;
-    let config = load_config(&paths).map_err(|e| e.to_string());
+    // A theme not chosen yet (first launch) is chosen now, once.
+    let config = load_config(&paths)
+        .map(|config| commands::settings::first_theme(&paths, config))
+        .map_err(|e| e.to_string());
     // Before anything is shown: the language packs, then the language of
     // the settings (that of Windows when they cannot be read).
     i18n::init(&paths.dir.join(i18n::PACKS_DIR));

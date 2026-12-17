@@ -23,10 +23,13 @@
   } = $props()
 
   // In the component, not at module load: the labels follow the language.
+  // The four themes the app ships (`auto`, not chosen yet, is not one: the
+  // app chooses it at its first launch).
   let themes: { value: Theme; label: string }[] = $derived([
-    { value: 'system', label: t('settings.general.theme.system') },
-    { value: 'light', label: t('settings.general.theme.light') },
-    { value: 'dark', label: t('settings.general.theme.dark') },
+    { value: 'captuwured-light', label: t('settings.general.theme.captuwured_light') },
+    { value: 'captuwured-dark', label: t('settings.general.theme.captuwured_dark') },
+    { value: 'system-light', label: t('settings.general.theme.system_light') },
+    { value: 'system-dark', label: t('settings.general.theme.system_dark') },
   ])
   let languages = $derived(languageOptions(form.language))
 

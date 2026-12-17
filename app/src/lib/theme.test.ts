@@ -3,20 +3,29 @@ import { readFileSync } from 'node:fs'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { resolveTheme, startTheme } from './theme'
+import { isDark, resolveTheme, startTheme } from './theme'
 
 // Read from the disk: Vitest empties the CSS it imports, `?raw` included.
 const themeCss = readFileSync(new URL('./theme.css', import.meta.url), 'utf8')
 
 describe('resolveTheme', () => {
-  it('follows Windows for system', () => {
-    expect(resolveTheme('system', true)).toBe('dark')
-    expect(resolveTheme('system', false)).toBe('light')
+  it('shows auto as the Captuwured theme of Windows', () => {
+    expect(resolveTheme('auto', true)).toBe('captuwured-dark')
+    expect(resolveTheme('auto', false)).toBe('captuwured-light')
   })
 
   it('keeps a chosen theme whatever Windows says', () => {
-    expect(resolveTheme('light', true)).toBe('light')
-    expect(resolveTheme('dark', false)).toBe('dark')
+    expect(resolveTheme('system-light', true)).toBe('system-light')
+    expect(resolveTheme('system-dark', false)).toBe('system-dark')
+    expect(resolveTheme('captuwured-light', true)).toBe('captuwured-light')
+    expect(resolveTheme('captuwured-dark', false)).toBe('captuwured-dark')
+  })
+
+  it('tells the dark themes', () => {
+    expect(isDark('system-dark')).toBe(true)
+    expect(isDark('captuwured-dark')).toBe(true)
+    expect(isDark('system-light')).toBe(false)
+    expect(isDark('captuwured-light')).toBe(false)
   })
 })
 
@@ -57,48 +66,42 @@ describe('startTheme', () => {
     vi.unstubAllGlobals()
   })
 
-  it('follows Windows live with system', () => {
-    startTheme('system')
-    expect(theme()).toBe('light')
+  it('follows Windows live while no theme is chosen', () => {
+    startTheme('auto')
+    expect(theme()).toBe('captuwured-light')
     system.switchTo(true)
-    expect(theme()).toBe('dark')
+    expect(theme()).toBe('captuwured-dark')
     system.switchTo(false)
-    expect(theme()).toBe('light')
+    expect(theme()).toBe('captuwured-light')
   })
 
-  it('stops following Windows once a theme is chosen', () => {
-    const control = startTheme('system')
+  it('keeps a chosen theme when Windows changes', () => {
+    const control = startTheme('auto')
     system.switchTo(true)
-    control.set('light')
-    expect(theme()).toBe('light')
+    control.set('system-light')
+    expect(theme()).toBe('system-light')
     system.switchTo(false)
     system.switchTo(true)
-    expect(theme()).toBe('light')
-  })
-
-  it('follows Windows again when set back to system', () => {
-    const control = startTheme('dark')
-    expect(theme()).toBe('dark')
-    control.set('system')
-    expect(theme()).toBe('light')
-    system.switchTo(true)
-    expect(theme()).toBe('dark')
+    expect(theme()).toBe('system-light')
+    control.set('captuwured-dark')
+    system.switchTo(false)
+    expect(theme()).toBe('captuwured-dark')
   })
 
   it('stops listening to Windows when stopped', () => {
-    const control = startTheme('system')
+    const control = startTheme('auto')
     expect(system.listening()).toBe(1)
     control.stop()
     expect(system.listening()).toBe(0)
     system.switchTo(true)
-    expect(theme()).toBe('light')
+    expect(theme()).toBe('captuwured-light')
   })
 })
 
 /// `--name` → value, for each `:root[data-theme="…"]` block of `theme.css`.
 function tokenBlocks(css: string): Map<string, Map<string, string>> {
   const blocks = new Map<string, Map<string, string>>()
-  for (const [, theme, body] of css.matchAll(/:root\[data-theme="(\w+)"\]\s*\{([^}]*)\}/g)) {
+  for (const [, theme, body] of css.matchAll(/:root\[data-theme="([\w-]+)"\]\s*\{([^}]*)\}/g)) {
     const tokens = new Map<string, string>()
     for (const [, name, value] of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) tokens.set(name, value.trim())
     blocks.set(theme, tokens)
@@ -106,23 +109,37 @@ function tokenBlocks(css: string): Map<string, Map<string, string>> {
   return blocks
 }
 
+/// The contrast ratio of WCAG between two `#RRGGBB` colours.
+function contrast(a: string, b: string): number {
+  const luminance = (hex: string) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => {
+      const v = parseInt(hex.slice(i, i + 2), 16) / 255
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl
+  }
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+const THEMES = ['captuwured-dark', 'captuwured-light', 'system-dark', 'system-light']
+
 describe('theme.css', () => {
   const blocks = tokenBlocks(themeCss)
 
-  it('has a light and a dark block', () => {
-    expect([...blocks.keys()].sort()).toEqual(['dark', 'light'])
+  it('has a block for each of the four themes', () => {
+    expect([...blocks.keys()].sort()).toEqual(THEMES)
   })
 
-  it('defines the same tokens in both themes', () => {
-    const light = [...blocks.get('light')!.keys()].sort()
-    const dark = [...blocks.get('dark')!.keys()].sort()
-    expect(light.length).toBeGreaterThan(0)
-    expect(dark).toEqual(light)
+  it('defines the same tokens in every theme', () => {
+    const reference = [...blocks.get('system-light')!.keys()].sort()
+    expect(reference.length).toBeGreaterThan(0)
+    for (const theme of THEMES) expect([theme, [...blocks.get(theme)!.keys()].sort()]).toEqual([theme, reference])
   })
 
-  it('has the tokens of the Windows 11 style, with its values', () => {
-    const light = blocks.get('light')!
-    const dark = blocks.get('dark')!
+  it('has the tokens of the Windows 11 style, with its values, in the Système themes', () => {
+    const light = blocks.get('system-light')!
+    const dark = blocks.get('system-dark')!
     const expected: [string, string, string][] = [
       ['--mica', '#F3F3F3', '#202020'],
       ['--main', '#F3F3F3', '#202020'],
@@ -134,6 +151,8 @@ describe('theme.css', () => {
       ['--acc', '#005FB8', '#60CDFF'],
       ['--on-acc', '#FFFFFF', '#000000'],
       ['--logo', '#1B1B1B', '#FFFFFF'],
+      ['--logo-arc', '#1B1B1B', '#FFFFFF'],
+      ['--logo-acc', '#1B1B1B', '#FFFFFF'],
       ['--line', 'rgba(0,0,0,.0578)', 'rgba(255,255,255,.0698)'],
       ['--ok', '#0F7B0F', '#6CCB5F'],
       ['--ok-bg', '#DFF6DD', '#393D1B'],
@@ -144,6 +163,26 @@ describe('theme.css', () => {
     for (const [name, lightValue, darkValue] of expected) {
       expect([name, light.get(name)]).toEqual([name, lightValue])
       expect([name, dark.get(name)]).toEqual([name, darkValue])
+    }
+  })
+
+  it('draws the logo of the Captuwured themes in their palettes', () => {
+    // Rose poudre and Rose poudre nuit: main, support, accent.
+    const logo = (theme: string) => ['--logo', '--logo-arc', '--logo-acc'].map((t) => blocks.get(theme)!.get(t))
+    expect(logo('captuwured-light')).toEqual(['#40262A', '#EBC9CB', '#D9667A'])
+    expect(logo('captuwured-dark')).toEqual(['#FBF1F1', '#6B4A4F', '#E8818F'])
+  })
+
+  it('keeps the text and the accent readable in every theme', () => {
+    for (const theme of THEMES) {
+      const t = blocks.get(theme)!
+      for (const surface of ['--mica', '--card']) {
+        for (const ink of ['--tx', '--mut', '--acc']) {
+          const ratio = contrast(t.get(ink)!, t.get(surface)!)
+          expect([theme, ink, surface, ratio >= 4.5]).toEqual([theme, ink, surface, true])
+        }
+      }
+      expect([theme, contrast(t.get('--on-acc')!, t.get('--acc')!) >= 4.5]).toEqual([theme, true])
     }
   })
 })

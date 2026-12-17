@@ -62,6 +62,7 @@ import type {
   ShareStartResult,
   ShownToast,
   SxcuPreview,
+  Theme,
   TrackView,
   UploaderView,
 } from './types'
@@ -150,7 +151,8 @@ function checkHotkeys(hotkeys: HotkeyConfig): void {
 const clone = <T>(value: T): T => structuredClone(value)
 
 // For the visual review, from the address of the page:
-// `?theme=light|dark|system` the theme of `config.toml`, `?lang=en|fr`
+// `?theme=system-light|system-dark|captuwured-light|captuwured-dark|auto`
+// the theme of `config.toml`, `?lang=en|fr`
 // its language (default: that of the browser), `?media=N` the
 // size of the library (`0`: empty), `?rescan=skipped|missing` a library
 // that is moving or whose folder is missing.
@@ -185,7 +187,8 @@ const editorVideo = params.get('video')
 
 const media = generateMedia(Number.isInteger(mediaCount) && mediaCount >= 0 ? mediaCount : MOCK_MEDIA_COUNT)
 let settings = clone(settingsViewFixture as SettingsView)
-if (settings.config && (theme === 'light' || theme === 'dark' || theme === 'system')) settings.config.ui.theme = theme
+const THEMES: readonly Theme[] = ['auto', 'system-light', 'system-dark', 'captuwured-light', 'captuwured-dark']
+if (settings.config && THEMES.includes(theme as Theme)) settings.config.ui.theme = theme as Theme
 if (settings.config && languageParam) settings.config.ui.language = languageParam
 if (brokenConfig) {
   settings = {

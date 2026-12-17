@@ -44,6 +44,6 @@
   },
   "ui": {
     "language": "system",
-    "theme": "system"
+    "theme": "auto"
   }
 }

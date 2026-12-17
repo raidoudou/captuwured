@@ -630,7 +630,7 @@ fn the_values_the_front_relies_on() {
             .get("hotsampling_factor")
             .is_none()
     );
-    assert_eq!(all["settings_view"]["config"]["ui"]["theme"], "system");
+    assert_eq!(all["settings_view"]["config"]["ui"]["theme"], "auto");
     assert_eq!(all["settings_view"]["config"]["ui"]["language"], "system");
     assert_eq!(all["media_item"]["kind"], "clip");
     // A tuple of Rust: an array of two in JSON.

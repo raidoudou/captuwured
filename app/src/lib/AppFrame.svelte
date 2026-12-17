@@ -79,8 +79,7 @@
 <div class="frame">
   <header class="tb" data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
-      <Logo size={26} />
-      <span class="title">Captuwured</span>
+      <Logo variant="title" size={28} />
     </div>
     <div class="center" data-tauri-drag-region>{@render top?.()}</div>
     <div class="end" data-tauri-drag-region><WindowControls /></div>
@@ -127,12 +126,6 @@
 
   .brand > * {
     pointer-events: none;
-  }
-
-  .title {
-    font-size: 16px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
   }
 
   .end {

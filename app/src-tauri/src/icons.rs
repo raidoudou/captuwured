@@ -91,6 +91,18 @@ const PERSONALIZE: windows::core::PCWSTR = w!(r"Software\Microsoft\Windows\Curre
 /// Whether the taskbar is light ("Windows mode" of the colour settings).
 /// Dark when the value cannot be read: the default of Windows 11.
 pub fn taskbar_is_light() -> bool {
+    personalize_flag(w!("SystemUsesLightTheme")) == Some(true)
+}
+
+/// Whether the apps are dark ("app mode" of the colour settings), what the
+/// pages see as `prefers-color-scheme`. Light when the value cannot be read:
+/// the default of Windows.
+pub fn apps_are_dark() -> bool {
+    personalize_flag(w!("AppsUseLightTheme")) == Some(false)
+}
+
+/// A DWORD of the `Personalize` key, as a flag; `None` when unreadable.
+fn personalize_flag(name: windows::core::PCWSTR) -> Option<bool> {
     let mut value: u32 = 0;
     let mut size = size_of::<u32>() as u32;
     // SAFETY: the value is a DWORD written into `value`, whose size is given.
@@ -98,14 +110,14 @@ pub fn taskbar_is_light() -> bool {
         RegGetValueW(
             HKEY_CURRENT_USER,
             PERSONALIZE,
-            w!("SystemUsesLightTheme"),
+            name,
             RRF_RT_REG_DWORD,
             None,
             Some((&raw mut value).cast::<c_void>()),
             Some(&raw mut size),
         )
     };
-    read.is_ok() && value != 0
+    read.is_ok().then_some(value != 0)
 }
 
 /// Watches the theme of the taskbar for the life of the app, and swaps the

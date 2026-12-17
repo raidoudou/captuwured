@@ -170,8 +170,11 @@ tierces, puis la commiter :
 
 Le logo (« Anneau tranché ») vient de `docs\design\logo\`. `python docs\design\logo\make.py` (avec Pillow) écrit ses
 fichiers et toutes les icônes de l'app : `app\src-tauri\icons\` (via `npm run tauri icon`), les petites tailles
-calées sur la grille de pixels (`icons\sized\`, `icon.ico`) et le favicon. Le logo est d'une seule couleur : noir
-en thème clair, blanc en thème sombre (`--logo` dans l'interface). Les icônes de la zone de notification et des
+calées sur la grille de pixels (`icons\sized\`, `icon.ico`) et le favicon, ainsi que `logo-title` (le logo suivi du
+nom, en haut à gauche de l'app). Dans l'interface, le logo prend les trois couleurs du thème (`--logo`, `--logo-arc`,
+`--logo-acc`). L'app a quatre thèmes : Captuwured clair (palette Rose poudre) et Captuwured sombre (Rose poudre
+nuit), Système clair et Système sombre (le look de Windows 11, logo noir ou blanc). Au premier lancement, elle prend
+Captuwured clair ou sombre selon le mode des applications Windows, puis garde le choix. Les icônes de la zone de notification et des
 fenêtres suivent le thème de la barre des tâches de Windows et changent en direct ; celle du `.exe` et de l'installeur
 (menu Démarrer, Explorateur) est fixée à la compilation : marque blanche sur une tuile sombre arrondie avec contour.
 

@@ -8,7 +8,7 @@ use clipper_core::config::edit::{save_config, save_game_profile};
 use clipper_core::config::profile::{
     GameProfile, ProfileOverrides, add_game_profile, find_profile, load_game_profiles, resolve,
 };
-use clipper_core::config::{Config, ConfigPaths, HotkeyConfig, load_config};
+use clipper_core::config::{Config, ConfigPaths, HotkeyConfig, load_config, settle_theme};
 use clipper_library::{MoveReport, move_to_recycle_bin};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -434,6 +434,27 @@ fn backup_name(file: &Path) -> PathBuf {
     candidate
 }
 
+/// `config` with a theme chosen: a `theme = "auto"` (first launch, older
+/// settings, settings reset) becomes the Captuwured theme of the mode of
+/// the Windows apps, written to `config.toml` ([`settle_theme`]). Should
+/// writing fail, `config` is kept as it is: the pages show `auto` as that
+/// same theme, and the next launch tries again.
+pub(crate) fn first_theme(paths: &ConfigPaths, config: Config) -> Config {
+    let dark = crate::icons::apps_are_dark();
+    match settle_theme(paths, config.clone(), dark) {
+        Ok(settled) => {
+            if settled.ui.theme != config.ui.theme {
+                tracing::info!("theme chosen at the first launch: {:?}", settled.ui.theme);
+            }
+            settled
+        }
+        Err(e) => {
+            tracing::warn!("the theme of the first launch is not saved: {e}");
+            config
+        }
+    }
+}
+
 /// Puts a `config.toml` aside as `config.toml.bak-<YYYYMMDD-HHMMSS>` and
 /// writes the model in its place: the way out of a file that cannot be
 /// read. The engine gets the default settings (started if it does not
@@ -452,8 +473,10 @@ pub(crate) fn settings_reset_impl(
     if file.exists() {
         std::fs::rename(&file, backup_name(&file)).map_err(|e| titled(&not_reset, e))?;
     }
-    // A missing file is written from the model.
+    // A missing file is written from the model, then its theme chosen as at
+    // a first launch.
     let config = load_config(&state.paths).map_err(|e| titled(&not_reset, e))?;
+    let config = first_theme(&state.paths, config);
     // Unlike a save, the state takes the defaults before the engine is
     // asked: the file already holds them (the old one is only a backup
     // now), and the state follows the file. Should the engine refuse them
@@ -972,6 +995,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::fs;
 
+    use clipper_core::config::Theme;
     use clipper_core::config::profile::Bitrate;
     use clipper_core::settings::Codec;
     use clipper_library::{LibraryError, MediaItem, RecycleReport};
@@ -1697,7 +1721,10 @@ mod tests {
         let (view, relocation) = settings_reset_impl(&state, &host, &events).unwrap();
         assert!(relocation.is_none(), "already in the default folder");
         assert_eq!(view.error, None);
-        assert_eq!(view.config, Some(Config::default()));
+        // The defaults, with the theme chosen as at a first launch.
+        let mut expected = Config::default();
+        expected.ui.theme = Theme::first_launch(crate::icons::apps_are_dark());
+        assert_eq!(view.config, Some(expected.clone()));
         let backups = || -> Vec<(String, String)> {
             let mut found: Vec<(String, String)> = fs::read_dir(&state.paths.dir)
                 .unwrap()
@@ -1724,7 +1751,15 @@ mod tests {
             stamp.len() == 15 && stamp.as_bytes()[8] == b'-',
             "YYYYMMDD-HHMMSS: {stamp}"
         );
-        assert_eq!(config_text(&state), clipper_core::config::DEFAULT_CONFIG);
+        // The model, but for the theme chosen.
+        let chosen = match expected.ui.theme {
+            Theme::CaptuwuredDark => "theme = \"captuwured-dark\"",
+            _ => "theme = \"captuwured-light\"",
+        };
+        assert_eq!(
+            config_text(&state),
+            clipper_core::config::DEFAULT_CONFIG.replacen("theme = \"auto\"", chosen, 1)
+        );
         assert_eq!(host.log(), ["apply Alt+F10", "start Alt+F10"]);
         assert_eq!(events.names(), [CONFIG_CHANGED]);
 

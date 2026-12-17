@@ -137,7 +137,7 @@ const UPLOAD_STATUSES: UploadStatus[] = ['none', 'queued', 'uploading', 'done', 
 const CODECS: Codec[] = ['hevc', 'h264', 'av1']
 const TRACKS: Track[] = ['mix', 'game', 'voice', 'mic', 'gvm']
 const RESOLUTIONS: Resolution[] = ['native', '720p', '900p', '1080p', '1440p', '2160p']
-const THEMES: Theme[] = ['system', 'light', 'dark']
+const THEMES: Theme[] = ['auto', 'system-light', 'system-dark', 'captuwured-light', 'captuwured-dark']
 const FORMAT_KINDS: FormatKind[] = ['original', 'vertical_crop', 'vertical_blur']
 const AUDIO_MODES: AudioMode[] = ['original', 'separate']
 const QUALITIES: Quality[] = ['fast', 'precise']
@@ -292,7 +292,7 @@ describe('fixtures of the core', () => {
     expect(profile.resolution).toBe('native')
     expect(profile.bitrate_mbps).toBe('auto')
     expect(profile.tracks).toEqual(['mix', 'game', 'voice', 'mic', 'gvm'])
-    expect(view.config.ui.theme).toBe('system')
+    expect(view.config.ui.theme).toBe('auto')
     expect(view.config.ui.language).toBe('system')
     expect(view.config.library_dir).toBeNull()
     expect(view.error).toBeNull()
