@@ -44,7 +44,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Display;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use clipper_core::config::LANGUAGE_SYSTEM;
@@ -116,6 +116,9 @@ struct Catalog {
 #[derive(Debug, Clone)]
 pub struct Catalogs {
     languages: Vec<Catalog>,
+    /// The codes of the language add-ons left out because a hand pack has
+    /// the same language.
+    hidden: Vec<String>,
 }
 
 /// The texts of one language, English behind them.
@@ -124,6 +127,17 @@ pub struct Translator {
     code: String,
     own: Arc<HashMap<String, String>>,
     english: Arc<HashMap<String, String>>,
+}
+
+/// The text of a pack file, refused past [`PACK_MAX_BYTES`].
+fn read_pack(file: &Path) -> Result<String, String> {
+    match std::fs::metadata(file) {
+        Ok(meta) if meta.len() > PACK_MAX_BYTES => Err(format!(
+            "{} bytes, more than the {PACK_MAX_BYTES} a pack may have",
+            meta.len()
+        )),
+        _ => std::fs::read_to_string(file).map_err(|e| e.to_string()),
+    }
 }
 
 impl Catalog {
@@ -187,13 +201,71 @@ impl Catalogs {
                 }
             })
             .collect();
-        Catalogs { languages }
+        Catalogs {
+            languages,
+            hidden: Vec::new(),
+        }
+    }
+
+    /// The codes of the language add-ons hidden by a hand pack.
+    pub fn hidden(&self) -> &[String] {
+        &self.hidden
+    }
+
+    /// English and French, the hand packs of `packs_dir`
+    /// ([`Catalogs::load_hand_packs`]), then the packs of the language
+    /// add-ons `addon_packs` (code, file). An add-on only adds a language:
+    /// one for English or French is refused, one whose language a hand pack
+    /// has is hidden by it. Both go to the log.
+    pub fn load(packs_dir: &Path, addon_packs: &[(String, PathBuf)]) -> Self {
+        let mut catalogs = Catalogs::load_hand_packs(packs_dir);
+        let hand: BTreeSet<String> = catalogs.languages[BUILTIN.len()..]
+            .iter()
+            .map(|language| language.code.to_ascii_lowercase())
+            .collect();
+        for (code, file) in addon_packs {
+            let Some(canonical) = canonical_code(code) else {
+                tracing::warn!(
+                    "language add-on {}: \"{code}\" is not a language tag",
+                    file.display()
+                );
+                continue;
+            };
+            if BUILTIN
+                .iter()
+                .any(|(builtin, _)| builtin.eq_ignore_ascii_case(&canonical))
+            {
+                tracing::warn!(
+                    "language add-on {}: {canonical} is built in, an add-on only adds a language",
+                    file.display()
+                );
+                continue;
+            }
+            if hand.contains(&canonical.to_ascii_lowercase()) {
+                tracing::info!(
+                    "language add-on {}: hidden by languages\\{canonical}.json",
+                    file.display()
+                );
+                catalogs.hidden.push(canonical);
+                continue;
+            }
+            match read_pack(file).and_then(|text| catalogs.add_pack(&canonical, &text)) {
+                Ok(left_out) => {
+                    tracing::info!("language add-on {} loaded", file.display());
+                    for why in left_out {
+                        tracing::warn!("language add-on {}: left out: {why}", file.display());
+                    }
+                }
+                Err(why) => tracing::warn!("language add-on {} ignored: {why}", file.display()),
+            }
+        }
+        catalogs
     }
 
     /// English and French, then every `<code>.json` of `packs_dir` (by
     /// file name). A pack that cannot be read is left out, a key of one
     /// that does not match English too; both go to the log.
-    pub fn load(packs_dir: &Path) -> Self {
+    fn load_hand_packs(packs_dir: &Path) -> Self {
         let mut catalogs = Catalogs::builtin();
         let mut files: Vec<_> = match std::fs::read_dir(packs_dir) {
             Ok(entries) => entries
@@ -217,14 +289,7 @@ impl Catalogs {
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let added = match std::fs::metadata(&file) {
-                Ok(meta) if meta.len() > PACK_MAX_BYTES => Err(format!(
-                    "{} bytes, more than the {PACK_MAX_BYTES} a pack may have",
-                    meta.len()
-                )),
-                _ => std::fs::read_to_string(&file).map_err(|e| e.to_string()),
-            }
-            .and_then(|text| catalogs.add_pack(&code, &text));
+            let added = read_pack(&file).and_then(|text| catalogs.add_pack(&code, &text));
             match added {
                 Ok(left_out) => {
                     tracing::info!("language pack {} loaded", file.display());
@@ -580,7 +645,18 @@ impl Translator {
 
 // The app's languages and the one in use.
 
-static CATALOGS: OnceLock<Catalogs> = OnceLock::new();
+/// `None` until [`init`]: the built-in languages. Not used by the tests
+/// (`TEST_CATALOGS`).
+#[cfg_attr(test, allow(dead_code))]
+static CATALOGS: RwLock<Option<Arc<Catalogs>>> = RwLock::new(None);
+
+/// The built-in languages, made once.
+fn builtin_catalogs() -> Arc<Catalogs> {
+    static BUILTIN_CATALOGS: OnceLock<Arc<Catalogs>> = OnceLock::new();
+    BUILTIN_CATALOGS
+        .get_or_init(|| Arc::new(Catalogs::builtin()))
+        .clone()
+}
 
 /// `None` until a language is set: English. Not used by the tests
 /// (`TEST_CURRENT`).
@@ -593,18 +669,76 @@ thread_local! {
     /// other's.
     static TEST_CURRENT: std::cell::RefCell<Option<Arc<Translator>>> =
         const { std::cell::RefCell::new(None) };
+    /// The languages of a test, as [`TEST_CURRENT`].
+    static TEST_CATALOGS: std::cell::RefCell<Option<Arc<Catalogs>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// Reads the language packs of `packs_dir` (`%APPDATA%\Captuwured\languages`):
-/// once, at start-up, before anything is translated.
-pub fn init(packs_dir: &Path) {
-    if CATALOGS.set(Catalogs::load(packs_dir)).is_err() {
-        tracing::warn!("language packs read too late: built-in languages only");
-    }
+/// Reads the language packs of `packs_dir` (`%APPDATA%\Captuwured\languages`)
+/// and of the language add-ons `addon_packs` (code, file): at start-up,
+/// before anything is translated.
+pub fn init(packs_dir: &Path, addon_packs: &[(String, PathBuf)]) {
+    set_catalogs(Arc::new(Catalogs::load(packs_dir, addon_packs)));
 }
 
-fn catalogs() -> &'static Catalogs {
-    CATALOGS.get_or_init(Catalogs::builtin)
+/// Reads the languages again (a language add-on installed, updated or
+/// removed), without a restart. The language in use stays when it still
+/// exists, with its new texts; otherwise it is English. Sends nothing: the
+/// caller sends [`LANGUAGE_CHANGED`] with [`view`].
+pub fn reload(packs_dir: &Path, addon_packs: &[(String, PathBuf)]) {
+    let catalogs = Arc::new(Catalogs::load(packs_dir, addon_packs));
+    let code = current().code.clone();
+    let kept = catalogs.find(&code).map_or_else(
+        || ENGLISH.to_owned(),
+        |i| catalogs.languages[i].code.clone(),
+    );
+    let translator = Arc::new(catalogs.translator(&kept));
+    set_catalogs(catalogs);
+    replace_current(translator);
+    tracing::info!("languages read again; language: {kept}");
+}
+
+/// The codes of the language add-ons hidden by a hand pack of the same
+/// language.
+pub fn hidden_addon_languages() -> Vec<String> {
+    catalogs().hidden.clone()
+}
+
+#[cfg(test)]
+fn catalogs() -> Arc<Catalogs> {
+    TEST_CATALOGS
+        .with_borrow(Clone::clone)
+        .unwrap_or_else(builtin_catalogs)
+}
+
+#[cfg(not(test))]
+fn catalogs() -> Arc<Catalogs> {
+    CATALOGS
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(builtin_catalogs)
+}
+
+#[cfg(test)]
+fn set_catalogs(catalogs: Arc<Catalogs>) {
+    TEST_CATALOGS.with_borrow_mut(|set| *set = Some(catalogs));
+}
+
+#[cfg(not(test))]
+fn set_catalogs(catalogs: Arc<Catalogs>) {
+    *CATALOGS.write().unwrap_or_else(|e| e.into_inner()) = Some(catalogs);
+}
+
+/// Puts `translator` in use, even when its language already is (new texts).
+#[cfg(test)]
+fn replace_current(translator: Arc<Translator>) {
+    TEST_CURRENT.with_borrow_mut(|current| *current = Some(translator));
+}
+
+#[cfg(not(test))]
+fn replace_current(translator: Arc<Translator>) {
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(translator);
 }
 
 #[cfg(test)]
@@ -711,7 +845,7 @@ pub fn apply(setting: &str) -> bool {
 
 /// What the front needs to translate, in the language in use.
 pub fn view() -> LanguageView {
-    current().view(catalogs(), resolve(LANGUAGE_SYSTEM))
+    current().view(&catalogs(), resolve(LANGUAGE_SYSTEM))
 }
 
 /// The display language of Windows; `en-US` in the tests, whatever the
@@ -1015,7 +1149,7 @@ mod tests {
         );
         std::fs::write(temp.path().join("de.json"), big).unwrap();
         std::fs::write(temp.path().join("es.json"), r#"{"_language": "Español"}"#).unwrap();
-        let codes: Vec<String> = Catalogs::load(temp.path())
+        let codes: Vec<String> = Catalogs::load(temp.path(), &[])
             .choices()
             .into_iter()
             .map(|c| c.code)
@@ -1064,12 +1198,119 @@ mod tests {
             "\u{feff}{\"_language\": \"Español\", \"tray.quit\": \"Salir\"}",
         )
         .unwrap();
-        let catalogs = Catalogs::load(dir);
+        let catalogs = Catalogs::load(dir, &[]);
         let codes: Vec<String> = catalogs.choices().into_iter().map(|c| c.code).collect();
         assert_eq!(codes, ["en", "fr", "de", "es"]);
         assert_eq!(catalogs.translator("es").text("tray.quit", &[]), "Salir");
         // No folder: the built-in languages.
-        assert_eq!(Catalogs::load(&dir.join("missing")).choices().len(), 2);
+        assert_eq!(Catalogs::load(&dir.join("missing"), &[]).choices().len(), 2);
+    }
+
+    /// A language add-on's pack, written in its own folder.
+    fn addon_pack(root: &Path, code: &str, text: &str) -> (String, PathBuf) {
+        let dir = root.join(format!("language-{code}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{code}.json"));
+        std::fs::write(&file, text).unwrap();
+        (code.to_owned(), file)
+    }
+
+    fn codes(catalogs: &Catalogs) -> Vec<String> {
+        catalogs.choices().into_iter().map(|c| c.code).collect()
+    }
+
+    #[test]
+    fn addon_language_is_added() {
+        let temp = tempfile::tempdir().unwrap();
+        let packs = temp.path().join("languages");
+        let de = addon_pack(
+            temp.path(),
+            "de",
+            r#"{"_language": "Deutsch", "tray.quit": "Beenden"}"#,
+        );
+        let catalogs = Catalogs::load(&packs, &[de]);
+        assert_eq!(codes(&catalogs), ["en", "fr", "de"]);
+        assert_eq!(catalogs.translator("de").text("tray.quit", &[]), "Beenden");
+        assert!(catalogs.hidden().is_empty());
+    }
+
+    #[test]
+    fn hand_pack_wins_over_addon() {
+        let temp = tempfile::tempdir().unwrap();
+        let packs = temp.path().join("languages");
+        std::fs::create_dir_all(&packs).unwrap();
+        std::fs::write(
+            packs.join("de.json"),
+            r#"{"_language": "Deutsch", "tray.quit": "Ende"}"#,
+        )
+        .unwrap();
+        let de = addon_pack(
+            temp.path(),
+            "de",
+            r#"{"_language": "Deutsch", "tray.quit": "Beenden", "tray.screenshot": "Bildschirmfoto"}"#,
+        );
+        let catalogs = Catalogs::load(&packs, &[de]);
+        assert_eq!(codes(&catalogs), ["en", "fr", "de"]);
+        let translator = catalogs.translator("de");
+        assert_eq!(translator.text("tray.quit", &[]), "Ende");
+        // Nothing of the add-on: not even the keys the hand pack lacks.
+        assert_ne!(translator.text("tray.screenshot", &[]), "Bildschirmfoto");
+        assert_eq!(catalogs.hidden(), ["de"]);
+    }
+
+    #[test]
+    fn addon_cannot_amend_french() {
+        let temp = tempfile::tempdir().unwrap();
+        let packs = temp.path().join("languages");
+        let fr = addon_pack(temp.path(), "fr", r#"{"tray.quit": "Sortir"}"#);
+        let fr_ca = addon_pack(temp.path(), "FR", r#"{"tray.quit": "Sortir"}"#);
+        let en = addon_pack(temp.path(), "en", r#"{"tray.quit": "Leave"}"#);
+        let catalogs = Catalogs::load(&packs, &[fr, fr_ca, en]);
+        assert_eq!(codes(&catalogs), ["en", "fr"]);
+        assert_eq!(catalogs.translator("fr").text("tray.quit", &[]), "Quitter");
+        assert_eq!(catalogs.translator("en").text("tray.quit", &[]), "Quit");
+    }
+
+    #[test]
+    fn reload_keeps_current_language() {
+        let temp = tempfile::tempdir().unwrap();
+        let packs = temp.path().join("languages");
+        let de = addon_pack(
+            temp.path(),
+            "de",
+            r#"{"_language": "Deutsch", "tray.quit": "Beenden"}"#,
+        );
+        reload(&packs, std::slice::from_ref(&de));
+        assert!(set_language("de"));
+        assert_eq!(tr("tray.quit", &[]), "Beenden");
+        // An update of the add-on: same language, new texts.
+        std::fs::write(
+            &de.1,
+            r#"{"_language": "Deutsch", "tray.quit": "Schließen"}"#,
+        )
+        .unwrap();
+        reload(&packs, std::slice::from_ref(&de));
+        assert_eq!(language(), "de");
+        assert_eq!(tr("tray.quit", &[]), "Schließen");
+        assert_eq!(view().languages.len(), 3);
+    }
+
+    #[test]
+    fn reload_drops_removed_language_to_english() {
+        let temp = tempfile::tempdir().unwrap();
+        let packs = temp.path().join("languages");
+        let de = addon_pack(
+            temp.path(),
+            "de",
+            r#"{"_language": "Deutsch", "tray.quit": "Beenden"}"#,
+        );
+        reload(&packs, &[de]);
+        assert!(set_language("de"));
+        reload(&packs, &[]);
+        assert_eq!(language(), "en");
+        assert_eq!(tr("tray.quit", &[]), "Quit");
+        assert_eq!(view().languages.len(), 2);
+        assert!(hidden_addon_languages().is_empty());
     }
 
     #[test]

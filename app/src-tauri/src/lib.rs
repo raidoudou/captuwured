@@ -136,7 +136,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string());
     // Before anything is shown: the language packs, then the language of
     // the settings (that of Windows when they cannot be read).
-    i18n::init(&paths.dir.join(i18n::PACKS_DIR));
+    i18n::init(&paths.dir.join(i18n::PACKS_DIR), &[]);
     let language = config
         .as_ref()
         .map_or(clipper_core::config::LANGUAGE_SYSTEM, |c| c.ui.language.as_str());
