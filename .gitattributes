@@ -1,5 +1,8 @@
 # Run inside a Linux container: must keep LF line endings on Windows checkouts.
 *.sh text eol=lf
 scripts/ffmpeg/Dockerfile text eol=lf
+# Add-ons are packed byte for byte and the package hash goes in the catalogue:
+# every checkout must hold the same bytes, so their text files stay LF.
+addons/** text=auto eol=lf
 # Minisign key fixtures: read byte for byte by include_str!.
 crates/clipper-addons/tests/fixtures/* -text
