@@ -115,48 +115,50 @@
   {@const status = shareStatus(share)}
   {@const item = media.get(share.media_id)}
   {@const sending = (share.stage === 'copying' || share.stage === 'uploading') && !share.waits_for_game}
-  <div class="it">
-    <span class="mini">{#if item}<img src={thumbUrl(item)} alt="" loading="lazy" draggable="false" />{/if}</span>
-    <div class="n" title={share.media_name}>{stem(share.media_name)}</div>
-    <span class="act">
+  <div class="it" data-part="share-item">
+    <span class="mini" data-part="share-thumb">{#if item}<img src={thumbUrl(item)} alt="" loading="lazy" draggable="false" />{/if}</span>
+    <div class="n" data-part="share-name" title={share.media_name}>{stem(share.media_name)}</div>
+    <span class="act" data-part="share-actions">
       {#if share.stage === 'done' && share.destination === 'discord'}
-        <button class="btn ghost ib" title={t('shares.copy_again')} aria-label={t('shares.copy_again')} onclick={() => oncopy(share)}
+        <button class="btn ghost ib" data-part="share-action" title={t('shares.copy_again')} aria-label={t('shares.copy_again')} onclick={() => oncopy(share)}
           ><Icon name="copy" size={14} /></button
         >
       {:else if share.stage === 'done' && share.url}
-        <button class="btn ghost ib" title={t('library.action.copy_link')} aria-label={t('library.action.copy_link')} onclick={() => oncopy(share)}
+        <button class="btn ghost ib" data-part="share-action" title={t('library.action.copy_link')} aria-label={t('library.action.copy_link')} onclick={() => oncopy(share)}
           ><Icon name="link" size={14} /></button
         >
       {/if}
       {#if share.stage === 'failed' || share.stage === 'cancelled'}
-        <button class="btn ghost ib" title={t('common.retry')} aria-label={t('common.retry')} onclick={() => onretry(share)}
+        <button class="btn ghost ib" data-part="share-action" title={t('common.retry')} aria-label={t('common.retry')} onclick={() => onretry(share)}
           ><Icon name="retry" size={14} /></button
         >
       {:else if isOpen(share.stage) && share.next_try_ms !== null}
-        <button class="btn ghost ib" title={t('shares.retry_now')} aria-label={t('shares.retry_now')} onclick={() => onretry(share)}
+        <button class="btn ghost ib" data-part="share-action" title={t('shares.retry_now')} aria-label={t('shares.retry_now')} onclick={() => onretry(share)}
           ><Icon name="retry" size={14} /></button
         >
       {/if}
       {#if isOpen(share.stage)}
-        <button class="btn ghost ib" title={t('common.cancel')} aria-label={t('common.cancel')} onclick={() => oncancel(share)}
+        <button class="btn ghost ib" data-part="share-action" title={t('common.cancel')} aria-label={t('common.cancel')} onclick={() => oncancel(share)}
           ><Icon name="x" size={14} /></button
         >
       {/if}
       <button
         class="btn ghost ib"
+        data-part="share-action"
         title={t('shares.show_in_library')}
         aria-label={t('shares.show_in_library')}
         onclick={() => onshow(share)}><Icon name="lib" size={14} /></button
       >
     </span>
-    <div class="st" class:ok={status.tone === 'ok'} class:ko={status.tone === 'ko'}>
-      <span class="dest"><Icon name={destinationIcon(share.destination)} size={12} />{share.destination_label}</span>
+    <div class="st" data-part="share-status" class:ok={status.tone === 'ok'} class:ko={status.tone === 'ko'}>
+      <span class="dest" data-part="share-destination"><Icon name={destinationIcon(share.destination)} size={12} />{share.destination_label}</span>
       <span class="sep" aria-hidden="true">·</span>
-      <span class="txt" title={status.text}>{status.text}</span>
+      <span class="txt" data-part="share-status-text" title={status.text}>{status.text}</span>
     </div>
     {#if sending}
       <div
         class="bar"
+        data-part="share-progress"
         role="progressbar"
         aria-label={t('shares.progress')}
         aria-valuenow={Math.round(share.progress * 100)}
@@ -170,46 +172,48 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<aside class="panel shares-panel" aria-labelledby="shares-t" bind:this={panel} onkeydown={keydown}>
-  <header>
-    <h2 id="shares-t" class="display" tabindex="-1" bind:this={heading}>{t('shares.title')}</h2>
+<aside class="panel shares-panel" data-part="shares-panel" aria-labelledby="shares-t" bind:this={panel} onkeydown={keydown}>
+  <header data-part="shares-header">
+    <h2 id="shares-t" class="display" data-part="shares-title" tabindex="-1" bind:this={heading}>{t('shares.title')}</h2>
     <button
       class="btn ghost x"
+      data-part="shares-close"
       bind:this={closeButton}
       title={t('common.with_shortcut', { label: t('common.close'), shortcut: t('common.key.escape') })}
       aria-label={t('shares.close')}
       onclick={onclose}><Icon name="x" size={14} /></button
     >
   </header>
-  <div class="pl">
+  <div class="pl" data-part="shares-list">
     {#if parts.open.length}
-      <h3 class="grp">{t('shares.open')}</h3>
+      <h3 class="grp" data-part="shares-group-title">{t('shares.open')}</h3>
       {#each parts.open as share (share.id)}{@render line(share)}{/each}
     {/if}
     {#if parts.recent.length}
-      <h3 class="grp">{t('shares.recent')}</h3>
+      <h3 class="grp" data-part="shares-group-title">{t('shares.recent')}</h3>
       {#each parts.recent as share (share.id)}{@render line(share)}{/each}
     {/if}
     {#if !shares.length}
-      <div class="empty">{t('shares.empty')}</div>
+      <div class="empty" data-part="shares-empty">{t('shares.empty')}</div>
     {/if}
   </div>
-  <footer>
-    <p class="note">{t('shares.resume_note')}</p>
+  <footer data-part="shares-footer">
+    <p class="note" data-part="shares-note">{t('shares.resume_note')}</p>
     {#if confirming}
-      <div class="confirm" role="group" aria-labelledby="shares-confirm">
+      <div class="confirm" data-part="shares-confirm" role="group" aria-labelledby="shares-confirm">
         <p id="shares-confirm">{t('shares.clear_history.confirm')}</p>
-        <div class="actions">
+        <div class="actions" data-part="shares-actions">
           <button class="btn danger" disabled={clearing} onclick={(e) => void clear('history', e.currentTarget)}>{t('shares.clear_history.yes')}</button>
           <button class="btn" bind:this={cancelButton} disabled={clearing} onclick={() => void keepHistory()}>{t('common.cancel')}</button>
         </div>
       </div>
     {:else}
-      <div class="actions">
+      <div class="actions" data-part="shares-actions">
         <!-- aria-disabled, not disabled, while clearing: a disabled button
              drops the focus to <body> (the `clearing` guard refuses the click). -->
         <button
           class="btn"
+          data-part="shares-remove-unavailable"
           bind:this={unavailableButton}
           disabled={counts.history === 0}
           aria-disabled={clearing}
@@ -217,245 +221,253 @@
         >
         <button
           class="btn ghost danger-text"
+          data-part="shares-clear-history"
           bind:this={historyButton}
           disabled={clearing || counts.history === 0}
           onclick={() => void askHistory()}>{t('shares.clear_history')}</button
         >
       </div>
     {/if}
-    <p class="said" role="status">{said === null ? '' : said === 0 ? t('shares.removed_none') : tn('shares.removed', said)}</p>
+    <p class="said" data-part="shares-message" role="status">{said === null ? '' : said === 0 ? t('shares.removed_none') : tn('shares.removed', said)}</p>
     {#if failure}
-      <p class="error" role="alert">{failure}</p>
+      <p class="error" data-part="shares-error" role="alert">{failure}</p>
     {/if}
   </footer>
 </aside>
 
 <style>
-  .panel {
-    position: fixed;
-    top: 56px;
-    right: 8px;
-    bottom: 8px;
-    z-index: 4;
-    width: 372px;
-    max-width: calc(100% - 16px);
-    display: flex;
-    flex-direction: column;
-    background: var(--menu);
-    color: var(--tx);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    box-shadow: var(--shadow-menu);
-    font-size: 13px;
-    overflow: hidden;
+  @layer base {
+    .panel {
+      position: fixed !important;
+    }
   }
 
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 14px 12px 6px 16px;
-  }
+  @layer windows11 {
+    .panel {
+      top: 56px;
+      right: 8px;
+      bottom: 8px;
+      z-index: 4;
+      width: 372px;
+      max-width: calc(100% - 16px);
+      display: flex;
+      flex-direction: column;
+      background: var(--menu);
+      color: var(--tx);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-menu);
+      font-size: 13px;
+      overflow: hidden;
+    }
 
-  h2 {
-    margin: 0;
-    font-size: 16px;
-  }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 12px 6px 16px;
+    }
 
-  /* Focused by the code only (after a clear), as a landmark: no ring. */
-  h2:focus {
-    outline: none;
-  }
+    h2 {
+      margin: 0;
+      font-size: 16px;
+    }
 
-  .x {
-    height: 26px;
-    padding: 0 6px;
-    color: var(--mut);
-  }
+    /* Focused by the code only (after a clear), as a landmark: no ring. */
+    h2:focus {
+      outline: none;
+    }
 
-  /* On a very low window, the list and the foot share what is left, each
-     scrolling, instead of the foot spilling out of the panel. */
-  .pl {
-    flex: 1 1 64px;
-    min-height: 0;
-    overflow: auto;
-    padding: 0 8px 8px;
-  }
+    .x {
+      height: 26px;
+      padding: 0 6px;
+      color: var(--mut);
+    }
 
-  .grp {
-    margin: 12px 8px 4px;
-    font-size: 13.5px;
-    font-weight: 600;
-    color: var(--tx);
-  }
+    /* On a very low window, the list and the foot share what is left, each
+       scrolling, instead of the foot spilling out of the panel. */
+    .pl {
+      flex: 1 1 64px;
+      min-height: 0;
+      overflow: auto;
+      padding: 0 8px 8px;
+    }
 
-  .it {
-    display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) auto;
-    gap: 4px 10px;
-    padding: 9px 8px;
-    border-radius: 6px;
-    align-items: center;
-  }
+    .grp {
+      margin: 12px 8px 4px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--tx);
+    }
 
-  .it:hover,
-  .it:focus-within {
-    background: var(--hover);
-  }
+    .it {
+      display: grid;
+      grid-template-columns: 44px minmax(0, 1fr) auto;
+      gap: 4px 10px;
+      padding: 9px 8px;
+      border-radius: 6px;
+      align-items: center;
+    }
 
-  .mini {
-    grid-row: span 2;
-    width: 44px;
-    height: 25px;
-    border-radius: 3px;
-    overflow: hidden;
-    background: var(--sub);
-  }
+    .it:hover,
+    .it:focus-within {
+      background: var(--hover);
+    }
 
-  .mini img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
+    .mini {
+      grid-row: span 2;
+      width: 44px;
+      height: 25px;
+      border-radius: 3px;
+      overflow: hidden;
+      background: var(--sub);
+    }
 
-  .n {
-    font-weight: 600;
-    font-size: 12.5px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .mini img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
 
-  .act {
-    grid-row: span 2;
-    display: flex;
-    gap: 2px;
-    opacity: 0;
-  }
+    .n {
+      font-weight: 600;
+      font-size: 12.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .it:hover .act,
-  .it:focus-within .act {
-    opacity: 1;
-  }
+    .act {
+      grid-row: span 2;
+      display: flex;
+      gap: 2px;
+      opacity: 0;
+    }
 
-  .ib {
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    justify-content: center;
-    color: var(--mut);
-  }
+    .it:hover .act,
+    .it:focus-within .act {
+      opacity: 1;
+    }
 
-  .ib:hover,
-  .ib:focus-visible {
-    color: var(--tx);
-  }
+    .ib {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      justify-content: center;
+      color: var(--mut);
+    }
 
-  .st {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    min-width: 0;
-    font-size: 11.5px;
-    color: var(--mut);
-  }
+    .ib:hover,
+    .ib:focus-visible {
+      color: var(--tx);
+    }
 
-  .st.ok .txt {
-    color: var(--ok);
-  }
+    .st {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      min-width: 0;
+      font-size: 11.5px;
+      color: var(--mut);
+    }
 
-  .st.ko .txt {
-    color: var(--danger);
-  }
+    .st.ok .txt {
+      color: var(--ok);
+    }
 
-  .txt {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .st.ko .txt {
+      color: var(--danger);
+    }
 
-  .dest {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--mut);
-  }
+    .txt {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .sep {
-    color: var(--dim);
-  }
+    .dest {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--mut);
+    }
 
-  .bar {
-    grid-column: 2;
-    height: 4px;
-    border-radius: 2px;
-    background: var(--line-strong);
-    overflow: hidden;
-  }
+    .sep {
+      color: var(--dim);
+    }
 
-  .bar i {
-    display: block;
-    height: 100%;
-    background: var(--acc);
-  }
+    .bar {
+      grid-column: 2;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--line-strong);
+      overflow: hidden;
+    }
 
-  .empty {
-    padding: 24px 8px;
-    color: var(--mut);
-    text-align: center;
-  }
+    .bar i {
+      display: block;
+      height: 100%;
+      background: var(--acc);
+    }
 
-  footer {
-    flex: 0 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 16px 12px;
-    border-top: 1px solid var(--line);
-  }
+    .empty {
+      padding: 24px 8px;
+      color: var(--mut);
+      text-align: center;
+    }
 
-  footer p {
-    margin: 0;
-  }
+    footer {
+      flex: 0 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 16px 12px;
+      border-top: 1px solid var(--line);
+    }
 
-  .note {
-    color: var(--dim);
-    font-size: 12px;
-  }
+    footer p {
+      margin: 0;
+    }
 
-  .confirm {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
+    .note {
+      color: var(--dim);
+      font-size: 12px;
+    }
 
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
+    .confirm {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
 
-  .danger-text {
-    color: var(--danger);
-  }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
 
-  .said {
-    font-size: 12.5px;
-    color: var(--mut);
-  }
+    .danger-text {
+      color: var(--danger);
+    }
 
-  /* Kept in the page (a live region), without its gap while empty. */
-  .said:empty {
-    margin-top: -8px;
-  }
+    .said {
+      font-size: 12.5px;
+      color: var(--mut);
+    }
 
-  .error {
-    font-size: 12.5px;
-    color: var(--danger);
-    word-break: break-word;
+    /* Kept in the page (a live region), without its gap while empty. */
+    .said:empty {
+      margin-top: -8px;
+    }
+
+    .error {
+      font-size: 12.5px;
+      color: var(--danger);
+      word-break: break-word;
+    }
   }
 </style>

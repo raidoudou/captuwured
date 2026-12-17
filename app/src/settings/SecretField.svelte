@@ -91,6 +91,7 @@
   <input
     {id}
     class="fld secret"
+    data-part="secret-field"
     type="password"
     autocomplete="new-password"
     spellcheck="false"
@@ -105,9 +106,9 @@
 {:else}
   {@const action = set ? t('settings.secret.replace') : t('settings.secret.fill')}
   {#if set}
-    <span class="saved"><Icon name="check" size={13} />{savedLabel ?? t('settings.secret.saved')}</span>
+    <span class="saved" data-part="secret-saved"><Icon name="check" size={13} />{savedLabel ?? t('settings.secret.saved')}</span>
   {:else}
-    <span class="unset">{t('settings.secret.unset')}</span>
+    <span class="unset" data-part="secret-unset">{t('settings.secret.unset')}</span>
   {/if}
   <button
     {id}
@@ -129,30 +130,32 @@
 {/if}
 
 <style>
-  .secret {
-    width: 220px;
-  }
+  @layer windows11 {
+    .secret {
+      width: 220px;
+    }
 
-  .saved,
-  .unset {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12.5px;
-    white-space: nowrap;
-  }
+    .saved,
+    .unset {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      white-space: nowrap;
+    }
 
-  .saved {
-    color: var(--ok);
-  }
+    .saved {
+      color: var(--ok);
+    }
 
-  .unset {
-    color: var(--dim);
-  }
+    .unset {
+      color: var(--dim);
+    }
 
-  .sm {
-    height: 26px;
-    padding: 0 9px;
-    font-size: 12px;
+    .sm {
+      height: 26px;
+      padding: 0 9px;
+      font-size: 12px;
+    }
   }
 </style>

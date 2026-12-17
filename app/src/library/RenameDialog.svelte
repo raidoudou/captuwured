@@ -62,12 +62,13 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onclose} aria-labelledby="rename-title">
-  <form onsubmit={submit}>
-    <h2 id="rename-title" class="display">{t('library.action.rename')}</h2>
-    <div class="field" class:bad={error}>
+<dialog data-part="dialog" bind:this={dialog} onclose={onclose} aria-labelledby="rename-title">
+  <form data-part="dialog-form" onsubmit={submit}>
+    <h2 data-part="dialog-title" id="rename-title" class="display">{t('library.action.rename')}</h2>
+    <div class="field" data-part="dialog-field" class:bad={error}>
       <input
         bind:this={input}
+        data-part="dialog-input"
         bind:value={name}
         maxlength={MAX_LENGTH}
         aria-label={t('library.rename.label')}
@@ -75,12 +76,12 @@
         aria-describedby={described}
         spellcheck="false"
       />
-      <span class="ext">{extension}</span>
+      <span class="ext" data-part="dialog-input-suffix">{extension}</span>
     </div>
-    {#if error}<p class="error" id="rename-error" role="alert">{error}</p>{/if}
-    {#if typedExtension}<p class="hint" id="rename-ext">{t('library.rename.extension', { extension })}</p>{/if}
-    {#if forbidden}<p class="hint" id="rename-chars">{t('library.rename.forbidden')}</p>{/if}
-    <div class="actions">
+    {#if error}<p class="error" data-part="dialog-error" id="rename-error" role="alert">{error}</p>{/if}
+    {#if typedExtension}<p class="hint" data-part="dialog-hint" id="rename-ext">{t('library.rename.extension', { extension })}</p>{/if}
+    {#if forbidden}<p class="hint" data-part="dialog-hint" id="rename-chars">{t('library.rename.forbidden')}</p>{/if}
+    <div class="actions" data-part="dialog-actions">
       <button class="btn pri" type="submit" disabled={busy || !stripExtension(name, extension)}>{t('library.action.rename')}</button>
       <button class="btn" type="button" onclick={() => dialog.close()}>{t('common.cancel')}</button>
     </div>
@@ -88,85 +89,87 @@
 </dialog>
 
 <style>
-  dialog {
-    width: 440px;
-    padding: 0;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--dialog);
-    color: var(--tx);
-    box-shadow: var(--shadow-menu);
-  }
+  @layer windows11 {
+    dialog {
+      width: 440px;
+      padding: 0;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-dialog);
+      background: var(--dialog);
+      color: var(--tx);
+      box-shadow: var(--shadow-menu);
+    }
 
-  dialog::backdrop {
-    background: var(--backdrop);
-  }
+    dialog::backdrop {
+      background: var(--backdrop);
+    }
 
-  form {
-    padding: 22px 24px 20px;
-  }
+    form {
+      padding: 22px 24px 20px;
+    }
 
-  h2 {
-    margin: 0 0 14px;
-    font-size: 20px;
-    line-height: 28px;
-  }
+    h2 {
+      margin: 0 0 14px;
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  .field {
-    height: 32px;
-    display: flex;
-    align-items: center;
-    padding: 0 11px;
-    background: var(--field);
-    border: 1px solid var(--line);
-    border-bottom-color: var(--line-strong);
-    border-radius: 5px;
-    font-size: 13.5px;
-  }
+    .field {
+      height: 32px;
+      display: flex;
+      align-items: center;
+      padding: 0 11px;
+      background: var(--field);
+      border: 1px solid var(--line);
+      border-bottom-color: var(--line-strong);
+      border-radius: 5px;
+      font-size: 13.5px;
+    }
 
-  .field:focus-within {
-    border-bottom: 2px solid var(--acc);
-  }
+    .field:focus-within {
+      border-bottom: 2px solid var(--acc);
+    }
 
-  .field.bad {
-    border-bottom: 2px solid var(--danger);
-  }
+    .field.bad {
+      border-bottom: 2px solid var(--danger);
+    }
 
-  input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    background: transparent;
-    font-size: 13.5px;
-  }
+    input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      font-size: 13.5px;
+    }
 
-  /* The field shows the focus (accent bottom line, as Windows does). */
-  input:focus-visible {
-    outline: 2px solid transparent;
-  }
+    /* The field shows the focus (accent bottom line, as Windows does). */
+    input:focus-visible {
+      outline: 2px solid transparent;
+    }
 
-  .ext {
-    color: var(--dim);
-  }
+    .ext {
+      color: var(--dim);
+    }
 
-  .error,
-  .hint {
-    margin: 8px 0 0;
-    font-size: 12.5px;
-  }
+    .error,
+    .hint {
+      margin: 8px 0 0;
+      font-size: 12.5px;
+    }
 
-  .error {
-    color: var(--danger);
-  }
+    .error {
+      color: var(--danger);
+    }
 
-  .hint {
-    color: var(--mut);
-  }
+    .hint {
+      color: var(--mut);
+    }
 
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 20px;
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 20px;
+    }
   }
 </style>

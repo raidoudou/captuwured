@@ -176,17 +176,18 @@
 
 {#if listening}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="picker" class:invalid={!!error || !!conflict} bind:this={box} onfocusout={focusout}>
-    <div>
-      <label class="title" for={id}>{title}</label>
-      <div class="desc">{t('settings.hotkeys.current', { combo: hotkeyText(hotkeys, which) })}</div>
-      <div class="desc">{t('settings.hotkeys.numpad')}</div>
+  <div class="picker" class:invalid={!!error || !!conflict} bind:this={box} onfocusout={focusout} data-part="hotkey-picker">
+    <div data-part="hotkey-picker-text">
+      <label class="title" for={id} data-part="hotkey-title">{title}</label>
+      <div class="desc" data-part="hotkey-picker-hint">{t('settings.hotkeys.current', { combo: hotkeyText(hotkeys, which) })}</div>
+      <div class="desc" data-part="hotkey-picker-hint">{t('settings.hotkeys.numpad')}</div>
     </div>
-    <div class="capture-wrap">
+    <div class="capture-wrap" data-part="hotkey-capture">
       <input
         bind:this={field}
         {id}
         class="capture"
+        data-part="hotkey-capture-field"
         readonly
         value={shown}
         placeholder={t('settings.hotkeys.placeholder')}
@@ -195,9 +196,9 @@
         onkeydown={keydown}
         onkeyup={keyup}
       />
-      <span class="hint" id="{id}-hint">{t('settings.hotkeys.escape')}</span>
+      <span class="hint" id="{id}-hint" data-part="hotkey-capture-hint">{t('settings.hotkeys.escape')}</span>
     </div>
-    <div class="msg" id="{id}-msg" role="alert">
+    <div class="msg" id="{id}-msg" role="alert" data-part="hotkey-message">
       {#if conflict}
         <Icon name="warn" size={15} />{t('settings.hotkeys.conflict', { combo: conflict.combo, name: names[conflict.other] })}
       {:else if error}
@@ -209,7 +210,7 @@
       {/if}
     </div>
     {#if conflict}
-      <div class="actions">
+      <div class="actions" data-part="hotkey-conflict-actions">
         {#if hotkeys[which].trim()}
           <button class="btn pri" onclick={swap}>{t('settings.hotkeys.swap')}</button>
           <button class="btn" onclick={() => stop(true)}>{t('common.cancel')}</button>
@@ -223,11 +224,11 @@
     {/if}
   </div>
 {:else}
-  <div class="row">
-    <span class="lead"><Icon name={which === 'clip' ? 'clip' : which === 'toggle_buffer' ? 'vid' : 'cam'} /></span>
-    <span class="title">{title}</span>
-    <span class="current">{#if hotkeys[which].trim()}{@render keys(hotkeys[which])}{:else}<span class="none">{t('settings.hotkeys.none')}</span>{/if}</span>
-    <button class="btn ghost" bind:this={edit} aria-label={t('settings.hotkeys.edit_label', { title })} onclick={start}
+  <div class="row" data-part="hotkey-row">
+    <span class="lead" data-part="hotkey-icon"><Icon name={which === 'clip' ? 'clip' : which === 'toggle_buffer' ? 'vid' : 'cam'} /></span>
+    <span class="title" data-part="hotkey-title">{title}</span>
+    <span class="current" data-part="hotkey-keys">{#if hotkeys[which].trim()}{@render keys(hotkeys[which])}{:else}<span class="none">{t('settings.hotkeys.none')}</span>{/if}</span>
+    <button class="btn ghost" bind:this={edit} data-part="hotkey-edit" aria-label={t('settings.hotkeys.edit_label', { title })} onclick={start}
       >{t('settings.hotkeys.edit')}</button
     >
   </div>
@@ -235,145 +236,155 @@
 <div class="visually-hidden" aria-live="polite">{announce}</div>
 
 <style>
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-height: 68px;
-    padding: 12px 16px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 4px;
-    margin-bottom: 4px;
+  @layer base {
+    .capture-wrap {
+      position: relative !important;
+    }
+
+    .hint {
+      position: absolute !important;
+      pointer-events: none !important;
+    }
   }
 
-  .row {
-    gap: 16px;
-  }
+  @layer windows11 {
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 68px;
+      padding: 12px 16px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: var(--radius-ctl);
+      margin-bottom: 4px;
+    }
 
-  .lead {
-    display: flex;
-    padding-right: 4px;
-  }
+    .row {
+      gap: 16px;
+    }
 
-  .row .title {
-    flex: 1;
-  }
+    .lead {
+      display: flex;
+      padding-right: 4px;
+    }
 
-  .title {
-    font-size: 14px;
-  }
+    .row .title {
+      flex: 1;
+    }
 
-  .desc,
-  .note {
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .title {
+      font-size: 14px;
+    }
 
-  .note {
-    font-size: 13px;
-  }
+    .desc,
+    .note {
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .picker {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 8px 20px;
-    align-items: center;
-    padding: 14px 18px;
-    background: var(--card);
-    border: 1px solid var(--acc);
-    border-radius: 6px;
-    margin-bottom: 3px;
-  }
+    .note {
+      font-size: 13px;
+    }
 
-  .picker.invalid {
-    background: var(--danger-bg);
-    border-color: var(--danger);
-  }
+    .picker {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px 20px;
+      align-items: center;
+      padding: 14px 18px;
+      background: var(--card);
+      border: 1px solid var(--acc);
+      border-radius: 6px;
+      margin-bottom: 3px;
+    }
 
-  .capture-wrap {
-    position: relative;
-    display: flex;
-    align-items: center;
-    min-width: 340px;
-  }
+    .picker.invalid {
+      background: var(--danger-bg);
+      border-color: var(--danger);
+    }
 
-  .capture {
-    width: 100%;
-    height: 44px;
-    padding: 0 150px 0 14px;
-    background: var(--field);
-    border: 1px solid var(--line-strong);
-    border-bottom: 2px solid var(--acc);
-    border-radius: 5px;
-    font-weight: 600;
-    font-size: 14px;
-    caret-color: transparent;
-  }
+    .capture-wrap {
+      display: flex;
+      align-items: center;
+      min-width: 340px;
+    }
 
-  .capture:focus-visible {
-    outline: 0;
-  }
+    .capture {
+      width: 100%;
+      height: 44px;
+      padding: 0 150px 0 14px;
+      background: var(--field);
+      border: 1px solid var(--line-strong);
+      border-bottom: 2px solid var(--acc);
+      border-radius: 5px;
+      font-weight: 600;
+      font-size: 14px;
+      caret-color: transparent;
+    }
 
-  .invalid .capture {
-    border-color: var(--danger);
-  }
+    .capture:focus-visible {
+      outline: 0;
+    }
 
-  .capture::placeholder {
-    color: var(--mut);
-    font-weight: 400;
-  }
+    .invalid .capture {
+      border-color: var(--danger);
+    }
 
-  .hint {
-    position: absolute;
-    right: 14px;
-    color: var(--dim);
-    font-size: 12.5px;
-    pointer-events: none;
-  }
+    .capture::placeholder {
+      color: var(--mut);
+      font-weight: 400;
+    }
 
-  .msg {
-    grid-column: 2;
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    color: var(--danger);
-    font-size: 13.5px;
-  }
+    .hint {
+      right: 14px;
+      color: var(--dim);
+      font-size: 12.5px;
+    }
 
-  .msg :global(.ic) {
-    margin-top: 2px;
-  }
+    .msg {
+      grid-column: 2;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      color: var(--danger);
+      font-size: 13.5px;
+    }
 
-  .detail {
-    display: block;
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .msg :global(.ic) {
+      margin-top: 2px;
+    }
 
-  .actions {
-    grid-column: 2;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
+    .detail {
+      display: block;
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .plus {
-    opacity: .5;
-    margin: 0 2px;
-  }
+    .actions {
+      grid-column: 2;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
 
-  .current {
-    white-space: nowrap;
-  }
+    .plus {
+      opacity: .5;
+      margin: 0 2px;
+    }
 
-  .none {
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .current {
+      white-space: nowrap;
+    }
 
-  .current .kc {
-    font-size: 13px;
-    padding: 5px 9px;
+    .none {
+      color: var(--mut);
+      font-size: 13px;
+    }
+
+    .current .kc {
+      font-size: 13px;
+      padding: 5px 9px;
+    }
   }
 </style>

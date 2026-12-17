@@ -170,18 +170,18 @@
   }
 </script>
 
-<div class="scroll">
-  <div class="body">
+<div class="scroll" data-part="game-profile">
+  <div class="body" data-part="game-profile-body">
     {#if loadError}
-      <div class="msg danger" role="alert">
+      <div class="msg danger" data-part="game-profile-error" role="alert">
         <Icon name="warn" size={14} />
         <span class="grow"><b>{t('games.profile.unavailable')}</b> <span class="detail">{loadError}</span></span>
         <button class="btn" onclick={load}>{t('common.retry')}</button>
       </div>
     {:else if !profiles}
-      <p class="muted" role="status">{t('games.profile.loading')}</p>
+      <p class="muted" data-part="game-profile-message" role="status">{t('games.profile.loading')}</p>
     {:else if profile && draft}
-      <p class="lead">
+      <p class="lead" data-part="game-profile-lead">
         {t('games.profile.lead')}
       </p>
       <ProfileEditor
@@ -203,20 +203,20 @@
         ondelete={() => (confirming = true)}
       />
     {:else if isDesktop(tile.game)}
-      <div class="none">
+      <div class="none" data-part="game-profile-empty">
         <Icon name="monitor" size={32} weight={1.2} />
-        <h2 class="display">{t('games.profile.desktop.title')}</h2>
-        <p>{t('games.profile.desktop.text')}</p>
+        <h2 class="display" data-part="game-profile-empty-title">{t('games.profile.desktop.title')}</h2>
+        <p data-part="game-profile-empty-text">{t('games.profile.desktop.text')}</p>
       </div>
     {:else}
-      <div class="none">
+      <div class="none" data-part="game-profile-empty">
         <Icon name="gear" size={32} weight={1.2} />
-        <h2 class="display">{t('games.profile.none.title')}</h2>
-        <p>{t('games.profile.none.text')}</p>
-        <button class="btn pri" disabled={creating} aria-busy={creating} onclick={create}
+        <h2 class="display" data-part="game-profile-empty-title">{t('games.profile.none.title')}</h2>
+        <p data-part="game-profile-empty-text">{t('games.profile.none.text')}</p>
+        <button class="btn pri" data-part="game-profile-create" disabled={creating} aria-busy={creating} onclick={create}
           ><Icon name="folder" size={14} />{creating ? t('games.profile.creating') : t('games.profile.create')}</button
         >
-        <p class="err" aria-live="polite">{#if createError}<Icon name="warn" size={13} />{createError}{/if}</p>
+        <p class="err" data-part="game-profile-create-error" aria-live="polite">{#if createError}<Icon name="warn" size={13} />{createError}{/if}</p>
       </div>
     {/if}
   </div>
@@ -225,6 +225,7 @@
 {#if confirming && profile}
   {@const target = profile}
   <dialog
+    data-part="dialog"
     use:modal
     oncancel={(e) => {
       e.preventDefault()
@@ -234,11 +235,11 @@
     aria-labelledby="gpdel-t"
     aria-describedby="gpdel-d"
   >
-    <h2 id="gpdel-t" class="display">{t('games.profile.delete.title', { game: displayName(target) })}</h2>
-    <p id="gpdel-d">
+    <h2 id="gpdel-t" class="display" data-part="dialog-title">{t('games.profile.delete.title', { game: displayName(target) })}</h2>
+    <p id="gpdel-d" data-part="dialog-text">
       {t('games.profile.delete.text')}
     </p>
-    <div class="actions">
+    <div class="actions" data-part="dialog-actions">
       <button class="btn danger" disabled={deleting} onclick={remove}>{t('library.action.delete')}</button>
       <button class="btn" data-cancel onclick={() => (confirming = false)}>{t('common.cancel')}</button>
     </div>
@@ -246,117 +247,119 @@
 {/if}
 
 <style>
-  .scroll {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 18px 32px 32px;
-  }
+  @layer windows11 {
+    .scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 18px 32px 32px;
+    }
 
-  .body {
-    max-width: 960px;
-  }
+    .body {
+      max-width: 960px;
+    }
 
-  .lead,
-  .muted {
-    margin: 0 0 12px;
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .lead,
+    .muted {
+      margin: 0 0 12px;
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .none {
-    margin-top: 40px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    color: var(--mut);
-    text-align: center;
-  }
+    .none {
+      margin-top: 40px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      color: var(--mut);
+      text-align: center;
+    }
 
-  .none h2 {
-    margin: 0;
-    color: var(--tx);
-    font-size: 20px;
-    line-height: 28px;
-  }
+    .none h2 {
+      margin: 0;
+      color: var(--tx);
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  .none p {
-    margin: 0;
-    max-width: 460px;
-    font-size: 13.5px;
-  }
+    .none p {
+      margin: 0;
+      max-width: 460px;
+      font-size: 13.5px;
+    }
 
-  .err {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 18px;
-    color: var(--danger);
-    font-size: 12.5px;
-  }
+    .err {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 18px;
+      color: var(--danger);
+      font-size: 12.5px;
+    }
 
-  .msg {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 10px 14px;
-    background: var(--danger-bg);
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    font-size: 13.5px;
-  }
+    .msg {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--danger-bg);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      font-size: 13.5px;
+    }
 
-  .msg > :global(.ic) {
-    margin-top: 3px;
-    color: var(--danger);
-  }
+    .msg > :global(.ic) {
+      margin-top: 3px;
+      color: var(--danger);
+    }
 
-  .grow {
-    flex: 1;
-    min-width: 0;
-  }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
 
-  b {
-    font-weight: 600;
-  }
+    b {
+      font-weight: 600;
+    }
 
-  .detail {
-    color: var(--mut);
-    font-size: 12.5px;
-    word-break: break-word;
-  }
+    .detail {
+      color: var(--mut);
+      font-size: 12.5px;
+      word-break: break-word;
+    }
 
-  dialog {
-    width: 440px;
-    padding: 22px 24px 20px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--dialog);
-    color: var(--tx);
-    box-shadow: var(--shadow-menu);
-  }
+    dialog {
+      width: 440px;
+      padding: 22px 24px 20px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-card);
+      background: var(--dialog);
+      color: var(--tx);
+      box-shadow: var(--shadow-menu);
+    }
 
-  dialog::backdrop {
-    background: var(--backdrop);
-  }
+    dialog::backdrop {
+      background: var(--backdrop);
+    }
 
-  dialog h2 {
-    margin: 0 0 8px;
-    font-size: 20px;
-    line-height: 28px;
-  }
+    dialog h2 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  dialog p {
-    margin: 0;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+    dialog p {
+      margin: 0;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 20px;
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 20px;
+    }
   }
 </style>

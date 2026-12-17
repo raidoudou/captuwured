@@ -157,6 +157,7 @@
   bind:this={button}
   {id}
   type="button"
+  data-part="select"
   class="sel {extra}"
   class:open
   class:invalid
@@ -170,13 +171,14 @@
   onclick={() => (open ? hide() : void show())}
   onkeydown={buttonKey}
 >
-  {@render lead?.()}<span class="txt">{text}</span><Icon name="chev" size={12} />
+  {@render lead?.()}<span class="txt" data-part="select-text">{text}</span><Icon name="chev" size={12} />
 </button>
 
 <div
   bind:this={list}
   id="{uid}-list"
   class="list"
+  data-part="select-menu"
   popover="auto"
   role="listbox"
   tabindex="-1"
@@ -190,6 +192,7 @@
     <div
       id="{uid}-o{i}"
       class="opt"
+      data-part="select-option"
       class:on={i === index}
       class:active={open && i === active}
       role="option"
@@ -209,104 +212,113 @@
 </div>
 
 <style>
-  .sel {
-    height: 32px;
-    min-width: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 11px 0 12px;
-    background: var(--ctl);
-    color: var(--tx);
-    border: 1px solid var(--ctl-line);
-    border-top-color: var(--ctl-top);
-    border-bottom-color: var(--ctl-bottom);
-    border-radius: 4px;
-    font-size: 14px;
-    text-align: left;
-    white-space: nowrap;
+  @layer base {
+    /* Placed by script (left, top) over its button, scrolled by script to
+       the chosen entry. */
+    .list {
+      position: fixed !important;
+      inset: auto !important;
+      overflow-y: auto !important;
+    }
   }
 
-  .sel:hover:not(:disabled),
-  .sel.open {
-    background: var(--ctl-hover);
-  }
+  @layer windows11 {
+    .sel {
+      height: 32px;
+      min-width: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 11px 0 12px;
+      background: var(--ctl);
+      color: var(--tx);
+      border: 1px solid var(--ctl-line);
+      border-top-color: var(--ctl-top);
+      border-bottom-color: var(--ctl-bottom);
+      border-radius: var(--radius-ctl);
+      font-size: 14px;
+      text-align: left;
+      white-space: nowrap;
+    }
 
-  .sel:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
+    .sel:hover:not(:disabled),
+    .sel.open {
+      background: var(--ctl-hover);
+    }
 
-  .sel.invalid {
-    border-color: var(--danger);
-  }
+    .sel:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
 
-  .txt {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .sel.invalid {
+      border-color: var(--danger);
+    }
 
-  .sel :global(.ic) {
-    color: var(--mut);
-  }
+    .txt {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  /* The list: a flyout of Windows 11, corner of 8 px, its entries of
-     32 px with the corner of 4 px. */
-  .list {
-    position: fixed;
-    inset: auto;
-    margin: 0;
-    max-height: calc(100vh - 16px);
-    overflow-y: auto;
-    padding: 4px 0;
-    background: var(--menu);
-    color: var(--tx);
-    border: 1px solid var(--card-line);
-    border-radius: 8px;
-    box-shadow: var(--shadow-menu);
-    font-size: 14px;
-  }
+    .sel :global(.ic) {
+      color: var(--mut);
+    }
 
-  .list:focus-visible {
-    outline: 0;
-  }
+    /* The list: a flyout of Windows 11, corner of 8 px, its entries of
+       32 px with the corner of 4 px. */
+    .list {
+      margin: 0;
+      max-height: calc(100vh - 16px);
+      padding: 4px 0;
+      background: var(--menu);
+      color: var(--tx);
+      border: 1px solid var(--card-line);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-menu);
+      font-size: 14px;
+    }
 
-  .opt {
-    position: relative;
-    height: 32px;
-    display: flex;
-    align-items: center;
-    margin: 2px 4px;
-    padding: 0 12px;
-    border-radius: 4px;
-    white-space: nowrap;
-    cursor: default;
-  }
+    .list:focus-visible {
+      outline: 0;
+    }
 
-  .opt.active {
-    background: var(--hover);
-  }
+    .opt {
+      position: relative;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      margin: 2px 4px;
+      padding: 0 12px;
+      border-radius: var(--radius-ctl);
+      white-space: nowrap;
+      cursor: default;
+    }
 
-  .opt.on {
-    background: var(--selected);
-  }
+    .opt.active {
+      background: var(--hover);
+    }
 
-  .opt.on::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 50%;
-    height: 16px;
-    margin-top: -8px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--acc);
-  }
+    .opt.on {
+      background: var(--selected);
+    }
 
-  .list:focus-visible .opt.active {
-    outline: 2px solid var(--tx);
-    outline-offset: -2px;
+    .opt.on::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 50%;
+      height: 16px;
+      margin-top: -8px;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--acc);
+    }
+
+    .list:focus-visible .opt.active {
+      outline: 2px solid var(--tx);
+      outline-offset: -2px;
+    }
   }
 </style>

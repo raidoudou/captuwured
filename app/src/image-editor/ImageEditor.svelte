@@ -416,7 +416,7 @@
 {#if view && edit}
   {@const shown = view}
   {@const state = edit}
-  <div class="body">
+  <div class="body" data-part="image-editor">
     <ImageToolbar
       cropping={draft !== null}
       {blurring}
@@ -454,16 +454,16 @@
       }}
     />
 
-    {#if notices.length > 0}<div class="notices"><Notices {notices} /></div>{/if}
+    {#if notices.length > 0}<div class="notices" data-part="editor-notices"><Notices {notices} /></div>{/if}
 
-    <div class="view">
-      <div class="stage" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
+    <div class="view" data-part="editor-view">
+      <div class="stage" data-part="image-stage" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
         {#if box.width > 0}
-          <div class="pic" style:width="{box.width}px" style:height="{box.height}px">
+          <div class="pic" data-part="image-frame" style:width="{box.width}px" style:height="{box.height}px">
             {#if whole}
-              <img src={shown.url} alt={shown.name} width={box.width} height={box.height} draggable="false" />
+              <img data-part="image-picture" src={shown.url} alt={shown.name} width={box.width} height={box.height} draggable="false" />
               {#if draft}
-                <div class="layer">
+                <div class="layer" data-part="image-layer">
                   <FrameOverlay
                     width={box.width}
                     height={box.height}
@@ -476,7 +476,7 @@
                   />
                 </div>
               {:else}
-                <div class="layer">
+                <div class="layer" data-part="image-layer">
                   <BlurZones
                     width={box.width}
                     height={box.height}
@@ -491,10 +491,10 @@
               {/if}
             {:else}
               {#if previewUrl}
-                <img src={previewUrl} alt={shown.name} width={box.width} height={box.height} draggable="false" />
+                <img data-part="image-picture" src={previewUrl} alt={shown.name} width={box.width} height={box.height} draggable="false" />
               {/if}
               {#if state.overlays.length > 0}
-                <div class="layer">
+                <div class="layer" data-part="image-layer">
                   <OverlayLayer
                     frame={{ x: 0, y: 0, w: box.width, h: box.height }}
                     overlays={state.overlays}
@@ -513,7 +513,7 @@
           </div>
         {/if}
         {#if !whole && (previewing || !previewUrl)}
-          <span class="tag" role="status">{t('image_editor.previewing')}</span>
+          <span class="tag" data-part="image-tag" role="status">{t('image_editor.previewing')}</span>
         {/if}
       </div>
       {#if lookOpen}
@@ -538,8 +538,8 @@
       {/if}
     </div>
 
-    <div class="bar">
-      <span class="lbl-sm" id="image-size-t">{t('image_editor.size')}</span>
+    <div class="bar" data-part="image-export-bar">
+      <span class="lbl-sm" data-part="image-export-label" id="image-size-t">{t('image_editor.size')}</span>
       <Select
         class="sm"
         labelledby="image-size-t"
@@ -547,7 +547,7 @@
         options={IMAGE_SCALES}
         onchange={(scale) => edit && commit(setScale(edit, scale))}
       />
-      <span class="lbl-sm" id="image-format-t">{t('image_editor.format')}</span>
+      <span class="lbl-sm" data-part="image-export-label" id="image-format-t">{t('image_editor.format')}</span>
       <Select
         class="sm"
         labelledby="image-format-t"
@@ -556,14 +556,14 @@
         onchange={(output) => edit && commit(setOutput(edit, output))}
       />
       {#if size}
-        <span class="dim" class:bad={large}>
+        <span class="dim" data-part="image-output-size" class:bad={large}>
           {large ? t('image_editor.too_large', { max: maxSide(state.output) }) : t('image_editor.output', size)}
         </span>
       {/if}
       <span class="grow"></span>
       {#if written}
         {@const copy = written}
-        <span class="done" role="status"><b>{t('image_editor.export.done')}</b>{t('common.colon')}{fileName(copy.path)}</span>
+        <span class="done" data-part="image-export-done" role="status"><b>{t('image_editor.export.done')}</b>{t('common.colon')}{fileName(copy.path)}</span>
         {#if copy.item}
           {@const item = copy.item}
           <button class="btn sm ghost" onclick={() => libraryShow(item.id).catch((e) => (actionError = errorText(e)))}>
@@ -575,13 +575,13 @@
           </button>
         {/if}
       {/if}
-      <button class="btn sm pri" disabled={exporting || large} onclick={() => void exportCopy()}>
+      <button class="btn sm pri" data-part="image-export-button" disabled={exporting || large} onclick={() => void exportCopy()}>
         <Icon name="check" size={14} />{exporting ? t('image_editor.exporting') : t('image_editor.export')}
       </button>
     </div>
   </div>
 {:else}
-  <div class="empty">
+  <div class="empty" data-part="image-editor-empty">
     {#if loadError}
       <p class="error" role="alert">{loadError}</p>
     {:else}
@@ -591,130 +591,145 @@
 {/if}
 
 <style>
-  .body {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    padding: 0 14px 14px;
+  /* The picture and the layers over it, placed in the box the script
+     sizes. */
+  @layer base {
+    .stage {
+      position: relative !important;
+    }
+
+    .pic {
+      position: relative !important;
+    }
+
+    .pic img {
+      position: absolute !important;
+      inset: 0 !important;
+      user-select: none !important;
+    }
+
+    .layer {
+      position: absolute !important;
+      inset: 0 !important;
+    }
+
+    .tag {
+      pointer-events: none !important;
+    }
   }
 
-  .notices {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-bottom: 10px;
-  }
+  @layer windows11 {
+    .body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 0 14px 14px;
+    }
 
-  .view {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    gap: 10px;
-  }
+    .notices {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
 
-  .stage {
-    position: relative;
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    border-radius: 7px;
-    overflow: hidden;
-    background: var(--stage);
-    color: var(--on-stage);
-    display: grid;
-    place-items: center;
-  }
+    .view {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      gap: 10px;
+    }
 
-  .pic {
-    position: relative;
-  }
+    .stage {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      border-radius: 7px;
+      overflow: hidden;
+      background: var(--stage);
+      color: var(--on-stage);
+      display: grid;
+      place-items: center;
+    }
 
-  .pic img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    user-select: none;
-  }
+    .pic img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
 
-  .layer {
-    position: absolute;
-    inset: 0;
-  }
+    .tag {
+      position: absolute;
+      left: 10px;
+      top: 10px;
+      padding: 3px 8px;
+      border-radius: var(--radius-ctl);
+      background: var(--scrim);
+      color: var(--on-scrim);
+      font-size: 12px;
+    }
 
-  .tag {
-    position: absolute;
-    left: 10px;
-    top: 10px;
-    padding: 3px 8px;
-    border-radius: 4px;
-    background: var(--scrim);
-    color: var(--on-scrim);
-    font-size: 12px;
-    pointer-events: none;
-  }
+    .bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 0 0;
+      flex: none;
+    }
 
-  .bar {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 10px 0 0;
-    flex: none;
-  }
+    .bar :global(.sel.sm) {
+      height: 28px;
+      font-size: 12.5px;
+    }
 
-  .bar :global(.sel.sm) {
-    height: 28px;
-    font-size: 12.5px;
-  }
+    .lbl-sm {
+      font-size: 12.5px;
+      color: var(--mut);
+    }
 
-  .lbl-sm {
-    font-size: 12.5px;
-    color: var(--mut);
-  }
+    .dim {
+      font-size: 12px;
+      color: var(--dim);
+      white-space: nowrap;
+    }
 
-  .dim {
-    font-size: 12px;
-    color: var(--dim);
-    white-space: nowrap;
-  }
+    .dim.bad {
+      color: var(--danger);
+    }
 
-  .dim.bad {
-    color: var(--danger);
-  }
+    .done {
+      font-size: 12.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
 
-  .done {
-    font-size: 12.5px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-  }
+    .grow {
+      flex: 1;
+    }
 
-  .grow {
-    flex: 1;
-  }
+    .btn.sm {
+      height: 28px;
+      padding: 0 10px;
+      gap: 6px;
+      font-size: 12.5px;
+    }
 
-  .btn.sm {
-    height: 28px;
-    padding: 0 10px;
-    gap: 6px;
-    font-size: 12.5px;
-  }
+    .empty {
+      flex: 1;
+      padding: 24px 28px;
+      background: var(--main);
+    }
 
-  .empty {
-    flex: 1;
-    padding: 24px 28px;
-    background: var(--main);
-  }
+    .muted {
+      color: var(--mut);
+    }
 
-  .muted {
-    color: var(--mut);
-  }
-
-  .error {
-    color: var(--danger);
+    .error {
+      color: var(--danger);
+    }
   }
 </style>

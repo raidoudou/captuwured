@@ -22,6 +22,7 @@
   } from '../lib/api'
   import { t } from '../lib/i18n.svelte'
   import { fromForm, isDirty, rebase, toForm, validate, type SettingsForm } from '../lib/settingsForm'
+  import type { StyleControl } from '../lib/style'
   import type {
     Config,
     EngineStatus,
@@ -47,12 +48,15 @@
   // the window that leaving would lose changes.
   let {
     theme,
+    style,
     initial,
     sections = $bindable(null),
     dirty = $bindable(false),
   }: {
     /// The theme of the window (`startTheme` of `main.ts`).
     theme: { set(setting: Theme): void }
+    /// The style of the window (`startStyle` of `main.ts`).
+    style: StyleControl
     /// `settings_get`, or why it failed.
     initial: SettingsView | string
     sections?: NavEntry[] | null
@@ -190,6 +194,11 @@
     theme.set(form?.theme ?? view?.config?.ui.theme ?? 'auto')
   })
 
+  // The style kept (after its trial) or put back by « Discard » likewise.
+  $effect(() => {
+    void style.set(form?.style ?? view?.config?.ui.style ?? 'windows11')
+  })
+
   // The memory of the buffer with the settings of the form.
   // Only the default profile counts: the text of what would be written,
   // which changes only with it (the effect does not run for a hotkey).
@@ -245,6 +254,8 @@
       subscriptions.forEach((s) => s.then((unlisten) => unlisten()))
       // A theme tried but not saved goes away with the page.
       theme.set(view?.config?.ui.theme ?? 'auto')
+      // A style tried but not saved likewise.
+      void style.set(view?.config?.ui.style ?? 'windows11')
     }
   })
 
@@ -387,13 +398,13 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="page">
-  <div class="ph">
-    <h1 class="display" tabindex="-1" bind:this={title}>
+<div class="page" data-part="settings">
+  <div class="ph" data-part="settings-header">
+    <h1 class="display" tabindex="-1" bind:this={title} data-part="settings-title">
       {#if form && saved && view && !view.error}
-        <span class="crumb">{t('settings.title')}</span><span class="sep" aria-hidden="true"
+        <span class="crumb" data-part="settings-crumb">{t('settings.title')}</span><span class="sep" aria-hidden="true" data-part="settings-crumb-sep"
           ><Icon name="chevr" size={16} /></span
-        ><span>{current.label}</span>
+        ><span data-part="settings-section-title">{current.label}</span>
       {:else}
         {t('settings.title')}
       {/if}
@@ -401,18 +412,19 @@
     {#if form}
       {#if errorSection}
         {#if errorSection !== active}
-          <button class="state danger link" onclick={() => void goTo(errorSection!)}>
+          <button class="state danger link" onclick={() => void goTo(errorSection!)} data-part="settings-status">
             {t('settings.status.invalid_in', { section: SECTIONS.find((s) => s.id === errorSection)?.label ?? '' })}
           </button>
         {:else}
-          <span class="state danger">{t('settings.status.invalid')}</span>
+          <span class="state danger" data-part="settings-status">{t('settings.status.invalid')}</span>
         {/if}
       {:else if changed}
-        <span class="state">{t('settings.status.dirty')}</span>
+        <span class="state" data-part="settings-status">{t('settings.status.dirty')}</span>
       {/if}
-      <button class="btn ghost" disabled={!changed || saving} onclick={discard}>{t('settings.discard')}</button>
+      <button class="btn ghost" disabled={!changed || saving} onclick={discard} data-part="settings-discard">{t('settings.discard')}</button>
       <button
         class="btn pri"
+        data-part="settings-save"
         disabled={!canSave}
         aria-busy={saving}
         onclick={save}
@@ -439,16 +451,16 @@
       onreset={() => recover(settingsReset)}
     />
   {:else if form && saved && view}
-    <div class="scroll" bind:this={scroller}>
-      <fieldset disabled={saving} aria-busy={saving}>
+    <div class="scroll" bind:this={scroller} data-part="settings-scroll">
+      <fieldset disabled={saving} aria-busy={saving} data-part="settings-form">
         <legend class="visually-hidden">{t('settings.title')}</legend>
         {#each [current] as section (section.id)}
-          <section aria-label={section.label}>
-            {#if section.note}<p class="lead">{section.note}</p>{/if}
+          <section aria-label={section.label} data-part="settings-section">
+            {#if section.note}<p class="lead" data-part="settings-section-note">{section.note}</p>{/if}
             {#if section.id === 'general'}
               <General bind:form savedDir={saved.library_dir} currentDir={view.library_dir} />
             {:else if section.id === 'appearance'}
-              <Appearance bind:form />
+              <Appearance bind:form {style} />
             {:else if section.id === 'hotkeys'}
               <Hotkeys bind:hotkeys={form.hotkeys} />
             {:else if section.id === 'recording'}
@@ -476,80 +488,87 @@
 </div>
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
+  @layer base {
+    .scroll {
+      overflow: auto !important;
+    }
   }
 
-  .ph {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 22px 32px 0;
-  }
+  @layer windows11 {
+    .page {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  /* The breadcrumb of Windows 11: the parent in the secondary colour, a
-     chevron, the section. */
-  h1 {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin: 0;
-    font-size: 28px;
-    line-height: 36px;
-    flex: 1;
-    min-width: 0;
-  }
+    .ph {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 22px 32px 0;
+    }
 
-  .crumb {
-    color: var(--mut);
-  }
+    /* The breadcrumb of Windows 11: the parent in the secondary colour, a
+       chevron, the section. */
+    h1 {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 0;
+      font-size: 28px;
+      line-height: 36px;
+      flex: 1;
+      min-width: 0;
+    }
 
-  .sep {
-    display: flex;
-    color: var(--mut);
-  }
+    .crumb {
+      color: var(--mut);
+    }
 
-  h1:focus {
-    outline: 0;
-  }
+    .sep {
+      display: flex;
+      color: var(--mut);
+    }
 
-  .state {
-    color: var(--mut);
-    font-size: 13px;
-  }
+    h1:focus {
+      outline: 0;
+    }
 
-  .state.danger {
-    color: var(--danger);
-  }
+    .state {
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .state.link {
-    text-decoration: underline;
-  }
+    .state.danger {
+      color: var(--danger);
+    }
 
-  .scroll {
-    position: relative;
-    flex: 1;
-    overflow: auto;
-    padding: 0 32px 40px;
-  }
+    .state.link {
+      text-decoration: underline;
+    }
 
-  fieldset {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-  }
+    .scroll {
+      position: relative;
+      flex: 1;
+      padding: 0 32px 40px;
+    }
 
-  section {
-    max-width: 1000px;
-    padding-top: 20px;
-  }
+    fieldset {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      min-width: 0;
+    }
 
-  .lead {
-    margin: 0 0 12px;
-    color: var(--tx);
+    section {
+      max-width: 1000px;
+      padding-top: 20px;
+    }
+
+    .lead {
+      margin: 0 0 12px;
+      color: var(--tx);
+    }
   }
 </style>

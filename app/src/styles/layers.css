@@ -1,0 +1,4 @@
+/* The order of the cascade layers, first of every page: what `base` keeps
+   `!important` no style may break; `windows11` is the look of the app;
+   `style` is the CSS of a style add-on (`style.ts`), which beats it. */
+@layer base, windows11, style;

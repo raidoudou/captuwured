@@ -89,30 +89,31 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <article
   class="card"
+  data-part="toast"
   class:error={card.error}
   class:passive
   onmouseenter={enter}
   onmouseleave={leave}
   aria-live={card.error ? 'assertive' : 'polite'}
 >
-  <header>
-    <span class="ic"><Icon name={icon} size={16} /></span>
-    <div class="text">
-      <strong>{card.title}</strong>
-      <span class="body" title={card.body}>{card.body}</span>
+  <header data-part="toast-header">
+    <span class="ic" data-part="toast-icon"><Icon name={icon} size={16} /></span>
+    <div class="text" data-part="toast-text">
+      <strong data-part="toast-title">{card.title}</strong>
+      <span class="body" data-part="toast-body" title={card.body}>{card.body}</span>
     </div>
-    <button class="close" aria-label={t('app.toast.close')} onclick={() => ondismiss(card.id)}>
+    <button class="close" data-part="toast-close" aria-label={t('app.toast.close')} onclick={() => ondismiss(card.id)}>
       <Icon name="x" size={12} />
     </button>
   </header>
 
   {#if card.media}
-    <div class="media">
+    <div class="media" data-part="toast-media">
       {#if item}
-        <button class="thumb" aria-label={t('shares.show_in_library')} onclick={() => act(() => libraryShow(item.id))}>
+        <button class="thumb" data-part="toast-thumb" aria-label={t('shares.show_in_library')} onclick={() => act(() => libraryShow(item.id))}>
           <img src={thumbUrl(item)} alt="" />
         </button>
-        <div class="actions">
+        <div class="actions" data-part="toast-actions">
           <button aria-label={t('library.action.open')} title={t('library.action.open')} onclick={() => act(() => libraryOpen(item.id))}>
             <Icon name="open" size={16} />
           </button>
@@ -136,188 +137,196 @@
           </button>
         </div>
       {:else}
-        <div class="thumb pending"></div>
+        <div class="thumb pending" data-part="toast-thumb-pending"></div>
       {/if}
     </div>
   {/if}
 
-  <div class="time"><div class="bar" bind:this={bar}></div></div>
+  <div class="time" data-part="toast-timer"><div class="bar" data-part="toast-timer-bar" bind:this={bar}></div></div>
 </article>
 
 <style>
-  .card {
-    position: relative;
-    overflow: hidden;
-    background: var(--card);
-    color: var(--tx);
-    border: 1px solid var(--line-strong);
-    border-radius: 8px;
-    box-shadow: var(--shadow-menu);
-  }
-
-  .card.error {
-    border-color: var(--danger);
-  }
-
-  header {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 11px 10px 10px 14px;
-  }
-
-  .ic {
-    margin-top: 2px;
-    color: var(--acc);
-  }
-
-  .error .ic {
-    color: var(--danger);
-  }
-
-  .text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  strong {
-    font-weight: 600;
-    font-size: 14px;
-  }
-
-  .body {
-    color: var(--mut);
-    font-size: 12.5px;
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow-wrap: anywhere;
-  }
-
-  button {
-    font: inherit;
-    color: inherit;
-    cursor: pointer;
-  }
-
-  .close {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--mut);
-  }
-
-  .close:hover {
-    background: var(--hover);
-    color: var(--tx);
-  }
-
-  .media {
-    position: relative;
-    margin: 0 10px 12px;
-    border-radius: 6px;
-    overflow: hidden;
-    background: var(--stage);
-    aspect-ratio: 16 / 9;
-  }
-
-  .thumb {
-    display: block;
-    width: 100%;
-    height: 100%;
-    padding: 0;
-    border: 0;
-    background: var(--stage);
-  }
-
-  .thumb img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-
-  .thumb.pending {
-    animation: pulse 1.2s ease-in-out infinite alternate;
-  }
-
-  @keyframes pulse {
-    to {
-      opacity: .6;
+  /* The script runs the bar down with `scaleX`, from its left end. */
+  @layer base {
+    .bar {
+      transform-origin: left !important;
     }
   }
 
-  .actions {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    display: flex;
-    justify-content: center;
-    gap: 8px;
-    padding: 10px;
-    background: linear-gradient(to top, var(--scrim), transparent);
-  }
+  @layer windows11 {
+    .card {
+      position: relative;
+      overflow: hidden;
+      background: var(--card);
+      color: var(--tx);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-menu);
+    }
 
-  .actions button {
-    display: grid;
-    place-items: center;
-    width: 40px;
-    height: 36px;
-    border: 1px solid var(--line-strong);
-    border-radius: 7px;
-    background: var(--scrim);
-    color: var(--on-scrim);
-  }
+    .card.error {
+      border-color: var(--danger);
+    }
 
-  .actions button:hover {
-    background: var(--acc);
-    color: var(--on-acc);
-    border-color: var(--acc);
-  }
+    header {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 11px 10px 10px 14px;
+    }
 
-  button:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 1px;
-  }
+    .ic {
+      margin-top: 2px;
+      color: var(--acc);
+    }
 
-  /* The mouse is held by a game: nothing can be clicked, so nothing
-     looks clickable. */
-  .passive .actions,
-  .passive .close {
-    opacity: 0;
-  }
+    .error .ic {
+      color: var(--danger);
+    }
 
-  .time {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 3px;
-  }
+    .text {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  .bar {
-    height: 100%;
-    background: var(--acc);
-    transform-origin: left;
-  }
+    strong {
+      font-weight: 600;
+      font-size: 14px;
+    }
 
-  .error .bar {
-    background: var(--danger);
-  }
+    .body {
+      color: var(--mut);
+      font-size: 12.5px;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow-wrap: anywhere;
+    }
 
-  @media (prefers-reduced-motion: reduce) {
+    button {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    .close {
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 26px;
+      height: 26px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--mut);
+    }
+
+    .close:hover {
+      background: var(--hover);
+      color: var(--tx);
+    }
+
+    .media {
+      position: relative;
+      margin: 0 10px 12px;
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--stage);
+      aspect-ratio: 16 / 9;
+    }
+
+    .thumb {
+      display: block;
+      width: 100%;
+      height: 100%;
+      padding: 0;
+      border: 0;
+      background: var(--stage);
+    }
+
+    .thumb img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
     .thumb.pending {
-      animation: none;
+      animation: pulse 1.2s ease-in-out infinite alternate;
+    }
+
+    @keyframes pulse {
+      to {
+        opacity: .6;
+      }
+    }
+
+    .actions {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px;
+      background: linear-gradient(to top, var(--scrim), transparent);
+    }
+
+    .actions button {
+      display: grid;
+      place-items: center;
+      width: 40px;
+      height: 36px;
+      border: 1px solid var(--line-strong);
+      border-radius: 7px;
+      background: var(--scrim);
+      color: var(--on-scrim);
+    }
+
+    .actions button:hover {
+      background: var(--acc);
+      color: var(--on-acc);
+      border-color: var(--acc);
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 1px;
+    }
+
+    /* The mouse is held by a game: nothing can be clicked, so nothing
+       looks clickable. */
+    .passive .actions,
+    .passive .close {
+      opacity: 0;
+    }
+
+    .time {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3px;
+    }
+
+    .bar {
+      height: 100%;
+      background: var(--acc);
+    }
+
+    .error .bar {
+      background: var(--danger);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .thumb.pending {
+        animation: none;
+      }
     }
   }
 </style>

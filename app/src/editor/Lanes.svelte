@@ -134,16 +134,16 @@
   }
 </script>
 
-<section class="lanes" aria-labelledby="son-t">
-  <div class="head">
+<section class="lanes" data-part="lanes" aria-labelledby="son-t">
+  <div class="head" data-part="lanes-header">
     <div class="side">
-      <span class="lbl" id="son-t">{t('editor.sound.label')}</span>
+      <span class="lbl" data-part="lanes-label" id="son-t">{t('editor.sound.label')}</span>
     </div>
-    <div class="modes">
+    <div class="modes" data-part="lanes-options">
       {#if hasMix && hasSeparate}
-        <div class="seg" role="radiogroup" aria-labelledby="son-t">
+        <div class="seg" data-part="audio-mode-picker" role="radiogroup" aria-labelledby="son-t">
           {#each modes as option (option.value)}
-            <label class:on={mode === option.value}>
+            <label data-part="audio-mode-option" class:on={mode === option.value}>
               <input
                 class="visually-hidden"
                 type="radio"
@@ -163,7 +163,7 @@
       {/if}
       <span class="grow"></span>
       <FadeSelect {edit} {oncommit} />
-      <label class="opt norm">
+      <label class="opt norm" data-part="normalize">
         {t('editor.sound.normalize')}
         <input
           type="checkbox"
@@ -182,11 +182,12 @@
     {@const track = lane.track}
     {@const muted = edit.audio[track].muted}
     {@const percent = percentOf(track)}
-    <div class="lane {track}" class:idle={!heard(track)} class:muted>
-      <div class="side">
-        <span class="nm"><span class="dot"></span>{names[track]}</span>
+    <div class="lane {track}" data-part="lane" class:idle={!heard(track)} class:muted>
+      <div class="side" data-part="lane-controls">
+        <span class="nm" data-part="lane-name"><span class="dot" data-part="lane-dot"></span>{names[track]}</span>
         <button
           class="mute"
+          data-part="lane-mute"
           class:on={muted}
           aria-pressed={muted}
           aria-label={muted
@@ -200,6 +201,7 @@
         <div class="v">
           <input
             class="vol"
+            data-part="lane-volume"
             type="range"
             min="0"
             max="200"
@@ -213,230 +215,232 @@
             oninput={(e) => slide(track, Number(e.currentTarget.value))}
             onchange={(e) => letGo(track, Number(e.currentTarget.value))}
           />
-          <span class="pct">{muted ? t('editor.sound.muted') : percentText(percent)}</span>
+          <span class="pct" data-part="lane-volume-value">{muted ? t('editor.sound.muted') : percentText(percent)}</span>
         </div>
       </div>
-      <canvas class="wave" use:wave={{ levels: lane.waveform, kept: ranges }} aria-hidden="true"></canvas>
+      <canvas class="wave" data-part="lane-wave" use:wave={{ levels: lane.waveform, kept: ranges }} aria-hidden="true"></canvas>
     </div>
   {/each}
 </section>
 
 <style>
-  .lanes {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-top: 10px;
-  }
+  @layer windows11 {
+    .lanes {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 10px;
+    }
 
-  .head,
-  .lane {
-    display: grid;
-    grid-template-columns: 170px 1fr;
-    gap: 10px;
-    align-items: center;
-  }
+    .head,
+    .lane {
+      display: grid;
+      grid-template-columns: 170px 1fr;
+      gap: 10px;
+      align-items: center;
+    }
 
-  .lbl {
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    color: var(--dim);
-  }
+    .lbl {
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--dim);
+    }
 
-  .modes {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-width: 0;
-  }
+    .modes {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
 
-  .seg {
-    display: inline-flex;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 2px;
-  }
+    .seg {
+      display: inline-flex;
+      background: var(--sub);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 2px;
+    }
 
-  .seg label {
-    padding: 2px 10px;
-    border-radius: 4px;
-    font-size: 12px;
-    color: var(--mut);
-    cursor: pointer;
-    white-space: nowrap;
-  }
+    .seg label {
+      padding: 2px 10px;
+      border-radius: var(--radius-ctl);
+      font-size: 12px;
+      color: var(--mut);
+      cursor: pointer;
+      white-space: nowrap;
+    }
 
-  .seg label:hover,
-  .seg label:has(input:focus-visible) {
-    color: var(--tx);
-  }
+    .seg label:hover,
+    .seg label:has(input:focus-visible) {
+      color: var(--tx);
+    }
 
-  .seg label.on {
-    background: var(--card);
-    color: var(--tx);
-    box-shadow: var(--shadow);
-    font-weight: 600;
-  }
+    .seg label.on {
+      background: var(--card);
+      color: var(--tx);
+      box-shadow: var(--shadow);
+      font-weight: 600;
+    }
 
-  .seg label:has(input:focus-visible) {
-    outline: 2px solid var(--acc);
-    outline-offset: 1px;
-  }
+    .seg label:has(input:focus-visible) {
+      outline: 2px solid var(--acc);
+      outline-offset: 1px;
+    }
 
-  .only,
-  .note {
-    font-size: 12px;
-    color: var(--dim);
-  }
+    .only,
+    .note {
+      font-size: 12px;
+      color: var(--dim);
+    }
 
-  .grow {
-    flex: 1;
-  }
+    .grow {
+      flex: 1;
+    }
 
-  .opt {
-    font-size: 12.5px;
-    color: var(--mut);
-    white-space: nowrap;
-  }
+    .opt {
+      font-size: 12.5px;
+      color: var(--mut);
+      white-space: nowrap;
+    }
 
-  .norm {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    margin-left: 6px;
-    cursor: pointer;
-  }
+    .norm {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: 6px;
+      cursor: pointer;
+    }
 
-  .lane .side {
-    display: grid;
-    grid-template-columns: 1fr 26px;
-    gap: 4px 6px;
-    align-items: center;
-  }
+    .lane .side {
+      display: grid;
+      grid-template-columns: 1fr 26px;
+      gap: 4px 6px;
+      align-items: center;
+    }
 
-  .lane.idle .side,
-  .lane.idle .wave {
-    opacity: 0.55;
-  }
+    .lane.idle .side,
+    .lane.idle .wave {
+      opacity: 0.55;
+    }
 
-  .nm {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12.5px;
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .nm {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 2px;
-    flex: none;
-    background: var(--c);
-  }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      flex: none;
+      background: var(--c);
+    }
 
-  .lane.mix {
-    --c: var(--trk-mix);
-  }
+    .lane.mix {
+      --c: var(--trk-mix);
+    }
 
-  .lane.game {
-    --c: var(--trk-game);
-  }
+    .lane.game {
+      --c: var(--trk-game);
+    }
 
-  .lane.voice {
-    --c: var(--trk-voice);
-  }
+    .lane.voice {
+      --c: var(--trk-voice);
+    }
 
-  .lane.mic {
-    --c: var(--trk-mic);
-  }
+    .lane.mic {
+      --c: var(--trk-mic);
+    }
 
-  .mute {
-    width: 26px;
-    height: 24px;
-    border-radius: 4px;
-    border: 1px solid var(--line);
-    background: var(--field);
-    color: var(--mut);
-    display: grid;
-    place-items: center;
-  }
+    .mute {
+      width: 26px;
+      height: 24px;
+      border-radius: var(--radius-ctl);
+      border: 1px solid var(--line);
+      background: var(--field);
+      color: var(--mut);
+      display: grid;
+      place-items: center;
+    }
 
-  .mute:hover,
-  .mute:focus-visible {
-    color: var(--tx);
-  }
+    .mute:hover,
+    .mute:focus-visible {
+      color: var(--tx);
+    }
 
-  .mute.on {
-    background: var(--danger-bg);
-    border-color: var(--danger);
-    color: var(--danger);
-  }
+    .mute.on {
+      background: var(--danger-bg);
+      border-color: var(--danger);
+      color: var(--danger);
+    }
 
-  .v {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: 1fr 40px;
-    gap: 8px;
-    align-items: center;
-  }
+    .v {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: 1fr 40px;
+      gap: 8px;
+      align-items: center;
+    }
 
-  .pct {
-    font-size: 11.5px;
-    color: var(--mut);
-    text-align: right;
-    white-space: nowrap;
-  }
+    .pct {
+      font-size: 11.5px;
+      color: var(--mut);
+      text-align: right;
+      white-space: nowrap;
+    }
 
-  .vol {
-    appearance: none;
-    width: 100%;
-    height: 16px;
-    margin: 0;
-    background: transparent;
-    cursor: pointer;
-  }
+    .vol {
+      appearance: none;
+      width: 100%;
+      height: 16px;
+      margin: 0;
+      background: transparent;
+      cursor: pointer;
+    }
 
-  .vol::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 2px;
-    background: linear-gradient(to right, var(--acc) var(--fill), var(--line-strong) var(--fill));
-  }
+    .vol::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 2px;
+      background: linear-gradient(to right, var(--acc) var(--fill), var(--line-strong) var(--fill));
+    }
 
-  .lane.muted .vol::-webkit-slider-runnable-track {
-    background: linear-gradient(to right, var(--dim) var(--fill), var(--line-strong) var(--fill));
-  }
+    .lane.muted .vol::-webkit-slider-runnable-track {
+      background: linear-gradient(to right, var(--dim) var(--fill), var(--line-strong) var(--fill));
+    }
 
-  .vol::-webkit-slider-thumb {
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    margin-top: -6px;
-    border-radius: 50%;
-    background: var(--acc);
-    border: 4px solid var(--card);
-    box-shadow: 0 0 0 1px var(--line-strong);
-  }
+    .vol::-webkit-slider-thumb {
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      margin-top: -6px;
+      border-radius: 50%;
+      background: var(--acc);
+      border: 4px solid var(--card);
+      box-shadow: 0 0 0 1px var(--line-strong);
+    }
 
-  .vol:focus-visible {
-    outline-offset: 2px;
-  }
+    .vol:focus-visible {
+      outline-offset: 2px;
+    }
 
-  .wave {
-    display: block;
-    width: 100%;
-    height: 32px;
-    border-radius: 4px;
-    background: var(--field);
-    color: var(--c);
-  }
+    .wave {
+      display: block;
+      width: 100%;
+      height: 32px;
+      border-radius: var(--radius-ctl);
+      background: var(--field);
+      color: var(--c);
+    }
 
-  .lane.muted .wave {
-    opacity: 0.3;
+    .lane.muted .wave {
+      opacity: 0.3;
+    }
   }
 </style>

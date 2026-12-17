@@ -27,7 +27,7 @@
   let shown = $derived(src !== null && failed !== src)
 </script>
 
-<div class="pv" class:square={size !== null} style:width={size ? `${size}px` : undefined} style:height={size ? `${size}px` : undefined}>
+<div class="pv" data-part="addon-preview" class:square={size !== null} style:width={size ? `${size}px` : undefined} style:height={size ? `${size}px` : undefined}>
   {#if shown}
     <img {src} alt="" loading="lazy" onerror={() => (failed = src)} />
   {:else}
@@ -36,24 +36,26 @@
 </div>
 
 <style>
-  .pv {
-    flex: none;
-    display: grid;
-    place-items: center;
-    overflow: hidden;
-    border-radius: 4px;
-    background: var(--sub);
-    border: 1px solid var(--line);
-  }
+  @layer windows11 {
+    .pv {
+      flex: none;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      border-radius: var(--radius-ctl);
+      background: var(--sub);
+      border: 1px solid var(--line);
+    }
 
-  .pv:not(.square) {
-    width: 100%;
-    aspect-ratio: 16 / 10;
-  }
+    .pv:not(.square) {
+      width: 100%;
+      aspect-ratio: 16 / 10;
+    }
 
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
+    img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
   }
 </style>

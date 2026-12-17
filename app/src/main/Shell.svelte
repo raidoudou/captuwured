@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, setContext } from 'svelte'
 
   import type { AddonsTab } from '../addons/addons'
   import AddonsInstalled from '../addons/Installed.svelte'
@@ -27,6 +27,7 @@
     settingsGet,
     type Unlisten,
   } from '../lib/api'
+  import { STYLE_CONTEXT, type StyleControl, type StyleSwitch } from '../lib/style'
   import type { ExportEvent, GameTile, MediaKind, Page, Theme } from '../lib/types'
   import LeaveSettings from './LeaveSettings.svelte'
   import { exportNote, navEntries, type GameTab, type Route } from './nav'
@@ -36,7 +37,9 @@
   // the editor and the settings are mounted while shown. Every way to a
   // page (the column, a link of a page, the tray, « Éditer ») goes through
   // the core, which sends `app-navigate`: the window follows.
-  let { theme }: { theme: { set(setting: Theme): void } } = $props()
+  let { theme, style }: { theme: { set(setting: Theme): void }; style: StyleControl } = $props()
+  // The hand-install warning turns the style off while it shows.
+  setContext<StyleSwitch>(STYLE_CONTEXT, { suspend: () => style.suspend(), resume: () => style.resume() })
 
   let route = $state<Route>({ page: 'library', kind: null })
   /// The Type filter of the library (`null`: all), the field of the bar.
@@ -281,7 +284,7 @@
 <AppFrame {nav}>
   {#snippet top()}
     {#if libraryShown}
-      <label class="search">
+      <label class="search" data-part="search">
         <Icon name="search" size={14} />
         <input
           type="search"
@@ -294,7 +297,7 @@
     {/if}
   {/snippet}
 
-  {#if navError}<p class="nav-error" role="alert">{navError}</p>{/if}
+  {#if navError}<p class="nav-error" role="alert" data-part="page-error">{navError}</p>{/if}
   <LibraryPage
     bind:this={library}
     active={libraryShown}
@@ -317,7 +320,7 @@
       }}
     />
   {:else if route.page === 'game' && route.tab === 'profile' && gameTile}
-    <div class="game-page">
+    <div class="game-page" data-part="game-page">
       {@render gameHead(gameTile, 'profile')}
       <!-- By its profile, not its name: a rename keeps the editor. -->
       {#key gameTile.exe?.toLowerCase() ?? gameTile.game}
@@ -328,7 +331,7 @@
     <EditorPage />
   {:else if route.page === 'settings'}
     {#await settingsGet().catch((e: unknown) => String(e)) then initial}
-      <SettingsPage {theme} {initial} bind:sections={settingsSections} bind:dirty={settingsDirty} />
+      <SettingsPage {theme} {style} {initial} bind:sections={settingsSections} bind:dirty={settingsDirty} />
     {/await}
   {:else if route.page === 'addons'}
     {#if route.addons === 'store'}
@@ -355,52 +358,54 @@
 {/if}
 
 <style>
-  .search {
-    flex: 1;
-    height: 36px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 12px;
-    background: var(--field);
-    border: 1px solid var(--line);
-    border-bottom-color: var(--line-strong);
-    border-radius: 5px;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+  @layer windows11 {
+    .search {
+      flex: 1;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 12px;
+      background: var(--field);
+      border: 1px solid var(--line);
+      border-bottom-color: var(--line-strong);
+      border-radius: 5px;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .search:has(input:focus-visible) {
-    border-bottom: 2px solid var(--acc);
-  }
+    .search:has(input:focus-visible) {
+      border-bottom: 2px solid var(--acc);
+    }
 
-  .search input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    background: transparent;
-    color: var(--tx);
-    font-size: 13.5px;
-  }
+    .search input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      color: var(--tx);
+      font-size: 13.5px;
+    }
 
-  .search input:focus-visible {
-    outline: 2px solid transparent;
-  }
+    .search input:focus-visible {
+      outline: 2px solid transparent;
+    }
 
-  .search input::placeholder {
-    color: var(--mut);
-  }
+    .search input::placeholder {
+      color: var(--mut);
+    }
 
-  .game-page {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
+    .game-page {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  .nav-error {
-    margin: 12px 32px 0;
-    color: var(--danger);
-    font-size: 13px;
+    .nav-error {
+      margin: 12px 32px 0;
+      color: var(--danger);
+      font-size: 13px;
+    }
   }
 </style>

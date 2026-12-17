@@ -80,9 +80,9 @@
   }
 </script>
 
-<div class="page">
-  <div class="ph">
-    <h1 class="display">{t('addons.installed.title')}</h1>
+<div class="page" data-part="installed">
+  <div class="ph" data-part="addons-header">
+    <h1 class="display" data-part="addons-title">{t('addons.installed.title')}</h1>
     {#if updateAll}
       <button class="btn pri" disabled={!!busy} onclick={() => run('*', addonsUpdateAll)}>{updateAll}</button>
     {/if}
@@ -90,30 +90,30 @@
       ><Icon name="import" size={14} />{t('addons.install_file')}</button
     >
   </div>
-  <div class="scroll">
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+  <div class="scroll" data-part="addons-scroll">
+    {#if error}<p class="error" role="alert" data-part="addons-error">{error}</p>{/if}
     {#if view && view.addons.length === 0}
-      <div class="empty">
+      <div class="empty" data-part="addons-empty">
         <Icon name="puzzle" size={48} />
         <h2>{t('addons.empty.title')}</h2>
         <p>{t('addons.empty.text')}</p>
         <button class="btn pri" onclick={onstore}><Icon name="store" size={14} />{t('addons.empty.open_store')}</button>
       </div>
     {:else if view}
-      <ul class="list">
+      <ul class="list" data-part="addon-list">
         {#each view.addons as addon (addon.id)}
           {@const tag = originTag(addon)}
-          <li class="line">
+          <li class="line" data-part="addon-row">
             <AddonPreview src={addon.preview} type={addon.type} size={40} />
-            <div class="text">
-              <span class="title"
-                >{addon.name}<span class="tag" class:warn={tag.warn}>{tag.text}</span><span class="visually-hidden"
+            <div class="text" data-part="addon-row-text">
+              <span class="title" data-part="addon-row-name"
+                >{addon.name}<span class="tag" class:warn={tag.warn} data-part="addon-row-tag">{tag.text}</span><span class="visually-hidden"
                   >{typeName(addon.type)}</span
                 ></span
               >
-              <span class="desc">{installedMeta(addon)}</span>
+              <span class="desc" data-part="addon-row-meta">{installedMeta(addon)}</span>
             </div>
-            <div class="actions">
+            <div class="actions" data-part="addon-row-actions">
               {#if addon.update}
                 <button
                   class="btn sm pri"
@@ -143,115 +143,122 @@
 {/if}
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
+  @layer base {
+    .scroll {
+      overflow: auto !important;
+    }
   }
 
-  .ph {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 22px 32px 0;
-  }
+  @layer windows11 {
+    .page {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  h1 {
-    margin: 0;
-    font-size: 28px;
-    line-height: 36px;
-    flex: 1;
-  }
+    .ph {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 22px 32px 0;
+    }
 
-  .scroll {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 18px 32px 32px;
-  }
+    h1 {
+      margin: 0;
+      font-size: 28px;
+      line-height: 36px;
+      flex: 1;
+    }
 
-  .error {
-    margin: 0 0 12px;
-    color: var(--danger);
-    font-size: 13px;
-  }
+    .scroll {
+      flex: 1;
+      min-height: 0;
+      padding: 18px 32px 32px;
+    }
 
-  .list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
+    .error {
+      margin: 0 0 12px;
+      color: var(--danger);
+      font-size: 13px;
+    }
 
-  /* The cards of the Windows 11 Settings, as Sharing draws its uploaders. */
-  .line {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    min-height: 64px;
-    padding: 10px 18px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 6px;
-  }
+    .list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
 
-  .text {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
+    /* The cards of the Windows 11 Settings, as Sharing draws its uploaders. */
+    .line {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      min-height: 64px;
+      padding: 10px 18px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: 6px;
+    }
 
-  .title {
-    font-size: 14px;
-  }
+    .text {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
 
-  .tag {
-    margin-left: 8px;
-    padding: 1px 6px;
-    border-radius: 4px;
-    background: var(--ctl);
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .title {
+      font-size: 14px;
+    }
 
-  .tag.warn {
-    background: var(--danger-bg);
-    color: var(--danger);
-  }
+    .tag {
+      margin-left: 8px;
+      padding: 1px 6px;
+      border-radius: var(--radius-ctl);
+      background: var(--ctl);
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .desc {
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .tag.warn {
+      background: var(--danger-bg);
+      color: var(--danger);
+    }
 
-  .actions {
-    display: flex;
-    gap: 8px;
-  }
+    .desc {
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    margin-top: 72px;
-    color: var(--mut);
-    text-align: center;
-  }
+    .actions {
+      display: flex;
+      gap: 8px;
+    }
 
-  .empty h2 {
-    margin: 8px 0 0;
-    color: var(--tx);
-    font-size: 20px;
-    font-weight: 600;
-  }
+    .empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      margin-top: 72px;
+      color: var(--mut);
+      text-align: center;
+    }
 
-  .empty p {
-    margin: 0 0 8px;
-    font-size: 13.5px;
+    .empty h2 {
+      margin: 8px 0 0;
+      color: var(--tx);
+      font-size: 20px;
+      font-weight: 600;
+    }
+
+    .empty p {
+      margin: 0 0 8px;
+      font-size: 13.5px;
+    }
   }
 </style>

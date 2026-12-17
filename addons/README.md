@@ -23,6 +23,7 @@ addons/
   themes/<id>/       addon.json, preview.png
   sharing/<id>/      addon.json, the .sxcu file it names, preview.png (optional)
   languages/<id>/    addon.json, <code>.json, preview.png (optional)
+  styles/<id>/       addon.json, style.css, its fonts and pictures, preview.png
   fixtures/          test add-ons: never published
   catalogue-dev/     made by `addon publish`, not in git
 ```
@@ -53,8 +54,8 @@ small pack (a few texts in capitals) for trying a hand install.
   update when the store has a higher `version`; it refuses an add-on whose
   `min_app` is newer than itself.
 - `name_fr` and `description_fr` are shown when Captuwured is in French.
-- Exactly one of `theme`, `sharing`, `language`, as `type` says. The types
-  `style` and `tool` are reserved: this version of Captuwured refuses them.
+- Exactly one of `theme`, `sharing`, `language`, `style`, as `type` says.
+  The type `tool` is reserved: this version of Captuwured refuses it.
 
 ### Themes (`"type": "theme"`)
 
@@ -99,6 +100,9 @@ Manager.
 `app/locales/en.json` (dotted keys, plus `_language`, its own name, and
 `_code`). A key the pack lacks shows in English. English and French are
 built in: a language add-on cannot be `en` or `fr`.
+
+### Styles (`"type": "style"`)
+ style changes how the app looks, never its colours (those are the's): `"style": { "contract": 1, "css": "style.css", "files": […] }`, an optional matching theme. What the CSS may hold, the layers, the tokens and the parts a style may target: [STYLES.md](STYLES.md).
 
 ### The preview
 

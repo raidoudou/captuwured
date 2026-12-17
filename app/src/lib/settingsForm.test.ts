@@ -54,7 +54,7 @@ describe('toForm / fromForm', () => {
     expect(form.language).toBe('fr')
     expect(fromForm(form, config)).toEqual(config)
     form.language = 'en'
-    expect(fromForm(form, config).ui).toEqual({ theme: 'auto', language: 'en' })
+    expect(fromForm(form, config).ui).toEqual({ theme: 'auto', style: 'windows11', language: 'en' })
   })
 
   it('carry the update check of the add-ons and an add-on theme', () => {
@@ -68,6 +68,17 @@ describe('toForm / fromForm', () => {
     form.checkUpdates = false
     // The day of the last check is the core's: kept.
     expect(fromForm(form, config).addons).toEqual({ check_updates: false, last_check: '2026-12-17' })
+  })
+
+  it('carry the style, Windows 11 by default', () => {
+    const config = defaults()
+    expect(toForm(config).style).toBe('windows11')
+    config.ui.style = 'addon:style-retro95'
+    const form = toForm(config)
+    expect(form.style).toBe('addon:style-retro95')
+    expect(fromForm(form, config)).toEqual(config)
+    form.style = 'windows11'
+    expect(fromForm(form, config).ui.style).toBe('windows11')
   })
   it('give back a config with other values untouched', () => {
     const config = structuredClone(configFixture as Config)

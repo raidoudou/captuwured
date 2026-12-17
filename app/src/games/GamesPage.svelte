@@ -179,37 +179,38 @@
   })
 </script>
 
-<div class="page">
-  <div class="ph">
-    <h1 class="display">{t('games.title')}</h1>
-    <label class="search">
+<div class="page" data-part="games-page">
+  <div class="ph" data-part="games-header">
+    <h1 class="display" data-part="games-title">{t('games.title')}</h1>
+    <label class="search" data-part="games-search">
       <Icon name="search" size={14} />
-      <input type="search" placeholder={t('games.search')} aria-label={t('games.search')} bind:value={search} />
+      <input data-part="games-search-input" type="search" placeholder={t('games.search')} aria-label={t('games.search')} bind:value={search} />
     </label>
-    <button class="btn" disabled={adding} aria-busy={adding} onclick={addGame}
+    <button class="btn" data-part="games-add" disabled={adding} aria-busy={adding} onclick={addGame}
       ><Icon name="plus" size={14} />{adding ? t('games.adding') : t('games.add')}</button
     >
   </div>
   <Notices {notices} />
 
-  <div class="scroll">
+  <div class="scroll" data-part="games-scroll">
     {#if loading}
-      <p class="muted">{t('games.loading')}</p>
+      <p class="muted" data-part="games-message">{t('games.loading')}</p>
     {:else if !tiles.length && !failure}
-      <div class="empty">
+      <div class="empty" data-part="games-empty">
         <Icon name="game" size={32} weight={1.2} />
         <p>{t('games.empty')}</p>
       </div>
     {:else if !shown.length}
-      <p class="muted">{t('games.no_match', { search: search.trim() })}</p>
+      <p class="muted" data-part="games-message">{t('games.no_match', { search: search.trim() })}</p>
     {:else}
-      <ul class="grid" aria-label={t('games.title')}>
+      <ul class="grid" data-part="games-grid" aria-label={t('games.title')}>
         {#each shown as tile (tile.game)}
           {@const image = tileImage(tile, urls)}
           {@const pictured = !!image && !broken.has(image)}
-          <li>
+          <li data-part="games-grid-item">
             <button
               class="tile"
+              data-part="game-tile"
               aria-label="{gameLabel(tile.game)}, {tn('library.item_count', tile.count)}"
               onclick={() => onopen(tile, 'media')}
               oncontextmenu={(e) => {
@@ -220,6 +221,7 @@
             >
               {#if image && pictured}
                 <img
+                  data-part="game-tile-image"
                   src={image}
                   alt=""
                   loading="lazy"
@@ -227,7 +229,7 @@
                   onerror={() => (broken = new Set([...broken, image]))}
                 />
               {:else}
-                <span class="none">
+                <span class="none" data-part="game-tile-placeholder">
                   {#if tile.icon || tile.exe}
                     <GameIcon icon={tile.icon} name={tile.game} size={64} />
                   {:else}
@@ -235,13 +237,13 @@
                   {/if}
                 </span>
               {/if}
-              <span class="shade"></span>
-              <span class="text">
-                <span class="name">
-                  {#if tile.icon && pictured}<span class="badge"><GameIcon icon={tile.icon} name={tile.game} size={28} /></span>{/if}
-                  <span class="label">{gameLabel(tile.game)}</span>
+              <span class="shade" data-part="game-tile-shade"></span>
+              <span class="text" data-part="game-tile-text">
+                <span class="name" data-part="game-tile-name">
+                  {#if tile.icon && pictured}<span class="badge" data-part="game-tile-icon"><GameIcon icon={tile.icon} name={tile.game} size={28} /></span>{/if}
+                  <span class="label" data-part="game-tile-label">{gameLabel(tile.game)}</span>
                 </span>
-                <span class="meta">{tn('library.item_count', tile.count)} · {formatBytes(tile.bytes)}</span>
+                <span class="meta" data-part="game-tile-meta">{tn('library.item_count', tile.count)} · {formatBytes(tile.bytes)}</span>
               </span>
             </button>
           </li>
@@ -256,183 +258,185 @@
 {/if}
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
+  @layer windows11 {
+    .page {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  .ph {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    padding: 22px 32px 0;
-  }
+    .ph {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 22px 32px 0;
+    }
 
-  h1 {
-    margin: 0;
-    font-size: 28px;
-    line-height: 36px;
-    flex: 1;
-  }
+    h1 {
+      margin: 0;
+      font-size: 28px;
+      line-height: 36px;
+      flex: 1;
+    }
 
-  .search {
-    width: 280px;
-    height: 32px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 12px;
-    background: var(--field);
-    border: 1px solid var(--line);
-    border-bottom-color: var(--line-strong);
-    border-radius: 5px;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+    .search {
+      width: 280px;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 12px;
+      background: var(--field);
+      border: 1px solid var(--line);
+      border-bottom-color: var(--line-strong);
+      border-radius: 5px;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .search:has(input:focus-visible) {
-    border-bottom: 2px solid var(--acc);
-  }
+    .search:has(input:focus-visible) {
+      border-bottom: 2px solid var(--acc);
+    }
 
-  .search input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    background: transparent;
-    color: var(--tx);
-    font-size: 13.5px;
-  }
+    .search input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      color: var(--tx);
+      font-size: 13.5px;
+    }
 
-  .search input:focus-visible {
-    outline: 2px solid transparent;
-  }
+    .search input:focus-visible {
+      outline: 2px solid transparent;
+    }
 
-  .scroll {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 18px 32px 32px;
-  }
+    .scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 18px 32px 32px;
+    }
 
-  .grid {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-    gap: 16px;
-  }
+    .grid {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 16px;
+    }
 
-  .tile {
-    position: relative;
-    display: block;
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    padding: 0;
-    border-radius: 8px;
-    overflow: hidden;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    text-align: left;
-    color: var(--on-scrim);
-  }
+    .tile {
+      position: relative;
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      padding: 0;
+      border-radius: var(--radius-card);
+      overflow: hidden;
+      background: var(--sub);
+      border: 1px solid var(--line);
+      text-align: left;
+      color: var(--on-scrim);
+    }
 
-  .tile:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 2px;
-  }
+    .tile:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 2px;
+    }
 
-  img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    transition: transform 0.25s ease;
-  }
-
-  .tile:hover img {
-    transform: scale(1.03);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
     img {
-      transition: none;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: transform 0.25s ease;
     }
 
     .tile:hover img {
-      transform: none;
+      transform: scale(1.03);
     }
-  }
 
-  .none {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    padding-bottom: 36px;
-    color: var(--dim);
-    background: var(--acc-bg);
-  }
+    @media (prefers-reduced-motion: reduce) {
+      img {
+        transition: none;
+      }
 
-  .shade {
-    position: absolute;
-    inset: 40% 0 0;
-    background: linear-gradient(to bottom, transparent, var(--scrim));
-  }
+      .tile:hover img {
+        transform: none;
+      }
+    }
 
-  .text {
-    position: absolute;
-    left: 16px;
-    right: 16px;
-    bottom: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
+    .none {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding-bottom: 36px;
+      color: var(--dim);
+      background: var(--acc-bg);
+    }
 
-  .name {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-    font-size: 20px;
-    font-weight: 700;
-    line-height: 28px;
-    text-shadow: 0 1px 3px var(--scrim);
-  }
+    .shade {
+      position: absolute;
+      inset: 40% 0 0;
+      background: linear-gradient(to bottom, transparent, var(--scrim));
+    }
 
-  .label {
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .text {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
 
-  .badge {
-    flex: none;
-    filter: drop-shadow(0 1px 2px var(--scrim));
-  }
+    .name {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      font-size: 20px;
+      font-weight: 700;
+      line-height: 28px;
+      text-shadow: 0 1px 3px var(--scrim);
+    }
 
-  .meta {
-    font-size: 12.5px;
-    opacity: 0.85;
-  }
+    .label {
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .muted {
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+    .badge {
+      flex: none;
+      filter: drop-shadow(0 1px 2px var(--scrim));
+    }
 
-  .empty {
-    margin-top: 48px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 12px;
-    color: var(--mut);
-    text-align: center;
+    .meta {
+      font-size: 12.5px;
+      opacity: 0.85;
+    }
+
+    .muted {
+      color: var(--mut);
+      font-size: 13.5px;
+    }
+
+    .empty {
+      margin-top: 48px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      color: var(--mut);
+      text-align: center;
+    }
   }
 </style>

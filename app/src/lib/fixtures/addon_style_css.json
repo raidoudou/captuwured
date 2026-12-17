@@ -1,0 +1,5 @@
+{
+  "css": "@layer style {\n@font-face { font-family: W95; src: url(\"http://thumb.localhost/style/style-retro95@1.0.0/w95.woff2\"); }\n}\n",
+  "id": "style-retro95",
+  "version": "1.0.0"
+}

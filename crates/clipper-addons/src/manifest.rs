@@ -12,8 +12,8 @@ use crate::theme_tokens::{REQUIRED_TOKENS, allowed_token, colour_ok};
 /// Largest `addon.json` read, in bytes.
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
-/// What an add-on adds. `Style` and `Tool` are reserved for later projects:
-/// refused for now.
+/// What an add-on adds. `Tool` is reserved for a later project: refused for
+/// now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AddonType {
@@ -29,7 +29,7 @@ impl AddonType {
     pub fn is_supported(self) -> bool {
         matches!(
             self,
-            AddonType::Theme | AddonType::Sharing | AddonType::Language
+            AddonType::Theme | AddonType::Sharing | AddonType::Language | AddonType::Style
         )
     }
 }
@@ -114,6 +114,23 @@ pub struct LanguageSpec {
     pub file: String,
 }
 
+/// The version of the style contract (the parts and shape tokens a style
+/// may target, `addons/STYLES.md`) this app supports.
+pub const STYLE_CONTRACT: u32 = 1;
+
+/// A style (skin): its stylesheet, the files it uses (fonts, images,
+/// licences), the contract it was made for, and maybe a matching theme.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StyleSpec {
+    pub contract: u32,
+    pub css: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ThemeSpec>,
+}
+
 /// `addon.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,6 +152,8 @@ pub struct Manifest {
     pub sharing: Option<SharingSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<LanguageSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<StyleSpec>,
 }
 
 impl Manifest {
@@ -147,6 +166,10 @@ impl Manifest {
         }
         if let Some(l) = &self.language {
             files.push(l.file.as_str());
+        }
+        if let Some(s) = &self.style {
+            files.push(s.css.as_str());
+            files.extend(s.files.iter().map(String::as_str));
         }
         files
     }
@@ -209,10 +232,15 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, AddonError> {
             )))
         }
     };
-    let specs = [m.theme.is_some(), m.sharing.is_some(), m.language.is_some()];
+    let specs = [
+        m.theme.is_some(),
+        m.sharing.is_some(),
+        m.language.is_some(),
+        m.style.is_some(),
+    ];
     if specs.iter().filter(|s| **s).count() != 1 {
         return Err(AddonError::Json(
-            "exactly one of \"theme\", \"sharing\", \"language\" is expected".into(),
+            "exactly one of \"theme\", \"sharing\", \"language\", \"style\" is expected".into(),
         ));
     }
     match m.r#type {
@@ -243,7 +271,22 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, AddonError> {
                 return Err(AddonError::BadPath(spec.file.clone()));
             }
         }
-        AddonType::Style | AddonType::Tool => unreachable!("refused above"),
+        AddonType::Style => {
+            wants(m.style.is_some(), "style")?;
+            let spec = m.style.as_ref().expect("checked");
+            if !file_name_ok(&spec.css) || !spec.css.to_ascii_lowercase().ends_with(".css") {
+                return Err(AddonError::BadPath(spec.css.clone()));
+            }
+            for file in &spec.files {
+                if !file_name_ok(file) || file.eq_ignore_ascii_case(&spec.css) {
+                    return Err(AddonError::BadPath(file.clone()));
+                }
+            }
+            if let Some(theme) = &spec.theme {
+                check_theme(theme)?;
+            }
+        }
+        AddonType::Tool => unreachable!("refused above"),
     }
     Ok(m)
 }
@@ -367,12 +410,59 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) fn sample_style(extra: &str) -> String {
+        format!(
+            r#"{{"id": "style-retro95", "name": "Retro 95", "type": "style", "version": "1.0.0",
+               "min_app": "0.1.0", "author": "Raidtech", "description": "D",
+               "style": {{"contract": 1, "css": "style.css", "files": ["a.woff2", "b.png"]{extra}}}}}"#
+        )
+    }
+
     #[test]
-    fn reserved_types_are_refused() {
-        assert!(matches!(
-            parse_manifest(&sample_with_type("style")),
-            Err(AddonError::TypeReserved(AddonType::Style))
-        ));
+    fn style_manifest_parses() {
+        let m = parse_manifest(&sample_style("")).unwrap();
+        let spec = m.style.as_ref().unwrap();
+        assert_eq!(spec.contract, 1);
+        assert_eq!(spec.css, "style.css");
+        assert!(spec.theme.is_none());
+        assert_eq!(m.named_files(), vec!["style.css", "a.woff2", "b.png"]);
+    }
+
+    #[test]
+    fn style_with_matching_theme_parses() {
+        let theme = format!(
+            r#", "theme": {{"modes": {{"light": {{{}}}}}}}"#,
+            core(false)
+        );
+        let m = parse_manifest(&sample_style(&theme)).unwrap();
+        assert!(m.style.unwrap().theme.is_some());
+        let bad = sample_style(r#", "theme": {"modes": {"light": {"--mica": "red"}}}"#);
+        assert!(parse_manifest(&bad).is_err());
+    }
+
+    #[test]
+    fn style_needs_css() {
+        let text = sample_style("").replace(r#""css": "style.css", "#, "");
+        assert!(matches!(parse_manifest(&text), Err(AddonError::Json(_))));
+        let text = sample_style("").replace("style.css", "../style.css");
+        assert!(parse_manifest(&text).is_err());
+    }
+
+    #[test]
+    fn style_and_theme_blocks_are_exclusive() {
+        let text = sample_style("").replacen(
+            "\"style\":",
+            &format!(
+                r#""theme": {{"modes": {{"light": {{{}}}}}}}, "style":"#,
+                core(false)
+            ),
+            1,
+        );
+        assert!(matches!(parse_manifest(&text), Err(AddonError::Json(_))));
+    }
+
+    #[test]
+    fn tool_stays_reserved() {
         assert!(matches!(
             parse_manifest(&sample_with_type("tool")),
             Err(AddonError::TypeReserved(AddonType::Tool))

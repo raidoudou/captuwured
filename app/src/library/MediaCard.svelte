@@ -64,9 +64,10 @@
   }
 </script>
 
-<div class="card" class:sel={selected} data-id={item.id} title={tooltip} use:nearScreen={(isNear) => (near = isNear)}>
+<div class="card" data-part="media-card" class:sel={selected} data-id={item.id} title={tooltip} use:nearScreen={(isNear) => (near = isNear)}>
   <button
     class="hit"
+    data-part="media-hit"
     tabindex={tabbable ? 0 : -1}
     aria-pressed={selected}
     aria-label="{stem(item.name)}, {date}"
@@ -78,212 +79,223 @@
     }}
     onkeydown={keydown}
   ></button>
-  <div class="th">
+  <div class="th" data-part="thumb">
     <Thumb {item} {near} />
     {#if badge}
-      <span class="badge {badge.tone}">
+      <span class="badge {badge.tone}" data-part="share-badge">
         {#if badge.tone === 'ok'}<Icon name="check" size={12} weight={1.8} />{:else if badge.tone === 'ko'}<Icon
             name="warn"
             size={12}
             weight={1.8}
           />{/if}{badge.label}
-        {#if badge.tone === 'up'}<i class="bar"><i style:width="{Math.round((badge.progress ?? 0) * 100)}%"></i></i>{/if}
+        {#if badge.tone === 'up'}<i class="bar" data-part="share-badge-progress"><i style:width="{Math.round((badge.progress ?? 0) * 100)}%"></i></i>{/if}
       </span>
     {/if}
-    <span class="pill">{item.kind === 'clip' && item.duration_ms !== null ? formatDuration(item.duration_ms) : item.kind === 'clip' ? 'MP4' : 'PNG'}</span>
+    <span class="pill" data-part="media-duration">{item.kind === 'clip' && item.duration_ms !== null ? formatDuration(item.duration_ms) : item.kind === 'clip' ? 'MP4' : 'PNG'}</span>
     <button
       class="ck"
+      data-part="media-check"
       tabindex="-1"
       aria-label={selected ? t('library.item.unselect') : t('library.item.select')}
       onclick={ontoggle}
       ondblclick={(e) => e.stopPropagation()}>{#if selected}<Icon name="check" size={14} weight={2.4} exact />{/if}</button
     >
-    <button class="more" tabindex="-1" aria-label={t('library.item.actions')} onclick={more} ondblclick={(e) => e.stopPropagation()}><Icon name="more" /></button>
+    <button class="more" data-part="media-more" tabindex="-1" aria-label={t('library.item.actions')} onclick={more} ondblclick={(e) => e.stopPropagation()}><Icon name="more" /></button>
   </div>
-  <div class="tx">
-    <div class="n">{stem(item.name)}</div>
-    <div class="m"><span>{formatTakenAt(item.taken_at, THIS_YEAR)}</span><span>{formatBytes(item.bytes)}</span></div>
+  <div class="tx" data-part="media-text">
+    <div class="n" data-part="media-name">{stem(item.name)}</div>
+    <div class="m" data-part="media-meta"><span data-part="media-date">{formatTakenAt(item.taken_at, THIS_YEAR)}</span><span data-part="media-size">{formatBytes(item.bytes)}</span></div>
   </div>
 </div>
 
 <style>
-  .card {
-    position: relative;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 8px;
-    box-shadow: var(--shadow);
-    cursor: default;
-    user-select: none;
-    content-visibility: auto;
-    contain-intrinsic-size: auto calc(var(--card-size, 160px) * 9 / 16 + 52px);
-    transition: box-shadow 0.12s, background-color 0.12s;
+  @layer base {
+    .card {
+      position: relative !important;
+    }
+
+    .hit {
+      position: absolute !important;
+      inset: 0 !important;
+      z-index: 1 !important;
+    }
   }
 
-  .card:hover,
-  .card:has(.hit:focus-visible) {
-    background: var(--sub);
-    box-shadow: var(--shadow-hover);
-  }
+  @layer windows11 {
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow);
+      cursor: default;
+      user-select: none;
+      content-visibility: auto;
+      contain-intrinsic-size: auto calc(var(--card-size, 160px) * 9 / 16 + 52px);
+      transition: box-shadow 0.12s, background-color 0.12s;
+    }
 
-  .card.sel {
-    background: var(--acc-bg);
-    border-color: var(--acc);
-    box-shadow: 0 0 0 1px var(--acc);
-  }
+    .card:hover,
+    .card:has(.hit:focus-visible) {
+      background: var(--sub);
+      box-shadow: var(--shadow-hover);
+    }
 
-  /* The whole card is the button; the box and « … » sit above it. */
-  .hit {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    border-radius: 8px;
-    cursor: default;
-  }
+    .card.sel {
+      background: var(--acc-bg);
+      border-color: var(--acc);
+      box-shadow: 0 0 0 1px var(--acc);
+    }
 
-  .hit:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 2px;
-  }
+    /* The whole card is the button; the box and « … » sit above it. */
+    .hit {
+      border-radius: var(--radius-card);
+      cursor: default;
+    }
 
-  .th {
-    position: relative;
-    aspect-ratio: 16 / 9;
-    overflow: hidden;
-    border-radius: 7px 7px 0 0;
-    background: var(--sub);
-  }
+    .hit:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 2px;
+    }
 
-  .pill {
-    position: absolute;
-    right: 6px;
-    bottom: 6px;
-    background: var(--scrim);
-    color: var(--on-scrim);
-    font-size: 11.5px;
-    font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 4px;
-  }
+    .th {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      overflow: hidden;
+      border-radius: 7px 7px 0 0;
+      background: var(--sub);
+    }
 
-  .badge {
-    position: absolute;
-    left: 6px;
-    top: 6px;
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 11.5px;
-    font-weight: 600;
-    padding: 2px 7px;
-    border-radius: 10px;
-  }
+    .pill {
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      background: var(--scrim);
+      color: var(--on-scrim);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: var(--radius-ctl);
+    }
 
-  .badge.ok {
-    background: var(--ok-bg);
-    color: var(--ok);
-  }
+    .badge {
+      position: absolute;
+      left: 6px;
+      top: 6px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 10px;
+    }
 
-  .badge.ko {
-    background: var(--danger-bg);
-    color: var(--danger);
-  }
+    .badge.ok {
+      background: var(--ok-bg);
+      color: var(--ok);
+    }
 
-  .badge.up {
-    background: var(--scrim);
-    color: var(--on-scrim);
-  }
+    .badge.ko {
+      background: var(--danger-bg);
+      color: var(--danger);
+    }
 
-  .bar {
-    display: block;
-    width: 34px;
-    height: 4px;
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--on-scrim) 25%, transparent);
-    overflow: hidden;
-  }
+    .badge.up {
+      background: var(--scrim);
+      color: var(--on-scrim);
+    }
 
-  .bar i {
-    display: block;
-    height: 100%;
-    background: var(--acc);
-  }
+    .bar {
+      display: block;
+      width: 34px;
+      height: 4px;
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--on-scrim) 25%, transparent);
+      overflow: hidden;
+    }
 
-  .ck,
-  .more {
-    position: absolute;
-    z-index: 2;
-    top: 6px;
-    display: none;
-    place-items: center;
-    background: var(--card);
-    color: var(--tx);
-  }
+    .bar i {
+      display: block;
+      height: 100%;
+      background: var(--acc);
+    }
 
-  .ck {
-    left: 6px;
-    width: 20px;
-    height: 20px;
-    border-radius: 4px;
-    border: 1px solid var(--mut);
-  }
+    .ck,
+    .more {
+      position: absolute;
+      z-index: 2;
+      top: 6px;
+      display: none;
+      place-items: center;
+      background: var(--card);
+      color: var(--tx);
+    }
 
-  .more {
-    right: 6px;
-    width: 28px;
-    height: 28px;
-    border-radius: 5px;
-    box-shadow: var(--shadow-hover);
-  }
+    .ck {
+      left: 6px;
+      width: 20px;
+      height: 20px;
+      border-radius: var(--radius-ctl);
+      border: 1px solid var(--mut);
+    }
 
-  .card:hover .ck,
-  .card:has(.hit:focus-visible) .ck,
-  .card.sel .ck,
-  .card:hover .more,
-  .card:has(.hit:focus-visible) .more {
-    display: grid;
-  }
+    .more {
+      right: 6px;
+      width: 28px;
+      height: 28px;
+      border-radius: 5px;
+      box-shadow: var(--shadow-hover);
+    }
 
-  .card.sel .ck {
-    background: var(--acc);
-    border-color: var(--acc);
-    color: var(--on-acc);
-  }
+    .card:hover .ck,
+    .card:has(.hit:focus-visible) .ck,
+    .card.sel .ck,
+    .card:hover .more,
+    .card:has(.hit:focus-visible) .more {
+      display: grid;
+    }
 
-  /* Selected: beside the box. Under the pointer or the keyboard focus, the
-     « … » button may cover it. */
-  .card.sel .badge {
-    left: 32px;
-  }
+    .card.sel .ck {
+      background: var(--acc);
+      border-color: var(--acc);
+      color: var(--on-acc);
+    }
 
-  .card:hover .badge,
-  .card:has(.hit:focus-visible) .badge {
-    display: none;
-  }
+    /* Selected: beside the box. Under the pointer or the keyboard focus, the
+       « … » button may cover it. */
+    .card.sel .badge {
+      left: 32px;
+    }
 
-  .tx {
-    padding: 8px 10px 9px;
-  }
+    .card:hover .badge,
+    .card:has(.hit:focus-visible) .badge {
+      display: none;
+    }
 
-  .n {
-    font-weight: 600;
-    font-size: 13px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .tx {
+      padding: 8px 10px 9px;
+    }
 
-  .m {
-    color: var(--mut);
-    font-size: 12px;
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    white-space: nowrap;
-  }
+    .n {
+      font-weight: 600;
+      font-size: 13px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .m span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    .m {
+      color: var(--mut);
+      font-size: 12px;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      white-space: nowrap;
+    }
+
+    .m span:first-child {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
   }
 </style>

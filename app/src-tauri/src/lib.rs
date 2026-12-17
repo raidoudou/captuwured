@@ -215,9 +215,20 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         notify(app, Toast::error(message.clone()));
     }
     // A theme add-on that is gone: the theme of a first launch, said once.
-    if let Some(name) = commands::addons::settle_theme(&state, app, icons::apps_are_dark()) {
+    // A style add-on gone or made for another contract: Windows 11, said
+    // once.
+    let (theme_left, style_dropped) =
+        commands::addons::settle_looks(&state, app, icons::apps_are_dark());
+    if let Some(name) = theme_left {
         icons::follow(app);
         notify(app, commands::addons::theme_fallback_toast(&name));
+    }
+    if let Some(id) = style_dropped {
+        let name = state
+            .addons
+            .get(&id)
+            .map_or_else(|| id.clone(), |addon| commands::addons::name_of(&addon.manifest));
+        notify(app, Toast::info(i18n::tr("addons.style_fallback", &[("name", &name)])));
     }
     let config = state::lock(&state.config).clone();
     commands::addons::start(app);
@@ -382,6 +393,9 @@ pub fn run() {
             commands::addons::addon_install_file,
             commands::addons::addon_theme_tokens,
             commands::addons::addons_themes,
+            commands::addons::addons_styles,
+            commands::addons::addon_style_css,
+            commands::addons::style_broken,
             commands::engine::hotkeys_suspend,
             commands::engine::engine_request,
             commands::engine::engine_status,

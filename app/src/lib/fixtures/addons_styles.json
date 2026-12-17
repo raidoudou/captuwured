@@ -1,0 +1,20 @@
+[
+  {
+    "contract_ok": true,
+    "has_theme": true,
+    "id": "style-retro95",
+    "name": "Rétro 95",
+    "origin": "store",
+    "preview": "http://thumb.localhost/addon/style-retro95@1.0.0",
+    "version": "1.0.0"
+  },
+  {
+    "contract_ok": false,
+    "has_theme": false,
+    "id": "style-old",
+    "name": "Old",
+    "origin": "file",
+    "preview": null,
+    "version": "0.3.0"
+  }
+]

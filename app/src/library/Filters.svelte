@@ -60,7 +60,7 @@
   ])
 </script>
 
-<div class="cmd">
+<div class="cmd" data-part="filter-bar">
   {#if !hideGame}
     <Select
       label={t('library.filter.game')}
@@ -68,60 +68,62 @@
       options={gameOptions}
       display={filters.game ? gameLabel(filters.game) : t('library.filter.game.all')}
     >
-      {#snippet lead()}<span class="lbl">{t('library.filter.game')}</span>{/snippet}
+      {#snippet lead()}<span class="lbl" data-part="filter-label">{t('library.filter.game')}</span>{/snippet}
     </Select>
   {/if}
   <Select label={t('library.filter.kind')} bind:value={filters.kind} options={kinds}>
-    {#snippet lead()}<span class="lbl">{t('library.filter.kind')}</span>{/snippet}
+    {#snippet lead()}<span class="lbl" data-part="filter-label">{t('library.filter.kind')}</span>{/snippet}
   </Select>
   <Select label={t('library.filter.date')} bind:value={filters.date} options={dates}>
-    {#snippet lead()}<span class="lbl">{t('library.filter.date')}</span>{/snippet}
+    {#snippet lead()}<span class="lbl" data-part="filter-label">{t('library.filter.date')}</span>{/snippet}
   </Select>
   {#if filters.date === 'custom'}
-    <input class="day" type="date" bind:value={filters.from} max={filters.to || undefined} aria-label={t('library.filter.date.from')} />
-    <span class="to">{t('library.filter.date.to')}</span>
-    <input class="day" type="date" bind:value={filters.to} min={filters.from || undefined} aria-label={t('library.filter.date.until')} />
+    <input class="day" data-part="filter-date-input" type="date" bind:value={filters.from} max={filters.to || undefined} aria-label={t('library.filter.date.from')} />
+    <span class="to" data-part="filter-date-separator">{t('library.filter.date.to')}</span>
+    <input class="day" data-part="filter-date-input" type="date" bind:value={filters.to} min={filters.from || undefined} aria-label={t('library.filter.date.until')} />
   {/if}
   <Select label={t('library.sort')} bind:value={sort} options={sorts}>
     {#snippet lead()}<Icon name="sort" size={14} />{/snippet}
   </Select>
-  <span class="end">{@render end?.()}</span>
+  <span class="end" data-part="filter-bar-end">{@render end?.()}</span>
 </div>
 
 <style>
-  .cmd {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 14px 32px 6px;
-  }
+  @layer windows11 {
+    .cmd {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 14px 32px 6px;
+    }
 
-  .lbl {
-    color: var(--mut);
-  }
+    .lbl {
+      color: var(--mut);
+    }
 
-  .day {
-    height: 32px;
-    padding: 0 8px;
-    background: var(--field);
-    border: 1px solid var(--line);
-    border-bottom-color: var(--line-strong);
-    border-radius: 4px;
-    font-size: 14px;
-  }
+    .day {
+      height: 32px;
+      padding: 0 8px;
+      background: var(--field);
+      border: 1px solid var(--line);
+      border-bottom-color: var(--line-strong);
+      border-radius: var(--radius-ctl);
+      font-size: 14px;
+    }
 
-  .to {
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .to {
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .end {
-    margin-left: auto;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--mut);
-    font-size: 13px;
+    .end {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--mut);
+      font-size: 13px;
+    }
   }
 </style>

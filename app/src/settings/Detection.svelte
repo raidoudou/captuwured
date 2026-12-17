@@ -54,15 +54,15 @@
   }
 </script>
 
-<div class="card">
-  <div class="head">
+<div class="card" data-part="exclusions">
+  <div class="head" data-part="exclusions-header">
     <span class="title" id="exclude-t">{t('settings.detection.title')}</span>
     <span class="desc" id="exclude-d">{t('settings.detection.description')}</span>
   </div>
   {#if exclude.length}
-    <ul class="excluded" aria-labelledby="exclude-t">
+    <ul class="excluded" aria-labelledby="exclude-t" data-part="exclusions-list">
       {#each exclude as exe, i (i)}
-        <li>
+        <li data-part="exclusions-item">
           <span class="exe">{exe}</span>
           <!-- An edit of the form, undone until « Save »: no confirmation. ui-craft-detect-ignore-next-line -->
           <button class="btn ghost" aria-label={t('settings.detection.remove_label', { exe })} onclick={() => remove(i)}><Icon name="x" size={14} />{t('settings.detection.remove')}</button>
@@ -70,9 +70,9 @@
       {/each}
     </ul>
   {:else}
-    <p class="empty">{t('settings.detection.empty')}</p>
+    <p class="empty" data-part="exclusions-empty">{t('settings.detection.empty')}</p>
   {/if}
-  <form class="add" onsubmit={add}>
+  <form class="add" onsubmit={add} data-part="exclusions-add">
     <input
       bind:this={input}
       class="fld"
@@ -87,7 +87,7 @@
       ><Icon name="plus" size={14} />{t('settings.detection.add')}</button
     >
   </form>
-  <div class="more">
+  <div class="more" data-part="exclusions-more">
     <button class="btn" bind:this={runningButton} aria-haspopup="dialog" onclick={() => (running = true)}
       ><Icon name="game" size={14} />{t('settings.detection.running')}</button
     >
@@ -108,72 +108,74 @@
 {/if}
 
 <style>
-  .card {
-    padding: 12px 18px 14px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 6px;
-  }
+  @layer windows11 {
+    .card {
+      padding: 12px 18px 14px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: 6px;
+    }
 
-  .head {
-    display: flex;
-    flex-direction: column;
-    margin-bottom: 8px;
-  }
+    .head {
+      display: flex;
+      flex-direction: column;
+      margin-bottom: 8px;
+    }
 
-  .title {
-    font-size: 14px;
-  }
+    .title {
+      font-size: 14px;
+    }
 
-  .desc,
-  .empty {
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .desc,
+    .empty {
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  ul {
-    list-style: none;
-    margin: 0 0 10px;
-    padding: 0;
-  }
+    ul {
+      list-style: none;
+      margin: 0 0 10px;
+      padding: 0;
+    }
 
-  li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 40px;
-    border-top: 1px solid var(--line);
-  }
+    li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 40px;
+      border-top: 1px solid var(--line);
+    }
 
-  .exe {
-    font-size: 13.5px;
-  }
+    .exe {
+      font-size: 13.5px;
+    }
 
-  .empty {
-    margin: 0 0 10px;
-  }
+    .empty {
+      margin: 0 0 10px;
+    }
 
-  .add {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
+    .add {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
 
-  .add .fld {
-    width: 240px;
-  }
+    .add .fld {
+      width: 240px;
+    }
 
-  .more {
-    display: flex;
-    gap: 8px;
-    margin-top: 8px;
-  }
+    .more {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
 
-  .err {
-    display: block;
-    min-height: 18px;
-    margin-top: 4px;
-    color: var(--danger);
-    font-size: 12.5px;
+    .err {
+      display: block;
+      min-height: 18px;
+      margin-top: 4px;
+      color: var(--danger);
+      font-size: 12.5px;
+    }
   }
 </style>

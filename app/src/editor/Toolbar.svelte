@@ -83,12 +83,12 @@
   })
 </script>
 
-<div class="tools">
+<div class="tools" data-part="editor-toolbar">
   {#if cropping}
-    <span class="lbl" id="crop-t">{t('editor.crop.label')}</span>
-    <div class="seg" role="radiogroup" aria-labelledby="crop-t">
+    <span class="lbl" data-part="toolbar-label" id="crop-t">{t('editor.crop.label')}</span>
+    <div class="seg" data-part="crop-ratios" role="radiogroup" aria-labelledby="crop-t">
       {#each ASPECTS as option (option.ratio)}
-        <label class:on={ratio === option.ratio}>
+        <label data-part="crop-ratio" class:on={ratio === option.ratio}>
           <input
             class="visually-hidden"
             type="radio"
@@ -100,15 +100,15 @@
       {/each}
     </div>
     <button class="btn sm" onclick={onwhole}>{t('editor.crop.whole')}</button>
-    <span class="hint">{t('editor.crop.hint')}</span>
+    <span class="hint" data-part="toolbar-hint">{t('editor.crop.hint')}</span>
     <span class="grow"></span>
     <button class="btn sm" onclick={oncropcancel}>{t('common.cancel')}</button>
     <button class="btn sm pri" onclick={oncropapply}><Icon name="check" size={14} />{t('editor.crop.apply')}</button>
   {:else}
-    <span class="lbl" id="format-t">{t('editor.format.label')}</span>
-    <div class="seg" role="radiogroup" aria-labelledby="format-t">
+    <span class="lbl" data-part="toolbar-label" id="format-t">{t('editor.format.label')}</span>
+    <div class="seg" data-part="format-picker" role="radiogroup" aria-labelledby="format-t">
       {#each formats as option (option.value)}
-        <label class:on={kind === option.value}>
+        <label data-part="format-option" class:on={kind === option.value}>
           <input
             class="visually-hidden"
             type="radio"
@@ -123,10 +123,10 @@
     {#if kind === 'original'}
       <button class="btn sm" onclick={oncrop}><Icon name="crop" size={14} />{t('editor.crop.open')}</button>
     {/if}
-    <button class="btn sm" class:on={lookOpen} aria-pressed={lookOpen} onclick={onlook}>
+    <button class="btn sm" data-part="look-toggle" class:on={lookOpen} aria-pressed={lookOpen} onclick={onlook}>
       <Icon name="palette" size={14} />{t('editor.look.open')}
     </button>
-    <button class="btn sm" class:on={overlayOpen} aria-pressed={overlayOpen} onclick={onoverlay}>
+    <button class="btn sm" data-part="overlay-toggle" class:on={overlayOpen} aria-pressed={overlayOpen} onclick={onoverlay}>
       <Icon name="image" size={14} />{t('editor.overlay.open')}
     </button>
     <span class="grow"></span>
@@ -142,6 +142,7 @@
     <button class="btn sm" onclick={onclose}>{t('common.close')}</button>
     <button
       class="btn sm pri"
+      data-part="export-button"
       bind:this={exportButton}
       aria-expanded={exportOpen}
       aria-haspopup="dialog"
@@ -153,13 +154,14 @@
 {#if confirming}
   <dialog
     bind:this={dialog}
+    data-part="reset-dialog"
     onclose={() => (confirming = false)}
     aria-labelledby="reset-t"
     aria-describedby="reset-d"
   >
-    <h2 id="reset-t" class="display">{t('editor.reset.title')}</h2>
-    <p id="reset-d">{t('editor.reset.text')}</p>
-    <div class="actions">
+    <h2 id="reset-t" class="display" data-part="reset-dialog-title">{t('editor.reset.title')}</h2>
+    <p id="reset-d" data-part="reset-dialog-text">{t('editor.reset.text')}</p>
+    <div class="actions" data-part="reset-dialog-actions">
       <button
         class="btn danger"
         onclick={() => {
@@ -173,114 +175,116 @@
 {/if}
 
 <style>
-  .tools {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    padding: 2px 0 10px;
-    min-width: 0;
-  }
+  @layer windows11 {
+    .tools {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 2px 0 10px;
+      min-width: 0;
+    }
 
-  .lbl {
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    color: var(--dim);
-    margin-right: 2px;
-  }
+    .lbl {
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--dim);
+      margin-right: 2px;
+    }
 
-  .grow {
-    flex: 1;
-  }
+    .grow {
+      flex: 1;
+    }
 
-  .hint {
-    font-size: 12px;
-    color: var(--dim);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-  }
+    .hint {
+      font-size: 12px;
+      color: var(--dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
 
-  .btn.sm {
-    height: 28px;
-    padding: 0 10px;
-    gap: 6px;
-    font-size: 12.5px;
-  }
+    .btn.sm {
+      height: 28px;
+      padding: 0 10px;
+      gap: 6px;
+      font-size: 12.5px;
+    }
 
-  .btn.sm.on {
-    background: var(--acc-bg);
-    border-color: transparent;
-    color: var(--acc);
-  }
+    .btn.sm.on {
+      background: var(--acc-bg);
+      border-color: transparent;
+      color: var(--acc);
+    }
 
-  .seg {
-    display: inline-flex;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 2px;
-    flex: none;
-  }
+    .seg {
+      display: inline-flex;
+      background: var(--sub);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 2px;
+      flex: none;
+    }
 
-  .seg label {
-    padding: 3px 10px;
-    border-radius: 4px;
-    font-size: 12px;
-    color: var(--mut);
-    cursor: pointer;
-    white-space: nowrap;
-  }
+    .seg label {
+      padding: 3px 10px;
+      border-radius: var(--radius-ctl);
+      font-size: 12px;
+      color: var(--mut);
+      cursor: pointer;
+      white-space: nowrap;
+    }
 
-  .seg label:hover,
-  .seg label:has(input:focus-visible) {
-    color: var(--tx);
-  }
+    .seg label:hover,
+    .seg label:has(input:focus-visible) {
+      color: var(--tx);
+    }
 
-  .seg label.on {
-    background: var(--card);
-    color: var(--tx);
-    box-shadow: var(--shadow);
-    font-weight: 600;
-  }
+    .seg label.on {
+      background: var(--card);
+      color: var(--tx);
+      box-shadow: var(--shadow);
+      font-weight: 600;
+    }
 
-  .seg label:has(input:focus-visible) {
-    outline: 2px solid var(--acc);
-    outline-offset: 1px;
-  }
+    .seg label:has(input:focus-visible) {
+      outline: 2px solid var(--acc);
+      outline-offset: 1px;
+    }
 
-  dialog {
-    width: 460px;
-    padding: 22px 24px 20px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--dialog);
-    color: var(--tx);
-    box-shadow: var(--shadow-menu);
-  }
+    dialog {
+      width: 460px;
+      padding: 22px 24px 20px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-card);
+      background: var(--dialog);
+      color: var(--tx);
+      box-shadow: var(--shadow-menu);
+    }
 
-  dialog::backdrop {
-    background: var(--backdrop);
-  }
+    dialog::backdrop {
+      background: var(--backdrop);
+    }
 
-  h2 {
-    margin: 0 0 8px;
-    font-size: 20px;
-    line-height: 28px;
-  }
+    h2 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  p {
-    margin: 0;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+    p {
+      margin: 0;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 20px;
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 20px;
+    }
   }
 </style>

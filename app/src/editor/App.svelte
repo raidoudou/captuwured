@@ -859,11 +859,11 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="win">
-  <header class="tb">
-    <h1 class="display t">{t('editor.title')}</h1>
-    {#if shot !== null && shotName}<span class="sep" aria-hidden="true">—</span><span class="file">{shotName}</span>
-    {:else if view}<span class="sep" aria-hidden="true">—</span><span class="file">{view.item.name}</span>{/if}
+<div class="win" data-part="editor">
+  <header class="tb" data-part="editor-header">
+    <h1 class="display t" data-part="editor-title">{t('editor.title')}</h1>
+    {#if shot !== null && shotName}<span class="sep" aria-hidden="true">—</span><span class="file" data-part="editor-file">{shotName}</span>
+    {:else if view}<span class="sep" aria-hidden="true">—</span><span class="file" data-part="editor-file">{view.item.name}</span>{/if}
   </header>
 
   {#if shot !== null}
@@ -873,7 +873,7 @@
   {:else if view && edit && player}
     {@const shown = view}
     {@const state = edit}
-    <div class="body">
+    <div class="body" data-part="editor-body">
       <Toolbar
         kind={state.format.kind}
         width={shown.width}
@@ -913,7 +913,7 @@
       />
 
       {#if exportOpen}
-        <div class="export">
+        <div class="export" data-part="export-popover">
           <ExportPanel
             view={shown}
             {presets}
@@ -954,10 +954,10 @@
         </div>
       {/if}
 
-      {#if notices.length > 0}<div class="notices"><Notices {notices} /></div>{/if}
+      {#if notices.length > 0}<div class="notices" data-part="editor-notices"><Notices {notices} /></div>{/if}
 
-      <div class="view">
-        <div class="picture">
+      <div class="view" data-part="editor-view">
+        <div class="picture" data-part="editor-picture">
           {#key view}
             <Preview view={shown} {player} format={state.format} look={lookCss}>
               {#snippet overlay({ width, height, video })}
@@ -991,7 +991,7 @@
               {/snippet}
             </Preview>
           {/key}
-          {#if looked}<p class="approx">{t('editor.look.note')}</p>{/if}
+          {#if looked}<p class="approx" data-part="look-note">{t('editor.look.note')}</p>{/if}
         </div>
         {#if lookOpen}
           <LookPanel
@@ -1019,9 +1019,10 @@
         {/if}
       </div>
 
-      <div class="ctrl">
+      <div class="ctrl" data-part="play-bar">
         <button
           class="play"
+          data-part="play-button"
           aria-label={playing ? t('editor.pause') : t('editor.play')}
           title={t('common.with_shortcut', {
             label: playing ? t('editor.pause') : t('editor.play'),
@@ -1031,7 +1032,7 @@
         >
           <Icon name={playing ? 'pause' : 'play'} size={14} />
         </button>
-        <span class="tc">
+        <span class="tc" data-part="timecode">
           {formatClock(outputMsIn(ranges, position, spans))} / {formatClock(total)}{#if changed}&nbsp;{t(changed === 'cuts' ? 'editor.after_cuts' : changed === 'speed' ? 'editor.after_speed' : 'editor.after_cuts_speed')}{/if}
         </span>
         <span class="grow"></span>
@@ -1042,7 +1043,7 @@
         {/if}
         {#if headFrom !== null}
           {@const from = headFrom}
-          <span class="lbl-sm" aria-hidden="true">{t('editor.speed.label')}</span>
+          <span class="lbl-sm" data-part="speed-label" aria-hidden="true">{t('editor.speed.label')}</span>
           <Select
             class="sm"
             label={t('editor.speed.aria', { from: formatClock(from) })}
@@ -1055,6 +1056,7 @@
           {@const index = selected}
           <button
             class="btn sm"
+            data-part="piece-action"
             class:pri={!piece.removed}
             title={t('common.key.delete')}
             onclick={() => toggle(index)}
@@ -1062,18 +1064,18 @@
             {pieceAction}
           </button>
         {/if}
-        <button class="btn sm" title="S" onclick={() => edit && commit(splitAt(edit, position))}>
+        <button class="btn sm" data-part="split-here" title="S" onclick={() => edit && commit(splitAt(edit, position))}>
           <Icon name="scissors" size={14} />{t('editor.split_here')}
         </button>
-        <button class="btn sm" title="I" onclick={() => moveStart(position)}>
+        <button class="btn sm" data-part="start-here" title="I" onclick={() => moveStart(position)}>
           <Icon name="mark-in" size={14} />{t('editor.start_here')}
         </button>
-        <button class="btn sm" title="O" onclick={() => moveEnd(position)}>
+        <button class="btn sm" data-part="end-here" title="O" onclick={() => moveEnd(position)}>
           {t('editor.end_here')}<Icon name="mark-out" size={14} />
         </button>
       </div>
 
-      <div class="track-grid">
+      <div class="track-grid" data-part="timeline-row">
         <span></span>
         <Timeline
           duration={shown.duration_ms}
@@ -1094,7 +1096,7 @@
       {/if}
     </div>
   {:else}
-    <div class="empty">
+    <div class="empty" data-part="editor-empty">
       {#if error}
         <p class="error" role="alert">{error}</p>
       {:else if loading}
@@ -1111,167 +1113,169 @@
 {/if}
 
 <style>
-  .win {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    color: var(--tx);
-    font-size: 13px;
-  }
+  @layer windows11 {
+    .win {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      color: var(--tx);
+      font-size: 13px;
+    }
 
-  .tb {
-    height: 52px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 14px;
-    font-size: 14px;
-    user-select: none;
-    min-width: 0;
-  }
+    .tb {
+      height: 52px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 14px;
+      font-size: 14px;
+      user-select: none;
+      min-width: 0;
+    }
 
-  .t {
-    margin: 0;
-    font-size: 20px;
-    line-height: 28px;
-  }
+    .t {
+      margin: 0;
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  .sep {
-    color: var(--mut);
-  }
+    .sep {
+      color: var(--mut);
+    }
 
-  .file {
-    font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    .file {
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .body {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    padding: 0 14px 14px;
-  }
+    .body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 0 14px 14px;
+    }
 
-  /* « Exporter… »: under the button, over the image. */
-  .body {
-    position: relative;
-  }
+    /* « Exporter… »: under the button, over the image. */
+    .body {
+      position: relative;
+    }
 
-  .export {
-    position: absolute;
-    top: 40px;
-    right: 14px;
-    z-index: 10;
-  }
+    .export {
+      position: absolute;
+      top: 40px;
+      right: 14px;
+      z-index: 10;
+    }
 
-  .status {
-    margin-bottom: 10px;
-  }
+    .status {
+      margin-bottom: 10px;
+    }
 
-  .grow {
-    flex: 1;
-  }
+    .grow {
+      flex: 1;
+    }
 
-  .btn.sm {
-    height: 28px;
-    padding: 0 10px;
-    gap: 6px;
-    font-size: 12.5px;
-  }
+    .btn.sm {
+      height: 28px;
+      padding: 0 10px;
+      gap: 6px;
+      font-size: 12.5px;
+    }
 
-  .notices {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-bottom: 10px;
-  }
+    .notices {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
 
-  /* The image, and the look panel at its side (as in Photos). */
-  .view {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    gap: 10px;
-  }
+    /* The image, and the look panel at its side (as in Photos). */
+    .view {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      gap: 10px;
+    }
 
-  .picture {
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
+    .picture {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  .approx {
-    margin: 4px 0 0;
-    font-size: 12px;
-    color: var(--dim);
-  }
+    .approx {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: var(--dim);
+    }
 
-  .lbl-sm {
-    font-size: 12.5px;
-    color: var(--mut);
-  }
+    .lbl-sm {
+      font-size: 12.5px;
+      color: var(--mut);
+    }
 
-  .ctrl :global(.sel.sm) {
-    height: 28px;
-    font-size: 12.5px;
-  }
+    .ctrl :global(.sel.sm) {
+      height: 28px;
+      font-size: 12.5px;
+    }
 
-  .ctrl {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 0;
-    flex: none;
-  }
+    .ctrl {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 0;
+      flex: none;
+    }
 
-  .play {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    background: var(--tx);
-    color: var(--main);
-    display: grid;
-    place-items: center;
-    flex: none;
-  }
+    .play {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--tx);
+      color: var(--main);
+      display: grid;
+      place-items: center;
+      flex: none;
+    }
 
-  .play:hover,
-  .play:focus-visible {
-    filter: brightness(0.9);
-  }
+    .play:hover,
+    .play:focus-visible {
+      filter: brightness(0.9);
+    }
 
-  .tc {
-    margin-left: 4px;
-    font-size: 12px;
-    color: var(--mut);
-    white-space: nowrap;
-  }
+    .tc {
+      margin-left: 4px;
+      font-size: 12px;
+      color: var(--mut);
+      white-space: nowrap;
+    }
 
-  .track-grid {
-    display: grid;
-    grid-template-columns: 170px 1fr;
-    gap: 10px;
-    align-items: end;
-  }
+    .track-grid {
+      display: grid;
+      grid-template-columns: 170px 1fr;
+      gap: 10px;
+      align-items: end;
+    }
 
-  .empty {
-    flex: 1;
-    padding: 24px 28px;
-    background: var(--main);
-  }
+    .empty {
+      flex: 1;
+      padding: 24px 28px;
+      background: var(--main);
+    }
 
-  .muted {
-    color: var(--mut);
-  }
+    .muted {
+      color: var(--mut);
+    }
 
-  .error {
-    color: var(--danger);
+    .error {
+      color: var(--danger);
+    }
   }
 </style>

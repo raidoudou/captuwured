@@ -206,6 +206,10 @@ export type BuiltinTheme = 'auto' | 'system-light' | 'system-dark' | 'captuwured
 export type AddonTheme = `addon:${string}:${'light' | 'dark'}`
 export type Theme = BuiltinTheme | AddonTheme
 
+/// `Style`: the style (skin) of the windows: Windows 11, built in, or an
+/// installed style add-on.
+export type Style = 'windows11' | `addon:${string}`
+
 /// `ProfileOverrides`: what a profile sets; a key left out is inherited.
 export interface ProfileOverrides {
   auto_buffer?: boolean
@@ -273,7 +277,8 @@ export interface Config {
   profile: ProfileOverrides
   share: ShareConfig
   /// `language`: `system` (that of Windows) or a code (`en`, `fr`, a pack's).
-  ui: { theme: Theme; language: string }
+  /// `style`: `windows11` (built in) or `addon:<id>`.
+  ui: { theme: Theme; style: Style; language: string }
   /// `[addons]`: `catalogue` (a local folder read instead of the store) and
   /// `last_check` (`YYYY-MM-DD`) only when set.
   addons: { check_updates: boolean; catalogue?: string; last_check?: string }
@@ -946,4 +951,26 @@ export interface ThemeChoice {
   id: string
   name: string
   modes: { light: ThemeTokensView | null; dark: ThemeTokensView | null }
+}
+
+/// `StyleChoice` of `addons_styles`: a style add-on installed.
+export interface StyleChoice {
+  id: string
+  name: string
+  version: string
+  /// Made for the style contract of this app: else it cannot be chosen.
+  contract_ok: boolean
+  /// `http://thumb.localhost/addon/<id>@<version>`, if it has a preview.
+  preview: string | null
+  /// It ships a matching theme (listed with the themes, same id).
+  has_theme: boolean
+  origin: AddonOrigin
+}
+
+/// `StyleCssView` of `addon_style_css`: its CSS, files pointed to
+/// `http://thumb.localhost/style/<id>@<version>/`, all of it in `@layer style`.
+export interface StyleCssView {
+  id: string
+  version: string
+  css: string
 }

@@ -17,6 +17,7 @@
 {#snippet mark(aria: boolean)}
   <svg
     class="logo"
+    data-part="logo"
     width={size}
     height={size}
     viewBox="24 22 208 208"
@@ -37,43 +38,45 @@
 
 {#if variant === 'title'}
   <!-- The name is real text: it is what reads the logo aloud. -->
-  <span class="logo-title" style:font-size="{size * 0.56}px">
-    {@render mark(false)}<span class="name">Capt<span class="uwu">UwU</span>red</span>
+  <span class="logo-title" style:font-size="{size * 0.56}px" data-part="logo-title">
+    {@render mark(false)}<span class="name" data-part="logo-name">Capt<span class="uwu">UwU</span>red</span>
   </span>
 {:else}
   {@render mark(true)}
 {/if}
 
 <style>
-  .logo {
-    display: block;
-    flex: none;
-    color: var(--logo);
-  }
+  @layer windows11 {
+    .logo {
+      display: block;
+      flex: none;
+      color: var(--logo);
+    }
 
-  /* Lockup n°13 (docs/design/logos/gen7.py): the cap height of the name is
-     ~0.39 of the ring, the gap ~0.17 of it. */
-  .logo-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.32em;
-    color: var(--logo);
-    font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-    line-height: 1;
-    white-space: nowrap;
-  }
+    /* Lockup n°13 (docs/design/logos/gen7.py): the cap height of the name is
+       ~0.39 of the ring, the gap ~0.17 of it. */
+    .logo-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.32em;
+      color: var(--logo);
+      font-family: var(--font-display);
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      line-height: 1;
+      white-space: nowrap;
+    }
 
-  .arc {
-    fill: var(--logo-arc);
-  }
+    .arc {
+      fill: var(--logo-arc);
+    }
 
-  .lift {
-    fill: var(--logo-acc);
-  }
+    .lift {
+      fill: var(--logo-acc);
+    }
 
-  .uwu {
-    color: var(--logo-acc);
+    .uwu {
+      color: var(--logo-acc);
+    }
   }
 </style>

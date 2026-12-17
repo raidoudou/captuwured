@@ -212,17 +212,17 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="ed" id="{uid}-panel" onkeydown={keydown}>
+<div class="ed" id="{uid}-panel" onkeydown={keydown} data-part="profile-editor">
   <h3 class="visually-hidden" id="{uid}-h" tabindex="-1">{t('profile.heading', { game: profile.name ?? stem(profile.exe) })}</h3>
 
   <fieldset disabled={saving} aria-busy={saving}>
   <legend class="visually-hidden">{t('profile.legend')}</legend>
-  <div class="line name">
-    <div class="text">
+  <div class="line name" data-part="profile-row">
+    <div class="text" data-part="profile-row-text">
       <label class="title" for="{uid}-name">{t('profile.name.title')}</label>
       <span class="desc" id="{uid}-name-d">{t('profile.name.description')}</span>
     </div>
-    <div class="control">
+    <div class="control" data-part="profile-row-control">
       <input
         id="{uid}-name"
         class="fld"
@@ -238,9 +238,9 @@
     {@const mine = value.from === 'game'}
     {@const fieldError = errors[field]}
     {@const described = description ? `${id(field)}-x ${id(field)}-d` : `${id(field)}-d`}
-    {#if field === SHARE_ROWS[0].field}<h4 class="grp">{t('profile.group.share')}</h4>{/if}
-    <div class="line" class:mine class:invalid={!!fieldError}>
-      <div class="text">
+    {#if field === SHARE_ROWS[0].field}<h4 class="grp" data-part="profile-group-title">{t('profile.group.share')}</h4>{/if}
+    <div class="line" class:mine class:invalid={!!fieldError} data-part="profile-row">
+      <div class="text" data-part="profile-row-text">
         <label class="title" id="{id(field)}-t" for={mine ? id(field) : `${id(field)}-b`}>{label}</label>
         {#if description}<span class="desc" id="{id(field)}-x">{description}</span>{/if}
         {#if mine}
@@ -248,13 +248,13 @@
             {t('profile.row.own', { value: formatValue(field, effective(field, base, {}).value) })}
           </span>
         {:else}
-          <span class="inh" id="{id(field)}-d">{t('profile.row.inherited', { value: formatValue(field, value.value) })}</span>
+          <span class="inh" id="{id(field)}-d" data-part="profile-row-inherited">{t('profile.row.inherited', { value: formatValue(field, value.value) })}</span>
         {/if}
-        <span class="error" id="{id(field)}-e" aria-live="polite">
+        <span class="error" id="{id(field)}-e" aria-live="polite" data-part="profile-row-error">
           {#if fieldError}<Icon name="warn" size={13} />{fieldError}{/if}
         </span>
       </div>
-      <div class="control">
+      <div class="control" data-part="profile-row-control">
         {#if mine}
           {#if field === 'auto_buffer' || field === 'mic' || field === 'voice'}
             <span class="state" aria-hidden="true">{draft.overrides[field] ? t('common.on') : t('common.off')}</span>
@@ -322,7 +322,7 @@
           {:else if field === 'codec'}
             <Segmented id={id(field)} bind:value={() => draft.overrides.codec ?? 'hevc', (v) => set('codec', v)} options={codecs} />
           {:else if field === 'tracks'}
-            <div class="tracks" role="group" id={id(field)} aria-labelledby="{id(field)}-t" aria-describedby="{id(field)}-d">
+            <div class="tracks" role="group" id={id(field)} aria-labelledby="{id(field)}-t" aria-describedby="{id(field)}-d" data-part="profile-tracks">
               {#each TRACKS as track (track.track)}
                 <label class="trk">
                   <input
@@ -378,6 +378,7 @@
         {/if}
         <button
           class="btn ghost act"
+          data-part="profile-row-toggle"
           id="{id(field)}-b"
           aria-label={mine ? t('profile.row.inherit_label', { label }) : t('profile.row.customize_label', { label })}
           aria-describedby={described}
@@ -391,44 +392,44 @@
   </fieldset>
 
   {#if current}
-    <p class="note" id="{uid}-note">
+    <p class="note" id="{uid}-note" data-part="profile-note">
       <Icon name="info" size={14} />
       {t('profile.current_note')}
     </p>
   {/if}
 
   {#if error}
-    <div class="failed" role="alert">
+    <div class="failed" role="alert" data-part="profile-error">
       <Icon name="warn" size={14} />
       <span>{error}<span class="detail">{t('profile.error.save_detail')}</span></span>
     </div>
   {/if}
 
   {#if publicError}
-    <div class="failed" role="alert">
+    <div class="failed" role="alert" data-part="profile-error">
       <Icon name="warn" size={14} />
       <span>{publicError}<span class="detail">{t('profile.error.public_detail')}</span></span>
     </div>
   {/if}
 
   {#if deleteError}
-    <div class="failed" role="alert">
+    <div class="failed" role="alert" data-part="profile-error">
       <Icon name="warn" size={14} />
       <span>{deleteError}<span class="detail">{t('profile.error.delete_detail')}</span></span>
     </div>
   {/if}
 
-  <div class="actions">
+  <div class="actions" data-part="profile-actions">
     <button class="btn ghost danger-text" id="{uid}-del" onclick={ondelete} disabled={busy}><Icon name="trash" size={14} />{t('profile.delete')}</button>
     <button class="btn ghost" onclick={resetAll} disabled={saving || own === 0}>{t('profile.reset_all')}</button>
     <button class="btn ghost" onclick={customizeEvery} disabled={saving || own === ROWS.length}>{t('profile.customize_all')}</button>
     <span class="grow"></span>
     {#if Object.keys(errors).length}
-      <span class="status danger">{t('profile.status.invalid')}</span>
+      <span class="status danger" data-part="profile-status">{t('profile.status.invalid')}</span>
     {:else if dirty}
-      <span class="status">{t('profile.status.dirty')}</span>
+      <span class="status" data-part="profile-status">{t('profile.status.dirty')}</span>
     {:else if saved}
-      <span class="status ok" role="status"><Icon name="check" size={13} />{t('profile.status.saved')}</span>
+      <span class="status ok" role="status" data-part="profile-status"><Icon name="check" size={13} />{t('profile.status.saved')}</span>
     {/if}
     <button class="btn" onclick={ondiscard} disabled={!dirty || saving}>{t('profile.discard')}</button>
     <button class="btn pri" onclick={onsave} disabled={!canSave} aria-busy={saving} title={t('common.with_shortcut', { label: t('profile.save'), shortcut: 'Ctrl+S' })}>
@@ -453,211 +454,213 @@
 </div>
 
 <style>
-  .ed {
-    padding: 4px 18px 14px 68px;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    border-top: 0;
-    border-radius: 0 0 6px 6px;
-    margin-bottom: 3px;
-  }
+  @layer windows11 {
+    .ed {
+      padding: 4px 18px 14px 68px;
+      background: var(--sub);
+      border: 1px solid var(--line);
+      border-top: 0;
+      border-radius: 0 0 6px 6px;
+      margin-bottom: 3px;
+    }
 
-  .line {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 2px 20px;
-    align-items: center;
-    min-height: 52px;
-    padding: 6px 0;
-    border-bottom: 1px solid var(--line);
-  }
+    .line {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 2px 20px;
+      align-items: center;
+      min-height: 52px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--line);
+    }
 
-  .line.invalid .title {
-    color: var(--danger);
-  }
+    .line.invalid .title {
+      color: var(--danger);
+    }
 
-  .text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
+    .text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
 
-  .title {
-    font-size: 13.5px;
-  }
+    .title {
+      font-size: 13.5px;
+    }
 
-  .mine .title {
-    font-weight: 600;
-  }
+    .mine .title {
+      font-weight: 600;
+    }
 
-  .desc,
-  .inh {
-    font-size: 12px;
-  }
+    .desc,
+    .inh {
+      font-size: 12px;
+    }
 
-  .desc {
-    color: var(--mut);
-  }
+    .desc {
+      color: var(--mut);
+    }
 
-  .inh {
-    color: var(--dim);
-  }
+    .inh {
+      color: var(--dim);
+    }
 
-  .error {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--danger);
-    font-size: 12.5px;
-  }
+    .error {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--danger);
+      font-size: 12.5px;
+    }
 
-  .error:empty {
-    display: none;
-  }
+    .error:empty {
+      display: none;
+    }
 
-  .control {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 10px;
-  }
+    .control {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+    }
 
-  .name .fld {
-    width: 240px;
-  }
+    .name .fld {
+      width: 240px;
+    }
 
-  :global(.sel.dest) {
-    width: 220px;
-  }
+    :global(.sel.dest) {
+      width: 220px;
+    }
 
-  .grp {
-    margin: 16px 0 2px;
-    font-size: 13.5px;
-    font-weight: 600;
-  }
+    .grp {
+      margin: 16px 0 2px;
+      font-size: 13.5px;
+      font-weight: 600;
+    }
 
-  .num {
-    width: 88px;
-    text-align: right;
-  }
+    .num {
+      width: 88px;
+      text-align: right;
+    }
 
-  .unit,
-  .state {
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .unit,
+    .state {
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .state {
-    min-width: 64px;
-    text-align: right;
-    color: var(--tx);
-  }
+    .state {
+      min-width: 64px;
+      text-align: right;
+      color: var(--tx);
+    }
 
-  .auto {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-left: 4px;
-    font-size: 13.5px;
-  }
+    .auto {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: 4px;
+      font-size: 13.5px;
+    }
 
-  .tracks {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 4px 14px;
-    max-width: 420px;
-  }
+    .tracks {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 4px 14px;
+      max-width: 420px;
+    }
 
-  .trk {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-  }
+    .trk {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+    }
 
-  .trk input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    accent-color: var(--acc);
-  }
+    .trk input {
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      accent-color: var(--acc);
+    }
 
-  .act {
-    min-width: 108px;
-    justify-content: center;
-  }
+    .act {
+      min-width: 108px;
+      justify-content: center;
+    }
 
-  .note,
-  .failed {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    margin: 10px 0 0;
-    padding: 8px 12px;
-    border-radius: 5px;
-    font-size: 12.5px;
-  }
+    .note,
+    .failed {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 10px 0 0;
+      padding: 8px 12px;
+      border-radius: 5px;
+      font-size: 12.5px;
+    }
 
-  .note {
-    color: var(--mut);
-    background: var(--card);
-    border: 1px solid var(--card-line);
-  }
+    .note {
+      color: var(--mut);
+      background: var(--card);
+      border: 1px solid var(--card-line);
+    }
 
-  .note :global(.ic),
-  .failed :global(.ic) {
-    margin-top: 1px;
-  }
+    .note :global(.ic),
+    .failed :global(.ic) {
+      margin-top: 1px;
+    }
 
-  .failed {
-    background: var(--danger-bg);
-    font-size: 13px;
-  }
+    .failed {
+      background: var(--danger-bg);
+      font-size: 13px;
+    }
 
-  .failed :global(.ic) {
-    color: var(--danger);
-  }
+    .failed :global(.ic) {
+      color: var(--danger);
+    }
 
-  .detail {
-    display: block;
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .detail {
+      display: block;
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-top: 12px;
-  }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+    }
 
-  .grow {
-    flex: 1;
-  }
+    .grow {
+      flex: 1;
+    }
 
-  .status {
-    color: var(--mut);
-    font-size: 12.5px;
-  }
+    .status {
+      color: var(--mut);
+      font-size: 12.5px;
+    }
 
-  .status.ok {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--ok);
-  }
+    .status.ok {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--ok);
+    }
 
-  fieldset {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-  }
+    fieldset {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      min-width: 0;
+    }
 
-  .status.danger,
-  .danger-text {
-    color: var(--danger);
+    .status.danger,
+    .danger-text {
+      color: var(--danger);
+    }
   }
 </style>

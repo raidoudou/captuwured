@@ -73,7 +73,7 @@
   <span class="unit">s</span>
   {#snippet below()}
     {#if warning}
-      <div class="warn" id="buffer-seconds-w"><Icon name="warn" size={14} />{warning}.</div>
+      <div class="warn" id="buffer-seconds-w" data-part="settings-warning"><Icon name="warn" size={14} />{warning}.</div>
     {/if}
   {/snippet}
 </Row>
@@ -120,13 +120,13 @@
   <Segmented id="codec" bind:value={form.codec} options={codecs} />
 </Row>
 
-<div class="tracks" role="group" aria-labelledby="tracks-t" aria-describedby="tracks-d">
-  <div class="tracks-head">
+<div class="tracks" role="group" aria-labelledby="tracks-t" aria-describedby="tracks-d" data-part="tracks">
+  <div class="tracks-head" data-part="tracks-header">
     <span class="title" id="tracks-t">{t('profile.field.tracks')}</span>
     <span class="desc" id="tracks-d">{t('settings.recording.tracks.description')}</span>
   </div>
   {#each form.tracks as track, i (track.track)}
-    <div class="trk">
+    <div class="trk" data-part="tracks-item">
       <span class="no">{t('settings.recording.tracks.number', { number: i + 1 })}</span>
       <label class="name" for="track-{track.track}">{trackTitle(track.track)}</label>
       <input type="checkbox" role="switch" class="tg" id="track-{track.track}" bind:checked={track.on} />
@@ -143,74 +143,76 @@
 </Row>
 
 <style>
-  .num {
-    width: 88px;
-    text-align: right;
-  }
+  @layer windows11 {
+    .num {
+      width: 88px;
+      text-align: right;
+    }
 
-  .unit,
-  .note {
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .unit,
+    .note {
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .auto {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-left: 8px;
-    font-size: 13.5px;
-  }
+    .auto {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: 8px;
+      font-size: 13.5px;
+    }
 
-  .warn {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 6px;
-    padding: 8px 12px;
-    background: var(--danger-bg);
-    border-radius: 5px;
-    font-size: 13px;
-  }
+    .warn {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 6px;
+      padding: 8px 12px;
+      background: var(--danger-bg);
+      border-radius: 5px;
+      font-size: 13px;
+    }
 
-  .warn :global(.ic) {
-    color: var(--danger);
-  }
+    .warn :global(.ic) {
+      color: var(--danger);
+    }
 
-  .tracks {
-    padding: 12px 18px 6px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 6px;
-    margin-bottom: 3px;
-  }
+    .tracks {
+      padding: 12px 18px 6px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: 6px;
+      margin-bottom: 3px;
+    }
 
-  .tracks-head {
-    display: flex;
-    flex-direction: column;
-    margin-bottom: 6px;
-  }
+    .tracks-head {
+      display: flex;
+      flex-direction: column;
+      margin-bottom: 6px;
+    }
 
-  .title {
-    font-size: 14px;
-  }
+    .title {
+      font-size: 14px;
+    }
 
-  .desc {
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .desc {
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .trk {
-    display: grid;
-    grid-template-columns: 70px 1fr auto;
-    align-items: center;
-    gap: 16px;
-    min-height: 44px;
-    border-top: 1px solid var(--line);
-  }
+    .trk {
+      display: grid;
+      grid-template-columns: 70px 1fr auto;
+      align-items: center;
+      gap: 16px;
+      min-height: 44px;
+      border-top: 1px solid var(--line);
+    }
 
-  .no {
-    color: var(--mut);
-    font-size: 12.5px;
+    .no {
+      color: var(--mut);
+      font-size: 12.5px;
+    }
   }
 </style>

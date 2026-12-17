@@ -169,6 +169,53 @@ pub(crate) fn addon_preview_response(state: &AppState, path: &str) -> Response<V
     response
 }
 
+/// A file of a style add-on: `/style/<id>@<version>/<file>`, a font or a
+/// picture its manifest names. The page of another origin reads the fonts:
+/// allowed to anyone (they are no secret).
+pub(crate) fn style_file_response(state: &AppState, path: &str) -> Response<Vec<u8>> {
+    let found = path.strip_prefix("/style/").and_then(|rest| {
+        let (key, file) = rest.split_once('/')?;
+        // The page asks `a b.png` as `a%20b.png`.
+        let file = &percent_decoded(file)?;
+        let kind = match file.rsplit_once('.')?.1 {
+            "woff2" => "font/woff2",
+            "png" => "image/png",
+            "webp" => "image/webp",
+            "txt" => "text/plain; charset=utf-8",
+            _ => return None,
+        };
+        Some((crate::commands::addons::style_file(state, key, file)?, kind))
+    });
+    let Some((bytes, kind)) = found else {
+        return empty(StatusCode::NOT_FOUND);
+    };
+    let mut response = Response::new(bytes);
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, kind.parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".parse().unwrap());
+    response
+}
+
+/// `text` with its `%XX` read back; `None` when that is not UTF-8 or a `%`
+/// is not followed by two hex digits.
+fn percent_decoded(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// The handler of the protocol: the request is queued for the pool, never
 /// served on the thread that received it. A cover, an exe icon or the
 /// preview of an add-on is a file read: served on a thread of its own.
@@ -183,6 +230,13 @@ pub fn handle(
         let (app, path) = (app.clone(), path.to_owned());
         crate::spawn("clipper-app-addon-preview", move || {
             responder.respond(addon_preview_response(&app.state::<AppState>(), &path));
+        });
+        return;
+    }
+    if path.starts_with("/style/") {
+        let (app, path) = (app.clone(), path.to_owned());
+        crate::spawn("clipper-app-style-file", move || {
+            responder.respond(style_file_response(&app.state::<AppState>(), &path));
         });
         return;
     }

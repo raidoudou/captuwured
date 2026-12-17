@@ -62,15 +62,16 @@
   }
 </script>
 
-<div class="page">
-  <div class="ph">
-    <h1 class="display">{t('addons.store.title')}</h1>
-    <div class="tabs" role="tablist" aria-label={t('addons.store.title')} tabindex="-1" onkeydown={keydown}>
+<div class="page" data-part="store">
+  <div class="ph" data-part="addons-header">
+    <h1 class="display" data-part="addons-title">{t('addons.store.title')}</h1>
+    <div class="tabs" role="tablist" aria-label={t('addons.store.title')} tabindex="-1" onkeydown={keydown} data-part="store-tabs">
       {#each STORE_TABS as type (type)}
         <button
           id="store-tab-{type}"
           role="tab"
           class="tab"
+          data-part="store-tab"
           class:on={tab === type}
           aria-selected={tab === type}
           aria-controls="store-panel"
@@ -80,30 +81,31 @@
       {/each}
     </div>
   </div>
-  <div class="scroll" id="store-panel" role="tabpanel" aria-labelledby="store-tab-{tab}">
+  <div class="scroll" id="store-panel" role="tabpanel" aria-labelledby="store-tab-{tab}" data-part="addons-scroll">
     {#if loading}
-      <p class="state" role="status">{t('addons.store.loading')}</p>
+      <p class="state" role="status" data-part="addons-state">{t('addons.store.loading')}</p>
     {:else if failure}
-      <div class="state failed" role="alert">
+      <div class="state failed" role="alert" data-part="addons-state">
         <Icon name="cloud" size={48} />
         <p>{failure}</p>
         <button class="btn" onclick={load}><Icon name="retry" size={14} />{t('addons.store.retry')}</button>
       </div>
     {:else if content}
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
+      {#if error}<p class="error" role="alert" data-part="addons-error">{error}</p>{/if}
       {#if content.empty}
-        <p class="state">{content.empty}</p>
+        <p class="state" data-part="addons-state">{content.empty}</p>
       {:else}
-        <ul class="grid">
+        <ul class="grid" data-part="store-grid">
           {#each content.items as addon (addon.id)}
             {@const action = storeAction(addon)}
-            <li class="tile">
+            <li class="tile" data-part="store-tile">
               <AddonPreview src={addon.preview} type={addon.type} />
-              <span class="title">{addon.name}</span>
-              <span class="meta">{typeName(addon.type)} · v{addon.version} · {addon.author}</span>
-              <span class="desc">{addon.description}</span>
+              <span class="title" data-part="store-tile-name">{addon.name}</span>
+              <span class="meta" data-part="store-tile-meta">{typeName(addon.type)} · v{addon.version} · {addon.author}</span>
+              <span class="desc" data-part="store-tile-description">{addon.description}</span>
               <button
                 class="btn sm"
+                data-part="store-tile-action"
                 class:pri={action.primary}
                 disabled={action.disabled || (!!busy && busy !== addon.id)}
                 aria-busy={busy === addon.id}
@@ -119,138 +121,145 @@
 </div>
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
+  @layer base {
+    .scroll {
+      overflow: auto !important;
+    }
   }
 
-  .ph {
-    padding: 22px 32px 0;
-  }
+  @layer windows11 {
+    .page {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  h1 {
-    margin: 0;
-    font-size: 28px;
-    line-height: 36px;
-  }
+    .ph {
+      padding: 22px 32px 0;
+    }
 
-  .tabs {
-    display: flex;
-    gap: 4px;
-    margin-top: 14px;
-    border-bottom: 1px solid var(--line);
-  }
+    h1 {
+      margin: 0;
+      font-size: 28px;
+      line-height: 36px;
+    }
 
-  .tab {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    height: 36px;
-    padding: 0 14px;
-    border: 0;
-    background: transparent;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+    .tabs {
+      display: flex;
+      gap: 4px;
+      margin-top: 14px;
+      border-bottom: 1px solid var(--line);
+    }
 
-  .tab:hover {
-    color: var(--tx);
-  }
+    .tab {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      height: 36px;
+      padding: 0 14px;
+      border: 0;
+      background: transparent;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .tab.on {
-    color: var(--tx);
-    font-weight: 600;
-  }
+    .tab:hover {
+      color: var(--tx);
+    }
 
-  .tab.on::after {
-    content: '';
-    position: absolute;
-    left: 14px;
-    right: 14px;
-    bottom: -1px;
-    height: 3px;
-    border-radius: 2px;
-    background: var(--acc);
-  }
+    .tab.on {
+      color: var(--tx);
+      font-weight: 600;
+    }
 
-  .tab:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: -2px;
-    border-radius: 4px;
-  }
+    .tab.on::after {
+      content: '';
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: -1px;
+      height: 3px;
+      border-radius: 2px;
+      background: var(--acc);
+    }
 
-  .scroll {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 18px 32px 32px;
-  }
+    .tab:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: -2px;
+      border-radius: var(--radius-ctl);
+    }
 
-  .state {
-    margin: 48px 0 0;
-    color: var(--mut);
-    font-size: 13.5px;
-    text-align: center;
-  }
+    .scroll {
+      flex: 1;
+      min-height: 0;
+      padding: 18px 32px 32px;
+    }
 
-  .state.failed {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 12px;
-  }
+    .state {
+      margin: 48px 0 0;
+      color: var(--mut);
+      font-size: 13.5px;
+      text-align: center;
+    }
 
-  .state.failed p {
-    margin: 0;
-    max-width: 420px;
-    color: var(--tx);
-  }
+    .state.failed {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
 
-  .error {
-    margin: 0 0 12px;
-    color: var(--danger);
-    font-size: 13px;
-  }
+    .state.failed p {
+      margin: 0;
+      max-width: 420px;
+      color: var(--tx);
+    }
 
-  .grid {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: 12px;
-  }
+    .error {
+      margin: 0 0 12px;
+      color: var(--danger);
+      font-size: 13px;
+    }
 
-  .tile {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 12px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 6px;
-  }
+    .grid {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 12px;
+    }
 
-  .title {
-    margin-top: 6px;
-    font-size: 14px;
-    font-weight: 600;
-  }
+    .tile {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 12px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: 6px;
+    }
 
-  .meta,
-  .desc {
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .title {
+      margin-top: 6px;
+      font-size: 14px;
+      font-weight: 600;
+    }
 
-  .desc {
-    flex: 1;
-    margin-bottom: 8px;
-  }
+    .meta,
+    .desc {
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .tile .btn {
-    align-self: flex-start;
+    .desc {
+      flex: 1;
+      margin-bottom: 8px;
+    }
+
+    .tile .btn {
+      align-self: flex-start;
+    }
   }
 </style>

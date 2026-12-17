@@ -70,31 +70,37 @@
   onDestroy(() => unlisten.forEach((u) => u()))
 </script>
 
-<div class="stack" bind:this={stack}>
+<div class="stack" data-part="toast-stack" bind:this={stack}>
   {#each cards as card (card.id)}
-    <div class="slot" transition:fly={{ x: reducedMotion ? 0 : 40, duration: reducedMotion ? 0 : 180 }}>
+    <div class="slot" data-part="toast-slot" transition:fly={{ x: reducedMotion ? 0 : 40, duration: reducedMotion ? 0 : 180 }}>
       <ToastCard {card} {passive} ondismiss={dismiss} />
     </div>
   {/each}
 </div>
 
 <style>
-  :global(html.toast-page),
-  :global(html.toast-page body) {
-    background: transparent;
-    height: auto;
-    overflow: hidden;
+  /* The window is transparent and as tall as its cards (the core measures
+     the page): no style may change that. */
+  @layer base {
+    :global(html.toast-page),
+    :global(html.toast-page body) {
+      background: transparent !important;
+      height: auto !important;
+      overflow: hidden !important;
+    }
   }
 
-  /* Room for the shadow of the cards inside the window. */
-  .stack {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px;
-  }
+  @layer windows11 {
+    /* Room for the shadow of the cards inside the window. */
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px;
+    }
 
-  .stack:empty {
-    padding: 0;
+    .stack:empty {
+      padding: 0;
+    }
   }
 </style>

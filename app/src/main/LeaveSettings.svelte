@@ -29,13 +29,14 @@
 
 <dialog
   bind:this={dialog}
+  data-part="dialog"
   onclose={() => (leave ? onleave() : onclose())}
   aria-labelledby="leave-title"
   aria-describedby="leave-text"
 >
-  <h2 id="leave-title" class="display">{t('app.leave.title')}</h2>
-  <p id="leave-text">{text ?? t('app.leave.settings')}</p>
-  <div class="actions">
+  <h2 id="leave-title" class="display" data-part="dialog-title">{t('app.leave.title')}</h2>
+  <p id="leave-text" data-part="dialog-text">{text ?? t('app.leave.settings')}</p>
+  <div class="actions" data-part="dialog-actions">
     <button
       class="btn danger"
       onclick={() => {
@@ -48,36 +49,38 @@
 </dialog>
 
 <style>
-  dialog {
-    width: 420px;
-    padding: 22px 24px 20px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--dialog);
-    color: var(--tx);
-    box-shadow: var(--shadow-menu);
-  }
+  @layer windows11 {
+    dialog {
+      width: 420px;
+      padding: 22px 24px 20px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-dialog);
+      background: var(--dialog);
+      color: var(--tx);
+      box-shadow: var(--shadow-menu);
+    }
 
-  dialog::backdrop {
-    background: var(--backdrop);
-  }
+    dialog::backdrop {
+      background: var(--backdrop);
+    }
 
-  h2 {
-    margin: 0 0 8px;
-    font-size: 20px;
-    line-height: 28px;
-  }
+    h2 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  p {
-    margin: 0;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+    p {
+      margin: 0;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 20px;
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 20px;
+    }
   }
 </style>

@@ -16,10 +16,10 @@
   })
 </script>
 
-<dialog bind:this={dialog} onclose={onclose} aria-labelledby="delete-title" aria-describedby="delete-text">
-  <h2 id="delete-title" class="display">{tn('library.delete.title', count)}</h2>
-  <p id="delete-text">{t('library.delete.text')}</p>
-  <div class="actions">
+<dialog data-part="dialog" bind:this={dialog} onclose={onclose} aria-labelledby="delete-title" aria-describedby="delete-text">
+  <h2 data-part="dialog-title" id="delete-title" class="display">{tn('library.delete.title', count)}</h2>
+  <p data-part="dialog-text" id="delete-text">{t('library.delete.text')}</p>
+  <div class="actions" data-part="dialog-actions">
     <button
       class="btn danger"
       onclick={() => {
@@ -32,36 +32,38 @@
 </dialog>
 
 <style>
-  dialog {
-    width: 440px;
-    padding: 22px 24px 20px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--dialog);
-    color: var(--tx);
-    box-shadow: var(--shadow-menu);
-  }
+  @layer windows11 {
+    dialog {
+      width: 440px;
+      padding: 22px 24px 20px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-dialog);
+      background: var(--dialog);
+      color: var(--tx);
+      box-shadow: var(--shadow-menu);
+    }
 
-  dialog::backdrop {
-    background: var(--backdrop);
-  }
+    dialog::backdrop {
+      background: var(--backdrop);
+    }
 
-  h2 {
-    margin: 0 0 8px;
-    font-size: 20px;
-    line-height: 28px;
-  }
+    h2 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  p {
-    margin: 0;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+    p {
+      margin: 0;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 20px;
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 20px;
+    }
   }
 </style>

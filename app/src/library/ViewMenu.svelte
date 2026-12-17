@@ -62,18 +62,19 @@
 <svelte:window onpointerdown={outside} onblur={() => close()} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="view" bind:this={root} onkeydown={keydown}>
-  <button class="dd" aria-expanded={open} aria-controls="view-panel" title={t('library.view.button')} onclick={toggle}>
+<div class="view" data-part="view-menu" bind:this={root} onkeydown={keydown}>
+  <button class="dd" data-part="view-menu-button" aria-expanded={open} aria-controls="view-panel" title={t('library.view.button')} onclick={toggle}>
     <Icon name={icon(view)} size={14} />{current}<Icon name="chev" size={12} />
   </button>
   {#if open}
     <!-- A panel anchored to its button, not modal: Escape and a click elsewhere close it. -->
-    <div class="panel" id="view-panel" role="group" aria-label={t('library.view.title')}>
-      <div class="stops">
+    <div class="panel" data-part="view-menu-panel" id="view-panel" role="group" aria-label={t('library.view.title')}>
+      <div class="stops" data-part="view-menu-stops">
         {#each stops as stop (stop.label)}
           {@const at = toSlider(stop.to) / SLIDER_MAX}
           <button
             class="stop"
+            data-part="view-menu-stop"
             class:on={stop.label === current}
             style:top="calc({at} * (100% - 24px))"
             onclick={() => (view = stop.to)}
@@ -84,6 +85,7 @@
       </div>
       <input
         bind:this={slider}
+        data-part="view-menu-slider"
         type="range"
         min="0"
         max={SLIDER_MAX}
@@ -103,109 +105,123 @@
 </div>
 
 <style>
-  .view {
-    position: relative;
+  @layer base {
+    .view {
+      position: relative !important;
+    }
+
+    .panel {
+      position: absolute !important;
+    }
+
+    .stops {
+      position: relative !important;
+    }
+
+    .stop {
+      position: absolute !important;
+    }
   }
 
-  .dd {
-    height: 32px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 10px 0 12px;
-    background: var(--ctl);
-    color: var(--tx);
-    border: 1px solid var(--ctl-line);
-    border-top-color: var(--ctl-top);
-    border-bottom-color: var(--ctl-bottom);
-    border-radius: 4px;
-    font-size: 14px;
-    white-space: nowrap;
-  }
+  @layer windows11 {
 
-  .dd:hover,
-  .dd[aria-expanded='true'] {
-    background: var(--ctl-hover);
-  }
+    .dd {
+      height: 32px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 10px 0 12px;
+      background: var(--ctl);
+      color: var(--tx);
+      border: 1px solid var(--ctl-line);
+      border-top-color: var(--ctl-top);
+      border-bottom-color: var(--ctl-bottom);
+      border-radius: var(--radius-ctl);
+      font-size: 14px;
+      white-space: nowrap;
+    }
 
-  .dd:focus-visible,
-  .stop:focus-visible {
-    outline: 2px solid var(--tx);
-    outline-offset: 1px;
-  }
+    .dd:hover,
+    .dd[aria-expanded='true'] {
+      background: var(--ctl-hover);
+    }
 
-  .dd :global(.ic) {
-    color: var(--mut);
-  }
+    .dd:focus-visible,
+    .stop:focus-visible {
+      outline: 2px solid var(--tx);
+      outline-offset: 1px;
+    }
 
-  .panel {
-    position: absolute;
-    z-index: 10;
-    top: calc(100% + 6px);
-    right: 0;
-    display: flex;
-    gap: 10px;
-    padding: 12px 10px 12px 6px;
-    background: var(--menu);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    box-shadow: var(--shadow-menu);
-  }
+    .dd :global(.ic) {
+      color: var(--mut);
+    }
 
-  .stops {
-    position: relative;
-    width: 190px;
-    height: 240px;
-  }
+    .panel {
+      z-index: 10;
+      top: calc(100% + 6px);
+      right: 0;
+      display: flex;
+      gap: 10px;
+      padding: 12px 10px 12px 6px;
+      background: var(--menu);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-menu);
+    }
 
-  .stop {
-    position: absolute;
-    left: 0;
-    right: 0;
-    height: 24px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 8px;
-    border-radius: 4px;
-    color: var(--tx);
-    font-size: 13px;
-    white-space: nowrap;
-    text-align: left;
-  }
+    .stops {
+      width: 190px;
+      height: 240px;
+    }
 
-  .stop :global(.ic) {
-    color: var(--mut);
-  }
+    .stop {
+      left: 0;
+      right: 0;
+      height: 24px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 8px;
+      border-radius: var(--radius-ctl);
+      color: var(--tx);
+      font-size: 13px;
+      white-space: nowrap;
+      text-align: left;
+    }
 
-  .stop:hover,
-  .stop:focus-visible {
-    background: var(--hover);
-  }
+    .stop :global(.ic) {
+      color: var(--mut);
+    }
 
-  /* The current view: as the chosen entry of a Windows 11 list. */
-  .stop.on {
-    background: var(--selected);
-  }
+    .stop:hover,
+    .stop:focus-visible {
+      background: var(--hover);
+    }
 
-  .stop.on::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 50%;
-    height: 14px;
-    margin-top: -7px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--acc);
-  }
+    /* The current view: as the chosen entry of a Windows 11 list. */
+    .stop.on {
+      background: var(--selected);
+    }
 
-  input {
-    writing-mode: vertical-lr;
-    width: 20px;
-    height: 240px;
-    margin: 0;
-    accent-color: var(--acc);
-    cursor: pointer;
+    .stop.on::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 50%;
+      height: 14px;
+      margin-top: -7px;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--acc);
+    }
+
+    input {
+      writing-mode: vertical-lr;
+      width: 20px;
+      height: 240px;
+      margin: 0;
+      accent-color: var(--acc);
+      cursor: pointer;
+    }
   }
 </style>

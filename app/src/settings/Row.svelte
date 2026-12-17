@@ -28,76 +28,78 @@
   } = $props()
 </script>
 
-<div class="row" class:invalid={!!error} class:with-icon={!!icon}>
-  {#if icon}<span class="lead"><Icon name={icon} /></span>{/if}
-  <div class="text">
-    <label class="title" id="{id}-t" for={id}>{title}</label>
-    {#if description}<div class="desc" id="{id}-d">{description}</div>{/if}
-    <div class="error" id="{id}-e" aria-live="polite">
+<div class="row" class:invalid={!!error} class:with-icon={!!icon} data-part="setting-row">
+  {#if icon}<span class="lead" data-part="setting-icon"><Icon name={icon} /></span>{/if}
+  <div class="text" data-part="setting-text">
+    <label class="title" id="{id}-t" for={id} data-part="setting-title">{title}</label>
+    {#if description}<div class="desc" id="{id}-d" data-part="setting-description">{description}</div>{/if}
+    <div class="error" id="{id}-e" aria-live="polite" data-part="setting-error">
       {#if error}<Icon name="warn" size={13} />{error}{/if}
     </div>
   </div>
-  <div class="control">{@render children()}</div>
-  {#if below}<div class="below">{@render below()}</div>{/if}
+  <div class="control" data-part="setting-control">{@render children()}</div>
+  {#if below}<div class="below" data-part="setting-below">{@render below()}</div>{/if}
 </div>
 
 <style>
-  .row {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 4px 16px;
-    align-items: center;
-    min-height: 68px;
-    padding: 12px 16px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 4px;
-    margin-bottom: 4px;
-  }
+  @layer windows11 {
+    .row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 16px;
+      align-items: center;
+      min-height: 68px;
+      padding: 12px 16px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: var(--radius-ctl);
+      margin-bottom: 4px;
+    }
 
-  .row.with-icon {
-    grid-template-columns: auto 1fr auto;
-    column-gap: 16px;
-  }
+    .row.with-icon {
+      grid-template-columns: auto 1fr auto;
+      column-gap: 16px;
+    }
 
-  .lead {
-    display: flex;
-    padding-right: 4px;
-  }
+    .lead {
+      display: flex;
+      padding-right: 4px;
+    }
 
-  .with-icon .below {
-    grid-column: 2 / -1;
-  }
+    .with-icon .below {
+      grid-column: 2 / -1;
+    }
 
-  .row.invalid {
-    border-color: var(--danger);
-  }
+    .row.invalid {
+      border-color: var(--danger);
+    }
 
-  .title {
-    font-size: 14px;
-  }
+    .title {
+      font-size: 14px;
+    }
 
-  .desc {
-    color: var(--mut);
-    font-size: 12px;
-  }
+    .desc {
+      color: var(--mut);
+      font-size: 12px;
+    }
 
-  .error {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--danger);
-    font-size: 12.5px;
-  }
+    .error {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--danger);
+      font-size: 12.5px;
+    }
 
-  .control {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    justify-content: flex-end;
-  }
+    .control {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      justify-content: flex-end;
+    }
 
-  .below {
-    grid-column: 1 / -1;
+    .below {
+      grid-column: 1 / -1;
+    }
   }
 </style>

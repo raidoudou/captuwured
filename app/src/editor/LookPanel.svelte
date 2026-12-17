@@ -136,12 +136,12 @@
   }
 </script>
 
-<aside class="panel" aria-labelledby="look-t">
-  <h2 id="look-t" class="lbl">{t('editor.look.title')}</h2>
+<aside class="panel" data-part="look-panel" aria-labelledby="look-t">
+  <h2 id="look-t" class="lbl" data-part="look-panel-title">{t('editor.look.title')}</h2>
 
-  <div class="chips" role="group" aria-label={t('editor.look.looks')}>
+  <div class="chips" data-part="look-chips" role="group" aria-label={t('editor.look.looks')}>
     {#each [...builtins, ...own] as look (look.name)}
-      <button class="chip" class:on={look.name === lookName} aria-pressed={look.name === lookName} onclick={() => choose(look)}>
+      <button class="chip" data-part="look-chip" class:on={look.name === lookName} aria-pressed={look.name === lookName} onclick={() => choose(look)}>
         {look.label}
       </button>
     {/each}
@@ -159,7 +159,7 @@
   </div>
   {#if chosen && !chosen.builtin && confirming === chosen.name}
     {@const look = chosen}
-    <div class="confirm" role="group" aria-labelledby="look-del-t">
+    <div class="confirm" data-part="look-delete-confirm" role="group" aria-labelledby="look-del-t">
       <p id="look-del-t">{t('editor.look.delete_ask', { name: look.label })}</p>
       <div class="row">
         <button
@@ -174,15 +174,16 @@
     </div>
   {/if}
 
-  <div class="sliders">
+  <div class="sliders" data-part="look-sliders">
     {#each SLIDERS as meta (meta.key)}
       {@const value = valueOf(meta.key)}
       {@const label = t(`editor.look.slider.${meta.key}`)}
-      <div class="slider">
-        <label class="name" for="look-{meta.key}">{label}</label>
-        <span class="val">{valueText(meta, value)}</span>
+      <div class="slider" data-part="look-slider">
+        <label class="name" data-part="look-slider-name" for="look-{meta.key}">{label}</label>
+        <span class="val" data-part="look-slider-value">{valueText(meta, value)}</span>
         <button
           class="reset"
+          data-part="look-slider-reset"
           disabled={value === meta.neutral}
           aria-label={t('editor.look.reset', { name: label })}
           title={t('editor.look.reset', { name: label })}
@@ -193,6 +194,7 @@
         <input
           id="look-{meta.key}"
           class="range"
+          data-part="look-slider-range"
           type="range"
           min={meta.min}
           max={meta.max}
@@ -211,7 +213,7 @@
   </div>
 
   {#if naming}
-    <form class="save" onsubmit={save}>
+    <form class="save" data-part="look-save" onsubmit={save}>
       <label class="name" for="look-name">{t('editor.look.save_name')}</label>
       <input
         id="look-name"
@@ -242,173 +244,181 @@
 </aside>
 
 <style>
-  .panel {
-    width: 280px;
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 12px 14px;
-    border-radius: 7px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    overflow-y: auto;
-    min-height: 0;
+  /* The panel scrolls when taller than the image. */
+  @layer base {
+    .panel {
+      overflow-y: auto !important;
+    }
   }
 
-  .lbl {
-    margin: 0;
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    color: var(--dim);
-    text-transform: uppercase;
-  }
+  @layer windows11 {
+    .panel {
+      width: 280px;
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 7px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      min-height: 0;
+    }
 
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+    .lbl {
+      margin: 0;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--dim);
+      text-transform: uppercase;
+    }
 
-  .chip {
-    height: 28px;
-    padding: 0 12px;
-    border-radius: 14px;
-    background: var(--sub);
-    border: 1px solid var(--line);
-    font-size: 12.5px;
-    white-space: nowrap;
-  }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
 
-  .chip:hover {
-    background: var(--hover);
-  }
+    .chip {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 14px;
+      background: var(--sub);
+      border: 1px solid var(--line);
+      font-size: 12.5px;
+      white-space: nowrap;
+    }
 
-  .chip.on {
-    background: var(--acc);
-    border-color: transparent;
-    color: var(--on-acc);
-    font-weight: 600;
-  }
+    .chip:hover {
+      background: var(--hover);
+    }
 
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+    .chip.on {
+      background: var(--acc);
+      border-color: transparent;
+      color: var(--on-acc);
+      font-weight: 600;
+    }
 
-  .btn.sm {
-    height: 28px;
-    padding: 0 10px;
-    gap: 6px;
-    font-size: 12.5px;
-  }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
 
-  .save-open {
-    align-self: flex-start;
-  }
+    .btn.sm {
+      height: 28px;
+      padding: 0 10px;
+      gap: 6px;
+      font-size: 12.5px;
+    }
 
-  .sliders {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding-top: 4px;
-    border-top: 1px solid var(--line);
-  }
+    .save-open {
+      align-self: flex-start;
+    }
 
-  .slider {
-    display: grid;
-    grid-template-columns: 1fr auto 22px;
-    align-items: center;
-    gap: 0 6px;
-    padding-top: 4px;
-  }
+    .sliders {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 4px;
+      border-top: 1px solid var(--line);
+    }
 
-  .name {
-    font-size: 12.5px;
-  }
+    .slider {
+      display: grid;
+      grid-template-columns: 1fr auto 22px;
+      align-items: center;
+      gap: 0 6px;
+      padding-top: 4px;
+    }
 
-  .val {
-    font-size: 11.5px;
-    color: var(--mut);
-    white-space: nowrap;
-  }
+    .name {
+      font-size: 12.5px;
+    }
 
-  .reset {
-    width: 22px;
-    height: 22px;
-    border-radius: 4px;
-    display: grid;
-    place-items: center;
-    color: var(--mut);
-  }
+    .val {
+      font-size: 11.5px;
+      color: var(--mut);
+      white-space: nowrap;
+    }
 
-  .reset:hover:not(:disabled) {
-    background: var(--hover);
-    color: var(--tx);
-  }
+    .reset {
+      width: 22px;
+      height: 22px;
+      border-radius: var(--radius-ctl);
+      display: grid;
+      place-items: center;
+      color: var(--mut);
+    }
 
-  .reset:disabled {
-    opacity: 0.35;
-    cursor: default;
-  }
+    .reset:hover:not(:disabled) {
+      background: var(--hover);
+      color: var(--tx);
+    }
 
-  .range {
-    grid-column: 1 / -1;
-    appearance: none;
-    width: 100%;
-    height: 16px;
-    margin: 0;
-    background: transparent;
-    cursor: pointer;
-  }
+    .reset:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
 
-  .range::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 2px;
-    background: linear-gradient(
-      to right,
-      var(--line-strong) var(--a),
-      var(--acc) var(--a) var(--b),
-      var(--line-strong) var(--b)
-    );
-  }
+    .range {
+      grid-column: 1 / -1;
+      appearance: none;
+      width: 100%;
+      height: 16px;
+      margin: 0;
+      background: transparent;
+      cursor: pointer;
+    }
 
-  .range::-webkit-slider-thumb {
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    margin-top: -6px;
-    border-radius: 50%;
-    background: var(--acc);
-    border: 4px solid var(--card);
-    box-shadow: 0 0 0 1px var(--line-strong);
-  }
+    .range::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 2px;
+      background: linear-gradient(
+        to right,
+        var(--line-strong) var(--a),
+        var(--acc) var(--a) var(--b),
+        var(--line-strong) var(--b)
+      );
+    }
 
-  .range:focus-visible {
-    outline-offset: 2px;
-  }
+    .range::-webkit-slider-thumb {
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      margin-top: -6px;
+      border-radius: 50%;
+      background: var(--acc);
+      border: 4px solid var(--card);
+      box-shadow: 0 0 0 1px var(--line-strong);
+    }
 
-  .confirm p {
-    margin: 0 0 6px;
-    font-size: 12.5px;
-  }
+    .range:focus-visible {
+      outline-offset: 2px;
+    }
 
-  .save {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
+    .confirm p {
+      margin: 0 0 6px;
+      font-size: 12.5px;
+    }
 
-  .save .fld {
-    height: 30px;
-    font-size: 13px;
-  }
+    .save {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
 
-  .error {
-    margin: 0;
-    font-size: 12px;
-    color: var(--danger);
+    .save .fld {
+      height: 30px;
+      font-size: 13px;
+    }
+
+    .error {
+      margin: 0;
+      font-size: 12px;
+      color: var(--danger);
+    }
   }
 </style>

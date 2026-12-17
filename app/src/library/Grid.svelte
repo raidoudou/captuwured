@@ -125,41 +125,42 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   class="scroll"
+  data-part="media-scroll"
   data-near-root
   bind:this={scroller}
   style:--card-size="{view.size}px"
   onclick={(e) => e.target === e.currentTarget && onclear()}
 >
   {#if view.mode === 'details'}
-    <div class="heads">
+    <div class="heads" data-part="media-columns">
       <span></span><span></span>
       {#each columnList as column (column.label)}
         {#if column.key}
           {@const key = column.key}
           {@const way = columnSort(sort, key)}
-          <button class="head" class:on={way !== 'none'} title={sortTitle(key)} onclick={() => onsort(sortByColumn(sort, key))}
+          <button class="head" data-part="media-column" class:on={way !== 'none'} title={sortTitle(key)} onclick={() => onsort(sortByColumn(sort, key))}
             >{column.label}{#if way !== 'none'}<Icon name={way === 'ascending' ? 'chevu' : 'chev'} size={12} /><span class="sr"
                 >, {way === 'ascending' ? t('library.column.ascending') : t('library.column.descending')}</span
               >{/if}</button
           >
         {:else}
-          <span class="head opt">{column.label}</span>
+          <span class="head opt" data-part="media-column">{column.label}</span>
         {/if}
       {/each}
       <span></span>
     </div>
   {/if}
   {#each groups as group (group.game)}
-    <section>
-      <h2 class="gh">
-        <button class="fold" aria-expanded={!folded.has(group.game)} onclick={() => onfold(group.game)}>
+    <section data-part="media-group">
+      <h2 class="gh" data-part="media-group-header">
+        <button class="fold" data-part="media-group-toggle" aria-expanded={!folded.has(group.game)} onclick={() => onfold(group.game)}>
           <Icon name={folded.has(group.game) ? 'chevr' : 'chev'} size={14} />
-          <span class="display">{gameLabel(group.game)}</span>
+          <span class="display" data-part="media-group-title">{gameLabel(group.game)}</span>
         </button>
-        <span class="meta">{tn('library.item_count', group.count)}, {formatBytes(group.bytes)}</span>
+        <span class="meta" data-part="media-group-meta">{tn('library.item_count', group.count)}, {formatBytes(group.bytes)}</span>
         {#if onprofile}
           {@const profileOf = t('library.group.profile_of', { game: gameLabel(group.game) })}
-          <button class="btn ghost prof" aria-label={profileOf} title={profileOf} onclick={() => onprofile(group.game)}
+          <button class="btn ghost prof" data-part="media-group-profile" aria-label={profileOf} title={profileOf} onclick={() => onprofile(group.game)}
             ><Icon name="gear" size={14} />{t('library.group.profile')}</button
           >
         {/if}
@@ -168,7 +169,7 @@
         <!-- A click beside the cards clears the selection (Escape does it from the keyboard). -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
         {#if view.mode === 'grid'}
-          <div class="grid" role="group" aria-label={gameLabel(group.game)} onclick={(e) => e.target === e.currentTarget && onclear()}>
+          <div class="grid" data-part="media-grid" role="group" aria-label={gameLabel(group.game)} onclick={(e) => e.target === e.currentTarget && onclear()}>
             {#each group.items as item (item.id)}
               <MediaCard
                 {item}
@@ -184,7 +185,7 @@
             {/each}
           </div>
         {:else}
-          <div class="rows" role="group" aria-label={gameLabel(group.game)}>
+          <div class="rows" data-part="media-list" role="group" aria-label={gameLabel(group.game)}>
             {#each group.items as item (item.id)}
               <MediaRow
                 {item}
@@ -207,150 +208,157 @@
 </div>
 
 <style>
-  .scroll {
-    flex: 1;
-    overflow: auto;
-    padding: 0 32px 32px;
-    min-height: 0;
+  @layer base {
+    .scroll {
+      overflow: auto !important;
+    }
   }
 
-  .gh {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 0;
-    padding: 18px 0 10px;
-    font-weight: 400;
-  }
+  @layer windows11 {
+    .scroll {
+      flex: 1;
+      padding: 0 32px 32px;
+      min-height: 0;
+    }
 
-  .fold {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 6px 0 2px;
-    margin-left: -2px;
-    border-radius: 5px;
-  }
+    .gh {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0;
+      padding: 18px 0 10px;
+      font-weight: 400;
+    }
 
-  .fold:hover,
-  .fold:focus-visible {
-    background: var(--hover);
-  }
+    .fold {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 6px 0 2px;
+      margin-left: -2px;
+      border-radius: 5px;
+    }
 
-  .fold :global(.ic) {
-    color: var(--mut);
-  }
+    .fold:hover,
+    .fold:focus-visible {
+      background: var(--hover);
+    }
 
-  .fold .display {
-    font-size: 20px;
-    line-height: 28px;
-  }
+    .fold :global(.ic) {
+      color: var(--mut);
+    }
 
-  .meta {
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .fold .display {
+      font-size: 20px;
+      line-height: 28px;
+    }
 
-  .prof {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 8px;
-    font-size: 13px;
-  }
+    .meta {
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .prof :global(.ic) {
-    color: var(--mut);
-  }
+    .prof {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 8px;
+      font-size: 13px;
+    }
 
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(var(--card-size), 100%), 1fr));
-    gap: 12px;
-  }
+    .prof :global(.ic) {
+      color: var(--mut);
+    }
 
-  .rows {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(var(--card-size), 100%), 1fr));
+      gap: 12px;
+    }
 
-  /* The columns of the details, shared by the headers and the rows; when
-     narrow, without the resolution and the share. */
-  .scroll {
-    container-type: inline-size;
-  }
+    .rows {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
 
-  .heads,
-  .rows {
-    --details-columns: 28px 48px minmax(160px, 1fr) minmax(0, 150px) minmax(0, 64px) minmax(0, 92px) minmax(0, 80px)
-      minmax(0, 96px) 36px;
-  }
+    /* The columns of the details, shared by the headers and the rows; when
+       narrow, without the resolution and the share. */
+    .scroll {
+      container-type: inline-size;
+    }
 
-  @container (max-width: 760px) {
     .heads,
     .rows {
-      --details-columns: 28px 48px minmax(100px, 1fr) minmax(0, 140px) minmax(0, 56px) minmax(0, 72px) 36px;
+      --details-columns: 28px 48px minmax(160px, 1fr) minmax(0, 150px) minmax(0, 64px) minmax(0, 92px) minmax(0, 80px)
+        minmax(0, 96px) 36px;
     }
 
-    .heads .opt,
-    .rows :global(.opt) {
-      display: none;
+    @container (max-width: 760px) {
+      .heads,
+      .rows {
+        --details-columns: 28px 48px minmax(100px, 1fr) minmax(0, 140px) minmax(0, 56px) minmax(0, 72px) 36px;
+      }
+
+      .heads .opt,
+      .rows :global(.opt) {
+        display: none;
+      }
     }
-  }
 
-  .heads {
-    position: sticky;
-    top: 0;
-    z-index: 3;
-    display: grid;
-    grid-template-columns: var(--details-columns);
-    gap: 0 10px;
-    align-items: center;
-    height: 34px;
-    margin: 0 -32px;
-    padding: 0 36px 0 38px;
-    background: var(--main);
-    border-bottom: 1px solid var(--line);
-  }
+    .heads {
+      position: sticky;
+      top: 0;
+      z-index: 3;
+      display: grid;
+      grid-template-columns: var(--details-columns);
+      gap: 0 10px;
+      align-items: center;
+      height: 34px;
+      margin: 0 -32px;
+      padding: 0 36px 0 38px;
+      background: var(--main);
+      border-bottom: 1px solid var(--line);
+    }
 
-  .head {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-    height: 26px;
-    padding: 0;
-    color: var(--mut);
-    font-size: 12.5px;
-    font-weight: 600;
-    text-align: left;
-    white-space: nowrap;
-    overflow: hidden;
-  }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      height: 26px;
+      padding: 0;
+      color: var(--mut);
+      font-size: 12.5px;
+      font-weight: 600;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+    }
 
-  button.head:hover,
-  button.head:focus-visible {
-    color: var(--tx);
-  }
+    button.head:hover,
+    button.head:focus-visible {
+      color: var(--tx);
+    }
 
-  button.head:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 2px;
-    border-radius: 3px;
-  }
+    button.head:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
 
-  .head.on {
-    color: var(--tx);
-  }
+    .head.on {
+      color: var(--tx);
+    }
 
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+    .sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
 </style>

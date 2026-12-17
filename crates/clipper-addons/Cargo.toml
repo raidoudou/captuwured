@@ -11,6 +11,7 @@ sign = ["dep:minisign"]
 
 [dependencies]
 clipper-upload = { path = "../clipper-upload" }
+cssparser = "0.38.0"
 minisign = { workspace = true, optional = true }
 minisign-verify.workspace = true
 png.workspace = true

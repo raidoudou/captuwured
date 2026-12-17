@@ -35,25 +35,26 @@
   }
 </script>
 
-<div class="gh">
-  <button class="back" onclick={onback}><Icon name="back" size={14} />{t('games.title')}</button>
-  <div class="who">
+<div class="gh" data-part="game-page">
+  <button class="back" data-part="game-back" onclick={onback}><Icon name="back" size={14} />{t('games.title')}</button>
+  <div class="who" data-part="game-identity">
     <GameIcon icon={tile.icon} name={gameLabel(tile.game)} size={56} />
-    <div class="text">
-      <h1 class="display">{gameLabel(tile.game)}</h1>
-      <p class="meta">
+    <div class="text" data-part="game-heading">
+      <h1 class="display" data-part="game-title">{gameLabel(tile.game)}</h1>
+      <p class="meta" data-part="game-meta">
         {tn('library.item_count', tile.count)} · {formatBytes(tile.bytes)}{#if tile.exe}{' · '}<span
-            class="exe">{tile.exe}</span
+            class="exe" data-part="game-exe">{tile.exe}</span
           >{/if}
       </p>
     </div>
   </div>
-  <div class="tabs" role="tablist" aria-label={t('games.tab.list')} tabindex="-1" onkeydown={keydown}>
+  <div class="tabs" data-part="game-tabs" role="tablist" aria-label={t('games.tab.list')} tabindex="-1" onkeydown={keydown}>
     {#each TABS as entry (entry.id)}
       <button
         id="game-tab-{entry.id}"
         role="tab"
         class="tab"
+        data-part="game-tab"
         class:on={tab === entry.id}
         aria-selected={tab === entry.id}
         tabindex={tab === entry.id ? 0 : -1}
@@ -64,104 +65,106 @@
 </div>
 
 <style>
-  .gh {
-    padding: 14px 32px 0;
-  }
+  @layer windows11 {
+    .gh {
+      padding: 14px 32px 0;
+    }
 
-  .back {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 28px;
-    padding: 0 8px 0 4px;
-    margin-left: -4px;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .back {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 8px 0 4px;
+      margin-left: -4px;
+      border: 0;
+      border-radius: var(--radius-ctl);
+      background: transparent;
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .back:hover,
-  .back:focus-visible {
-    background: var(--sub);
-    color: var(--tx);
-  }
+    .back:hover,
+    .back:focus-visible {
+      background: var(--sub);
+      color: var(--tx);
+    }
 
-  .who {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    margin-top: 8px;
-  }
+    .who {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-top: 8px;
+    }
 
-  .text {
-    min-width: 0;
-  }
+    .text {
+      min-width: 0;
+    }
 
-  h1 {
-    margin: 0;
-    font-size: 28px;
-    line-height: 36px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    h1 {
+      margin: 0;
+      font-size: 28px;
+      line-height: 36px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .meta {
-    margin: 2px 0 0;
-    color: var(--mut);
-    font-size: 13px;
-  }
+    .meta {
+      margin: 2px 0 0;
+      color: var(--mut);
+      font-size: 13px;
+    }
 
-  .exe {
-    font-family: Consolas, 'Cascadia Mono', monospace;
-    font-size: 12.5px;
-  }
+    .exe {
+      font-family: Consolas, 'Cascadia Mono', monospace;
+      font-size: 12.5px;
+    }
 
-  .tabs {
-    display: flex;
-    gap: 4px;
-    margin-top: 14px;
-    border-bottom: 1px solid var(--line);
-  }
+    .tabs {
+      display: flex;
+      gap: 4px;
+      margin-top: 14px;
+      border-bottom: 1px solid var(--line);
+    }
 
-  .tab {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 36px;
-    padding: 0 14px;
-    border: 0;
-    background: transparent;
-    color: var(--mut);
-    font-size: 13.5px;
-  }
+    .tab {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 14px;
+      border: 0;
+      background: transparent;
+      color: var(--mut);
+      font-size: 13.5px;
+    }
 
-  .tab:hover {
-    color: var(--tx);
-  }
+    .tab:hover {
+      color: var(--tx);
+    }
 
-  .tab.on {
-    color: var(--tx);
-    font-weight: 600;
-  }
+    .tab.on {
+      color: var(--tx);
+      font-weight: 600;
+    }
 
-  .tab.on::after {
-    content: '';
-    position: absolute;
-    left: 14px;
-    right: 14px;
-    bottom: -1px;
-    height: 3px;
-    border-radius: 2px;
-    background: var(--acc);
-  }
+    .tab.on::after {
+      content: '';
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: -1px;
+      height: 3px;
+      border-radius: 2px;
+      background: var(--acc);
+    }
 
-  .tab:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: -2px;
-    border-radius: 4px;
+    .tab:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: -2px;
+      border-radius: var(--radius-ctl);
+    }
   }
 </style>

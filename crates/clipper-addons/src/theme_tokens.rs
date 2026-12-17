@@ -23,7 +23,7 @@ pub const REQUIRED_TOKENS: [&str; 13] = [
 ];
 
 /// Every token a theme may set (kept in step with theme.css by a test).
-pub const ALLOWED_TOKENS: [&str; 35] = [
+pub const ALLOWED_TOKENS: [&str; 38] = [
     "--mica",
     "--main",
     "--card",
@@ -59,6 +59,9 @@ pub const ALLOWED_TOKENS: [&str; 35] = [
     "--on-close",
     "--menu",
     "--backdrop",
+    "--title-bar",
+    "--on-title-bar",
+    "--desktop",
 ];
 
 /// Whether a theme add-on may set `name`.
@@ -139,6 +142,14 @@ mod tests {
         }
         for name in REQUIRED_TOKENS {
             assert!(allowed_token(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn chrome_tokens_are_optional() {
+        for name in ["--title-bar", "--on-title-bar", "--desktop"] {
+            assert!(allowed_token(name), "{name}");
+            assert!(!REQUIRED_TOKENS.contains(&name), "{name}");
         }
     }
 

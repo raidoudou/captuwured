@@ -43,9 +43,9 @@
   }
 </script>
 
-<section class="move" aria-labelledby="move-t">
+<section class="move" aria-labelledby="move-t" data-part="library-move">
   {#if !report}
-    <div class="head">
+    <div class="head" data-part="library-move-header">
       <Icon name="folder" />
       <h2 id="move-t">{t('settings.move.title')}</h2>
       <span class="count"
@@ -56,6 +56,7 @@
     </div>
     <div
       class="bar"
+      data-part="library-move-progress"
       role="progressbar"
       aria-labelledby="move-t"
       aria-valuemin="0"
@@ -69,7 +70,7 @@
     {/if}
     <p class="note">{t('settings.move.note')}</p>
   {:else}
-    <div class="head" class:failed={report.failed.length > 0 || report.source_kept.length > 0}>
+    <div class="head" class:failed={report.failed.length > 0 || report.source_kept.length > 0} data-part="library-move-header">
       <Icon name={report.failed.length || report.source_kept.length ? 'warn' : 'check'} />
       <h2 id="move-t">
         {tn('settings.move.moved', report.moved.length)}{report.failed.length
@@ -82,7 +83,7 @@
       <p class="sub">
         {from ? t('settings.move.left_in', { folder: from }) : t('settings.move.left_in_unknown')}
       </p>
-      <ul>
+      <ul data-part="library-move-list">
         {#each report.failed as [path, reason] (path)}
           <li>
             <span class="name" title={path}>{fileName(path)}</span>{t('common.colon')}<span class="reason">{reason}</span>
@@ -92,12 +93,12 @@
     {/if}
     {#if report.source_kept.length}
       <p class="sub">{t('settings.move.kept')}</p>
-      <ul>
+      <ul data-part="library-move-list">
         {#each report.source_kept as path (path)}<li><span class="name">{path}</span></li>{/each}
       </ul>
     {/if}
     {#if report.failed.length}
-      <div class="actions">
+      <div class="actions" data-part="library-move-actions">
         <button class="btn" onclick={revealOld}><Icon name="folder" size={14} />{t('settings.move.open_old')}</button>
         <span class="err" aria-live="polite">{revealError ?? ''}</span>
       </div>
@@ -111,102 +112,109 @@
 </section>
 
 <style>
-  .move {
-    margin: 8px 32px 0;
-    padding: 12px 16px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    border-radius: 6px;
-    box-shadow: var(--shadow);
-    font-size: 13.5px;
+  @layer base {
+    ul {
+      overflow: auto !important;
+    }
   }
 
-  .head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
+  @layer windows11 {
+    .move {
+      margin: 8px 32px 0;
+      padding: 12px 16px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      border-radius: 6px;
+      box-shadow: var(--shadow);
+      font-size: 13.5px;
+    }
 
-  .head > :global(.ic) {
-    color: var(--acc);
-  }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
 
-  .head.failed > :global(.ic) {
-    color: var(--danger);
-  }
+    .head > :global(.ic) {
+      color: var(--acc);
+    }
 
-  h2 {
-    flex: 1;
-    margin: 0;
-    font-size: 14px;
-    font-weight: 600;
-  }
+    .head.failed > :global(.ic) {
+      color: var(--danger);
+    }
 
-  .count {
-    color: var(--mut);
-  }
+    h2 {
+      flex: 1;
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
 
-  .bar {
-    height: 4px;
-    margin: 10px 0 6px;
-    border-radius: 2px;
-    background: var(--line-strong);
-    overflow: hidden;
-  }
+    .count {
+      color: var(--mut);
+    }
 
-  .bar i {
-    display: block;
-    height: 100%;
-    background: var(--acc);
-  }
+    .bar {
+      height: 4px;
+      margin: 10px 0 6px;
+      border-radius: 2px;
+      background: var(--line-strong);
+      overflow: hidden;
+    }
 
-  p {
-    margin: 0;
-  }
+    .bar i {
+      display: block;
+      height: 100%;
+      background: var(--acc);
+    }
 
-  .current {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    p {
+      margin: 0;
+    }
 
-  .note,
-  .reason {
-    color: var(--mut);
-    font-size: 12.5px;
-  }
+    .current {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .sub {
-    margin-top: 8px;
-  }
+    .note,
+    .reason {
+      color: var(--mut);
+      font-size: 12.5px;
+    }
 
-  ul {
-    margin: 4px 0 0;
-    padding-left: 18px;
-    max-height: 160px;
-    overflow: auto;
-  }
+    .sub {
+      margin-top: 8px;
+    }
 
-  .name {
-    font-weight: 600;
-    word-break: break-all;
-  }
+    ul {
+      margin: 4px 0 0;
+      padding-left: 18px;
+      max-height: 160px;
+    }
 
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-top: 10px;
-  }
+    .name {
+      font-weight: 600;
+      word-break: break-all;
+    }
 
-  .err {
-    color: var(--danger);
-    font-size: 12.5px;
-  }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 10px;
+    }
 
-  .close {
-    height: 24px;
-    padding: 0 6px;
-    color: var(--mut);
+    .err {
+      color: var(--danger);
+      font-size: 12.5px;
+    }
+
+    .close {
+      height: 24px;
+      padding: 0 6px;
+      color: var(--mut);
+    }
   }
 </style>

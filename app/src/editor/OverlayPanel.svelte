@@ -104,10 +104,10 @@
   }
 </script>
 
-<aside class="panel" aria-labelledby="{uid}-t">
-  <h2 id="{uid}-t" class="lbl">{t('editor.overlay.title')}</h2>
+<aside class="panel" data-part="overlay-panel" aria-labelledby="{uid}-t">
+  <h2 id="{uid}-t" class="lbl" data-part="overlay-panel-title">{t('editor.overlay.title')}</h2>
 
-  <div class="row" role="group" aria-label={t('editor.overlay.adds')}>
+  <div class="row" data-part="overlay-adds" role="group" aria-label={t('editor.overlay.adds')}>
     <button class="btn sm" disabled={full} onclick={() => add(newText())}>
       <Icon name="plus" size={14} />{t('editor.overlay.add_text')}
     </button>
@@ -124,9 +124,9 @@
   {#if edit.overlays.length === 0}
     <p class="hint">{t('editor.overlay.empty')}</p>
   {:else}
-    <div class="list" role="group" aria-label={t('editor.overlay.list')}>
+    <div class="list" data-part="overlay-list" role="group" aria-label={t('editor.overlay.list')}>
       {#each edit.overlays as overlay, i (i)}
-        <button class="item" class:on={selected === i} aria-pressed={selected === i} onclick={() => onselect(selected === i ? null : i)}>
+        <button class="item" data-part="overlay-item" class:on={selected === i} aria-pressed={selected === i} onclick={() => onselect(selected === i ? null : i)}>
           <Icon name={overlay.content.kind === 'image' ? 'image' : overlay.content.kind === 'game_date' ? 'game' : 'rename'} size={14} />
           <span class="name">{nameOf(overlay)}</span>
         </button>
@@ -137,7 +137,7 @@
   {#if chosen && selected !== null}
     {@const index = selected}
     {@const content = chosen.content}
-    <div class="settings">
+    <div class="settings" data-part="overlay-settings">
       {#if content.kind === 'text'}
         <label class="name" for="{uid}-text">{t('editor.overlay.text')}</label>
         <input
@@ -179,11 +179,12 @@
           </button>
         </div>
         <span class="name" id="{uid}-color">{t('editor.overlay.color')}</span>
-        <div class="swatches" role="radiogroup" aria-labelledby="{uid}-color">
+        <div class="swatches" data-part="overlay-swatches" role="radiogroup" aria-labelledby="{uid}-color">
           {#each colours as swatch (swatch.key)}
             {@const on = content.color.toUpperCase() === swatch.color.toUpperCase()}
             <button
               class="swatch"
+              data-part="overlay-swatch"
               class:on
               role="radio"
               aria-checked={on}
@@ -195,7 +196,7 @@
           {/each}
         </div>
       {/if}
-      <div class="slider">
+      <div class="slider" data-part="overlay-opacity">
         <label class="name" for="{uid}-opacity">{t('editor.overlay.opacity')}</label>
         <span class="val">{formatNumber(chosen.opacity, { style: 'percent' })}</span>
         <input
@@ -213,7 +214,7 @@
       </div>
       <!-- Undone by « Undo », as every change of the edit: no confirmation. -->
       <!-- ui-craft-detect-ignore-next-line -->
-      <button class="btn sm del" onclick={() => remove(index)}>
+      <button class="btn sm del" data-part="overlay-delete" onclick={() => remove(index)}>
         <Icon name="trash" size={14} />{t('editor.overlay.delete')}
       </button>
     </div>
@@ -221,199 +222,207 @@
 </aside>
 
 <style>
-  .panel {
-    width: 280px;
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 12px 14px;
-    border-radius: 7px;
-    background: var(--card);
-    border: 1px solid var(--card-line);
-    overflow-y: auto;
-    min-height: 0;
+  /* The panel scrolls when taller than the image. */
+  @layer base {
+    .panel {
+      overflow-y: auto !important;
+    }
   }
 
-  .lbl {
-    margin: 0;
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    color: var(--dim);
-    text-transform: uppercase;
-  }
+  @layer windows11 {
+    .panel {
+      width: 280px;
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 7px;
+      background: var(--card);
+      border: 1px solid var(--card-line);
+      min-height: 0;
+    }
 
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+    .lbl {
+      margin: 0;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--dim);
+      text-transform: uppercase;
+    }
 
-  .btn.sm {
-    height: 28px;
-    padding: 0 10px;
-    gap: 6px;
-    font-size: 12.5px;
-  }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
 
-  .btn.sm.on {
-    background: var(--acc-bg);
-    border-color: transparent;
-    color: var(--acc);
-  }
+    .btn.sm {
+      height: 28px;
+      padding: 0 10px;
+      gap: 6px;
+      font-size: 12.5px;
+    }
 
-  .hint {
-    margin: 0;
-    font-size: 12px;
-    color: var(--dim);
-  }
+    .btn.sm.on {
+      background: var(--acc-bg);
+      border-color: transparent;
+      color: var(--acc);
+    }
 
-  .error {
-    margin: 0;
-    font-size: 12px;
-    color: var(--danger);
-  }
+    .hint {
+      margin: 0;
+      font-size: 12px;
+      color: var(--dim);
+    }
 
-  .list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
+    .error {
+      margin: 0;
+      font-size: 12px;
+      color: var(--danger);
+    }
 
-  .item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 32px;
-    padding: 0 8px;
-    border-radius: 4px;
-    font-size: 12.5px;
-    text-align: left;
-    color: var(--tx);
-    min-width: 0;
-    position: relative;
-  }
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
 
-  .item:hover {
-    background: var(--hover);
-  }
+    .item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 32px;
+      padding: 0 8px;
+      border-radius: var(--radius-ctl);
+      font-size: 12.5px;
+      text-align: left;
+      color: var(--tx);
+      min-width: 0;
+      position: relative;
+    }
 
-  .item.on {
-    background: var(--sub);
-    font-weight: 600;
-  }
+    .item:hover {
+      background: var(--hover);
+    }
 
-  /* The accent pill of a chosen entry, as in Windows 11. */
-  .item.on::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 8px;
-    bottom: 8px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--acc);
-  }
+    .item.on {
+      background: var(--sub);
+      font-weight: 600;
+    }
 
-  .item .name {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+    /* The accent pill of a chosen entry, as in Windows 11. */
+    .item.on::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 8px;
+      bottom: 8px;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--acc);
+    }
 
-  .settings {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding-top: 8px;
-    border-top: 1px solid var(--line);
-  }
+    .item .name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-  .name {
-    font-size: 12.5px;
-  }
+    .settings {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
 
-  .fld {
-    height: 30px;
-    font-size: 13px;
-  }
+    .name {
+      font-size: 12.5px;
+    }
 
-  .settings :global(.sel.sm) {
-    height: 30px;
-    font-size: 12.5px;
-  }
+    .fld {
+      height: 30px;
+      font-size: 13px;
+    }
 
-  .swatches {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+    .settings :global(.sel.sm) {
+      height: 30px;
+      font-size: 12.5px;
+    }
 
-  /* A colour of the overlay (data drawn on the picture), ringed by the
-     line of the theme so white and black show on any background. */
-  .swatch {
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
-    background: var(--swatch);
-    box-shadow: inset 0 0 0 1px var(--line-strong);
-  }
+    .swatches {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
 
-  .swatch.on {
-    box-shadow:
-      0 0 0 2px var(--card),
-      0 0 0 4px var(--acc);
-  }
+    /* A colour of the overlay (data drawn on the picture), ringed by the
+       line of the theme so white and black show on any background. */
+    .swatch {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--swatch);
+      box-shadow: inset 0 0 0 1px var(--line-strong);
+    }
 
-  .swatch:focus-visible {
-    outline: 2px solid var(--acc);
-    outline-offset: 3px;
-  }
+    .swatch.on {
+      box-shadow:
+        0 0 0 2px var(--card),
+        0 0 0 4px var(--acc);
+    }
 
-  .slider {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: center;
-    gap: 0 6px;
-    padding-top: 4px;
-  }
+    .swatch:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 3px;
+    }
 
-  .val {
-    font-size: 11.5px;
-    color: var(--mut);
-    white-space: nowrap;
-  }
+    .slider {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 0 6px;
+      padding-top: 4px;
+    }
 
-  .range {
-    grid-column: 1 / -1;
-    appearance: none;
-    width: 100%;
-    height: 16px;
-    margin: 0;
-    background: transparent;
-    cursor: pointer;
-  }
+    .val {
+      font-size: 11.5px;
+      color: var(--mut);
+      white-space: nowrap;
+    }
 
-  .range::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 2px;
-    background: linear-gradient(to right, var(--acc) var(--b), var(--line-strong) var(--b));
-  }
+    .range {
+      grid-column: 1 / -1;
+      appearance: none;
+      width: 100%;
+      height: 16px;
+      margin: 0;
+      background: transparent;
+      cursor: pointer;
+    }
 
-  .range::-webkit-slider-thumb {
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    margin-top: -6px;
-    border-radius: 50%;
-    background: var(--acc);
-    border: 4px solid var(--card);
-    box-shadow: 0 0 0 1px var(--line-strong);
-  }
+    .range::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 2px;
+      background: linear-gradient(to right, var(--acc) var(--b), var(--line-strong) var(--b));
+    }
 
-  .del {
-    align-self: flex-start;
-    margin-top: 4px;
+    .range::-webkit-slider-thumb {
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      margin-top: -6px;
+      border-radius: 50%;
+      background: var(--acc);
+      border: 4px solid var(--card);
+      box-shadow: 0 0 0 1px var(--line-strong);
+    }
+
+    .del {
+      align-self: flex-start;
+      margin-top: 4px;
+    }
   }
 </style>

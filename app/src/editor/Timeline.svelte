@@ -130,11 +130,12 @@
   }
 </script>
 
-<div class="tl">
-  <div class="ruler" aria-hidden="true">
+<div class="tl" data-part="timeline">
+  <div class="ruler" data-part="timeline-ruler" aria-hidden="true">
     {#each ticks as tick (tick)}
       <span
         class="tick"
+        data-part="timeline-tick"
         class:first={tick === 0}
         class:last={tick === duration}
         style:left={pct(tick)}>{formatClock(tick).replace(/\.\d$/, '')}</span
@@ -143,6 +144,7 @@
   </div>
   <div
     class="strip"
+    data-part="timeline-strip"
     bind:this={strip}
     bind:clientWidth={width}
     onpointerdown={(e) => grab(e, 'head')}
@@ -152,10 +154,10 @@
     role="presentation"
   >
     {#if !filmstripBroken}
-      <img class="film" src={filmstrip} alt="" draggable="false" onerror={() => (filmstripBroken = true)} />
+      <img class="film" data-part="timeline-filmstrip" src={filmstrip} alt="" draggable="false" onerror={() => (filmstripBroken = true)} />
     {/if}
     {#each zones as zone (zone.from)}
-      <div class="zone {zone.kind}" style:left={pct(zone.from)} style:width={pct(zone.to - zone.from)}></div>
+      <div class="zone {zone.kind}" data-part="timeline-zone" style:left={pct(zone.from)} style:width={pct(zone.to - zone.from)}></div>
     {/each}
     {#each list as piece, i (piece.from)}
       {@const speed = speedOf(edit, piece.from)}
@@ -164,6 +166,7 @@
         : t('editor.timeline.piece', { from: formatClock(piece.from), to: formatClock(piece.to) })}
       <button
         class="piece"
+        data-part="timeline-piece"
         class:on={selected === i}
         style:left={pct(piece.from)}
         style:width={pct(piece.to - piece.from)}
@@ -178,11 +181,12 @@
           }
         }}
       >
-        {#if speed !== 1 && !piece.removed}<span class="speed" aria-hidden="true">{speedText(speed)}</span>{/if}
+        {#if speed !== 1 && !piece.removed}<span class="speed" data-part="timeline-piece-speed" aria-hidden="true">{speedText(speed)}</span>{/if}
       </button>
     {/each}
     <div
       class="handle start"
+      data-part="timeline-start-handle"
       style:left={pct(start)}
       role="slider"
       tabindex="0"
@@ -196,6 +200,7 @@
     ></div>
     <div
       class="handle end"
+      data-part="timeline-end-handle"
       style:left={pct(end)}
       role="slider"
       tabindex="0"
@@ -207,167 +212,200 @@
       onpointerdown={(e) => grab(e, 'end')}
       onkeydown={(e) => handleKey(e, 'end')}
     ></div>
-    <div class="head" style:left={pct(drag?.what === 'head' ? drag.ms : position)} aria-hidden="true"></div>
+    <div class="head" data-part="playhead" style:left={pct(drag?.what === 'head' ? drag.ms : position)} aria-hidden="true"></div>
   </div>
 </div>
 
 <style>
-  .tl {
-    position: relative;
-    min-width: 0;
-    user-select: none;
+  /* The positions the script sets (ticks, zones, pieces, handles, playhead)
+     and the drag surface. */
+  @layer base {
+    .tl {
+      position: relative !important;
+      user-select: none !important;
+    }
+
+    .ruler {
+      position: relative !important;
+    }
+
+    .tick {
+      position: absolute !important;
+    }
+
+    .strip {
+      position: relative !important;
+      touch-action: none !important;
+    }
+
+    .film {
+      position: absolute !important;
+      inset: 0 !important;
+      pointer-events: none !important;
+    }
+
+    .zone {
+      position: absolute !important;
+      top: 0 !important;
+      bottom: 0 !important;
+      pointer-events: none !important;
+    }
+
+    .piece {
+      position: absolute !important;
+      top: 0 !important;
+      bottom: 0 !important;
+    }
+
+    .speed {
+      pointer-events: none !important;
+    }
+
+    .handle {
+      position: absolute !important;
+    }
+
+    .head {
+      position: absolute !important;
+      pointer-events: none !important;
+    }
   }
 
-  .ruler {
-    position: relative;
-    height: 16px;
-    margin-bottom: 3px;
-    font-size: 10.5px;
-    color: var(--dim);
-  }
+  @layer windows11 {
+    .tl {
+      min-width: 0;
+    }
 
-  .tick {
-    position: absolute;
-    top: 0;
-    transform: translateX(-50%);
-    white-space: nowrap;
-  }
+    .ruler {
+      height: 16px;
+      margin-bottom: 3px;
+      font-size: 10.5px;
+      color: var(--dim);
+    }
 
-  .tick.first {
-    transform: none;
-  }
+    .tick {
+      top: 0;
+      transform: translateX(-50%);
+      white-space: nowrap;
+    }
 
-  .tick.last {
-    transform: translateX(-100%);
-  }
+    .tick.first {
+      transform: none;
+    }
 
-  .strip {
-    position: relative;
-    height: 42px;
-    border-radius: 5px;
-    background: var(--stage);
-    cursor: pointer;
-    touch-action: none;
-  }
+    .tick.last {
+      transform: translateX(-100%);
+    }
 
-  .film {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    border-radius: 5px;
-    object-fit: fill;
-    pointer-events: none;
-  }
+    .strip {
+      height: 42px;
+      border-radius: 5px;
+      background: var(--stage);
+      cursor: pointer;
+    }
 
-  .zone {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    pointer-events: none;
-  }
+    .film {
+      width: 100%;
+      height: 100%;
+      border-radius: 5px;
+      object-fit: fill;
+    }
 
-  .zone.out {
-    background: var(--scrim);
-  }
+    .zone.out {
+      background: var(--scrim);
+    }
 
-  .zone.cut {
-    background: repeating-linear-gradient(
-      135deg,
-      color-mix(in srgb, var(--danger) 60%, transparent) 0 6px,
-      var(--scrim) 6px 12px
-    );
-    border-left: 2px solid var(--danger);
-    border-right: 2px solid var(--danger);
-  }
+    .zone.cut {
+      background: repeating-linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--danger) 60%, transparent) 0 6px,
+        var(--scrim) 6px 12px
+      );
+      border-left: 2px solid var(--danger);
+      border-right: 2px solid var(--danger);
+    }
 
-  .piece {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    border-radius: 3px;
-  }
+    .piece {
+      border-radius: 3px;
+    }
 
-  .piece:hover,
-  .piece:focus-visible {
-    background: var(--hover);
-  }
+    .piece:hover,
+    .piece:focus-visible {
+      background: var(--hover);
+    }
 
-  /* The speed of a piece played faster or slower, at its top left. */
-  .speed {
-    position: absolute;
-    left: 4px;
-    top: 3px;
-    padding: 0 5px;
-    border-radius: 3px;
-    background: var(--scrim);
-    color: var(--on-scrim);
-    font-size: 11px;
-    line-height: 16px;
-    font-weight: 600;
-    pointer-events: none;
-  }
+    /* The speed of a piece played faster or slower, at its top left. */
+    .speed {
+      position: absolute;
+      left: 4px;
+      top: 3px;
+      padding: 0 5px;
+      border-radius: 3px;
+      background: var(--scrim);
+      color: var(--on-scrim);
+      font-size: 11px;
+      line-height: 16px;
+      font-weight: 600;
+    }
 
-  .piece.on {
-    box-shadow: inset 0 0 0 2px var(--acc);
-  }
+    .piece.on {
+      box-shadow: inset 0 0 0 2px var(--acc);
+    }
 
-  .piece:focus-visible {
-    outline-offset: -2px;
-  }
+    .piece:focus-visible {
+      outline-offset: -2px;
+    }
 
-  .handle {
-    position: absolute;
-    top: -4px;
-    bottom: -4px;
-    width: 10px;
-    border-radius: 4px;
-    background: var(--acc);
-    cursor: ew-resize;
-    z-index: 2;
-  }
+    .handle {
+      top: -4px;
+      bottom: -4px;
+      width: 10px;
+      border-radius: var(--radius-ctl);
+      background: var(--acc);
+      cursor: ew-resize;
+      z-index: 2;
+    }
 
-  .handle.start {
-    transform: translateX(-5px);
-  }
+    .handle.start {
+      transform: translateX(-5px);
+    }
 
-  .handle.end {
-    transform: translateX(-5px);
-  }
+    .handle.end {
+      transform: translateX(-5px);
+    }
 
-  .handle::after {
-    content: '';
-    position: absolute;
-    left: 4px;
-    top: 14px;
-    bottom: 14px;
-    width: 2px;
-    border-radius: 1px;
-    background: var(--on-acc);
-  }
+    .handle::after {
+      content: '';
+      position: absolute;
+      left: 4px;
+      top: 14px;
+      bottom: 14px;
+      width: 2px;
+      border-radius: 1px;
+      background: var(--on-acc);
+    }
 
-  .handle:focus-visible {
-    outline-offset: 2px;
-  }
+    .handle:focus-visible {
+      outline-offset: 2px;
+    }
 
-  .head {
-    position: absolute;
-    top: -16px;
-    bottom: -6px;
-    width: 2px;
-    margin-left: -1px;
-    background: var(--on-stage);
-    box-shadow: 0 0 0 1px var(--stage);
-    pointer-events: none;
-    z-index: 3;
-  }
+    .head {
+      top: -16px;
+      bottom: -6px;
+      width: 2px;
+      margin-left: -1px;
+      background: var(--on-stage);
+      box-shadow: 0 0 0 1px var(--stage);
+      z-index: 3;
+    }
 
-  .head::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: -5px;
-    border: 6px solid transparent;
-    border-top: 8px solid var(--tx);
+    .head::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: -5px;
+      border: 6px solid transparent;
+      border-top: 8px solid var(--tx);
+    }
   }
 </style>

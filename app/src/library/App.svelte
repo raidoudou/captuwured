@@ -832,24 +832,25 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="page" class:off={!active}>
+<div class="page" class:off={!active} data-part="library">
   {#if header}
     {@render header()}
   {:else}
-  <div class="ph">
-    <h1 class="display">{t('library.title')}</h1>
+  <div class="ph" data-part="library-header">
+    <h1 class="display" data-part="library-title">{t('library.title')}</h1>
     <button
       class="btn"
+      data-part="library-shares-button"
       class:on={panelOpen}
       aria-expanded={panelOpen}
       aria-label={openShares ? t('library.shares.button_open', { count: formatNumber(openShares) }) : t('library.shares.button')}
       onclick={() => (panelOpen = !panelOpen)}
-      ><Icon name="share" size={14} />{t('library.shares.button')}{#if openShares}<span class="count" aria-hidden="true">{openShares}</span>{/if}</button
+      ><Icon name="share" size={14} />{t('library.shares.button')}{#if openShares}<span class="count" data-part="library-shares-count" aria-hidden="true">{openShares}</span>{/if}</button
     >
-    <button class="btn" disabled={refreshing} aria-busy={refreshing} onclick={() => void refresh()}
+    <button class="btn" data-part="library-refresh" disabled={refreshing} aria-busy={refreshing} onclick={() => void refresh()}
       ><Icon name="retry" size={14} />{t('library.refresh')}</button
     >
-    <button class="btn" onclick={() => reveal(null)}><Icon name="folder" size={14} />{t('library.open_folder')}</button>
+    <button class="btn" data-part="library-open-folder" onclick={() => reveal(null)}><Icon name="folder" size={14} />{t('library.open_folder')}</button>
   </div>
   {/if}
 
@@ -857,10 +858,10 @@
   <Notices {notices} />
 
   {#if failure}
-    <div class="state">
+    <div class="state" data-part="library-state">
       <Icon name="warn" size={32} weight={1.2} />
-      <h2 class="display">{t('library.unavailable')}</h2>
-      <p>{failure}</p>
+      <h2 class="display" data-part="library-state-title">{t('library.unavailable')}</h2>
+      <p data-part="library-state-text">{failure}</p>
       <button class="btn" onclick={() => void load().then(rescan)}>{t('common.retry')}</button>
     </div>
   {:else}
@@ -868,9 +869,10 @@
       {#snippet end()}
         {#if selection.length}
           {@const toEdit = editTarget(selection)}
-          <span class="picked">{tn('library.selected', selection.length)}</span>
+          <span class="picked" data-part="library-selection-count">{tn('library.selected', selection.length)}</span>
           <button
             class="btn icon"
+            data-part="library-selection-action"
             title={t('common.with_shortcut', { label: t('library.action.edit'), shortcut: 'E' })}
             aria-label={t('library.action.edit')}
             disabled={toEdit === null}
@@ -878,6 +880,7 @@
           >
           <button
             class="btn icon"
+            data-part="library-selection-action"
             title={t('common.with_shortcut', { label: t('library.action.rename'), shortcut: 'F2' })}
             aria-label={t('library.action.rename')}
             disabled={selection.length !== 1}
@@ -888,6 +891,7 @@
           >
           <button
             class="btn icon"
+            data-part="library-selection-action"
             title={t('library.assign.title')}
             aria-label={t('library.assign.title')}
             onclick={() => {
@@ -895,17 +899,19 @@
               assigning = selection.map((item) => item.id)
             }}><Icon name="game" size={14} /></button
           >
-          <button class="btn icon" title={t('library.action.reveal')} aria-label={t('library.action.reveal')} onclick={() => reveal(selection[0])}
+          <button class="btn icon" data-part="library-selection-action" title={t('library.action.reveal')} aria-label={t('library.action.reveal')} onclick={() => reveal(selection[0])}
             ><Icon name="folder" size={14} /></button
           >
           <button
             class="btn icon"
+            data-part="library-selection-action"
             title={t('common.with_shortcut', { label: t('library.action.delete'), shortcut: t('common.key.delete') })}
             aria-label={t('library.action.delete')}
             onclick={() => askDelete(selection.map((item) => item.id))}><Icon name="trash" size={14} /></button
           >
           <button
             class="btn ghost icon"
+            data-part="library-selection-action"
             title={t('common.with_shortcut', { label: t('library.action.deselect'), shortcut: t('common.key.escape') })}
             aria-label={t('library.action.deselect')}
             onclick={() => (sel = NONE)}><Icon name="x" size={14} /></button
@@ -939,33 +945,33 @@
         onprofile={lockedGame ? undefined : ongame}
       />
     {:else if loading}
-      <div class="state quiet" role="status">{t('library.loading')}</div>
+      <div class="state quiet" data-part="library-state" role="status">{t('library.loading')}</div>
     {:else if isFiltered({ ...filters, game: null })}
-      <div class="state">
+      <div class="state" data-part="library-state">
         <Icon name="search" size={32} weight={1.2} />
-        <h2 class="display">{t('library.no_result.title')}</h2>
-        <p>{t('library.no_result.text')}</p>
+        <h2 class="display" data-part="library-state-title">{t('library.no_result.title')}</h2>
+        <p data-part="library-state-text">{t('library.no_result.text')}</p>
         <button class="btn" onclick={clearFilters}>{t('library.clear_filters')}</button>
       </div>
     {:else if lockedGame}
-      <div class="state">
+      <div class="state" data-part="library-state">
         <Icon name="clip" size={32} weight={1.2} />
-        <h2 class="display">{t('library.no_media.title')}</h2>
-        <p>{t('library.no_media.text', { game: gameLabel(lockedGame) })}</p>
+        <h2 class="display" data-part="library-state-title">{t('library.no_media.title')}</h2>
+        <p data-part="library-state-text">{t('library.no_media.text', { game: gameLabel(lockedGame) })}</p>
       </div>
     {:else if filters.game !== null}
-      <div class="state">
+      <div class="state" data-part="library-state">
         <Icon name="search" size={32} weight={1.2} />
-        <h2 class="display">{t('library.no_result.title')}</h2>
-        <p>{t('library.no_result.text')}</p>
+        <h2 class="display" data-part="library-state-title">{t('library.no_result.title')}</h2>
+        <p data-part="library-state-text">{t('library.no_result.text')}</p>
         <button class="btn" onclick={clearFilters}>{t('library.clear_filters')}</button>
       </div>
     {:else}
       {@const [before, after] = t('library.empty.text').split('{keys}')}
-      <div class="state">
+      <div class="state" data-part="library-state">
         <Icon name="clip" size={32} weight={1.2} />
-        <h2 class="display">{t('library.empty.title')}</h2>
-        <p>
+        <h2 class="display" data-part="library-state-title">{t('library.empty.title')}</h2>
+        <p data-part="library-state-text">
           {before}{#each hotkeyKeys(hotkeys?.clip ?? 'Alt+F10') as key, i (i)}{#if i > 0}<span class="plus">+</span>{/if}<span
               class="kc">{key}</span
             >{/each}{after}
@@ -1048,90 +1054,92 @@
 {/if}
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
+  @layer windows11 {
+    .page {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
 
-  .off {
-    display: none;
-  }
+    .off {
+      display: none;
+    }
 
-  .ph {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 16px;
-    padding: 22px 32px 0;
-  }
+    .ph {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 16px;
+      padding: 22px 32px 0;
+    }
 
-  h1 {
-    margin: 0;
-    font-size: 28px;
-    line-height: 36px;
-    flex: 1;
-  }
+    h1 {
+      margin: 0;
+      font-size: 28px;
+      line-height: 36px;
+      flex: 1;
+    }
 
-  .btn.on {
-    background: var(--sub);
-  }
+    .btn.on {
+      background: var(--sub);
+    }
 
-  .count {
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border-radius: 9px;
-    display: inline-grid;
-    place-items: center;
-    background: var(--acc);
-    color: var(--on-acc);
-    font-size: 11px;
-    font-weight: 700;
-  }
+    .count {
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 9px;
+      display: inline-grid;
+      place-items: center;
+      background: var(--acc);
+      color: var(--on-acc);
+      font-size: 11px;
+      font-weight: 700;
+    }
 
-  .icon {
-    width: 32px;
-    padding: 0;
-    justify-content: center;
-  }
+    .icon {
+      width: 32px;
+      padding: 0;
+      justify-content: center;
+    }
 
-  .picked {
-    color: var(--tx);
-    margin-right: 4px;
-  }
+    .picked {
+      color: var(--tx);
+      margin-right: 4px;
+    }
 
-  .state {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 32px;
-    text-align: center;
-    color: var(--mut);
-  }
+    .state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 32px;
+      text-align: center;
+      color: var(--mut);
+    }
 
-  .state h2 {
-    margin: 6px 0 0;
-    font-size: 20px;
-    line-height: 28px;
-    color: var(--tx);
-  }
+    .state h2 {
+      margin: 6px 0 0;
+      font-size: 20px;
+      line-height: 28px;
+      color: var(--tx);
+    }
 
-  .state p {
-    margin: 0 0 8px;
-    max-width: 60ch;
-  }
+    .state p {
+      margin: 0 0 8px;
+      max-width: 60ch;
+    }
 
-  .state.quiet {
-    font-size: 13.5px;
-  }
+    .state.quiet {
+      font-size: 13.5px;
+    }
 
-  .plus {
-    opacity: .5;
-    margin: 0 1px;
+    .plus {
+      opacity: .5;
+      margin: 0 1px;
+    }
   }
 </style>

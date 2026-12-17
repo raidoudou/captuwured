@@ -1,0 +1,228 @@
+/* The look of Windows 11 shared by every page: the text, focus, scroll
+   bars, and the controls (buttons of 32 px with the corner of 4 px of the
+   controls, keycaps, switches, fields). Colours from `theme.css`, shapes
+   from `tokens.css`. */
+@layer windows11 {
+  body {
+    background: var(--mica);
+    color: var(--tx);
+    font: var(--font-size) / var(--line-height) var(--font-text);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  input,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  /* The focus of Windows 11: a 2 px line of the text colour, set apart. */
+  :focus-visible {
+    outline: var(--focus-width) solid var(--tx);
+    outline-offset: 1px;
+  }
+
+  /* The thin scroll bar of Windows 11: a 3 px line, 6 px under the
+     pointer. */
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--dim);
+    background-clip: padding-box;
+    border: 4.5px solid transparent;
+    border-radius: 6px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    border-width: 3px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .btn {
+    height: var(--ctl-height);
+    padding: 0 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--font-size);
+    white-space: nowrap;
+    background: var(--ctl);
+    border: var(--border-width) solid var(--ctl-line);
+    border-top-color: var(--ctl-top);
+    border-bottom-color: var(--ctl-bottom);
+    border-radius: var(--radius-ctl);
+  }
+
+  .btn:hover:not(:disabled) {
+    background: var(--ctl-hover);
+  }
+
+  .btn:active:not(:disabled) {
+    color: var(--mut);
+  }
+
+  .btn:disabled {
+    opacity: .5;
+    cursor: default;
+  }
+
+  .btn.pri {
+    background: var(--acc);
+    border-color: transparent;
+    color: var(--on-acc);
+  }
+
+  .btn.pri:hover {
+    background: color-mix(in srgb, var(--acc) 90%, var(--mica));
+  }
+
+  .btn.pri:active:not(:disabled) {
+    background: color-mix(in srgb, var(--acc) 80%, var(--mica));
+    color: var(--on-acc);
+  }
+
+  .btn.danger {
+    background: var(--danger);
+    border-color: transparent;
+    color: var(--on-acc);
+  }
+
+  .btn.danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 90%, var(--mica));
+  }
+
+  .btn.ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--acc);
+  }
+
+  .btn.ghost:hover {
+    background: var(--hover);
+  }
+
+  .kc {
+    display: inline-block;
+    font: 600 11px/1 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    padding: 3px 5px;
+    border-radius: var(--radius-key);
+    background: var(--card);
+    color: var(--tx);
+    border: var(--border-width) solid var(--line-strong);
+    border-bottom-width: 2px;
+  }
+
+  .tg {
+    appearance: none;
+    margin: 0;
+    width: 40px;
+    height: 20px;
+    flex: none;
+    position: relative;
+    border-radius: 10px;
+    border: var(--border-width) solid var(--mut);
+    background: var(--field);
+    cursor: pointer;
+  }
+
+  .tg::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 4px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--mut);
+    transition: transform var(--dur-fast) ease;
+  }
+
+  .tg:checked {
+    background: var(--acc);
+    border-color: var(--acc);
+  }
+
+  .tg:checked::after {
+    transform: translateX(20px);
+    background: var(--on-acc);
+  }
+
+  /* Under the pointer the knob grows, as in Windows 11. */
+  .tg:hover:not(:disabled)::after {
+    top: 2px;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+  }
+
+  .tg:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .tg:checked:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--acc) 90%, var(--mica));
+  }
+
+  .tg:disabled {
+    opacity: .45;
+    cursor: default;
+  }
+
+  .fld {
+    height: var(--ctl-height);
+    padding: 0 11px;
+    background: var(--card);
+    border: var(--border-width) solid var(--line);
+    border-bottom-color: var(--line-strong);
+    border-radius: var(--radius-ctl);
+    font-size: var(--font-size);
+  }
+
+  .fld:hover:not(:disabled, [readonly]) {
+    background-color: var(--sub);
+  }
+
+  .fld:focus,
+  .fld:focus-visible {
+    background-color: var(--field);
+  }
+
+  .fld:focus-visible {
+    outline: 0;
+    border-bottom: 2px solid var(--acc);
+  }
+
+  .fld[aria-invalid="true"] {
+    border-color: var(--danger);
+  }
+
+  .fld:disabled {
+    opacity: .5;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .tg::after {
+      transition: none;
+    }
+  }
+
+  .display {
+    font-family: var(--font-display);
+    font-weight: 600;
+  }
+}

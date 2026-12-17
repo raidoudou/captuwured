@@ -23,13 +23,13 @@
   } = $props()
 </script>
 
-<section class="state" aria-labelledby="config-error-t" aria-busy={busy}>
+<section class="state" aria-labelledby="config-error-t" aria-busy={busy} data-part="config-error">
   <Icon name="warn" size={32} weight={1.2} />
-  <h2 class="display" id="config-error-t" tabindex="-1">{t('settings.config_error.title')}</h2>
+  <h2 class="display" id="config-error-t" tabindex="-1" data-part="config-error-title">{t('settings.config_error.title')}</h2>
   <p>{t('settings.config_error.text')}</p>
-  <pre aria-label={t('settings.config_error.label')}>{error}</pre>
-  <span class="file">{configFile}</span>
-  <div class="actions">
+  <pre aria-label={t('settings.config_error.label')} data-part="config-error-detail">{error}</pre>
+  <span class="file" data-part="config-error-file">{configFile}</span>
+  <div class="actions" data-part="config-error-actions">
     <button class="btn pri" disabled={busy} onclick={onopen}
       ><Icon name="open" size={14} />{t('settings.config_error.open')}</button
     >
@@ -42,65 +42,75 @@
 </section>
 
 <style>
-  .state {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 32px;
-    text-align: center;
-    color: var(--mut);
-    overflow: auto;
+  @layer base {
+    .state {
+      overflow: auto !important;
+    }
+
+    pre {
+      overflow: auto !important;
+    }
   }
 
-  .state > :global(.ic) {
-    color: var(--danger);
-  }
+  @layer windows11 {
+    .state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 32px;
+      text-align: center;
+      color: var(--mut);
+    }
 
-  h2 {
-    margin: 6px 0 0;
-    font-size: 20px;
-    line-height: 28px;
-    color: var(--tx);
-  }
+    .state > :global(.ic) {
+      color: var(--danger);
+    }
 
-  h2:focus {
-    outline: 0;
-  }
+    h2 {
+      margin: 6px 0 0;
+      font-size: 20px;
+      line-height: 28px;
+      color: var(--tx);
+    }
 
-  p {
-    margin: 0;
-    max-width: 62ch;
-  }
+    h2:focus {
+      outline: 0;
+    }
 
-  pre {
-    margin: 8px 0 0;
-    max-width: min(720px, 100%);
-    overflow: auto;
-    padding: 12px 14px;
-    background: var(--danger-bg);
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    color: var(--tx);
-    font: 12.5px/1.5 Consolas, "Cascadia Mono", monospace;
-    text-align: left;
-    white-space: pre-wrap;
-  }
+    p {
+      margin: 0;
+      max-width: 62ch;
+    }
 
-  .file {
-    font-size: 12px;
-    word-break: break-all;
-  }
+    pre {
+      margin: 8px 0 0;
+      max-width: min(720px, 100%);
+      padding: 12px 14px;
+      background: var(--danger-bg);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      color: var(--tx);
+      font: 12.5px/1.5 Consolas, "Cascadia Mono", monospace;
+      text-align: left;
+      white-space: pre-wrap;
+    }
 
-  .actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 10px;
-  }
+    .file {
+      font-size: 12px;
+      word-break: break-all;
+    }
 
-  .note {
-    font-size: 12px;
+    .actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .note {
+      font-size: 12px;
+    }
   }
 </style>
