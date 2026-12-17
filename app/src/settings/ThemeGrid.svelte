@@ -1,0 +1,185 @@
+<script lang="ts">
+  import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n.svelte'
+  import type { Theme } from '../lib/types'
+  import MiniApp from './MiniApp.svelte'
+  import { chooseTile, modeLabel, moveTile, selectedTile, settingOf, type Family, type Mode } from './themeGrid'
+
+  // The themes as a grid of tiles, four per row (mockup « apparence-picker »,
+  // variant A): a family with its light and dark modes side by side, and
+  // Light / Dark under it. The tiles are a radio group: the arrows move,
+  // Space or Enter chooses (the tile's light or dark as shown now).
+  let { list, value = $bindable() }: { list: Family[]; value: Theme } = $props()
+
+  let selected = $derived(selectedTile(list, value))
+  /// The tile that has the focus of the group (the chosen one, else the first).
+  let focusIndex = $state<number | null>(null)
+  let current = $derived(focusIndex ?? selected?.index ?? 0)
+  let tiles: HTMLElement[] = $state([])
+
+  function keydown(event: KeyboardEvent, index: number) {
+    const next = moveTile(index, event.key, list.length)
+    if (next === null) return
+    event.preventDefault()
+    focusIndex = next
+    tiles[next]?.focus()
+  }
+
+  function pick(family: Family, mode?: Mode) {
+    value = mode ? settingOf(family, mode) : chooseTile(family, value)
+  }
+</script>
+
+<div class="grid" role="radiogroup" aria-label={t('settings.appearance.theme')}>
+  {#each list as family, index (family.key)}
+    {@const on = selected?.index === index}
+    {@const only = modeLabel(family)}
+    <div class="tile" class:on>
+      <button
+        bind:this={tiles[index]}
+        class="pick"
+        role="radio"
+        aria-checked={on}
+        tabindex={index === current ? 0 : -1}
+        onclick={() => pick(family)}
+        onkeydown={(e) => keydown(e, index)}
+        onfocus={() => (focusIndex = index)}
+      >
+        <span class="pair">
+          {#if family.modes.light}<MiniApp tokens={family.modes.light} />{/if}
+          {#if family.modes.dark}<MiniApp tokens={family.modes.dark} />{/if}
+        </span>
+        <span class="name"
+          >{family.name}{#if family.addon}<span class="tag">{t('settings.appearance.addon')}</span>{/if}{#if on}<span
+              class="check"><Icon name="check" size={12} /><span class="visually-hidden">{t('settings.appearance.chosen')}</span></span
+            >{/if}</span
+        >
+      </button>
+      {#if only}
+        <span class="only">{only}</span>
+      {:else}
+        <!-- The mode of the tile: its own buttons, in the tab order of the
+             tile chosen only (the others are reached by the arrows). -->
+        <div class="seg" role="group" aria-label={t('settings.appearance.modes')}>
+          {#each ['light', 'dark'] as const as mode (mode)}
+            <button
+              class:on={on && selected?.mode === mode}
+              aria-pressed={on && selected?.mode === mode}
+              tabindex={on ? 0 : -1}
+              onclick={() => pick(family, mode)}>{t(`settings.appearance.${mode}`)}</button
+            >
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/each}
+</div>
+
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: 6px;
+  }
+
+  .tile.on {
+    border-color: var(--acc);
+    box-shadow: inset 0 0 0 1px var(--acc);
+  }
+
+  .pick {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--tx);
+    text-align: left;
+    border-radius: 4px;
+  }
+
+  .pick:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: 2px;
+  }
+
+  .pair {
+    display: flex;
+    gap: 4px;
+  }
+
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .tag {
+    padding: 0 6px;
+    border-radius: 4px;
+    background: var(--ctl);
+    color: var(--mut);
+    font-size: 11px;
+    font-weight: 400;
+  }
+
+  .check {
+    margin-left: auto;
+    color: var(--acc);
+    display: inline-flex;
+  }
+
+  .seg {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 4px;
+    background: var(--ctl);
+  }
+
+  .seg button {
+    flex: 1;
+    height: 24px;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--mut);
+    font-size: 12px;
+  }
+
+  .seg button:hover {
+    color: var(--tx);
+  }
+
+  .seg button.on {
+    background: var(--acc);
+    color: var(--on-acc);
+    font-weight: 600;
+  }
+
+  .seg button:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: 1px;
+  }
+
+  .only {
+    height: 28px;
+    display: grid;
+    place-items: center;
+    color: var(--mut);
+    font-size: 12px;
+  }
+</style>

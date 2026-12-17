@@ -57,6 +57,18 @@ describe('toForm / fromForm', () => {
     expect(fromForm(form, config).ui).toEqual({ theme: 'auto', language: 'en' })
   })
 
+  it('carry the update check of the add-ons and an add-on theme', () => {
+    const config = defaults()
+    config.addons = { check_updates: true, last_check: '2026-12-17' }
+    config.ui.theme = 'addon:theme-sauge:dark'
+    const form = toForm(config)
+    expect(form.checkUpdates).toBe(true)
+    expect(form.theme).toBe('addon:theme-sauge:dark')
+    expect(fromForm(form, config)).toEqual(config)
+    form.checkUpdates = false
+    // The day of the last check is the core's: kept.
+    expect(fromForm(form, config).addons).toEqual({ check_updates: false, last_check: '2026-12-17' })
+  })
   it('give back a config with other values untouched', () => {
     const config = structuredClone(configFixture as Config)
     config.profile.bitrate_mbps = 70

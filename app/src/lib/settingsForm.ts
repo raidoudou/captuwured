@@ -110,6 +110,8 @@ export interface SettingsForm {
   moveFiles: boolean
   feedback_sound: boolean
   clipboard: boolean
+  /// `[addons] check_updates`: the store read once a day at start.
+  checkUpdates: boolean
   hotkeys: HotkeyConfig
   // `[profile]`, every value known.
   auto_buffer: boolean
@@ -140,6 +142,7 @@ export function toForm(config: Config, autostart = false): SettingsForm {
     moveFiles: false,
     feedback_sound: config.feedback_sound,
     clipboard: config.screenshots.clipboard,
+    checkUpdates: config.addons.check_updates,
     hotkeys: { ...config.hotkeys },
     auto_buffer: p.auto_buffer,
     buffer_seconds: p.buffer_seconds,
@@ -190,6 +193,7 @@ export function fromForm(form: SettingsForm, base: Config): Config {
     screenshots: { ...base.screenshots, clipboard: form.clipboard },
     detection: { ...base.detection, exclude: [...form.exclude] },
     ui: { ...base.ui, theme: form.theme, language: form.language },
+    addons: { ...base.addons, check_updates: form.checkUpdates },
   }
 }
 

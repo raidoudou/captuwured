@@ -3,7 +3,17 @@ import { readFileSync } from 'node:fs'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { isDark, rememberedTheme, resolveTheme, startTheme, THEME_STORAGE_KEY } from './theme'
+import {
+  isDark,
+  rememberedTheme,
+  rememberedTokens,
+  resolveTheme,
+  startTheme,
+  THEME_STORAGE_KEY,
+  THEME_TOKENS_KEY,
+  withAddonTokens,
+} from './theme'
+import type { ThemeTokensView } from './types'
 
 // Read from the disk: Vitest empties the CSS it imports, `?raw` included.
 const themeCss = readFileSync(new URL('./theme.css', import.meta.url), 'utf8')
@@ -26,6 +36,8 @@ describe('resolveTheme', () => {
     expect(isDark('captuwured-dark')).toBe(true)
     expect(isDark('system-light')).toBe(false)
     expect(isDark('captuwured-light')).toBe(false)
+    expect(isDark('addon:theme-sauge:dark')).toBe(true)
+    expect(isDark('addon:theme-sauge:light')).toBe(false)
   })
 })
 
@@ -135,6 +147,127 @@ describe('startTheme', () => {
   })
 })
 
+describe('add-on themes', () => {
+  let attributes: Map<string, string>
+  let properties: Map<string, string>
+  let kept: Map<string, string>
+  const SAUGE: ThemeTokensView = { base: 'system-dark', tokens: { '--acc': '#7FC8A0', '--main': '#1E2620' } }
+
+  beforeEach(() => {
+    attributes = new Map()
+    properties = new Map()
+    kept = new Map()
+    vi.stubGlobal('document', {
+      documentElement: {
+        setAttribute: (name: string, value: string) => attributes.set(name, value),
+        style: {
+          setProperty: (name: string, value: string) => properties.set(name, value),
+          removeProperty: (name: string) => properties.delete(name),
+        },
+      },
+    })
+    vi.stubGlobal('matchMedia', fakeSystem(false).matchMedia)
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => kept.set(key, value),
+      removeItem: (key: string) => kept.delete(key),
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('addon theme sets base and tokens', () => {
+    startTheme('addon:theme-sauge:dark', SAUGE)
+    expect(attributes.get('data-theme')).toBe('system-dark')
+    expect(Object.fromEntries(properties)).toEqual(SAUGE.tokens)
+  })
+
+  it('an add-on theme without its tokens shows the Système theme of its mode', () => {
+    const control = startTheme('addon:theme-sauge:light')
+    expect(attributes.get('data-theme')).toBe('system-light')
+    expect(properties.size).toBe(0)
+    control.set('addon:theme-sauge:dark')
+    expect(attributes.get('data-theme')).toBe('system-dark')
+  })
+
+  it('built-in clears addon tokens', () => {
+    const control = startTheme('addon:theme-sauge:dark', SAUGE)
+    control.set('captuwured-light')
+    expect(attributes.get('data-theme')).toBe('captuwured-light')
+    expect(properties.size).toBe(0)
+    // Another add-on: only its own tokens.
+    control.set('addon:theme-nuit:dark', { tokens: { base: 'system-dark', tokens: { '--tx': '#FFFFFF' } } })
+    control.set('addon:theme-sauge:dark', { tokens: SAUGE })
+    expect(Object.fromEntries(properties)).toEqual(SAUGE.tokens)
+  })
+
+  it('remembered addon theme restores tokens', () => {
+    const control = startTheme('auto')
+    control.set('addon:theme-sauge:dark', { remember: true, tokens: SAUGE })
+    expect(kept.get(THEME_STORAGE_KEY)).toBe('addon:theme-sauge:dark')
+    expect(rememberedTheme()).toBe('addon:theme-sauge:dark')
+    expect(rememberedTokens()).toEqual(SAUGE)
+    startTheme(rememberedTheme(), rememberedTokens() ?? undefined)
+    expect(attributes.get('data-theme')).toBe('system-dark')
+    expect(properties.get('--acc')).toBe('#7FC8A0')
+    // A built-in theme saved: the tokens are dropped.
+    control.set('system-dark', { remember: true })
+    expect(kept.has(THEME_TOKENS_KEY)).toBe(false)
+    expect(rememberedTokens()).toBeNull()
+  })
+
+  it('an add-on theme kept without readable tokens is read as auto', () => {
+    kept.set(THEME_STORAGE_KEY, 'addon:theme-sauge:dark')
+    expect(rememberedTheme()).toBe('auto')
+    kept.set(THEME_TOKENS_KEY, '{not json')
+    expect(rememberedTheme()).toBe('auto')
+    kept.set(THEME_TOKENS_KEY, JSON.stringify({ base: 'pink', tokens: {} }))
+    expect(rememberedTheme()).toBe('auto')
+    kept.set(THEME_STORAGE_KEY, 'addon:../x:dark')
+    kept.set(THEME_TOKENS_KEY, JSON.stringify(SAUGE))
+    expect(rememberedTheme()).toBe('auto')
+  })
+
+  it('reads the colours of an add-on theme before showing it', async () => {
+    const shown: [string, ThemeTokensView | undefined][] = []
+    const control = {
+      set: (setting: string, options?: { tokens?: ThemeTokensView }) => shown.push([setting, options?.tokens]),
+    }
+    let answer: (tokens: ThemeTokensView) => void = () => {}
+    const asked: [string, boolean][] = []
+    const theme = withAddonTokens(control, (id, dark) => {
+      asked.push([id, dark])
+      return new Promise((resolve) => (answer = resolve))
+    })
+    theme.set('captuwured-dark')
+    expect(shown).toEqual([['captuwured-dark', undefined]])
+    theme.set('addon:theme-sauge:dark')
+    expect(asked).toEqual([['theme-sauge', true]])
+    const late = answer
+    // Changed again before the answer: the late answer is dropped.
+    theme.set('system-light')
+    late(SAUGE)
+    await Promise.resolve()
+    expect(shown.at(-1)).toEqual(['system-light', undefined])
+    theme.set('addon:theme-sauge:dark')
+    answer(SAUGE)
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(shown.at(-1)).toEqual(['addon:theme-sauge:dark', SAUGE])
+  })
+
+  it('an add-on theme whose colours cannot be read shows without them', async () => {
+    const shown: [string, ThemeTokensView | undefined][] = []
+    const theme = withAddonTokens(
+      { set: (setting: string, options?: { tokens?: ThemeTokensView }) => shown.push([setting, options?.tokens]) },
+      () => Promise.reject(new Error('gone')),
+    )
+    theme.set('addon:theme-sauge:light')
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(shown).toEqual([['addon:theme-sauge:light', undefined]])
+  })
+})
 describe('theme-boot.js', () => {
   const boot = readFileSync(new URL('../../public/theme-boot.js', import.meta.url), 'utf8')
 
@@ -168,8 +301,31 @@ describe('theme-boot.js', () => {
     expect(bootTheme('system-dark', true, true)).toBe('captuwured-dark')
   })
 
+  it('shows a kept add-on theme with its colours', () => {
+    const properties = new Map<string, string>()
+    let shown: string | undefined
+    const values: Record<string, string> = {
+      [THEME_STORAGE_KEY]: 'addon:theme-sauge:dark',
+      [THEME_TOKENS_KEY]: JSON.stringify({ base: 'system-dark', tokens: { '--acc': '#7FC8A0' } }),
+    }
+    const html = {
+      setAttribute: (_: string, value: string) => (shown = value),
+      style: { setProperty: (name: string, value: string) => properties.set(name, value) },
+    }
+    new Function('localStorage', 'matchMedia', 'document', boot)(
+      { getItem: (key: string) => values[key] ?? null },
+      () => ({ matches: false }),
+      { documentElement: html },
+    )
+    expect(shown).toBe('system-dark')
+    expect(properties.get('--acc')).toBe('#7FC8A0')
+    // Without readable colours: the theme of a first launch.
+    expect(bootTheme('addon:theme-sauge:dark', true)).toBe('captuwured-dark')
+  })
+
   it('reads the key theme.ts writes', () => {
     expect(boot).toContain(`'${THEME_STORAGE_KEY}'`)
+    expect(boot).toContain(`'${THEME_TOKENS_KEY}'`)
   })
 })
 

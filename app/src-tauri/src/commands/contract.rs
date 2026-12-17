@@ -737,24 +737,36 @@ fn file_preview() -> FileInstallPreview {
 
 /// The theme add-ons of Appearance: one in both modes, one dark only.
 fn theme_choices() -> Vec<ThemeChoice> {
-    let tokens = |acc: &str| ThemeTokensView {
-        base: if acc == "#2E7D5B" {
-            "system-light"
+    // A mode: its base and the colours over it (light ones on the light
+    // base, dark ones on the dark base, as a real add-on has them).
+    let tokens = |dark: bool, acc: &str| ThemeTokensView {
+        base: if dark { "system-dark" } else { "system-light" },
+        tokens: if dark {
+            [
+                ("--acc", acc),
+                ("--mica", "#1A211C"),
+                ("--main", "#1E2620"),
+                ("--tx", "#EEF2EA"),
+            ]
         } else {
-            "system-dark"
-        },
-        tokens: [("--acc", acc), ("--main", "#F4F7F2"), ("--tx", "#1B1F1A")]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
+            [
+                ("--acc", acc),
+                ("--mica", "#EEF2EA"),
+                ("--main", "#F4F7F2"),
+                ("--tx", "#1B1F1A"),
+            ]
+        }
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect(),
     };
     vec![
         ThemeChoice {
             id: "theme-sauge".into(),
             name: "Sauge".into(),
             modes: ThemeModes {
-                light: Some(tokens("#2E7D5B")),
-                dark: Some(tokens("#7FC8A0")),
+                light: Some(tokens(false, "#2E7D5B")),
+                dark: Some(tokens(true, "#7FC8A0")),
             },
         },
         ThemeChoice {
@@ -762,7 +774,7 @@ fn theme_choices() -> Vec<ThemeChoice> {
             name: "Nuit".into(),
             modes: ThemeModes {
                 light: None,
-                dark: Some(tokens("#8AB4F8")),
+                dark: Some(tokens(true, "#8AB4F8")),
             },
         },
     ]

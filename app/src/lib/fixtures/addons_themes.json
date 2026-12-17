@@ -6,8 +6,9 @@
         "base": "system-dark",
         "tokens": {
           "--acc": "#7FC8A0",
-          "--main": "#F4F7F2",
-          "--tx": "#1B1F1A"
+          "--main": "#1E2620",
+          "--mica": "#1A211C",
+          "--tx": "#EEF2EA"
         }
       },
       "light": {
@@ -15,6 +16,7 @@
         "tokens": {
           "--acc": "#2E7D5B",
           "--main": "#F4F7F2",
+          "--mica": "#EEF2EA",
           "--tx": "#1B1F1A"
         }
       }
@@ -28,8 +30,9 @@
         "base": "system-dark",
         "tokens": {
           "--acc": "#8AB4F8",
-          "--main": "#F4F7F2",
-          "--tx": "#1B1F1A"
+          "--main": "#1E2620",
+          "--mica": "#1A211C",
+          "--tx": "#EEF2EA"
         }
       },
       "light": null

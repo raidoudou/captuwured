@@ -32,6 +32,7 @@
     ShareSettingsView,
     Theme,
   } from '../lib/types'
+  import Appearance from './Appearance.svelte'
   import ConfigError from './ConfigError.svelte'
   import Detection from './Detection.svelte'
   import General from './General.svelte'
@@ -68,6 +69,13 @@
       icon: 'home',
       get label() {
         return t('settings.section.general')
+      },
+    },
+    {
+      id: 'appearance',
+      icon: 'palette',
+      get label() {
+        return t('settings.section.appearance')
       },
     },
     {
@@ -439,6 +447,8 @@
             {#if section.note}<p class="lead">{section.note}</p>{/if}
             {#if section.id === 'general'}
               <General bind:form savedDir={saved.library_dir} currentDir={view.library_dir} />
+            {:else if section.id === 'appearance'}
+              <Appearance bind:form />
             {:else if section.id === 'hotkeys'}
               <Hotkeys bind:hotkeys={form.hotkeys} />
             {:else if section.id === 'recording'}
