@@ -9,7 +9,7 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": [],
+    "files": ["patrick-hand.woff2", "caveat-brush.woff2", "OFL-patrick-hand.txt", "OFL-caveat-brush.txt"],
     "theme": {
       "modes": {
         "dark": {

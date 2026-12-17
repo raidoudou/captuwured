@@ -2,6 +2,13 @@
    on the left of a unified toolbar, the search in its centre, a source-list
    sidebar, soft rounded cards. Works with any theme; no matching theme. */
 
+@font-face {
+  font-family: "Inter";
+  src: url("inter.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
 :root {
   --radius-ctl: 6px;
   --radius-card: 10px;

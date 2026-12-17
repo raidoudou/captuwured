@@ -4,6 +4,20 @@
    Works with any theme; its matching theme is white paper and black ink,
    or the other way round in dark mode. */
 
+@font-face {
+  font-family: "Patrick Hand";
+  src: url("patrick-hand.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Caveat Brush";
+  src: url("caveat-brush.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
 :root {
   --sk-a: 255px 15px 225px 15px / 15px 225px 15px 255px;
   --sk-b: 15px 225px 15px 255px / 255px 15px 225px 15px;
