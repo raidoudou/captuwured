@@ -193,7 +193,7 @@ const refuseSave = params.get('save') === 'refused'
 const refuseDelete = params.get('delete') === 'refused'
 const editorId = Number(params.get('id'))
 const pageParam = params.get('page')
-const PAGES: readonly Page[] = ['library', 'games', 'editor', 'settings']
+const PAGES: readonly Page[] = ['library', 'games', 'editor', 'settings', 'addons']
 const editorEdit = params.get('edit')
 const editorTracks = params.get('tracks')
 const exportCase = params.get('export')
@@ -1643,5 +1643,8 @@ export const mockBackend: Backend = {
   /// No dialog in a browser: always the same uploader.
   async pickSxcu(): Promise<string | null> {
     return 'D:\\Downloads\\Zipline.sxcu'
+  },
+  async pickAddon(): Promise<string | null> {
+    return 'D:\\Downloads\\theme-sauge.cwaddon'
   },
 }

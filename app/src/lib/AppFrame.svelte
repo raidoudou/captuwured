@@ -3,7 +3,8 @@
 
   /// An entry of the navigation column. `bottom`: at the foot of the column.
   /// `children`: shown under it, set in. `note`: a line under it (the export
-  /// in progress under Editor).
+  /// in progress under Editor). `badge`: a count after its label (the
+  /// updates of Add-ons).
   export type NavEntry = {
     label: string
     icon: IconName
@@ -12,6 +13,7 @@
     onclick?: () => void
     children?: NavEntry[]
     note?: NavNote
+    badge?: number
   }
 
   /// A line under an entry: its text, a bar when `progress` (0 to 1) is
@@ -27,6 +29,7 @@
   import type { Snippet } from 'svelte'
 
   import Icon from './Icon.svelte'
+  import { tn } from './i18n.svelte'
   import Logo from './Logo.svelte'
   import WindowControls from './WindowControls.svelte'
 
@@ -49,6 +52,7 @@
     onclick={item.onclick}
   >
     <Icon name={item.icon} color />{item.label}
+    {#if item.badge}<span class="badge" aria-label={tn('app.nav.updates', item.badge)}>{item.badge}</span>{/if}
   </button>
   {#if item.note}
     {@const note = item.note}
@@ -212,6 +216,22 @@
     margin: -2px 12px 4px 44px;
     font-size: 12px;
     color: var(--mut);
+  }
+
+  /* The count of Windows 11 Settings (the updates of Windows Update): a
+     pill of accent at the end of the entry. */
+  .badge {
+    margin-left: auto;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 10px;
+    background: var(--acc);
+    color: var(--on-acc);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 20px;
+    text-align: center;
   }
 
   .note.ok {

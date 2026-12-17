@@ -92,6 +92,8 @@ export interface Backend {
   pickExe(title: string): Promise<string | null>
   /// The file picker of Windows, `.sxcu` only; `null` when cancelled.
   pickSxcu(title: string): Promise<string | null>
+  /// The file picker of Windows, `.cwaddon` only; `null` when cancelled.
+  pickAddon(title: string): Promise<string | null>
   /// The file picker of Windows, PNG, JPEG and WebP images; `null` when
   /// cancelled.
   pickImage(title: string): Promise<string | null>
@@ -150,6 +152,15 @@ const tauriBackend: Backend = {
       multiple: false,
       title,
       filters: [{ name: t('app.picker.sxcu'), extensions: ['sxcu'] }],
+    })
+    return typeof picked === 'string' ? picked : null
+  },
+  async pickAddon(title: string): Promise<string | null> {
+    const picked = await open({
+      directory: false,
+      multiple: false,
+      title,
+      filters: [{ name: t('app.picker.cwaddon'), extensions: ['cwaddon'] }],
     })
     return typeof picked === 'string' ? picked : null
   },
@@ -531,6 +542,11 @@ export async function pickExe(title: string): Promise<string | null> {
 /// The file picker of Windows for a ShareX uploader (`.sxcu`); `null` when cancelled.
 export async function pickSxcu(title: string): Promise<string | null> {
   return (await backend()).pickSxcu(title)
+}
+
+/// The file picker of Windows for an add-on (`.cwaddon`); `null` when cancelled.
+export async function pickAddonFile(title: string): Promise<string | null> {
+  return (await backend()).pickAddon(title)
 }
 
 /// URL of the thumbnail of `item` (`thumb` protocol). The items come from

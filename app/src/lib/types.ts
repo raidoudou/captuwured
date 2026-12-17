@@ -359,7 +359,7 @@ export type EngineRequest = 'clip' | 'screenshot' | 'toggle_buffer'
 
 /// A page of the window. `editor` shown this way shows its clip, if any;
 /// `editorOpen` shows it on a clip.
-export type Page = 'library' | 'games' | 'editor' | 'settings'
+export type Page = 'library' | 'games' | 'editor' | 'settings' | 'addons'
 
 /// `AppNavigate`: the page the window is asked to show.
 export interface AppNavigate {

@@ -1,5 +1,6 @@
 // The navigation column of the window: what it lists for the page shown.
 
+import type { AddonsTab } from '../addons/addons'
 import type { NavEntry, NavNote } from '../lib/AppFrame.svelte'
 import { formatNumber, t } from '../lib/i18n.svelte'
 import type { ExportEvent, MediaKind, Page } from '../lib/types'
@@ -15,13 +16,15 @@ export type Route = {
   reset?: boolean
   game?: string
   tab?: GameTab
+  addons?: AddonsTab
 }
 
 /// The tabs of the page of a game.
 export type GameTab = 'media' | 'profile'
 
-/// Library (children: All, Clips, Screenshots, Games), Editor, then
-/// Settings at the foot, whose children are the sections of the settings
+/// Library (children: All, Clips, Screenshots, Games), Editor, then at the
+/// foot Add-ons (children: Installed, Store; `updates`: its badge) and
+/// Settings, whose children are the sections of the settings
 /// while they are shown (`settingsSections`). Each entry asks `go` for its
 /// route. `exporting`: the export of the app, shown under Editor. The labels
 /// are in the language in use: call it from a `$derived`.
@@ -30,9 +33,17 @@ export function navEntries(
   settingsSections: NavEntry[] | null,
   go: (route: Route) => void,
   exporting: NavNote | null = null,
+  updates = 0,
 ): NavEntry[] {
   const library = route.page === 'library'
   const games = route.page === 'games' || route.page === 'game'
+  const addons = route.page === 'addons'
+  const addonsTab = (label: string, tab: AddonsTab): NavEntry => ({
+    label,
+    icon: tab === 'store' ? 'store' : 'tiles',
+    active: addons && (route.addons ?? 'installed') === tab,
+    onclick: () => go({ page: 'addons', kind: null, addons: tab }),
+  })
   const view = (label: string, kind: MediaKind | null): NavEntry => ({
     label,
     icon: kind === 'clip' ? 'clip' : kind === 'screenshot' ? 'cam' : 'all',
@@ -63,6 +74,15 @@ export function navEntries(
       active: route.page === 'editor',
       onclick: () => go({ page: 'editor', kind: null }),
       ...(exporting ? { note: exporting } : {}),
+    },
+    {
+      label: t('addons.title'),
+      icon: 'puzzle',
+      bottom: true,
+      active: addons,
+      onclick: () => go({ page: 'addons', kind: null, addons: 'installed' }),
+      children: [addonsTab(t('addons.installed.nav'), 'installed'), addonsTab(t('addons.store.title'), 'store')],
+      ...(updates > 0 ? { badge: updates } : {}),
     },
     {
       label: t('settings.title'),

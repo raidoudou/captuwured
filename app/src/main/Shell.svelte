@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte'
 
+  import type { AddonsTab } from '../addons/addons'
+  import AddonsInstalled from '../addons/Installed.svelte'
+  import AddonsStore from '../addons/Store.svelte'
   import EditorPage from '../editor/App.svelte'
   import GamePage from '../games/GamePage.svelte'
   import GameProfile from '../games/GameProfile.svelte'
@@ -12,9 +15,11 @@
   import Icon from '../lib/Icon.svelte'
   import { t } from '../lib/i18n.svelte'
   import {
+    addonsInstalled,
     appPendingPage,
     editorOpen,
     libraryGameTiles,
+    onAddonsChanged,
     onAppNavigate,
     onEditorExport,
     onLibraryChanged,
@@ -139,6 +144,8 @@
     navError = null
     if (next.page === 'game') return show(next)
     if (next.page === 'library' && route.page === 'library') return show(next)
+    // A tab of Add-ons: the page is there already.
+    if (next.page === 'addons' && route.page === 'addons') return show(next)
     // Éditeur, from the library with one clip selected alone: that clip,
     // as « Éditer » does.
     if (next.page === 'editor' && route.page === 'library' && editable !== null) {
@@ -155,6 +162,7 @@
     }
     pendingKind = next.page === 'library' ? next.kind : undefined
     pendingReset = next.page === 'library' && !!next.reset
+    pendingAddons = next.page === 'addons' ? next.addons : undefined
     openPage(next.page).catch((e) => (navError = String(e)))
   }
 
@@ -163,6 +171,8 @@
   let pendingKind: MediaKind | null | undefined = undefined
   /// The library asked by « Bibliothèque », its filters to clear.
   let pendingReset = false
+  /// The tab of Add-ons asked with the page (Installed when none).
+  let pendingAddons: AddonsTab | undefined = undefined
 
   onMount(() => {
     let stop: Unlisten | null = null
@@ -194,9 +204,11 @@
       page,
       kind: page === 'library' ? (pendingKind === undefined ? kind : pendingKind) : null,
       reset: page === 'library' && pendingReset,
+      ...(page === 'addons' ? { addons: pendingAddons ?? 'installed' } : {}),
     }
     pendingKind = undefined
     pendingReset = false
+    pendingAddons = undefined
     // Already there: the library keeps its view.
     if (page === route.page && page !== 'library') return
     show(page === 'library' && route.page === 'library' ? { page, kind } : next)
@@ -227,8 +239,25 @@
   })
   let exporting = $derived(route.page === 'editor' ? null : exportNote(exportEvent))
 
+  // The updates of the add-ons, the badge of Add-ons: as the store was
+  // last read (at start, once a day, or by the page Store).
+  let addonUpdates = $state(0)
+  onMount(() => {
+    addonsInstalled()
+      .then((view) => (addonUpdates = view.updates))
+      .catch(() => {})
+    const stop = onAddonsChanged((view) => (addonUpdates = view.updates))
+    return () => void stop.then((unlisten) => unlisten())
+  })
+
   let nav = $derived(
-    navEntries({ ...route, kind: route.page === 'library' ? kind : null }, settingsSections, go, exporting),
+    navEntries(
+      { ...route, kind: route.page === 'library' ? kind : null },
+      settingsSections,
+      go,
+      exporting,
+      addonUpdates,
+    ),
   )
   /// The library shows: its own page, or the tab Médias of a game.
   let libraryShown = $derived(route.page === 'library' || (route.page === 'game' && route.tab === 'media' && !!gameTile))
@@ -301,6 +330,12 @@
     {#await settingsGet().catch((e: unknown) => String(e)) then initial}
       <SettingsPage {theme} {initial} bind:sections={settingsSections} bind:dirty={settingsDirty} />
     {/await}
+  {:else if route.page === 'addons'}
+    {#if route.addons === 'store'}
+      <AddonsStore />
+    {:else}
+      <AddonsInstalled onstore={() => go({ page: 'addons', kind: null, addons: 'store' })} />
+    {/if}
   {/if}
 </AppFrame>
 

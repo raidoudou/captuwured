@@ -27,6 +27,8 @@ pub enum Page {
     /// clip.
     Editor,
     Settings,
+    /// Add-ons: those installed, the store (a tab of the page).
+    Addons,
 }
 
 /// What the window is created with.
@@ -273,10 +275,17 @@ mod tests {
     #[test]
     fn the_front_names_the_pages_in_snake_case() {
         let pages: Vec<Page> =
-            serde_json::from_str(r#"["library", "games", "editor", "settings"]"#).unwrap();
+            serde_json::from_str(r#"["library", "games", "editor", "settings", "addons"]"#)
+                .unwrap();
         assert_eq!(
             pages,
-            [Page::Library, Page::Games, Page::Editor, Page::Settings]
+            [
+                Page::Library,
+                Page::Games,
+                Page::Editor,
+                Page::Settings,
+                Page::Addons
+            ]
         );
         assert_eq!(
             serde_json::to_value(Navigate { page: Page::Games }).unwrap(),

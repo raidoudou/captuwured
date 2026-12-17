@@ -496,4 +496,18 @@ export const FLUENT = {
     f: { solid: `<path ${N} stroke-width="1.75" d="M9 4.5 3.5 10 9 15.5M3.75 10h12.75"/>` },
     c: { hue: 'grey', m: '<rect class="p" x="3.5" y="9.15" width="13.75" height="1.7" rx=".85"/><path class="p" d="M9.6 5.1 4.7 10l4.9 4.9a.85.85 0 0 1-1.2 1.2L2.3 10l6.1-6.1a.85.85 0 0 1 1.2 1.2z"/>' },
   },
-} satisfies Record<string, FluentIcon>
+  // A puzzle piece, a knob on its top and on its right (« Add-ons »).
+  puzzle: {
+    r: '<path d="M3.5 8.5a1 1 0 0 1 1-1h2a2 2 0 1 1 4 0h2a1 1 0 0 1 1 1v2a2 2 0 1 1 0 4v2a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1z"/>',
+    f: { solid: '<path d="M3.5 8.5a1 1 0 0 1 1-1h2a2 2 0 1 1 4 0h2a1 1 0 0 1 1 1v2a2 2 0 1 1 0 4v2a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1z"/>' },
+    c: { hue: 'purple', hue2: 'pink', m: '<path class="p" d="M3 8.5A1.5 1.5 0 0 1 4.5 7h1.6a2.4 2.4 0 1 1 4.8 0h1.6A1.5 1.5 0 0 1 14 8.5v1.6a2.4 2.4 0 1 1 0 4.8v1.6a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 3 16.5z"/><circle class="s" cx="8.5" cy="7" r="2.4"/><circle class="s" cx="14" cy="12.5" r="2.4"/>' },
+  },
+  // A shopping bag with its handle (« Store »).
+  store: {
+    r: '<path d="M4.5 7.5h11l-.8 8.6a1.5 1.5 0 0 1-1.5 1.4H6.8a1.5 1.5 0 0 1-1.5-1.4z"/><path d="M7.5 9.5V6a2.5 2.5 0 0 1 5 0v3.5"/>',
+    f: {
+      solid: `<path d="M4.5 7.5h11l-.8 8.6a1.5 1.5 0 0 1-1.5 1.4H6.8a1.5 1.5 0 0 1-1.5-1.4z"/><path ${N} d="M7.5 7.5V6a2.5 2.5 0 0 1 5 0v1.5"/>`,
+      cut: '<path stroke-width="1.25" d="M7.5 7.5v2M12.5 7.5v2"/>',
+    },
+    c: { hue: 'orange', hue2: 'yellow', m: '<path class="p" d="M4 7h12l-.85 9.15A2 2 0 0 1 13.16 18H6.84a2 2 0 0 1-1.99-1.85z"/><path class="d" fill="none" stroke-width="1.5" d="M7.5 9.5V6a2.5 2.5 0 0 1 5 0v3.5"/>' },
+  },} satisfies Record<string, FluentIcon>
