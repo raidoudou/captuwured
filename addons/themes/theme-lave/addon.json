@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Lave palette of the logo.",
+  "description_fr": "Les couleurs de la palette Lave du logo.",
+  "id": "theme-lave",
+  "min_app": "0.1.0",
+  "name": "Lave",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#FF4D00",
+        "--card": "#231918",
+        "--dialog": "#2A2120",
+        "--dim": "#948681",
+        "--logo": "#FFEDE5",
+        "--logo-acc": "#FF4D00",
+        "--logo-arc": "#5A231C",
+        "--main": "#190F0E",
+        "--mica": "#120807",
+        "--mut": "#C4B4AE",
+        "--on-acc": "#120807",
+        "--sub": "#1E1413",
+        "--tx": "#FFEDE5"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

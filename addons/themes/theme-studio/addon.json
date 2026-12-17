@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Studio palette of the logo.",
+  "description_fr": "Les couleurs de la palette Studio du logo.",
+  "id": "theme-studio",
+  "min_app": "0.1.0",
+  "name": "Studio",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#FF2E2E",
+        "--card": "#FCFCFC",
+        "--dialog": "#FEFEFE",
+        "--dim": "#727272",
+        "--logo": "#0A0A0A",
+        "--logo-acc": "#FF2E2E",
+        "--logo-arc": "#BDBDBD",
+        "--main": "#F9F9F9",
+        "--mica": "#F2F2F2",
+        "--mut": "#444444",
+        "--on-acc": "#0A0A0A",
+        "--sub": "#EBEBEB",
+        "--tx": "#0A0A0A"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

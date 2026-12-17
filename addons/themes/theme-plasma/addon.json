@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Plasma palette of the logo.",
+  "description_fr": "Les couleurs de la palette Plasma du logo.",
+  "id": "theme-plasma",
+  "min_app": "0.1.0",
+  "name": "Plasma",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#7C4DFF",
+        "--card": "#1F1C2F",
+        "--dialog": "#262335",
+        "--dim": "#89849A",
+        "--logo": "#EDE7FF",
+        "--logo-acc": "#7C4DFF",
+        "--logo-arc": "#3B2F6B",
+        "--main": "#151226",
+        "--mica": "#0E0B1F",
+        "--mut": "#B5B0C7",
+        "--on-acc": "#EDE7FF",
+        "--sub": "#1A172A",
+        "--tx": "#EDE7FF"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

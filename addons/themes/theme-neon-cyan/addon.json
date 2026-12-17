@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Néon cyan palette of the logo.",
+  "description_fr": "Les couleurs de la palette Néon cyan du logo.",
+  "id": "theme-neon-cyan",
+  "min_app": "0.1.0",
+  "name": "Néon cyan",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#00E5FF",
+        "--card": "#1B1B23",
+        "--dialog": "#23232A",
+        "--dim": "#8A8A90",
+        "--logo": "#F2F2F7",
+        "--logo-acc": "#00E5FF",
+        "--logo-arc": "#2A2A40",
+        "--main": "#111119",
+        "--mica": "#0A0A12",
+        "--mut": "#B8B8BE",
+        "--on-acc": "#0A0A12",
+        "--sub": "#16161E",
+        "--tx": "#F2F2F7"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

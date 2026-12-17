@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Abysse palette of the logo.",
+  "description_fr": "Les couleurs de la palette Abysse du logo.",
+  "id": "theme-abysse",
+  "min_app": "0.1.0",
+  "name": "Abysse",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#FF6B6B",
+        "--card": "#18242C",
+        "--dialog": "#202B33",
+        "--dim": "#7F8E99",
+        "--logo": "#E1F2FF",
+        "--logo-acc": "#FF6B6B",
+        "--logo-arc": "#1E3A4D",
+        "--main": "#0E1A23",
+        "--mica": "#07131C",
+        "--mut": "#ABBAC6",
+        "--on-acc": "#07131C",
+        "--sub": "#131F27",
+        "--tx": "#E1F2FF"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

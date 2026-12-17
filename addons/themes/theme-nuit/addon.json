@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Nuit palette of the logo.",
+  "description_fr": "Les couleurs de la palette Nuit du logo.",
+  "id": "theme-nuit",
+  "min_app": "0.1.0",
+  "name": "Nuit",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#FF5A4E",
+        "--card": "#26282D",
+        "--dialog": "#2D2F34",
+        "--dim": "#969799",
+        "--logo": "#FFFFFF",
+        "--logo-acc": "#FF5A4E",
+        "--logo-arc": "#5B616D",
+        "--main": "#1D1F24",
+        "--mica": "#16181D",
+        "--mut": "#C5C5C7",
+        "--on-acc": "#16181D",
+        "--sub": "#222428",
+        "--tx": "#FFFFFF"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

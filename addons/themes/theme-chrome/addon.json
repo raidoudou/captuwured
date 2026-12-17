@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Chrome palette of the logo.",
+  "description_fr": "Les couleurs de la palette Chrome du logo.",
+  "id": "theme-chrome",
+  "min_app": "0.1.0",
+  "name": "Chrome",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#AEB4BC",
+        "--card": "#202225",
+        "--dialog": "#27292C",
+        "--dim": "#86888C",
+        "--logo": "#E8EAED",
+        "--logo-acc": "#AEB4BC",
+        "--logo-arc": "#5F6368",
+        "--main": "#16181C",
+        "--mica": "#0F1115",
+        "--mut": "#B2B4B7",
+        "--on-acc": "#0F1115",
+        "--sub": "#1B1D21",
+        "--tx": "#E8EAED"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

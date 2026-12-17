@@ -661,8 +661,13 @@ name = "clipper-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "clipper-addons",
  "clipper-core",
  "ctrlc",
+ "minisign",
+ "png",
+ "serde",
+ "serde_json",
  "tempfile",
  "tracing-subscriber",
  "windows 0.101.0",

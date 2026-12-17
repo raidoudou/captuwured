@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Argent palette of the logo.",
+  "description_fr": "Les couleurs de la palette Argent du logo.",
+  "id": "theme-argent",
+  "min_app": "0.1.0",
+  "name": "Argent",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#374151",
+        "--card": "#FAFAFB",
+        "--dialog": "#FCFDFD",
+        "--dim": "#787F88",
+        "--logo": "#1F2937",
+        "--logo-acc": "#374151",
+        "--logo-arc": "#9CA3AF",
+        "--main": "#F2F3F5",
+        "--mica": "#E5E7EB",
+        "--mut": "#515964",
+        "--on-acc": "#E5E7EB",
+        "--sub": "#DEE0E4",
+        "--tx": "#1F2937"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

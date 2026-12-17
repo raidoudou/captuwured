@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Rec palette of the logo.",
+  "description_fr": "Les couleurs de la palette Rec du logo.",
+  "id": "theme-rec",
+  "min_app": "0.1.0",
+  "name": "Rec",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#E5322D",
+        "--card": "#FFFFFF",
+        "--dialog": "#FFFFFF",
+        "--dim": "#7C7C7C",
+        "--logo": "#111111",
+        "--logo-acc": "#E5322D",
+        "--logo-arc": "#9AA0A8",
+        "--main": "#FFFFFF",
+        "--mica": "#FFFFFF",
+        "--mut": "#4D4D4D",
+        "--on-acc": "#111111",
+        "--sub": "#F7F7F7",
+        "--tx": "#111111"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Encre et or palette of the logo.",
+  "description_fr": "Les couleurs de la palette Encre et or du logo.",
+  "id": "theme-encre-et-or",
+  "min_app": "0.1.0",
+  "name": "Encre et or",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#E2B33C",
+        "--card": "#1C2F48",
+        "--dialog": "#23354E",
+        "--dim": "#8B9095",
+        "--logo": "#F4EDE0",
+        "--logo-acc": "#E2B33C",
+        "--logo-arc": "#2D4A6E",
+        "--main": "#122640",
+        "--mica": "#0B1F3A",
+        "--mut": "#BABAB7",
+        "--on-acc": "#0B1F3A",
+        "--sub": "#172A44",
+        "--tx": "#F4EDE0"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Lagon palette of the logo.",
+  "description_fr": "Les couleurs de la palette Lagon du logo.",
+  "id": "theme-lagon",
+  "min_app": "0.1.0",
+  "name": "Lagon",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#008585",
+        "--card": "#FAFEFE",
+        "--dialog": "#FDFFFE",
+        "--dim": "#6C9191",
+        "--logo": "#083B3B",
+        "--logo-acc": "#008585",
+        "--logo-arc": "#86D9D3",
+        "--main": "#F3FDFC",
+        "--mica": "#E6FAF9",
+        "--mut": "#406B6B",
+        "--on-acc": "#083B3B",
+        "--sub": "#DFF3F2",
+        "--tx": "#083B3B"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

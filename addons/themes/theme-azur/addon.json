@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Azur palette of the logo.",
+  "description_fr": "Les couleurs de la palette Azur du logo.",
+  "id": "theme-azur",
+  "min_app": "0.1.0",
+  "name": "Azur",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#1B6EF3",
+        "--card": "#FFFFFF",
+        "--dialog": "#FFFFFF",
+        "--dim": "#788796",
+        "--logo": "#0A2540",
+        "--logo-acc": "#1B6EF3",
+        "--logo-arc": "#A9C7E8",
+        "--main": "#FFFFFF",
+        "--mica": "#FFFFFF",
+        "--mut": "#475C70",
+        "--on-acc": "#FFFFFF",
+        "--sub": "#F7F7F7",
+        "--tx": "#0A2540"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

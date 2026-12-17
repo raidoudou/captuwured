@@ -1,0 +1,13 @@
+{
+  "id": "language-test-xx",
+  "name": "Test language",
+  "type": "language",
+  "version": "1.0.0",
+  "min_app": "0.1.0",
+  "author": "Raidtech",
+  "description": "A test pack: a few texts in capitals, English for the rest. For hand-install tests only, never in the store.",
+  "language": {
+    "code": "xx",
+    "file": "xx.json"
+  }
+}

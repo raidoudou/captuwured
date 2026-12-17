@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Cuivre palette of the logo.",
+  "description_fr": "Les couleurs de la palette Cuivre du logo.",
+  "id": "theme-cuivre",
+  "min_app": "0.1.0",
+  "name": "Cuivre",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#E07A3F",
+        "--card": "#2C2421",
+        "--dialog": "#332C28",
+        "--dim": "#92867B",
+        "--logo": "#F3E3D3",
+        "--logo-acc": "#E07A3F",
+        "--logo-arc": "#6B4A36",
+        "--main": "#231B17",
+        "--mica": "#1C1410",
+        "--mut": "#BDAFA2",
+        "--on-acc": "#1C1410",
+        "--sub": "#27201C",
+        "--tx": "#F3E3D3"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

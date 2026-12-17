@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Menthe palette of the logo.",
+  "description_fr": "Les couleurs de la palette Menthe du logo.",
+  "id": "theme-menthe",
+  "min_app": "0.1.0",
+  "name": "Menthe",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#00905A",
+        "--card": "#FCFFFE",
+        "--dialog": "#FEFFFE",
+        "--dim": "#769083",
+        "--logo": "#123524",
+        "--logo-acc": "#00905A",
+        "--logo-arc": "#A8E6C3",
+        "--main": "#F8FFFC",
+        "--mica": "#F1FFF8",
+        "--mut": "#4A6859",
+        "--on-acc": "#123524",
+        "--sub": "#EAF7F1",
+        "--tx": "#123524"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

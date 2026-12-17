@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Cobalt palette of the logo.",
+  "description_fr": "Les couleurs de la palette Cobalt du logo.",
+  "id": "theme-cobalt",
+  "min_app": "0.1.0",
+  "name": "Cobalt",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#1240E0",
+        "--card": "#FCFDFF",
+        "--dialog": "#FEFEFF",
+        "--dim": "#757D94",
+        "--logo": "#101B3D",
+        "--logo-acc": "#1240E0",
+        "--logo-arc": "#9DB2F0",
+        "--main": "#F8FAFF",
+        "--mica": "#F0F4FF",
+        "--mut": "#48516E",
+        "--on-acc": "#F0F4FF",
+        "--sub": "#E9EDF7",
+        "--tx": "#101B3D"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Ambre palette of the logo.",
+  "description_fr": "Les couleurs de la palette Ambre du logo.",
+  "id": "theme-ambre",
+  "min_app": "0.1.0",
+  "name": "Ambre",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#C46A00",
+        "--card": "#FFFEFB",
+        "--dialog": "#FFFEFD",
+        "--dim": "#938375",
+        "--logo": "#3B2414",
+        "--logo-acc": "#C46A00",
+        "--logo-arc": "#E8C49A",
+        "--main": "#FFFCF6",
+        "--mica": "#FFF8EC",
+        "--mut": "#6C594A",
+        "--on-acc": "#3B2414",
+        "--sub": "#F7F1E5",
+        "--tx": "#3B2414"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

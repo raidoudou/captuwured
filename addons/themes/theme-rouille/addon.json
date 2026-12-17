@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Rouille palette of the logo.",
+  "description_fr": "Les couleurs de la palette Rouille du logo.",
+  "id": "theme-rouille",
+  "min_app": "0.1.0",
+  "name": "Rouille",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#B7410E",
+        "--card": "#FDFCFB",
+        "--dialog": "#FEFDFD",
+        "--dim": "#87837F",
+        "--logo": "#2E2A27",
+        "--logo-acc": "#B7410E",
+        "--logo-arc": "#B9A79A",
+        "--main": "#FAF7F5",
+        "--mica": "#F4EFEA",
+        "--mut": "#605B58",
+        "--on-acc": "#F4EFEA",
+        "--sub": "#EDE8E3",
+        "--tx": "#2E2A27"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

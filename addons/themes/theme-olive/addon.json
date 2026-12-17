@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Olive palette of the logo.",
+  "description_fr": "Les couleurs de la palette Olive du logo.",
+  "id": "theme-olive",
+  "min_app": "0.1.0",
+  "name": "Olive",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#7A8B2C",
+        "--card": "#FDFDFB",
+        "--dialog": "#FEFEFD",
+        "--dim": "#898A7B",
+        "--logo": "#2F3320",
+        "--logo-acc": "#7A8B2C",
+        "--logo-arc": "#C2C39A",
+        "--main": "#FBFAF5",
+        "--mica": "#F6F4EA",
+        "--mut": "#616353",
+        "--on-acc": "#2F3320",
+        "--sub": "#EFEDE3",
+        "--tx": "#2F3320"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

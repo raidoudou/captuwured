@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Bonbon palette of the logo.",
+  "description_fr": "Les couleurs de la palette Bonbon du logo.",
+  "id": "theme-bonbon",
+  "min_app": "0.1.0",
+  "name": "Bonbon",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#E8357A",
+        "--card": "#FFFCFD",
+        "--dialog": "#FFFEFE",
+        "--dim": "#947D8B",
+        "--logo": "#3D1F33",
+        "--logo-acc": "#E8357A",
+        "--logo-arc": "#F8C8DC",
+        "--main": "#FFF8FB",
+        "--mica": "#FFF0F6",
+        "--mut": "#6E5364",
+        "--on-acc": "#3D1F33",
+        "--sub": "#F7E9EF",
+        "--tx": "#3D1F33"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

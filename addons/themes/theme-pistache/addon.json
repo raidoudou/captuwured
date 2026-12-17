@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Pistache palette of the logo.",
+  "description_fr": "Les couleurs de la palette Pistache du logo.",
+  "id": "theme-pistache",
+  "min_app": "0.1.0",
+  "name": "Pistache",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#4F8F22",
+        "--card": "#FDFEFB",
+        "--dialog": "#FEFFFD",
+        "--dim": "#86917A",
+        "--logo": "#2C3A1E",
+        "--logo-acc": "#4F8F22",
+        "--logo-arc": "#D3EBB2",
+        "--main": "#FAFDF5",
+        "--mica": "#F4FBEA",
+        "--mut": "#5E6A51",
+        "--on-acc": "#2C3A1E",
+        "--sub": "#EDF3E3",
+        "--tx": "#2C3A1E"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Marine palette of the logo.",
+  "description_fr": "Les couleurs de la palette Marine du logo.",
+  "id": "theme-marine",
+  "min_app": "0.1.0",
+  "name": "Marine",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#4FC3F7",
+        "--card": "#1B2637",
+        "--dialog": "#232D3E",
+        "--dim": "#91969E",
+        "--logo": "#FFFFFF",
+        "--logo-acc": "#4FC3F7",
+        "--logo-arc": "#2A4365",
+        "--main": "#111D2E",
+        "--mica": "#0A1628",
+        "--mut": "#C2C5C9",
+        "--on-acc": "#0A1628",
+        "--sub": "#162233",
+        "--tx": "#FFFFFF"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

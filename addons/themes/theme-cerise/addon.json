@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Cerise palette of the logo.",
+  "description_fr": "Les couleurs de la palette Cerise du logo.",
+  "id": "theme-cerise",
+  "min_app": "0.1.0",
+  "name": "Cerise",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#E0245E",
+        "--card": "#FFFFFF",
+        "--dialog": "#FFFFFF",
+        "--dim": "#8C828C",
+        "--logo": "#2D1B2E",
+        "--logo-acc": "#E0245E",
+        "--logo-arc": "#E3B5C8",
+        "--main": "#FFFFFF",
+        "--mica": "#FFFFFF",
+        "--mut": "#625462",
+        "--on-acc": "#FFFFFF",
+        "--sub": "#F7F7F7",
+        "--tx": "#2D1B2E"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

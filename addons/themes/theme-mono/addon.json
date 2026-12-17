@@ -1,0 +1,44 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Mono palette of the logo.",
+  "description_fr": "Les couleurs de la palette Mono du logo.",
+  "id": "theme-mono",
+  "min_app": "0.1.0",
+  "name": "Mono",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#FFFFFF",
+        "--card": "#222222",
+        "--dialog": "#292929",
+        "--dim": "#949494",
+        "--logo": "#FFFFFF",
+        "--logo-acc": "#FFFFFF",
+        "--logo-arc": "#FFFFFF",
+        "--main": "#181818",
+        "--mica": "#111111",
+        "--mut": "#C4C4C4",
+        "--on-acc": "#111111",
+        "--sub": "#1D1D1D",
+        "--tx": "#FFFFFF"
+      },
+      "light": {
+        "--acc": "#111111",
+        "--card": "#FFFFFF",
+        "--dialog": "#FFFFFF",
+        "--dim": "#7C7C7C",
+        "--logo": "#111111",
+        "--logo-acc": "#111111",
+        "--logo-arc": "#111111",
+        "--main": "#FFFFFF",
+        "--mica": "#FFFFFF",
+        "--mut": "#4D4D4D",
+        "--on-acc": "#FFFFFF",
+        "--sub": "#F7F7F7",
+        "--tx": "#111111"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

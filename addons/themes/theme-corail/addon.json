@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Corail palette of the logo.",
+  "description_fr": "Les couleurs de la palette Corail du logo.",
+  "id": "theme-corail",
+  "min_app": "0.1.0",
+  "name": "Corail",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#E5482F",
+        "--card": "#FFFDFC",
+        "--dialog": "#FFFEFD",
+        "--dim": "#937F7A",
+        "--logo": "#3A1F1A",
+        "--logo-acc": "#E5482F",
+        "--logo-arc": "#F2C4B5",
+        "--main": "#FFFAF7",
+        "--mica": "#FFF4EF",
+        "--mut": "#6B544F",
+        "--on-acc": "#3A1F1A",
+        "--sub": "#F7EDE8",
+        "--tx": "#3A1F1A"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

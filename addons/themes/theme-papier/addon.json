@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Papier palette of the logo.",
+  "description_fr": "Les couleurs de la palette Papier du logo.",
+  "id": "theme-papier",
+  "min_app": "0.1.0",
+  "name": "Papier",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#D62828",
+        "--card": "#FDFCFA",
+        "--dialog": "#FEFEFD",
+        "--dim": "#7E7C78",
+        "--logo": "#1C1C1C",
+        "--logo-acc": "#D62828",
+        "--logo-arc": "#BFB8A8",
+        "--main": "#FAF8F4",
+        "--mica": "#F5F1E8",
+        "--mut": "#52514F",
+        "--on-acc": "#1C1C1C",
+        "--sub": "#EEEAE1",
+        "--tx": "#1C1C1C"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

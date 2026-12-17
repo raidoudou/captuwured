@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Forêt palette of the logo.",
+  "description_fr": "Les couleurs de la palette Forêt du logo.",
+  "id": "theme-foret",
+  "min_app": "0.1.0",
+  "name": "Forêt",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#7BD389",
+        "--card": "#202A24",
+        "--dialog": "#27312C",
+        "--dim": "#87928B",
+        "--logo": "#E9F5EC",
+        "--logo-acc": "#7BD389",
+        "--logo-arc": "#2F4A3A",
+        "--main": "#16211B",
+        "--mica": "#0F1A14",
+        "--mut": "#B3BEB6",
+        "--on-acc": "#0F1A14",
+        "--sub": "#1B2520",
+        "--tx": "#E9F5EC"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

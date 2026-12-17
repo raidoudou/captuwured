@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Velours palette of the logo.",
+  "description_fr": "Les couleurs de la palette Velours du logo.",
+  "id": "theme-velours",
+  "min_app": "0.1.0",
+  "name": "Velours",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#FF4F8B",
+        "--card": "#2A2130",
+        "--dialog": "#312836",
+        "--dim": "#938897",
+        "--logo": "#F6EAF8",
+        "--logo-acc": "#FF4F8B",
+        "--logo-arc": "#4B3352",
+        "--main": "#211727",
+        "--mica": "#1A1020",
+        "--mut": "#BFB4C2",
+        "--on-acc": "#1A1020",
+        "--sub": "#251C2B",
+        "--tx": "#F6EAF8"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

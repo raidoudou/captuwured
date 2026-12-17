@@ -1,0 +1,44 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Fluent palette of the logo.",
+  "description_fr": "Les couleurs de la palette Fluent du logo.",
+  "id": "theme-fluent",
+  "min_app": "0.1.0",
+  "name": "Fluent",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#60CDFF",
+        "--card": "#303030",
+        "--dialog": "#363636",
+        "--dim": "#9B9B9B",
+        "--logo": "#FFFFFF",
+        "--logo-acc": "#60CDFF",
+        "--logo-arc": "#2B3F4A",
+        "--main": "#272727",
+        "--mica": "#202020",
+        "--mut": "#C7C7C7",
+        "--on-acc": "#202020",
+        "--sub": "#2B2B2B",
+        "--tx": "#FFFFFF"
+      },
+      "light": {
+        "--acc": "#005FB8",
+        "--card": "#FCFDFE",
+        "--dialog": "#FDFEFF",
+        "--dim": "#718397",
+        "--logo": "#0B2545",
+        "--logo-acc": "#005FB8",
+        "--logo-arc": "#60CDFF",
+        "--main": "#F7FAFE",
+        "--mica": "#EEF5FC",
+        "--mut": "#445973",
+        "--on-acc": "#EEF5FC",
+        "--sub": "#E7EEF4",
+        "--tx": "#0B2545"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

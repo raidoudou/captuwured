@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Sable palette of the logo.",
+  "description_fr": "Les couleurs de la palette Sable du logo.",
+  "id": "theme-sable",
+  "min_app": "0.1.0",
+  "name": "Sable",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#E4572E",
+        "--card": "#FDFCF9",
+        "--dialog": "#FEFEFC",
+        "--dim": "#898479",
+        "--logo": "#2F2A22",
+        "--logo-acc": "#E4572E",
+        "--logo-arc": "#D9C9A3",
+        "--main": "#FBF8F1",
+        "--mica": "#F7F1E3",
+        "--mut": "#615C52",
+        "--on-acc": "#2F2A22",
+        "--sub": "#F0EADC",
+        "--tx": "#2F2A22"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

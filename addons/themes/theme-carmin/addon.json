@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Carmin palette of the logo.",
+  "description_fr": "Les couleurs de la palette Carmin du logo.",
+  "id": "theme-carmin",
+  "min_app": "0.1.0",
+  "name": "Carmin",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#C8102E",
+        "--card": "#FFFDFD",
+        "--dialog": "#FFFEFE",
+        "--dim": "#8A7574",
+        "--logo": "#2B0A0A",
+        "--logo-acc": "#C8102E",
+        "--logo-arc": "#D9A8A2",
+        "--main": "#FFFBFA",
+        "--mica": "#FFF7F5",
+        "--mut": "#604545",
+        "--on-acc": "#FFF7F5",
+        "--sub": "#F7F0EE",
+        "--tx": "#2B0A0A"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

@@ -3,6 +3,8 @@
 //! subcommand, records a monitor or a window into the replay buffer and
 //! saves a clip each time the clip hotkey is pressed.
 
+mod addon;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -82,6 +84,12 @@ enum Command {
     /// Show every second what the detection sees in the foreground, to find
     /// a game's executable name. Ctrl+C to quit.
     Detect(DetectArgs),
+    /// Check, pack and publish add-ons; make theme add-ons from the logo
+    /// palettes (docs/design/palettes.json).
+    Addon {
+        #[command(subcommand)]
+        command: addon::AddonCommand,
+    },
 }
 
 #[derive(Subcommand)]
@@ -271,6 +279,16 @@ struct Target {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // The add-on tools touch no settings, no screen: before anything else.
+    if let Some(Command::Addon { command }) = cli.command {
+        return match addon::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("error: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
@@ -313,7 +331,7 @@ impl Cli {
             Some(Command::Games {
                 command: GamesCommand::List { config } | GamesCommand::Add { config, .. },
             }) => config,
-            Some(Command::Screenshot(_)) | None => return false,
+            Some(Command::Screenshot(_) | Command::Addon { .. }) | None => return false,
         };
         config.config_dir.is_some()
     }
@@ -335,6 +353,7 @@ fn migration_error(
 
 fn run_command(command: Command) -> Result<ExitCode, String> {
     match command {
+        Command::Addon { command } => addon::run(command).map(|()| ExitCode::SUCCESS),
         Command::Daemon(args) => daemon(&args.config),
         Command::Screenshot(args) => screenshot(&args),
         Command::Games {

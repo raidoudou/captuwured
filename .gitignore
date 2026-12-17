@@ -4,3 +4,6 @@
 /app/node_modules
 /app/dist
 /app/src-tauri/gen/schemas
+
+# The local store built by `clipper-cli addon publish` (docs: addons/README.md).
+addons/catalogue-dev/

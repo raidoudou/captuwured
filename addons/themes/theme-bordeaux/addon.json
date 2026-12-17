@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Bordeaux palette of the logo.",
+  "description_fr": "Les couleurs de la palette Bordeaux du logo.",
+  "id": "theme-bordeaux",
+  "min_app": "0.1.0",
+  "name": "Bordeaux",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#D7263D",
+        "--card": "#FDFCFC",
+        "--dialog": "#FEFEFE",
+        "--dim": "#987479",
+        "--logo": "#4A0E17",
+        "--logo-acc": "#D7263D",
+        "--logo-arc": "#B8858C",
+        "--main": "#FBF8F8",
+        "--mica": "#F7F1F0",
+        "--mut": "#75474D",
+        "--on-acc": "#4A0E17",
+        "--sub": "#F0EAE9",
+        "--tx": "#4A0E17"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

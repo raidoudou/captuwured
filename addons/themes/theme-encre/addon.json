@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Encre palette of the logo.",
+  "description_fr": "Les couleurs de la palette Encre du logo.",
+  "id": "theme-encre",
+  "min_app": "0.1.0",
+  "name": "Encre",
+  "theme": {
+    "modes": {
+      "dark": {
+        "--acc": "#FF3D71",
+        "--card": "#1C202A",
+        "--dialog": "#232731",
+        "--dim": "#7F8490",
+        "--logo": "#DDE3F0",
+        "--logo-acc": "#FF3D71",
+        "--logo-arc": "#2E3A55",
+        "--main": "#121621",
+        "--mica": "#0B0F1A",
+        "--mut": "#A9AEBB",
+        "--on-acc": "#0B0F1A",
+        "--sub": "#171B25",
+        "--tx": "#DDE3F0"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}

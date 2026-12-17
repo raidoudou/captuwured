@@ -1,0 +1,29 @@
+{
+  "author": "Raidtech",
+  "description": "The colours of the Lavande palette of the logo.",
+  "description_fr": "Les couleurs de la palette Lavande du logo.",
+  "id": "theme-lavande",
+  "min_app": "0.1.0",
+  "name": "Lavande",
+  "theme": {
+    "modes": {
+      "light": {
+        "--acc": "#7B61FF",
+        "--card": "#FDFDFF",
+        "--dialog": "#FEFEFF",
+        "--dim": "#86819F",
+        "--logo": "#2B2350",
+        "--logo-acc": "#7B61FF",
+        "--logo-arc": "#CFC6F2",
+        "--main": "#FBF9FF",
+        "--mica": "#F6F3FF",
+        "--mut": "#5E577C",
+        "--on-acc": "#2B2350",
+        "--sub": "#EFECF7",
+        "--tx": "#2B2350"
+      }
+    }
+  },
+  "type": "theme",
+  "version": "1.0.0"
+}
