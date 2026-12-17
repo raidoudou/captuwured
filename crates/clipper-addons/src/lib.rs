@@ -5,8 +5,25 @@
 //! [`AddonError`] (English `Display`, for the log and the CLI), which the app
 //! puts into words.
 
+pub mod archive;
+pub mod catalogue;
 pub mod manifest;
 pub mod theme_tokens;
+
+pub use archive::{Package, read_package, sha256_hex, write_package};
+pub use catalogue::{
+    Availability, Catalogue, CatalogueEntry, DEV_PUBLIC_KEY, RELEASE_PUBLIC_KEY, availability,
+    verify_catalogue,
+};
+
+/// Where an installed add-on came from: the store (signed, updated from the
+/// catalogue) or a file the user chose (never updated, "Not verified").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    Store,
+    File,
+}
 
 pub use manifest::{
     AddonType, LanguageSpec, Manifest, Mode, SharingSpec, ThemeSpec, Version, parse_manifest,
