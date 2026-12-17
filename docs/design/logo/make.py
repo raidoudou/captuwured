@@ -1,23 +1,27 @@
-"""Default logo of Raidtech Clipper: 003 Anneau tranché, one colour.
+"""Logo of Captuwured: 003 Anneau tranché.
 
-The mark follows the theme: logo.svg is drawn in currentColor, so the app
-paints it with the theme's accent (color: var(--acc)). The fixed files use
-the default accent of app/src/lib/theme.css (#005FB8 light, #60CDFF dark).
+The mark has three pieces (left half, inner arc, lifted right half), drawn
+in the three logo colours of the theme (--logo, --logo-arc, --logo-acc of
+app/src/lib/theme.css): all the ink for the Système themes (Mono, Mono
+inversé), the palette for the Captuwured ones (Rose poudre, Rose poudre
+nuit). The base logo of the app is the Rose poudre one.
 
 Running this script (python docs/design/logo/make.py, with Pillow) also
 makes every icon of the app:
-- app/src-tauri/icons/source.svg, the mark alone filling the square, and
-  the icons Tauri draws from it (npm run tauri icon);
-- app/src-tauri/icons/sized/{light,dark}/<px>.png, the mark at each small
-  size (notification area, title bars, taskbar) in the ink of a light or a
-  dark taskbar: the app switches them with the theme of Windows. Windows
-  shrinks a 256 px image badly, so the app hands it the one drawn at the
-  size it shows. Up to 32 px the mark is fitted to the pixel grid (see
-  `fitted`);
+- app/src-tauri/icons/source.svg, the static icon (below), and the icons
+  Tauri draws from it (npm run tauri icon);
+- app/src-tauri/icons/sized/<theme>/<px>.png, the bare mark at each small
+  size (notification area, title bars, taskbar) in the colours of each
+  theme of the app: the app switches them with its theme. Windows shrinks a
+  256 px image badly, so the app hands it the one drawn at the size it
+  shows. Up to 32 px the mark is fitted to the pixel grid (see `fitted`);
+- app/src-tauri/icons/themes/<theme>.ico, the bare mark of each theme at
+  every size: the app points its shortcuts (Start menu, desktop, taskbar
+  pin) at the one of its theme;
 - icon.ico rebuilt with the static icon of the .exe and of the installer
-  (white mark on a dark outlined tile) drawn at each size; the tile is for
-  them only, the app gives its windows and tray the bare mark;
-- app/public/favicon.ico, the bare mark.
+  (the Rose poudre mark on its outlined tile, an app frame) drawn at each
+  size; the tile is for them only, everything else shows the bare mark;
+- app/public/favicon.ico, the bare Rose poudre mark.
 
 The PNGs are rasterised here, not by a browser: each pixel gets the exact
 share of the mark it covers (polygons drawn 64 times larger, then averaged).
@@ -37,14 +41,24 @@ SIZES = (16, 20, 24, 32, 40, 48, 64)
 FITTED = 32  # up to this size, the icon is fitted to its pixel grid
 SUPERSAMPLE = 64
 
-ACC_LIGHT, ACC_DARK = "#005FB8", "#60CDFF"
-# The logo is one colour, the ink of the theme (--logo of theme.css): dark
-# on light surfaces, white on dark ones.
+# The ink of the Système themes (--logo of theme.css): dark on light
+# surfaces, white on dark ones.
 INK_LIGHT, INK_DARK = "#1B1B1B", "#FFFFFF"
-# The icon of the .exe (Start menu, Explorer, installer) cannot follow the
-# theme: the white mark on a dark rounded tile with a grey outline ("Mono
-# inversé" of palettes-64.json), readable on light and dark.
-TILE_BG, TILE_LINE, TILE_INK = "#111111", "#3A3A3A", "#FFFFFF"
+# The colours of the mark in each theme of the app (left half, inner arc,
+# right half): --logo, --logo-arc, --logo-acc of theme.css. The names are
+# the values of `ui.theme`.
+THEMES = {
+    "system-light": (INK_LIGHT, INK_LIGHT, INK_LIGHT),        # Mono
+    "system-dark": (INK_DARK, INK_DARK, INK_DARK),            # Mono inversé
+    "captuwured-light": ("#40262A", "#EBC9CB", "#D9667A"),    # Rose poudre
+    "captuwured-dark": ("#FBF1F1", "#6B4A4F", "#E8818F"),     # Rose poudre nuit
+}
+BASE = "captuwured-light"
+# The icon of the .exe and of the installer cannot follow the theme: the
+# base logo (Rose poudre) on a rounded tile of its ground, outlined in its
+# support colour.
+TILE_BG, TILE_LINE = "#FBF1F1", "#EBC9CB"
+TILE_INK = THEMES[BASE]
 TILE_RADIUS = 0.09  # corner radius, share of the side
 TILE_MARK = 0.62    # width of the mark, share of the side
 
@@ -152,12 +166,16 @@ def mark_mask(sectors, box, side, offset, canvas):
     return mask
 
 
-def raster(sectors, box, px, colour):
-    """The sectors, seen through the square box, as a px × px RGBA image."""
+def raster(sectors, box, px, colours):
+    """The sectors, seen through the square box, as a px × px RGBA image,
+    each piece in its colour (left half, inner arc, right half)."""
     big = px * SUPERSAMPLE
-    alpha = mark_mask(sectors, box, big, 0, big).resize((px, px), Image.Resampling.BOX)
-    image = Image.new("RGBA", (px, px), colour)
-    image.putalpha(alpha)
+    image = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+    for sector, colour in zip(sectors, colours):
+        alpha = mark_mask([sector], box, big, 0, big).resize((px, px), Image.Resampling.BOX)
+        piece = Image.new("RGBA", (px, px), colour)
+        piece.putalpha(alpha)
+        image = Image.alpha_composite(image, piece)
     return image
 
 
@@ -177,7 +195,7 @@ def tile_geometry(px):
 
 
 def tile(px):
-    """The static icon: the white mark on the dark outlined tile."""
+    """The static icon: the Rose poudre mark on its outlined tile."""
     ss = SUPERSAMPLE
     big = px * ss
     radius, line, sectors, box, side, offset = tile_geometry(px)
@@ -186,7 +204,8 @@ def tile(px):
     draw.rounded_rectangle((0, 0, big - 1, big - 1), radius * ss, fill=TILE_LINE)
     draw.rounded_rectangle((line * ss, line * ss, big - 1 - line * ss, big - 1 - line * ss),
                            (radius - line) * ss, fill=TILE_BG)
-    image.paste(TILE_INK, mask=mark_mask(sectors, box, side * ss, offset * ss, big))
+    for sector, colour in zip(sectors, TILE_INK):
+        image.paste(colour, mask=mark_mask([sector], box, side * ss, offset * ss, big))
     return image.convert("RGBa").resize((px, px), Image.Resampling.BOX).convert("RGBA")
 
 
@@ -195,10 +214,10 @@ def tile_svg():
     radius, line, sectors, box, side, offset = tile_geometry(256)
     x0, y0, w = box
     k = side / w
-    paths = "".join(f'<path fill="{TILE_INK}" d="{path(s)}"/>' for s in sectors)
+    paths = "".join(f'<path fill="{c}" d="{path(s)}"/>' for s, c in zip(sectors, TILE_INK))
     half = line / 2
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="1024" height="1024">\n'
-            "<title>Raidtech Clipper</title>\n"
+            "<title>Captuwured</title>\n"
             f'<rect x="{n(half)}" y="{n(half)}" width="{n(256 - line)}" height="{n(256 - line)}" '
             f'rx="{n(radius - half)}" fill="{TILE_BG}" stroke="{TILE_LINE}" stroke-width="{line}"/>\n'
             f'<g transform="translate({n(offset)} {n(offset)}) scale({k:.6f}) translate({n(-x0)} {n(-y0)})">'
@@ -218,9 +237,9 @@ def title_files():
 def main():
     icon = tile_svg()
     files = {
-        HERE / "logo.svg": svg(MARK, "currentColor", "Raidtech Clipper (couleur du thème)"),
-        HERE / "logo-light.svg": svg(MARK, INK_LIGHT, "Raidtech Clipper, thème clair"),
-        HERE / "logo-dark.svg": svg(MARK, INK_DARK, "Raidtech Clipper, thème sombre"),
+        HERE / "logo.svg": svg(MARK, "currentColor", "Captuwured (couleur du thème)"),
+        HERE / "logo-light.svg": svg(MARK, INK_LIGHT, "Captuwured, Mono (thème clair)"),
+        HERE / "logo-dark.svg": svg(MARK, INK_DARK, "Captuwured, Mono inversé (thème sombre)"),
         HERE / "app-icon.svg": icon,
         ICONS / "source.svg": icon,
         **title_files(),
@@ -234,24 +253,30 @@ def main():
     for mobile in ("android", "ios"):
         shutil.rmtree(ICONS / mobile, ignore_errors=True)
 
-    # The icons the app sets itself (notification area, windows), in the ink
-    # of the taskbar's theme: sized/light/ for a light taskbar, sized/dark/.
-    sized = ICONS / "sized"
-    for stale in sized.glob("*.png"):
-        stale.unlink()
-    for theme, ink in (("light", INK_LIGHT), ("dark", INK_DARK)):
-        (sized / theme).mkdir(parents=True, exist_ok=True)
+    # The icons the app sets itself (notification area, windows), one set per
+    # theme of the app: sized/<theme>/<px>.png. And, for its shortcuts, the
+    # same bare mark of each theme as an .ico: themes/<theme>.ico.
+    sized, themed = ICONS / "sized", ICONS / "themes"
+    shutil.rmtree(sized, ignore_errors=True)
+    shutil.rmtree(themed, ignore_errors=True)
+    themed.mkdir(parents=True)
+    for theme, colours in THEMES.items():
+        (sized / theme).mkdir(parents=True)
+        marks = {px: raster(*small(px), px, colours) for px in (*SIZES, 256)}
         for px in SIZES:
             out = sized / theme / f"{px}.png"
-            raster(*small(px), px, ink).save(out, optimize=True)
+            marks[px].save(out, optimize=True)
             files[out] = ""
+        out = themed / f"{theme}.ico"
+        marks[256].save(out, sizes=[(s, s) for s in (*SIZES, 256)], append_images=[marks[px] for px in SIZES])
+        files[out] = ""
     # The .exe, Start menu, Explorer and installer take their icon from
     # icon.ico: rebuild it with the tile drawn at each size, up to 256 px.
     images = [tile(px) for px in SIZES]
     tile(256).save(ICONS / "icon.ico", sizes=[(s, s) for s in (*SIZES, 256)], append_images=images)
     files[ICONS / "icon.ico"] = ""
-    # The pages' favicon: the bare mark, like every icon but the .exe's.
-    marks = [raster(*small(px), px, INK_LIGHT) for px in (16, 32, 48)]
+    # The pages' favicon: the bare base mark.
+    marks = [raster(*small(px), px, THEMES[BASE]) for px in (16, 32, 48)]
     marks[-1].save(APP / "public" / "favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)], append_images=marks[:-1])
     print("\n".join(str(p.relative_to(ROOT)) for p in files))
 

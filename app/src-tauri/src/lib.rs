@@ -18,6 +18,7 @@ pub mod icons;
 pub mod logging;
 pub mod protocol;
 pub mod shares;
+pub mod shortcuts;
 pub mod state;
 pub mod status;
 pub mod toasts;
@@ -193,7 +194,9 @@ fn setup(app: &AppHandle) -> Result<(), String> {
 
     tray::create(app, &state.host.status(), &state.host.hotkeys())
         .map_err(|e| titled(&i18n::tr("fatal.tray", &[]), e))?;
-    icons::watch(app);
+    // The icons in the theme of the app (the tray already is): the windows
+    // to come take it as they open, the shortcuts now.
+    icons::follow(app);
     if let Some(message) = &library_error {
         tracing::error!("{message}");
         notify(app, Toast::error(message.clone()));

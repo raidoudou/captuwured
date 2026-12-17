@@ -201,6 +201,13 @@ FunctionEnd
         Delete "$LOCALAPPDATA\${PRODUCTNAME}\exe-icons\*.png.part"
         RMDir "$LOCALAPPDATA\${PRODUCTNAME}\exe-icons"
       ${EndIf}
+      ; The app's icon in each theme, for its shortcuts: <theme>.ico, written through .ico.part.
+      !insertmacro CAPTUWURED_REAL_DIR "$LOCALAPPDATA\${PRODUCTNAME}\icons"
+      ${If} $0 = 1
+        Delete "$LOCALAPPDATA\${PRODUCTNAME}\icons\*.ico"
+        Delete "$LOCALAPPDATA\${PRODUCTNAME}\icons\*.ico.part"
+        RMDir "$LOCALAPPDATA\${PRODUCTNAME}\icons"
+      ${EndIf}
       ; Logs: app.<YYYY-MM-DD>.log, one a day.
       !insertmacro CAPTUWURED_REAL_DIR "$LOCALAPPDATA\${PRODUCTNAME}\logs"
       ${If} $0 = 1

@@ -180,13 +180,17 @@ licences, then commit it:
 
 The logo ("Anneau tranché", sliced ring) comes from `docs\design\logo\`. `python docs\design\logo\make.py` (with
 Pillow) writes its files and all the app icons: `app\src-tauri\icons\` (through `npm run tauri icon`), the small sizes
-fitted to the pixel grid (`icons\sized\`, `icon.ico`) and the favicon, and `logo-title` (the logo followed by the name,
+fitted to the pixel grid (`icons\sized\<theme>\`, `icon.ico`), one `.ico` per theme for the shortcuts
+(`icons\themes\`) and the favicon, and `logo-title` (the logo followed by the name,
 top left of the app). In the interface the logo takes the three colours of the theme (`--logo`, `--logo-arc`,
 `--logo-acc`). The app has four themes: Captuwured light (palette Rose poudre) and Captuwured dark (Rose poudre nuit),
 System light and System dark (the look of Windows 11, black or white logo). At its first launch it takes Captuwured
-light or dark from the mode of the Windows apps, then keeps the choice. The icons of the notification area and of the windows follow
-the Windows taskbar theme and change live; the one of the `.exe` and of the installer (Start menu, Explorer) is fixed
-at build time: a white mark on a dark rounded tile with an outline.
+light or dark from the mode of the Windows apps, then keeps the choice. The app's icon follows its theme: the bare
+mark, large, without a tile, in the colours of the theme, for the windows and their taskbar button, the notification
+area and the shortcuts (Start menu, desktop, taskbar pin), which the app points to `%LOCALAPPDATA%\Captuwured\icons\<theme>.ico`
+when it starts and when the theme changes (Explorer may show the new icon a little later: its cache). The icon of the
+`.exe` and of the installer is fixed at build time: the Rose poudre mark on its tile (an app frame); it is also what the
+list of installed apps shows.
 
 ## Pinned FFmpeg
 

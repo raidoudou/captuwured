@@ -596,6 +596,7 @@ pub(crate) fn reload_and_restart(app: &AppHandle) {
         state.host.fail(app, error);
     }
     state.host.republish(app);
+    crate::icons::follow(app);
     if let Some(relocation) = reloaded.relocation {
         spawn_relocation(app, relocation);
     }
@@ -850,8 +851,9 @@ pub async fn settings_save(
         let host = AppHost { app, state: &state };
         let (view, relocation) =
             settings_save_impl(&state, &host, app, config, autostart, move_files)?;
-        // The menu shows the hotkeys in use.
+        // The menu shows the hotkeys in use; the icons, the theme.
         state.host.republish(app);
+        crate::icons::follow(app);
         if let Some(relocation) = relocation {
             spawn_relocation(app, relocation);
         }
@@ -867,6 +869,7 @@ pub async fn settings_reset(app: AppHandle) -> Result<SettingsView, String> {
         let host = AppHost { app, state: &state };
         let (view, relocation) = settings_reset_impl(&state, &host, app)?;
         state.host.republish(app);
+        crate::icons::follow(app);
         if let Some(relocation) = relocation {
             spawn_relocation(app, relocation);
         }
@@ -882,6 +885,7 @@ pub async fn settings_reload(app: AppHandle) -> Result<SettingsView, String> {
         let host = AppHost { app, state: &state };
         let reloaded = settings_reload_impl(&state, &host, app);
         state.host.republish(app);
+        crate::icons::follow(app);
         if let Some(relocation) = reloaded.relocation {
             spawn_relocation(app, relocation);
         }
