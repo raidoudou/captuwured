@@ -93,6 +93,20 @@ Set on `:root` by Windows 11 (`@layer windows11`); a style sets its own on
 | `--focus-width` | `2px` | focus ring |
 | `--dur-fast` | `.12s` | small transitions |
 
+## Shared controls
+
+The controls every page uses carry a class of their own, stable like the
+parts (no hash) and part of the contract:
+
+| Class | What | Variants |
+|-------|------|----------|
+| `.btn` | a button | `.pri` (the main action, on `--acc`), `.danger`, `.ghost` (flat, icon buttons) |
+| `.fld` | a text field | `[aria-invalid="true"]`, `:disabled`, `[readonly]` |
+| `.tg` | a toggle (a checkbox) | `:checked`, `:disabled` |
+| `.kc` | a key cap (shortcuts) | — |
+
+A button may also carry a part (`settings-save`…), to target that one alone.
+
 ## Parts
 
 An element a style may target carries `data-part="<name>"`; its state is
@@ -102,7 +116,8 @@ can rearrange them (grid areas, `order`, flex direction).
 
 Options that hold a radio (`segmented-option`, `format-option`, `crop-ratio`,
 `audio-mode-option`, `quality-option`) show their state through
-`:has(input:checked)`. A dialog's backdrop is `[data-part="dialog"]::backdrop`. page has its own header part (`library-header`, `settings-header`,
+`:has(input:checked)`. A dialog's backdrop is `[data-part="dialog"]::backdrop`. Each
+page has its own header part (`library-header`, `settings-header`,
 `addons-header`, `games-header`, `editor-header`).
 
 | Part | Where | States |
@@ -569,3 +584,35 @@ Options that hold a radio (`segmented-option`, `format-option`, `crop-ratio`,
 | `view-menu-stops` | library/ViewMenu (`div`) | — |
 | `window-button` | lib/WindowControls (`button`) | `data-state="close"`, `data-state="max"`, `data-state="min"` |
 | `window-controls` | lib/WindowControls (`div`) | — |
+
+## Making a style
+
+`addons/styles/style-retro95` is the worked example: a classic desktop of
+the nineties, square corners and bevels, a navy title bar on a teal desktop.
+
+1. **The folder.** `addon.json` with `"type": "style"` and
+   `"style": { "contract": 1, "css": "style.css", "files": [] }`. Rétro 95
+   has no font file (it asks for `"MS Sans Serif", Tahoma`, on every
+   Windows); a style with a font lists the `.woff2` and its licence in
+   `files`.
+2. **The cheap part: shape tokens.** Its sheet opens on `:root` with every
+   `--radius-*` at `0` and its fonts. That alone squares the whole app.
+3. **Its own tokens, from neutral black and white.** The reliefs are
+   `box-shadow` insets of `black`, `white` and `rgb(0 0 0 / .4)`, kept in
+   `--r95-raised`, `--r95-sunken`, `--r95-groove`: they show on any theme.
+4. **The parts and the shared controls.** `title-bar` on `--title-bar`, the
+   `window-button`s and `.btn` raised, `nav`, `page` and `.fld` sunken,
+   cards and menus raised, `dialog-title` as a title bar. Every colour is a
+   theme token, with a fallback for themes that do not give it:
+   `var(--title-bar, var(--acc))`, `var(--desktop, var(--mica))`.
+5. **The matching theme.** `style.theme` gives the teal `--desktop`, the
+   grey surfaces, the navy `--title-bar` and a white logo for it. Choosing
+   the style offers it with one button.
+6. **Check it.** `cargo run -p clipper-cli -- addon check addons/styles/<id>`
+   says `OK <id> <version>` or why the sheet is refused. Then try it: in
+   Settings › Appearance a style is tried for 15 s before it is kept, and a
+   style that hides the navigation or the window buttons is undone at once.
+7. **The preview.** `preview.png`, 512 × 320 at most: the library in the
+   style, with its matching theme.
+8. **Publish.** `cargo run -p clipper-cli -- addon publish addons --out
+   <catalogue> --key <key>` signs it into the catalogue with the others.

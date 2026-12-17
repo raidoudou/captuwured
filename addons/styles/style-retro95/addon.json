@@ -1,0 +1,38 @@
+{
+  "author": "Raidtech",
+  "description": "A classic desktop of the nineties: square corners, raised and sunken bevels, a title bar of its own.",
+  "description_fr": "Un bureau classique des années 90 : coins carrés, reliefs en creux et en bosse, une vraie barre de titre.",
+  "id": "style-retro95",
+  "min_app": "0.1.0",
+  "name": "Retro 95",
+  "name_fr": "Rétro 95",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": [],
+    "theme": {
+      "modes": {
+        "light": {
+          "--acc": "#000080",
+          "--card": "#C0C0C0",
+          "--desktop": "#008080",
+          "--dialog": "#C0C0C0",
+          "--dim": "#808080",
+          "--logo": "#FFFFFF",
+          "--logo-acc": "#C0C0C0",
+          "--logo-arc": "#808080",
+          "--main": "#C0C0C0",
+          "--mica": "#C0C0C0",
+          "--mut": "#404040",
+          "--on-acc": "#FFFFFF",
+          "--on-title-bar": "#FFFFFF",
+          "--sub": "#D4D0C8",
+          "--title-bar": "#000080",
+          "--tx": "#000000"
+        }
+      }
+    }
+  },
+  "type": "style",
+  "version": "1.0.0"
+}
