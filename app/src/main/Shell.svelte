@@ -27,6 +27,7 @@
     settingsGet,
     type Unlisten,
   } from '../lib/api'
+  import type { StyleControl } from '../lib/style'
   import type { ExportEvent, GameTile, MediaKind, Page, Theme } from '../lib/types'
   import LeaveSettings from './LeaveSettings.svelte'
   import { exportNote, navEntries, type GameTab, type Route } from './nav'
@@ -36,7 +37,7 @@
   // the editor and the settings are mounted while shown. Every way to a
   // page (the column, a link of a page, the tray, « Éditer ») goes through
   // the core, which sends `app-navigate`: the window follows.
-  let { theme }: { theme: { set(setting: Theme): void } } = $props()
+  let { theme, style }: { theme: { set(setting: Theme): void }; style: StyleControl } = $props()
 
   let route = $state<Route>({ page: 'library', kind: null })
   /// The Type filter of the library (`null`: all), the field of the bar.
@@ -328,7 +329,7 @@
     <EditorPage />
   {:else if route.page === 'settings'}
     {#await settingsGet().catch((e: unknown) => String(e)) then initial}
-      <SettingsPage {theme} {initial} bind:sections={settingsSections} bind:dirty={settingsDirty} />
+      <SettingsPage {theme} {style} {initial} bind:sections={settingsSections} bind:dirty={settingsDirty} />
     {/await}
   {:else if route.page === 'addons'}
     {#if route.addons === 'store'}

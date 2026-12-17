@@ -22,6 +22,21 @@
     tokens = null
   }
   var root = document.documentElement
+  // The style add-on of the last start (`captuwured.style`, its CSS under
+  // `captuwured.style.css`), in the `<style>` `style.ts` then keeps. Kept in
+  // step with `rememberedStyle` of `style.ts`.
+  try {
+    var style = /^addon:([a-z0-9][a-z0-9-]{1,46}[a-z0-9])$/.exec(localStorage.getItem('captuwured.style') || '')
+    var sheet = style && JSON.parse(localStorage.getItem('captuwured.style.css') || 'null')
+    if (sheet && sheet.id === style[1] && typeof sheet.css === 'string') {
+      var element = document.createElement('style')
+      element.id = 'captuwured-style'
+      element.textContent = '@layer base, windows11, style;\n' + sheet.css
+      document.head.appendChild(element)
+    }
+  } catch (e) {
+    // Windows 11 until the core answers.
+  }
   if (tokens) {
     root.setAttribute('data-theme', tokens.base)
     for (var name in tokens.tokens) {

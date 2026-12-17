@@ -22,6 +22,7 @@
   } from '../lib/api'
   import { t } from '../lib/i18n.svelte'
   import { fromForm, isDirty, rebase, toForm, validate, type SettingsForm } from '../lib/settingsForm'
+  import type { StyleControl } from '../lib/style'
   import type {
     Config,
     EngineStatus,
@@ -47,12 +48,15 @@
   // the window that leaving would lose changes.
   let {
     theme,
+    style,
     initial,
     sections = $bindable(null),
     dirty = $bindable(false),
   }: {
     /// The theme of the window (`startTheme` of `main.ts`).
     theme: { set(setting: Theme): void }
+    /// The style of the window (`startStyle` of `main.ts`).
+    style: StyleControl
     /// `settings_get`, or why it failed.
     initial: SettingsView | string
     sections?: NavEntry[] | null
@@ -245,6 +249,8 @@
       subscriptions.forEach((s) => s.then((unlisten) => unlisten()))
       // A theme tried but not saved goes away with the page.
       theme.set(view?.config?.ui.theme ?? 'auto')
+      // A style tried but not saved likewise.
+      void style.set(view?.config?.ui.style ?? 'windows11')
     }
   })
 
