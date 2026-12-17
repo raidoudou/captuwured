@@ -1068,12 +1068,18 @@ pub(crate) fn forget_addon_uploader(
     if hand_uploader(state, name).is_some() {
         return Ok(());
     }
-    forget_public_ok(state, events, name)?;
-    let uploader = read_sxcu(file)?;
-    for field in secret_fields(&uploader) {
-        secrets.delete(&uploader_key(name, &field))?;
+    // Read first: a damaged file does not keep the add-on from going (its
+    // secrets, whose names only the file gives, stay in the Credential
+    // Manager, unused).
+    match read_sxcu(file) {
+        Ok(uploader) => {
+            for field in secret_fields(&uploader) {
+                secrets.delete(&uploader_key(name, &field))?;
+            }
+        }
+        Err(e) => tracing::warn!("uploader {name}: secrets not forgotten, its file is unreadable: {e}"),
     }
-    Ok(())
+    forget_public_ok(state, events, name)
 }
 
 /// The « fichier public » warning of the uploader `name` is accepted:

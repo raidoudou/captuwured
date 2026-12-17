@@ -162,10 +162,17 @@ export function startTheme(
 export function withAddonTokens(
   control: { set(setting: ThemeSetting, options?: { remember?: boolean; tokens?: ThemeTokensView }): void },
   read: (id: string, dark: boolean) => Promise<ThemeTokensView>,
-): { set(setting: ThemeSetting, options?: { remember?: boolean }): void } {
+): { set(setting: ThemeSetting, options?: { remember?: boolean }): void; refresh(): void } {
   let asked = 0
+  /// The last setting asked, to read again on `refresh`.
+  let last: { setting: ThemeSetting; options?: { remember?: boolean } } | null = null
   return {
+    /// The add-ons changed (a theme in use updated): its colours read again.
+    refresh() {
+      if (last && addonTheme(last.setting)) this.set(last.setting, last.options)
+    },
     set(setting, options) {
+      last = { setting, options }
       const call = ++asked
       const addon = addonTheme(setting)
       if (!addon) {

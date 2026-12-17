@@ -488,7 +488,8 @@ export const addonRemove = (id: string) => call<void>('addon_remove', { id })
 /// What installing the `.cwaddon` file `path` would do; nothing installed.
 export const addonInspectFile = (path: string) => call<FileInstallPreview>('addon_inspect_file', { path })
 /// Installs the `.cwaddon` file `path` (« Not verified »).
-export const addonInstallFile = (path: string) => call<InstalledAddon>('addon_install_file', { path })
+export const addonInstallFile = (path: string, sha256: string) =>
+  call<InstalledAddon>('addon_install_file', { path, sha256 })
 /// The colours of the theme add-on `id`, light or dark.
 export const addonThemeTokens = (id: string, dark: boolean) =>
   call<ThemeTokensView>('addon_theme_tokens', { id, dark })

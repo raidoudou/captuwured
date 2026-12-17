@@ -26,6 +26,8 @@ const theme = withAddonTokens(startTheme(rememberedTheme(), rememberedTokens() ?
 const kept = rememberedStyle()
 const style = startStyle(kept.setting, kept.css ?? undefined)
 let savedStyle: Style = kept.setting
+// A theme add-on in use updated or removed: its colours read again.
+void onAddonsChanged(() => theme.refresh())
 /// Set once `config-changed` came: the answer of `settingsGet`, older, is
 /// dropped.
 let changed = false

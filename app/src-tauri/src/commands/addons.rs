@@ -14,7 +14,7 @@
 //! read is kept (`addons-cache`), signature and all, and checked again when
 //! read back: the updates shown survive a restart.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use clipper_addons::{
@@ -227,6 +227,9 @@ pub struct FileInstallPreview {
     /// The add-on of that id installed now (its name, version and origin):
     /// the install replaces it.
     pub replaces: Option<Replaced>,
+    /// Of the file shown: `addon_install_file` installs it only if it is
+    /// still that one.
+    pub sha256: String,
 }
 
 /// The add-on an install from a file replaces.
@@ -309,7 +312,7 @@ fn needs_app(version: &Version) -> String {
 }
 
 /// The name of `manifest` in the language in use.
-fn name_of(manifest: &Manifest) -> String {
+pub(crate) fn name_of(manifest: &Manifest) -> String {
     match &manifest.name_fr {
         Some(name) if i18n::language() == "fr" => name.clone(),
         _ => manifest.name.clone(),
@@ -363,7 +366,29 @@ fn fetch_catalogue(state: &AppState, source: &dyn AddonSource) -> Result<Catalog
     if let Err(e) = kept {
         tracing::warn!("add-on catalogue not kept: {e}");
     }
+    forget_old_previews(state, &catalogue);
     Ok(catalogue)
+}
+
+/// The previews kept of add-ons (or versions) no longer in `catalogue`:
+/// removed, so that the cache does not grow with every update.
+fn forget_old_previews(state: &AppState, catalogue: &Catalogue) {
+    let Ok(files) = std::fs::read_dir(state.addons_cache.join("previews")) else {
+        return;
+    };
+    let current: HashSet<String> = catalogue
+        .addons
+        .iter()
+        .map(|e| format!("{}@{}.png", e.id, e.version))
+        .collect();
+    for file in files.flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        if !current.contains(&name)
+            && let Err(e) = std::fs::remove_file(file.path())
+        {
+            tracing::debug!("preview {name} not removed: {e}");
+        }
+    }
 }
 
 /// The catalogue last read, checked again; `None` if there is none (or it
@@ -574,6 +599,11 @@ fn install_package(
         addon.manifest.id,
         addon.manifest.version
     );
+    if addon.manifest.r#type == AddonType::Theme {
+        // A new version without the mode in use: the theme of a first
+        // launch now, not at the next start.
+        settle_theme(state, events, crate::icons::apps_are_dark());
+    }
     after_change(state, events, addon.manifest.r#type);
     changed(state, events);
     Ok(installed_item(
@@ -701,15 +731,16 @@ pub(crate) fn addon_remove_impl(
 
 /// The theme and the style of the settings still installed and usable:
 /// else the theme of a first launch and Windows 11, saved, and the settings
-/// sent once. Whether the theme fell back, and the id of the style dropped.
+/// sent once. When the theme fell back, the name of the theme left (as the
+/// add-on, else the store, names it); the id of the style dropped.
 pub(crate) fn settle_looks(
     state: &AppState,
     events: &dyn Events,
     windows_dark: bool,
-) -> (bool, Option<String>) {
+) -> (Option<String>, Option<String>) {
     let _saving = lock(&state.saving);
     let Ok(config) = lock(&state.config).clone() else {
-        return (false, None);
+        return (None, None);
     };
     let theme = config.ui.theme.clone();
     let installed = |id: &str| theme_installed(state, &theme, id);
@@ -734,12 +765,20 @@ pub(crate) fn settle_looks(
         *lock(&state.config) = Ok(config.clone());
         send(events, CONFIG_CHANGED, &config);
     }
-    (fell, dropped)
+    let left = fell.then(|| match &theme {
+        Theme::Addon { id, .. } => theme_name(state, id),
+        _ => String::new(),
+    });
+    (left, dropped)
 }
 
-/// [`settle_looks`], for the theme: whether it fell back.
-#[cfg(test)]
-pub(crate) fn settle_theme(state: &AppState, events: &dyn Events, windows_dark: bool) -> bool {
+/// [`settle_looks`], for the theme: the name of the theme left, when it fell
+/// back.
+pub(crate) fn settle_theme(
+    state: &AppState,
+    events: &dyn Events,
+    windows_dark: bool,
+) -> Option<String> {
     settle_looks(state, events, windows_dark).0
 }
 
@@ -786,6 +825,26 @@ pub(crate) fn style_broken_impl(state: &AppState, events: &dyn Events, id: &str)
         .addons
         .get(id)
         .map_or_else(|| id.to_string(), |addon| name_of(&addon.manifest))
+}
+
+/// The name of the theme add-on `id`: installed, else in the store, else
+/// its id.
+fn theme_name(state: &AppState, id: &str) -> String {
+    if let Some(addon) = state.addons.get(id) {
+        return name_of(&addon.manifest);
+    }
+    cached_catalogue(state)
+        .and_then(|catalogue| catalogue.addons.into_iter().find(|e| e.id == id))
+        .map(|entry| match entry.name_fr {
+            Some(name) if i18n::language() == "fr" => name,
+            _ => entry.name,
+        })
+        .unwrap_or_else(|| id.to_owned())
+}
+
+/// The toast of a theme left for the theme of a first launch.
+pub(crate) fn theme_fallback_toast(name: &str) -> crate::status::Toast {
+    crate::status::Toast::info(tr("addons.theme_fallback", &[("name", &name)]))
 }
 
 /// The colours of `manifest`: a theme add-on's, or the matching theme of a
@@ -839,8 +898,8 @@ fn uploader_taken(state: &AppState, manifest: &Manifest) -> Option<String> {
 
 // From a file.
 
-/// Reads and checks the add-on file `path` whole.
-fn read_file(path: &Path) -> Result<Package, String> {
+/// Reads and checks the add-on file `path` whole; with its SHA-256.
+fn read_file(path: &Path) -> Result<(Package, String), String> {
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > clipper_addons::MAX_PACKAGE_BYTES {
         return Err(AddonError::TooLarge {
@@ -861,7 +920,7 @@ fn read_file(path: &Path) -> Result<Package, String> {
     if package.manifest.min_app > app_version() {
         return Err(needs_app(&package.manifest.min_app));
     }
-    Ok(package)
+    Ok((package, sha256_hex(&bytes)))
 }
 
 /// What installing the file `path` would do; nothing installed.
@@ -869,7 +928,8 @@ pub(crate) fn addon_inspect_file_impl(
     state: &AppState,
     path: &Path,
 ) -> Result<FileInstallPreview, String> {
-    let package = read_file(path).map_err(|e| titled(&tr("addons.error.file", &[]), e))?;
+    let (package, sha256) =
+        read_file(path).map_err(|e| titled(&tr("addons.error.file", &[]), e))?;
     let manifest = &package.manifest;
     if let Some(why) = uploader_taken(state, manifest) {
         return Err(titled(&tr("addons.error.file", &[]), why));
@@ -886,16 +946,23 @@ pub(crate) fn addon_inspect_file_impl(
             version: old.manifest.version.to_string(),
             origin: old.origin,
         }),
+        sha256,
     })
 }
 
-/// Installs the file `path` (checked again), as installed by hand.
+/// Installs the file `path` (checked again), as installed by hand: only if
+/// it is still the one shown (`sha256`, from `addon_inspect_file`).
 pub(crate) fn addon_install_file_impl(
     state: &AppState,
     events: &dyn Events,
     path: &Path,
+    sha256: &str,
 ) -> Result<InstalledItem, String> {
-    let package = read_file(path).map_err(|e| titled(&tr("addons.error.file", &[]), e))?;
+    let not_installed = |e: &dyn std::fmt::Display| titled(&tr("addons.error.file", &[]), e);
+    let (package, now) = read_file(path).map_err(|e| not_installed(&e))?;
+    if !now.eq_ignore_ascii_case(sha256) {
+        return Err(not_installed(&tr("addons.error.file_changed", &[])));
+    }
     install_package(state, events, &package, Origin::File).map_err(|e| e.message)
 }
 
@@ -1072,6 +1139,28 @@ pub(crate) fn start(app: &AppHandle) {
     });
 }
 
+/// The theme setting now.
+fn theme_now(state: &AppState) -> Option<Theme> {
+    lock(&state.config)
+        .as_ref()
+        .ok()
+        .map(|c| c.ui.theme.clone())
+}
+
+/// A theme add-on in use `before` an install and no longer after (its new
+/// version lacks the mode): said once.
+fn tell_theme_fallback(app: &AppHandle, before: Option<Theme>) {
+    let state = app.state::<AppState>();
+    let Some(Theme::Addon { id, .. }) = before else {
+        return;
+    };
+    let kept =
+        theme_now(&state).is_some_and(|now| matches!(&now, Theme::Addon { id: n, .. } if *n == id));
+    if !kept {
+        crate::host::notify(app, theme_fallback_toast(&theme_name(&state, &id)));
+    }
+}
+
 /// After a change that may touch the tray menu (a language) or the icons
 /// (a theme): both follow.
 fn refresh_shell(app: &AppHandle) {
@@ -1104,7 +1193,9 @@ pub async fn addon_install(app: AppHandle, id: String) -> Result<InstalledItem, 
     blocking(app, move |app| {
         let state = app.state::<AppState>();
         let source = source_of(lock(&state.config).as_ref().ok());
+        let before = theme_now(&state);
         let done = addon_install_impl(&state, app, source.as_ref(), &id);
+        tell_theme_fallback(app, before);
         refresh_shell(app);
         done
     })
@@ -1116,7 +1207,9 @@ pub async fn addons_update_all(app: AppHandle) -> Result<Vec<InstalledItem>, Com
     blocking(app, |app| {
         let state = app.state::<AppState>();
         let source = source_of(lock(&state.config).as_ref().ok());
+        let before = theme_now(&state);
         let done = addons_update_all_impl(&state, app, source.as_ref());
+        tell_theme_fallback(app, before);
         refresh_shell(app);
         done
     })
@@ -1194,9 +1287,16 @@ pub async fn addon_inspect_file(
 }
 
 #[tauri::command]
-pub async fn addon_install_file(app: AppHandle, path: String) -> Result<InstalledItem, String> {
+pub async fn addon_install_file(
+    app: AppHandle,
+    path: String,
+    sha256: String,
+) -> Result<InstalledItem, String> {
     blocking(app, move |app| {
-        let done = addon_install_file_impl(&app.state::<AppState>(), app, Path::new(&path));
+        let before = theme_now(&app.state::<AppState>());
+        let done =
+            addon_install_file_impl(&app.state::<AppState>(), app, Path::new(&path), &sha256);
+        tell_theme_fallback(app, before);
         refresh_shell(app);
         done
     })
@@ -1210,7 +1310,17 @@ pub async fn addon_theme_tokens(
     dark: bool,
 ) -> Result<ThemeTokensView, String> {
     blocking(app, move |app| {
-        addon_theme_tokens_impl(&app.state::<AppState>(), &id, dark)
+        let state = app.state::<AppState>();
+        let tokens = addon_theme_tokens_impl(&state, &id, dark);
+        // The theme in use is gone (its folder deleted by hand while the
+        // app runs): the theme of a first launch now, saved and said.
+        if tokens.is_err()
+            && let Some(name) = settle_theme(&state, app, crate::icons::apps_are_dark())
+        {
+            crate::host::notify(app, theme_fallback_toast(&name));
+            refresh_shell(app);
+        }
+        tokens
     })
     .await
 }

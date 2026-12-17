@@ -8,6 +8,7 @@ import type { FileInstallPreview, InstalledView, StoreAddon, StoreView } from '.
 import {
   STORE_TABS,
   fileDialogLines,
+  fileDialogTitle,
   installedMeta,
   originTag,
   storeAction,
@@ -89,12 +90,20 @@ describe('Add-ons › Store', () => {
 })
 
 describe('the dialog of a file', () => {
-  it('names the add-on, warns, and says what it replaces', () => {
+  it('names the add-on, warns, and says what replacing it means', () => {
+    expect(fileDialogTitle(preview)).toBe('Replace Sauge (from the store) with this file?')
     expect(fileDialogLines(preview)).toEqual([
       'Sauge 1.2.0, by Someone.',
       'This add-on does not come from the Captuwured store. It has not been checked by Raidtech. Install it only if you trust its author.',
-      'It replaces Sauge (Store).',
+      'It will no longer be updated from the store.',
     ])
-    expect(fileDialogLines({ ...preview, replaces: null })).toHaveLength(2)
+    const fromFile = { ...preview, replaces: { ...preview.replaces!, origin: 'file' as const } }
+    expect(fileDialogTitle(fromFile)).toBe('Replace Sauge with this file?')
+    expect(fileDialogLines(fromFile)).toHaveLength(2)
+    const fresh = { ...preview, replaces: null }
+    expect(fileDialogTitle(fresh)).toBe('Install an add-on that is not verified?')
+    expect(fileDialogLines(fresh)).toHaveLength(2)
+    speak('fr')
+    expect(fileDialogTitle(preview)).toBe('Remplacer Sauge (de la boutique) par ce fichier ?')
   })
 })

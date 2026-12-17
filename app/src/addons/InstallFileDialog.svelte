@@ -4,7 +4,7 @@
   import { t } from '../lib/i18n.svelte'
   import { STYLE_CONTEXT, type StyleSwitch } from '../lib/style'
   import type { FileInstallPreview } from '../lib/types'
-  import { fileDialogLines } from './addons'
+  import { fileDialogLines, fileDialogTitle } from './addons'
 
   // « Install from a file… »: the add-on read and checked, not installed
   // yet. Anything installed by hand is not verified: said before it is.
@@ -42,7 +42,7 @@
   aria-describedby="addon-file-text"
   data-part="dialog"
 >
-  <h2 id="addon-file-title" class="display" data-part="dialog-title">{t('addons.file.title')}</h2>
+  <h2 id="addon-file-title" class="display" data-part="dialog-title">{fileDialogTitle(preview)}</h2>
   <div id="addon-file-text" data-part="dialog-text">
     <p class="what">{lines[0]}</p>
     {#each lines.slice(1) as line (line)}<p>{line}</p>{/each}

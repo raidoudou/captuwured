@@ -73,7 +73,19 @@ impl AddonStore {
         let path = self.root.join(INDEX);
         match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                tracing::warn!("{} unreadable: {e}", path.display());
+                // Kept aside, so that the next install does not write over
+                // what may still be put back by hand.
+                let aside = self.root.join(format!("{INDEX}.unreadable-{}", unique()));
+                match std::fs::rename(&path, &aside) {
+                    Ok(()) => tracing::warn!(
+                        "{} unreadable ({e}): kept as {}",
+                        path.display(),
+                        aside.display()
+                    ),
+                    Err(why) => {
+                        tracing::warn!("{} unreadable ({e}), not kept: {why}", path.display())
+                    }
+                }
                 BTreeMap::new()
             }),
             Err(_) => BTreeMap::new(),

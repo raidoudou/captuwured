@@ -217,17 +217,18 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     // A theme add-on that is gone: the theme of a first launch, said once.
     // A style add-on gone or made for another contract: Windows 11, said
     // once.
-    let theme_before = config.as_ref().ok().map(|c| c.ui.theme.clone());
-    let (theme_fell, style_dropped) =
+    let (theme_left, style_dropped) =
         commands::addons::settle_looks(&state, app, icons::apps_are_dark());
-    if theme_fell {
+    if let Some(name) = theme_left {
         icons::follow(app);
-        if let Some(clipper_core::config::Theme::Addon { id, .. }) = theme_before {
-            notify(app, Toast::info(i18n::tr("addons.theme_fallback", &[("name", &id)])));
-        }
+        notify(app, commands::addons::theme_fallback_toast(&name));
     }
     if let Some(id) = style_dropped {
-        notify(app, Toast::info(i18n::tr("addons.style_fallback", &[("name", &id)])));
+        let name = state
+            .addons
+            .get(&id)
+            .map_or_else(|| id.clone(), |addon| commands::addons::name_of(&addon.manifest));
+        notify(app, Toast::info(i18n::tr("addons.style_fallback", &[("name", &name)])));
     }
     let config = state::lock(&state.config).clone();
     commands::addons::start(app);

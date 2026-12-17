@@ -30,3 +30,26 @@ fn installs_at_once_are_all_kept() {
     });
     assert_eq!(store.list().len(), 12);
 }
+
+#[test]
+fn an_unreadable_index_is_kept_aside_not_overwritten() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("addons");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("installed.json"), b"{ broken").unwrap();
+    let store = AddonStore::new(root.clone());
+    assert!(store.list().is_empty());
+    let package = read_package(&theme("theme-new")).unwrap();
+    store.install(&package, Origin::Store).unwrap();
+    let kept: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("installed.json.unreadable")
+        })
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(std::fs::read(kept[0].path()).unwrap(), b"{ broken");
+}

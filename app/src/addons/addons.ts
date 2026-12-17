@@ -89,8 +89,16 @@ export function fileDialogLines(preview: FileInstallPreview): string[] {
     t('addons.file.what', { name: preview.name, version: preview.version, author: preview.author }),
     t('addons.file.warning'),
   ]
-  if (preview.replaces) {
-    lines.push(t('addons.file.replaces', { name: preview.replaces.name, origin: originTag(preview.replaces).text }))
-  }
+  // Installed from a file, it is never updated from the store again.
+  if (preview.replaces?.origin === 'store') lines.push(t('addons.file.no_updates'))
   return lines
+}
+
+/// The question of the dialog: what is replaced, when something is.
+export function fileDialogTitle(preview: FileInstallPreview): string {
+  const replaces = preview.replaces
+  if (!replaces) return t('addons.file.title')
+  return replaces.origin === 'store'
+    ? t('addons.file.title_replace_store', { name: replaces.name })
+    : t('addons.file.title_replace', { name: replaces.name })
 }

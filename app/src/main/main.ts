@@ -39,6 +39,8 @@ const style = startStyle(kept.setting, kept.css ?? undefined, undefined, undefin
     void styleBroken(id).catch((e) => console.warn('style not put back:', e))
   },
 })
+// A theme add-on in use updated or removed: its colours read again.
+void onAddonsChanged(() => theme.refresh())
 const ui = await settingsGet()
   .then((view) => ({ theme: view.config?.ui.theme ?? 'auto', style: view.config?.ui.style ?? kept.setting }))
   .catch(() => ({ theme: 'auto' as const, style: kept.setting }))

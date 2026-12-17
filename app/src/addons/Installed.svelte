@@ -70,7 +70,7 @@
   function installFile() {
     const asked = filePreview
     filePreview = null
-    if (asked) void run(asked.preview.id, () => addonInstallFile(asked.path))
+    if (asked) void run(asked.preview.id, () => addonInstallFile(asked.path, asked.preview.sha256))
   }
 
   function remove() {

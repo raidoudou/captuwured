@@ -734,6 +734,7 @@ fn file_preview() -> FileInstallPreview {
             version: "1.0.0".into(),
             origin: Origin::Store,
         }),
+        sha256: "9f2c".repeat(16),
     }
 }
 

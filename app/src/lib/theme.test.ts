@@ -257,6 +257,26 @@ describe('add-on themes', () => {
     expect(shown.at(-1)).toEqual(['addon:theme-sauge:dark', SAUGE])
   })
 
+  it('reads the colours again when the add-ons change (a theme in use updated)', async () => {
+    const shown: [string, ThemeTokensView | undefined, boolean | undefined][] = []
+    const control = {
+      set: (setting: string, options?: { remember?: boolean; tokens?: ThemeTokensView }) =>
+        shown.push([setting, options?.tokens, options?.remember]),
+    }
+    const NEW = { ...SAUGE, tokens: { ...SAUGE.tokens, '--acc': '#55AA77' } }
+    let tokens = SAUGE
+    const theme = withAddonTokens(control, async () => tokens)
+    // Nothing set yet: nothing to read again.
+    theme.refresh()
+    expect(shown).toEqual([])
+    theme.set('addon:theme-sauge:dark', { remember: true })
+    await new Promise((resolve) => setTimeout(resolve))
+    tokens = NEW
+    theme.refresh()
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(shown.at(-1)).toEqual(['addon:theme-sauge:dark', NEW, true])
+  })
+
   it('an add-on theme whose colours cannot be read shows without them', async () => {
     const shown: [string, ThemeTokensView | undefined][] = []
     const theme = withAddonTokens(

@@ -110,7 +110,9 @@ pub fn run(command: AddonCommand) -> Result<(), String> {
                 let dir = out.join(&theme.id);
                 let io = |e: std::io::Error| format!("{}: {e}", dir.display());
                 fs::create_dir_all(&dir).map_err(io)?;
-                fs::write(dir.join("addon.json"), &theme.manifest).map_err(io)?;
+                let there = fs::read_to_string(dir.join("addon.json")).ok();
+                let manifest = versioned(there.as_deref(), &theme.manifest);
+                fs::write(dir.join("addon.json"), manifest).map_err(io)?;
                 fs::write(dir.join("preview.png"), &theme.preview).map_err(io)?;
             }
             println!("{} themes written to {}", themes.len(), out.display());
@@ -223,12 +225,51 @@ fn sign(json: &[u8], key: &str) -> Result<String, String> {
     Ok(signature.into_string())
 }
 
+/// The manifest `made` of a theme, to write where the manifest `there` is
+/// (if any): at the version there when nothing else changed, else at the
+/// version after it, so that `publish` takes it and the app offers it.
+pub fn versioned(there: Option<&str>, made: &str) -> String {
+    let Some(old) = there.and_then(|text| parse_manifest(text).ok()) else {
+        return made.to_owned();
+    };
+    let Ok(new) = parse_manifest(made) else {
+        return made.to_owned();
+    };
+    let at = |version: &Version| {
+        made.replacen(
+            &format!("\"version\": \"{}\"", new.version),
+            &format!("\"version\": \"{version}\""),
+            1,
+        )
+    };
+    let same = at(&old.version);
+    // Line ends aside: a checkout may have turned them into CRLF.
+    if same.replace("\r\n", "\n") == there.unwrap_or_default().replace("\r\n", "\n") {
+        return same;
+    }
+    at(&Version {
+        patch: old.version.patch + 1,
+        ..old.version
+    })
+}
+
+/// The add-ons of the catalogue already in `out`: none when there is none
+/// (read loosely, unsigned: only to compare).
+fn published(out: &Path) -> Vec<CatalogueEntry> {
+    fs::read(out.join("catalogue.json"))
+        .ok()
+        .and_then(|json| serde_json::from_slice::<Catalogue>(&json).ok())
+        .map(|catalogue| catalogue.addons)
+        .unwrap_or_default()
+}
+
 /// Packs every add-on under `root` into `out` and writes the catalogue,
 /// signed with `key`.
 pub fn publish(root: &Path, out: &Path, key: &str) -> Result<Catalogue, String> {
     let mut folders = Vec::new();
     addon_folders(root, &mut folders)?;
     fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let before = published(out);
     let mut addons: Vec<CatalogueEntry> = Vec::new();
     for folder in &folders {
         let (manifest, bytes) =
@@ -238,6 +279,21 @@ pub fn publish(root: &Path, out: &Path, key: &str) -> Result<Catalogue, String> 
                 "{}: the id {} is used twice",
                 folder.display(),
                 manifest.id
+            ));
+        }
+        let sha256 = sha256_hex(&bytes);
+        // Changed under a version already published: the app would never
+        // offer it, as it believes it has that version.
+        if let Some(old) = before
+            .iter()
+            .find(|a| a.id == manifest.id && a.version == manifest.version)
+            && old.sha256 != sha256
+        {
+            return Err(format!(
+                "{}: {} {} changed since it was published: give it a new version",
+                folder.display(),
+                manifest.id,
+                manifest.version
             ));
         }
         let write = |name: &str, data: &[u8]| {
@@ -261,7 +317,7 @@ pub fn publish(root: &Path, out: &Path, key: &str) -> Result<Catalogue, String> 
             version: manifest.version,
             min_app: manifest.min_app,
             size: bytes.len() as u64,
-            sha256: sha256_hex(&bytes),
+            sha256,
             file,
             preview,
             author: manifest.author,
@@ -380,11 +436,14 @@ fn mode_tokens(palette: &Palette) -> Result<BTreeMap<String, String>, String> {
             mix(ground, WHITE, 0.9),
         ]
     };
-    let on_acc = if contrast(accent, ground) >= 4.5 {
-        ground
-    } else {
-        main
-    };
+    // The ground when it reads well on the accent, else the more readable
+    // of the ground and the main text.
+    let on_acc =
+        if contrast(accent, ground) >= 4.5 || contrast(accent, ground) >= contrast(accent, main) {
+            ground
+        } else {
+            main
+        };
     let tokens = [
         ("--mica", ground),
         ("--main", main_bg),

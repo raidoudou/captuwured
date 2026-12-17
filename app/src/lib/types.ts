@@ -934,6 +934,9 @@ export interface FileInstallPreview {
   description: string
   /// The add-on of that id installed now: the install replaces it.
   replaces: { name: string; version: string; origin: AddonOrigin } | null
+  /// Of the file shown: `addon_install_file` installs it only if it is
+  /// still that one.
+  sha256: string
 }
 
 /// `ThemeTokensView` of `addon_theme_tokens`: the colours of one mode of a
