@@ -735,9 +735,14 @@ describe('outside Tauri, the fake backend answers', () => {
     const values = listed.looks[0].values
     const saved = await api.lookSave(' Punchy ', { ...values, contrast: 0.4 })
     expect(saved).toEqual({ name: 'Punchy', label: 'Punchy', builtin: false, values: { ...values, contrast: 0.4 } })
-    await expect(api.lookSave('Noir et blanc', values)).rejects.toBe(
-      'The look wasn\'t saved: the name “Noir et blanc” is that of a built-in look',
-    )
+    await expect(api.lookSave('Noir et blanc', values)).rejects.toEqual({
+      code: null,
+      message: 'The look wasn\'t saved: the name “Noir et blanc” is that of a built-in look',
+    })
+    await expect(api.lookDelete('Vivid')).rejects.toEqual({
+      code: null,
+      message: 'The look wasn\'t deleted: the name “Vivid” is that of a built-in look',
+    })
     expect((await api.lookImport())?.name).toBe('Night')
     await api.lookDelete('Punchy')
     expect((await api.looksList()).looks.map((l) => l.name)).not.toContain('Punchy')
@@ -775,7 +780,10 @@ describe('outside Tauri, the fake backend answers', () => {
     expect(await api.editorExport(clip.id, edit, 'Original', 'with overlay')).toBe('with overlay')
     await api.editorExportCancel()
     await api.editorOverlayPut(null)
-    await expect(api.editorOverlayPut(new Uint8Array([1, 2, 3]))).rejects.toBe("The overlay layer isn't a valid PNG")
+    await expect(api.editorOverlayPut(new Uint8Array([1, 2, 3]))).rejects.toEqual({
+      code: null,
+      message: "The overlay layer isn't a valid PNG",
+    })
   })
 
   it('to every share command', async () => {

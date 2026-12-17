@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { History } from '../editor/edit'
+import { LeaveQueue } from '../editor/leaving'
 import imageEditorView from '../lib/fixtures/image_editor_view.json'
 import type { ImageEditorView, ImageEditState } from '../lib/types'
 import {
@@ -13,6 +14,7 @@ import {
   PREVIEW_DELAY_MS,
   PreviewQueue,
   removeBlur,
+  saveBeforeLeave,
   SaveQueue,
   setCrop,
   setImageLook,
@@ -163,6 +165,30 @@ describe('the saves', () => {
       saves.soon(setScale(raw(), 'quarter'))
       await vi.advanceTimersByTimeAsync(1000)
       expect(sent).toEqual(['third', 'quarter'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a change then the page closes at once: the save is sent before the leave', async () => {
+    vi.useFakeTimers()
+    try {
+      const log: string[] = []
+      const saves = new SaveQueue(
+        async (state) => void log.push(`save ${state.scale}`),
+        () => {},
+      )
+      const leaves = new LeaveQueue()
+      // A slider step: its save waits for the steps to stop.
+      saves.soon(setScale(raw(), 'half'))
+      // The editor's own teardown, then the page's (`editor_leave`).
+      saveBeforeLeave(saves, leaves)
+      leaves.leave(async () => void log.push('leave'))
+      await leaves.settled()
+      expect(log).toEqual(['save half', 'leave'])
+      // Nothing left to send once the session is closed.
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(log).toEqual(['save half', 'leave'])
     } finally {
       vi.useRealTimers()
     }

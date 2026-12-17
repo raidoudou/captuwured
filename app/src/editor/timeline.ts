@@ -68,6 +68,19 @@ export function totalMs(ranges: Ranges, spans: readonly SpeedSpan[] = []): numbe
   return ranges.reduce((sum, [from, to]) => sum + playedMs(from, to, spans), 0)
 }
 
+/// What makes the copy last otherwise than the clip (`durationMs`): pieces
+/// cut, speeds on kept pieces, both, or nothing (`null`).
+export type LengthChange = 'cuts' | 'speed' | 'cuts_speed'
+
+export function lengthChange(ranges: Ranges, spans: readonly SpeedSpan[], durationMs: number): LengthChange | null {
+  const kept = totalMs(ranges)
+  const cut = kept !== durationMs
+  const sped = totalMs(ranges, spans) !== kept
+  if (cut && sped) return 'cuts_speed'
+  if (cut) return 'cuts'
+  return sped ? 'speed' : null
+}
+
 export const outputMs = (s: EditState, sourceMs: number) => outputMsIn(keptRanges(s), sourceMs)
 export const nextKept = (s: EditState, ms: number) => nextKeptIn(keptRanges(s), ms)
 

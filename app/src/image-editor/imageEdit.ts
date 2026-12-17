@@ -6,6 +6,7 @@
 import { errorText } from '../lib/api'
 import { t } from '../lib/i18n.svelte'
 import type { ImageEditState, ImageOutput, ImageScale, LookValues, Rect } from '../lib/types'
+import type { LeaveQueue } from '../editor/leaving'
 import { sameValues } from '../editor/look'
 
 /// At most this many blur zones (`MAX_BLUR_ZONES`).
@@ -273,4 +274,11 @@ export class SaveQueue {
       ),
     )
   }
+}
+
+/// The editor closes: the save to come is sent, and answered, before the
+/// leaves asked after it (the page's `editor_leave` closes the session).
+/// Asked from the editor's own teardown, which runs before the page's.
+export function saveBeforeLeave(saves: SaveQueue, leaves: LeaveQueue): void {
+  leaves.leave(() => saves.flush())
 }

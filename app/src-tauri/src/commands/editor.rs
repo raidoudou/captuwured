@@ -835,8 +835,8 @@ pub(crate) fn looks_list_impl(state: &AppState) -> LooksView {
 }
 
 /// `error` of a look, under the title of `key` (« The look wasn't saved »…).
-fn look_refused(key: &str, error: &LookError) -> String {
-    titled(&tr(key, &[]), words::look(error))
+fn look_refused(key: &str, error: &LookError) -> CommandError {
+    titled(&tr(key, &[]), words::look(error)).into()
 }
 
 /// « Save as a look »: the sliders `values` under `name` (trimmed) in the
@@ -846,7 +846,7 @@ pub(crate) fn look_save_impl(
     state: &AppState,
     name: &str,
     values: LookValues,
-) -> Result<LookView, String> {
+) -> Result<LookView, CommandError> {
     let name = name.trim();
     let not_saved = |error: &LookError| look_refused("error.look.not_saved", error);
     if !name.is_empty() && is_builtin_look_name(name) {
@@ -878,7 +878,7 @@ fn builtin_look_name_in(file: &Path) -> Option<String> {
 pub(crate) fn look_import_impl(
     state: &AppState,
     picked: Option<&Path>,
-) -> Result<Option<LookView>, String> {
+) -> Result<Option<LookView>, CommandError> {
     let Some(file) = picked else {
         return Ok(None);
     };
@@ -893,7 +893,7 @@ pub(crate) fn look_import_impl(
 
 /// Deletes the user look `name` (its file goes to the recycle bin); a
 /// built-in look, under any of its names, is never deleted.
-pub(crate) fn look_delete_impl(state: &AppState, name: &str) -> Result<(), String> {
+pub(crate) fn look_delete_impl(state: &AppState, name: &str) -> Result<(), CommandError> {
     let name = name.trim();
     let not_deleted = |error: &LookError| look_refused("error.look.not_deleted", error);
     if is_builtin_look_name(name) {
@@ -1025,8 +1025,15 @@ pub(crate) fn overlay_image_add_impl(
     let not_added =
         |why: String| CommandError::from(titled(&tr("error.overlay.image_not_added", &[]), why));
     let png = read_overlay_image(file).map_err(not_added)?;
-    if decode_png(&png).is_err() {
-        return Err(not_added(tr("error.overlay.image_not_png", &[])));
+    if let Err(error) = decode_png(&png) {
+        return Err(not_added(match error {
+            CoreError::PngTooLarge { .. } => {
+                let max = clipper_core::screenshot::MAX_PNG_PIXELS / 1_000_000;
+                tr("error.overlay.image_too_many_pixels", &[("max", &max)])
+            }
+            CoreError::OutOfMemory { .. } => tr("error.image.no_memory_to_open", &[]),
+            _ => tr("error.overlay.image_not_png", &[]),
+        }));
     }
     let dir = overlays_dir(state);
     std::fs::create_dir_all(&dir).map_err(|e| not_added(words::io(e.kind())))?;
@@ -1059,17 +1066,17 @@ pub(crate) fn overlay_image_read_impl(
 /// The overlay layer drawn by the window (a PNG of the size of the copy,
 /// at most [`MAX_OVERLAY_LAYER_BYTES`]), kept in the folder of the session
 /// for the exports to come; an empty `png` removes it.
-pub(crate) fn editor_overlay_put_impl(state: &AppState, png: &[u8]) -> Result<(), String> {
+pub(crate) fn editor_overlay_put_impl(state: &AppState, png: &[u8]) -> Result<(), CommandError> {
     let path = lock(&state.editor)
         .session
         .as_ref()
         .map(EditorSession::overlay_layer)
         .ok_or_else(not_open)?;
     let not_saved = |e: std::io::Error| {
-        titled(
+        CommandError::from(titled(
             &tr("error.overlay.layer_not_saved", &[]),
             words::io(e.kind()),
-        )
+        ))
     };
     if png.is_empty() {
         return match std::fs::remove_file(&path) {
@@ -1079,9 +1086,10 @@ pub(crate) fn editor_overlay_put_impl(state: &AppState, png: &[u8]) -> Result<()
     }
     if png.len() as u64 > MAX_OVERLAY_LAYER_BYTES {
         let max = MAX_OVERLAY_LAYER_BYTES / (1024 * 1024);
-        return Err(tr("error.overlay.layer_too_large", &[("max", &max)]));
+        return Err(tr("error.overlay.layer_too_large", &[("max", &max)]).into());
     }
-    decode_png(png).map_err(|e| titled(&tr("error.overlay.layer_invalid", &[]), e))?;
+    decode_png(png)
+        .map_err(|e| CommandError::from(titled(&tr("error.overlay.layer_invalid", &[]), e)))?;
     let part = path.with_extension("png.part");
     let written = std::fs::write(&part, png).and_then(|()| std::fs::rename(&part, &path));
     if written.is_err() {
@@ -1748,7 +1756,7 @@ pub async fn look_save(
     app: AppHandle,
     name: String,
     values: LookValues,
-) -> Result<LookView, String> {
+) -> Result<LookView, CommandError> {
     blocking(app, move |app| {
         look_save_impl(&app.state::<AppState>(), &name, values)
     })
@@ -1758,7 +1766,7 @@ pub async fn look_save(
 /// The file picker of Windows (`.toml`), then [`look_import_impl`];
 /// cancelled: `None`.
 #[tauri::command]
-pub async fn look_import(app: AppHandle) -> Result<Option<LookView>, String> {
+pub async fn look_import(app: AppHandle) -> Result<Option<LookView>, CommandError> {
     blocking(app, |app| {
         let picked = pick_file(
             app,
@@ -1766,14 +1774,14 @@ pub async fn look_import(app: AppHandle) -> Result<Option<LookView>, String> {
             tr("look.import.filter", &[]),
             &["toml"],
         )
-        .map_err(|e| titled(&tr("error.look.not_imported", &[]), e))?;
+        .map_err(|e| CommandError::from(titled(&tr("error.look.not_imported", &[]), e)))?;
         look_import_impl(&app.state::<AppState>(), picked.as_deref())
     })
     .await
 }
 
 #[tauri::command]
-pub async fn look_delete(app: AppHandle, name: String) -> Result<(), String> {
+pub async fn look_delete(app: AppHandle, name: String) -> Result<(), CommandError> {
     blocking(app, move |app| {
         look_delete_impl(&app.state::<AppState>(), &name)
     })
@@ -1811,12 +1819,12 @@ pub async fn overlay_image_read(app: AppHandle, file: String) -> Result<String, 
 pub async fn editor_overlay_put(
     app: AppHandle,
     request: tauri::ipc::Request<'_>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let png: Vec<u8> = match request.body() {
         tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
         // A body sent as JSON: an array of bytes.
         tauri::ipc::InvokeBody::Json(value) => serde_json::from_value(value.clone())
-            .map_err(|e| titled(&tr("error.overlay.layer_invalid", &[]), e))?,
+            .map_err(|e| CommandError::from(titled(&tr("error.overlay.layer_invalid", &[]), e)))?,
     };
     blocking(app, move |app| {
         editor_overlay_put_impl(&app.state::<AppState>(), &png)
@@ -3319,30 +3327,34 @@ pub(crate) mod tests {
         let files = || std::fs::read_dir(&dir).map_or(0, |entries| entries.count());
 
         assert_eq!(
-            look_save_impl(&state, "Noir et blanc", values).unwrap_err(),
+            look_save_impl(&state, "Noir et blanc", values)
+                .unwrap_err()
+                .message,
             "The look wasn't saved: the name “Noir et blanc” is that of a built-in look"
         );
         assert_eq!(
-            look_save_impl(&state, "  cinéma ", values).unwrap_err(),
+            look_save_impl(&state, "  cinéma ", values)
+                .unwrap_err()
+                .message,
             "The look wasn't saved: the name “cinéma” is that of a built-in look"
         );
         assert_eq!(
-            look_save_impl(&state, "VIVID", values).unwrap_err(),
+            look_save_impl(&state, "VIVID", values).unwrap_err().message,
             "The look wasn't saved: the name “VIVID” is that of a built-in look"
         );
         let picked = temp.path().join("picked.toml");
         std::fs::write(&picked, "name = \"Chaud\"\nvibrance = 0.5\n").unwrap();
         assert_eq!(
-            look_import_impl(&state, Some(&picked)).unwrap_err(),
+            look_import_impl(&state, Some(&picked)).unwrap_err().message,
             "The look wasn't imported: the name “Chaud” is that of a built-in look"
         );
         assert_eq!(
-            look_delete_impl(&state, "Neutre").unwrap_err(),
+            look_delete_impl(&state, "Neutre").unwrap_err().message,
             "The look wasn't deleted: the name “Neutre” is that of a built-in look"
         );
         crate::i18n::set_language("fr");
         assert_eq!(
-            look_save_impl(&state, "Warm", values).unwrap_err(),
+            look_save_impl(&state, "Warm", values).unwrap_err().message,
             "Le look n'a pas été enregistré : le nom « Warm » est celui d'un look intégré"
         );
         crate::i18n::set_language("en");
@@ -3361,7 +3373,7 @@ pub(crate) mod tests {
         );
         assert_eq!(looks_list_impl(&state).looks.last(), Some(&saved));
         assert_eq!(
-            look_save_impl(&state, "moody", values).unwrap_err(),
+            look_save_impl(&state, "moody", values).unwrap_err().message,
             "The look wasn't saved: the name “moody” is already taken"
         );
         let wild = LookValues {
@@ -3369,11 +3381,11 @@ pub(crate) mod tests {
             ..values
         };
         assert_eq!(
-            look_save_impl(&state, "Wild", wild).unwrap_err(),
+            look_save_impl(&state, "Wild", wild).unwrap_err().message,
             "The look wasn't saved: grain: between 0 and 1"
         );
         assert_eq!(
-            look_save_impl(&state, " ", values).unwrap_err(),
+            look_save_impl(&state, " ", values).unwrap_err().message,
             "The look wasn't saved: the name is empty"
         );
 
@@ -3386,7 +3398,7 @@ pub(crate) mod tests {
         // The picker cancelled.
         assert_eq!(look_import_impl(&state, None).unwrap(), None);
         assert_eq!(
-            look_delete_impl(&state, "Nothing").unwrap_err(),
+            look_delete_impl(&state, "Nothing").unwrap_err().message,
             "The look wasn't deleted: no look is named “Nothing”"
         );
     }
@@ -3455,6 +3467,26 @@ pub(crate) mod tests {
                 message: "The image wasn't added: only PNG images can be used".into(),
             }
         );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        // A PNG of too many pixels: refused for its size, not as no PNG.
+        let mut huge = std::fs::read(picked.join("logo.png")).unwrap();
+        huge[16..20].copy_from_slice(&100_000u32.to_be_bytes());
+        huge[20..24].copy_from_slice(&100_000u32.to_be_bytes());
+        std::fs::write(picked.join("huge.png"), &huge).unwrap();
+        assert_eq!(
+            overlay_image_add_impl(&state, Some(&picked.join("huge.png")))
+                .unwrap_err()
+                .message,
+            "The image wasn't added: image too large: 268 million pixels at most"
+        );
+        crate::i18n::set_language("fr");
+        assert_eq!(
+            overlay_image_add_impl(&state, Some(&picked.join("huge.png")))
+                .unwrap_err()
+                .message,
+            "L'image n'a pas été ajoutée : image trop grande : 268 millions de pixels au plus"
+        );
+        crate::i18n::set_language("en");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
         assert_eq!(overlay_image_add_impl(&state, None).unwrap(), None);
     }
@@ -3597,13 +3629,18 @@ pub(crate) mod tests {
         // What is not a PNG, or is too large, is refused.
         let error = editor_overlay_put_impl(&env.state, b"not a png").unwrap_err();
         assert!(
-            error.starts_with("The overlay layer isn't a valid PNG"),
+            error
+                .message
+                .starts_with("The overlay layer isn't a valid PNG"),
             "{error}"
         );
         let huge = vec![0u8; (MAX_OVERLAY_LAYER_BYTES + 1) as usize];
         assert_eq!(
             editor_overlay_put_impl(&env.state, &huge).unwrap_err(),
-            "The overlay layer is too large (64 MiB at most)"
+            CommandError {
+                code: None,
+                message: "The overlay layer is too large (64 MiB at most)".into(),
+            }
         );
         assert!(!session.join("overlay.png").exists());
     }

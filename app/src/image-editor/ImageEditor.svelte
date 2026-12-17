@@ -6,6 +6,7 @@
   import { aspectCrop } from '../editor/frame'
   import FrameOverlay from '../editor/FrameOverlay.svelte'
   import { editorKey } from '../editor/keys'
+  import { leaving } from '../editor/leaving'
   import LookPanel from '../editor/LookPanel.svelte'
   import OverlayLayer from '../editor/OverlayLayer.svelte'
   import OverlayPanel from '../editor/OverlayPanel.svelte'
@@ -54,6 +55,7 @@
     outputSize,
     PreviewQueue,
     removeBlur,
+    saveBeforeLeave,
     SaveQueue,
     setCrop,
     setImageLook,
@@ -392,6 +394,9 @@
       gone = true
       queue.dispose()
       window.removeEventListener('pagehide', leave)
+      // The last change saved before the page closes the session: by then
+      // the page no longer reaches this component (`bind:this` is cleared).
+      saveBeforeLeave(saves, leaving)
     }
   })
 </script>

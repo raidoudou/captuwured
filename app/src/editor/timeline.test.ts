@@ -5,11 +5,13 @@ import type { EditState } from '../lib/types'
 import { keptRanges } from './edit'
 import {
   formatClock,
+  lengthChange,
   msToX,
   nextKept,
   outputMs,
   outputMsIn,
   planRanges,
+  type Ranges,
   rulerTicks,
   speedAtIn,
   totalMs,
@@ -58,6 +60,18 @@ describe('after the cuts', () => {
     expect(speedAtIn(spans, 70_000)).toBe(2)
     expect(speedAtIn(spans, 20_000)).toBe(1)
     expect(speedAtIn(spans, 120_000)).toBe(1)
+  })
+
+  it('says what changed the length of the copy: cuts, speeds, or both', () => {
+    const whole: Ranges = [[0, 120_000]]
+    const fast = [{ from: 65_000, to: 120_000, speed: 2 }]
+    expect(lengthChange(whole, [], 120_000)).toBeNull()
+    expect(lengthChange(keptRanges(mockup), [], 120_000)).toBe('cuts')
+    expect(lengthChange(whole, fast, 120_000)).toBe('speed')
+    expect(lengthChange(keptRanges(mockup), fast, 120_000)).toBe('cuts_speed')
+    // A speed on a piece that is removed changes nothing.
+    expect(lengthChange(keptRanges(mockup), [{ from: 48_000, to: 65_000, speed: 2 }], 120_000)).toBe('cuts')
+    expect(lengthChange([[0, 60_000]], [{ from: 60_000, to: 120_000, speed: 0.5 }], 120_000)).toBe('cuts')
   })
 
   it('the plan of the core is read in ms', () => {

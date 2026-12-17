@@ -362,20 +362,22 @@ export const editorExportCancel = () => call<void>('editor_export_cancel')
 export const editorPauseBuffer = () => call<void>('editor_pause_buffer')
 /// The overlay layer of the clip loaded (a PNG of the size of the copy, at
 /// most 64 MiB), sent as raw bytes for the exports to come; `null` removes it.
+/// Rejects with a `CommandError` without a code (not a PNG, too large).
 export const editorOverlayPut = (png: Uint8Array | null) =>
   call<void>('editor_overlay_put', png ?? new Uint8Array(0))
 
 /// The looks: the built-in ones (labels in the language in use), then the
 /// user's own.
 export const looksList = () => call<LooksView>('looks_list')
-/// « Save as a look »: rejects with the reason (name empty, taken, a
-/// built-in look's in any language; a slider out of range).
+/// « Save as a look »: rejects with the reason as a `CommandError` (name
+/// empty, taken, a built-in look's in any language; a slider out of range).
 export const lookSave = (name: string, values: LookValues) => call<LookView>('look_save', { name, values })
 /// « Import a look »: the file picker of Windows (`.toml`); `null` when
-/// cancelled. Rejects with the reason for an invalid file or a name taken.
+/// cancelled. Rejects with the reason (a `CommandError`) for an invalid file
+/// or a name taken.
 export const lookImport = () => call<LookView | null>('look_import')
 /// Deletes the user look `name` (to the recycle bin); a built-in look is
-/// refused.
+/// refused (a `CommandError`).
 export const lookDelete = (name: string) => call<void>('look_delete', { name })
 /// « Logo »: the file picker of Windows (PNG, at most 16 MiB), the image
 /// copied among the overlay images; `null` when cancelled.

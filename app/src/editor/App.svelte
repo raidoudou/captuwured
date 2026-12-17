@@ -105,7 +105,7 @@
   import { Player } from './player'
   import Preview from './Preview.svelte'
   import Timeline from './Timeline.svelte'
-  import { formatClock, outputMsIn, planRanges, totalMs } from './timeline'
+  import { formatClock, lengthChange, outputMsIn, planRanges, totalMs } from './timeline'
   import Toolbar from './Toolbar.svelte'
 
   // The editor page (mockup B): the tools, the preview, the play bar, the
@@ -216,7 +216,8 @@
   /// The pieces played faster or slower: the length of the copy follows.
   let spans = $derived(edit ? speedSpans(edit) : [])
   let total = $derived(totalMs(ranges, spans))
-  let cut = $derived(!!view && total !== view.duration_ms)
+  /// What made the copy shorter or longer than the clip, said after the total.
+  let changed = $derived(view ? lengthChange(ranges, spans, view.duration_ms) : null)
   /// The look as the preview shows it, and whether it changes anything.
   let shownLook = $derived(liveLook ?? edit?.look ?? null)
   let lookCss = $derived(shownLook ? cssPreview(shownLook) : undefined)
@@ -1019,7 +1020,7 @@
           <Icon name={playing ? 'pause' : 'play'} size={14} />
         </button>
         <span class="tc">
-          {formatClock(outputMsIn(ranges, position, spans))} / {formatClock(total)}{#if cut}&nbsp;{t('editor.after_cuts')}{/if}
+          {formatClock(outputMsIn(ranges, position, spans))} / {formatClock(total)}{#if changed}&nbsp;{t(changed === 'cuts' ? 'editor.after_cuts' : changed === 'speed' ? 'editor.after_speed' : 'editor.after_cuts_speed')}{/if}
         </span>
         <span class="grow"></span>
         {#if tracks.length === 0}

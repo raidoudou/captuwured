@@ -931,9 +931,10 @@ const commands: Record<string, (args: Args) => unknown> = {
       overlayLayer = null
       return
     }
-    if (png.length > 64 * 1024 * 1024) throw 'The overlay layer is too large (64 MiB at most)'
+    const refused = (message: string) => ({ code: null, message })
+    if (png.length > 64 * 1024 * 1024) throw refused('The overlay layer is too large (64 MiB at most)')
     const size = pngSize(png)
-    if (!size) throw "The overlay layer isn't a valid PNG"
+    if (!size) throw refused("The overlay layer isn't a valid PNG")
     overlayLayer = size
   },
   image_editor_load: async (args): Promise<ImageEditorView> => {
@@ -1012,7 +1013,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   looks_list: (): LooksView => ({ looks: clone(looks) }),
   look_save: (args): LookView => {
     const name = String(args.name).trim()
-    const refused = (why: string) => `The look wasn't saved: ${why}`
+    const refused = (why: string) => ({ code: null, message: `The look wasn't saved: ${why}` })
     if (!name) throw refused('the name is empty')
     if (isBuiltinLook(name)) throw refused(`the name “${name}” is that of a built-in look`)
     if (looks.some((l) => l.name.toLowerCase() === name.toLowerCase())) throw refused(`the name “${name}” is already taken`)
@@ -1022,14 +1023,14 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   look_import: (): LookView => {
     if (looks.some((l) => l.name.toLowerCase() === IMPORTED_LOOK.name.toLowerCase())) {
-      throw `The look wasn't imported: the name “${IMPORTED_LOOK.name}” is already taken`
+      throw { code: null, message: `The look wasn't imported: the name “${IMPORTED_LOOK.name}” is already taken` }
     }
     looks.push(clone(IMPORTED_LOOK))
     return clone(IMPORTED_LOOK)
   },
   look_delete: (args) => {
     const name = String(args.name).trim()
-    const refused = (why: string) => `The look wasn't deleted: ${why}`
+    const refused = (why: string) => ({ code: null, message: `The look wasn't deleted: ${why}` })
     if (isBuiltinLook(name)) throw refused(`the name “${name}” is that of a built-in look`)
     const at = looks.findIndex((l) => !l.builtin && l.name.toLowerCase() === name.toLowerCase())
     if (at < 0) throw refused(`no look is named “${name}”`)
