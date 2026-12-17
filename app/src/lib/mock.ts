@@ -37,6 +37,9 @@ import type {
   GameProfile,
   GameTile,
   HotkeyConfig,
+  ImageEditorView,
+  ImageEditState,
+  ImageStamp,
   LanguageView,
   LibraryQuery,
   LibraryRescan,
@@ -388,6 +391,77 @@ function editedClip(id: unknown): MediaItem {
   if (!item) throw "This media is no longer in the library"
   if (item.kind !== 'clip') throw "Only clips can be edited"
   return item
+}
+
+/// The screenshot `id`, as `image_editor_*` find it.
+function editedShot(id: unknown): MediaItem {
+  const item = media.find((m) => m.id === id)
+  if (!item) throw "This media is no longer in the library"
+  if (item.kind !== 'screenshot') throw 'Only screenshots open in the screenshot editor'
+  return item
+}
+
+/// The edit settings saved per screenshot.
+const imageEdits = new Map<number, ImageEditState>()
+
+function shotStamp(item: MediaItem): ImageStamp {
+  return { bytes: item.bytes, mtime_ms: item.mtime_ms, width: item.width ?? 0, height: item.height ?? 0 }
+}
+
+/// The raw screenshot `item`: the look neutral, nothing else.
+function rawImageEdit(item: MediaItem): ImageEditState {
+  return {
+    version: 1,
+    source: shotStamp(item),
+    crop: null,
+    blurs: [],
+    look: clone(looks[0].values),
+    look_name: null,
+    overlays: [],
+    scale: 'original',
+    output: 'png',
+  }
+}
+
+/// `image_output_size`: the crop, then the scale (at least 1 px a side).
+function imageOutputSize(state: ImageEditState): { width: number; height: number } | null {
+  const crop = state.crop ?? { x: 0, y: 0, w: state.source.width, h: state.source.height }
+  if (crop.w <= 0 || crop.h <= 0) return null
+  const factor = { original: 1, half: 1 / 2, third: 1 / 3, quarter: 1 / 4, double: 2 }[state.scale]
+  return { width: Math.max(1, Math.round(crop.w * factor)), height: Math.max(1, Math.round(crop.h * factor)) }
+}
+
+/// A fake screenshot `width`×`height` (a sky, hills, a HUD); with `state`,
+/// its preview: cropped (`viewBox`), the zones blurred, the look roughly
+/// (CSS filter), at most 1 600 px wide.
+function fakeShot(width: number, height: number, state?: ImageEditState): string {
+  const crop = state?.crop ?? { x: 0, y: 0, w: width, h: height }
+  const size = state ? (imageOutputSize(state) ?? { width, height }) : { width, height }
+  const shrink = Math.min(1, 1600 / size.width)
+  const [w, h] = [Math.round(size.width * shrink), Math.round(size.height * shrink)]
+  const u = width / 100
+  const blurs = (state?.blurs ?? [])
+    .map((r, i) => `<clipPath id="z${i}"><rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"/></clipPath>` +
+      `<g clip-path="url(#z${i})" filter="url(#b)"><use href="#scene"/></g>`)
+    .join('')
+  const look = state?.look
+  const filter = look
+    ? `filter:brightness(${2 ** look.exposure}) contrast(${1 + look.contrast}) saturate(${Math.max(0, 1 + look.saturation)})`
+    : ''
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${w}" height="${h}" ` +
+    `viewBox="${crop.x} ${crop.y} ${crop.w} ${crop.h}" preserveAspectRatio="none" style="${filter}">` +
+    `<defs><linearGradient id="sky" y2="1" x2="0"><stop stop-color="#1b2a5a"/><stop offset=".6" stop-color="#c06a3e"/>` +
+    `<stop offset="1" stop-color="#f2b36b"/></linearGradient><filter id="b"><feGaussianBlur stdDeviation="${u * 1.5}"/></filter></defs>` +
+    `<g id="scene"><rect width="${width}" height="${height}" fill="url(#sky)"/>` +
+    `<circle cx="${70 * u}" cy="${height * 0.55}" r="${9 * u}" fill="#ffd9a0"/>` +
+    `<path d="M0 ${height * 0.75} Q ${25 * u} ${height * 0.55} ${50 * u} ${height * 0.72} T ${width} ${height * 0.68} V ${height} H 0 Z" fill="#2b1d2e"/>` +
+    `<rect x="${3 * u}" y="${3 * u}" width="${22 * u}" height="${5 * u}" rx="${u}" fill="#0008"/>` +
+    `<text x="${4.5 * u}" y="${6.6 * u}" font-family="Consolas" font-size="${2.6 * u}" fill="#fff">Player_42  HP 87</text>` +
+    `<rect x="${78 * u}" y="${88 * height / 100}" width="${19 * u}" height="${4 * u}" rx="${u}" fill="#0008"/></g>` +
+    blurs +
+    `</svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
 }
 
 /// The raw clip `item`: the state of the fixture, on its length. With
@@ -751,7 +825,8 @@ const commands: Record<string, (args: Args) => unknown> = {
     return page
   },
   editor_open: (args) => {
-    const item = editedClip(args.id)
+    const item = media.find((m) => m.id === args.id)
+    if (!item) throw "This media is no longer in the library"
     editorPending = item.id
     navigate('editor')
     emit('editor-load', { id: item.id })
@@ -763,6 +838,9 @@ const commands: Record<string, (args: Args) => unknown> = {
   editor_load: async (args): Promise<EditorView> => {
     // As the app: a `CommandError`, with no code for a plain error.
     let item: MediaItem
+    if (media.find((m) => m.id === args.id)?.kind === 'screenshot') {
+      throw { code: 'editor_image', message: 'This is a screenshot: it opens in the screenshot editor' }
+    }
     try {
       item = editedClip(args.id)
     } catch (message) {
@@ -857,6 +935,79 @@ const commands: Record<string, (args: Args) => unknown> = {
     const size = pngSize(png)
     if (!size) throw "The overlay layer isn't a valid PNG"
     overlayLayer = size
+  },
+  image_editor_load: async (args): Promise<ImageEditorView> => {
+    let item: MediaItem
+    try {
+      item = editedShot(args.id)
+    } catch (message) {
+      throw { code: null, message: String(message) }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const stamp = shotStamp(item)
+    return {
+      id: item.id,
+      name: item.name,
+      width: stamp.width,
+      height: stamp.height,
+      url: fakeShot(stamp.width, stamp.height),
+      state: clone(imageEdits.get(item.id) ?? rawImageEdit(item)),
+      looks: clone(looks),
+      game: item.game,
+      taken_at: item.taken_at,
+      warning: null,
+    }
+  },
+  image_editor_save: (args) => {
+    const item = editedShot(args.id)
+    const state = args.state as ImageEditState
+    if (state.blurs.length > 16) throw `invalid edit: ${state.blurs.length} blur zones, at most 16`
+    imageEdits.set(item.id, { ...clone(state), source: shotStamp(item) })
+  },
+  image_editor_reset: (args): ImageEditState => {
+    const item = editedShot(args.id)
+    imageEdits.delete(item.id)
+    return rawImageEdit(item)
+  },
+  image_editor_preview: async (args): Promise<string> => {
+    const item = editedShot(args.id)
+    const state = args.state as ImageEditState
+    const size = imageOutputSize(state)
+    if (!size) throw { code: null, message: 'invalid edit' }
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    return fakeShot(item.width ?? 0, item.height ?? 0, state)
+  },
+  image_editor_export: async (args): Promise<MediaItem | string> => {
+    const refused = (message: string, code: string | null = null) => ({ code, message })
+    const item = editedShot(args.id)
+    const state = args.state as ImageEditState
+    const size = imageOutputSize(state)
+    if (!size) throw refused('invalid edit')
+    if (Math.max(size.width, size.height) > 16384) {
+      throw refused(`The copy would be ${size.width} × ${size.height} pixels: at most 16384 a side`, 'image_too_large')
+    }
+    const layerFits = overlayLayer?.width === size.width && overlayLayer?.height === size.height
+    if (state.overlays.length > 0 && !layerFits) {
+      throw refused("The overlay layer doesn't fit the size of the copy any more", 'overlay_size')
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const folder = item.path.slice(0, item.path.lastIndexOf('\\') + 1)
+    const stem = item.name.replace(/\.[^.]*$/, '')
+    const ext = state.output === 'jpeg' ? 'jpg' : state.output
+    const taken = (name: string) =>
+      [...media.map((m) => m.path), ...unindexed].some((p) => p.toLowerCase() === `${folder}${name}`.toLowerCase())
+    let name = `${stem} (edited).${ext}`
+    for (let n = 2; taken(name); n++) name = `${stem} (edited) (${n}).${ext}`
+    const path = folder + name
+    if (state.output !== 'png') {
+      unindexed.push(path)
+      return path
+    }
+    const id = media.reduce((max, m) => Math.max(max, m.id), 0) + 1
+    const copy: MediaItem = { ...item, id, name, path, width: size.width, height: size.height, upload_status: 'none', share_url: null }
+    media.unshift(copy)
+    emit('library-changed', { added: [copy], updated: [], removed: [], reset: false, root_missing: null })
+    return clone(copy)
   },
   looks_list: (): LooksView => ({ looks: clone(looks) }),
   look_save: (args): LookView => {

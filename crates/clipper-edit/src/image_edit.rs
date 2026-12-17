@@ -279,10 +279,19 @@ pub fn image_filter(state: &ImageEditState) -> String {
     graph(state, !state.overlays.is_empty(), None)
 }
 
-/// Radius of the blur of a `width` × `height` zone.
-fn blur_radius(width: u32, height: u32) -> u32 {
+/// Radius of the blur of a `width` × `height` zone, in pixels of the
+/// screenshot, for a copy sized `scale`: an eighth of the zone, and never
+/// less than [`MIN_BLUR_RADIUS`] pixels of the screenshot nor of the copy
+/// (a copy at a quarter of the screenshot blurs at least 32 of its pixels).
+fn blur_radius(width: u32, height: u32, scale: ImageScale) -> u32 {
+    let shrink = match scale {
+        ImageScale::Original | ImageScale::Double => 1,
+        ImageScale::Half => 2,
+        ImageScale::Third => 3,
+        ImageScale::Quarter => 4,
+    };
     let eighth = (f64::from(width.min(height)) / 8.0).round() as u32;
-    eighth.clamp(MIN_BLUR_RADIUS, MAX_BLUR_RADIUS)
+    eighth.clamp(MIN_BLUR_RADIUS * shrink, MAX_BLUR_RADIUS)
 }
 
 /// [`image_filter`], with the overlay layer drawn (`layer`) or not, and,
@@ -306,7 +315,7 @@ fn graph(state: &ImageEditState, layer: bool, fit: Option<(u32, u32)>) -> String
     // LGPL match of a box blur run twice) and drawn back at its place: its
     // pixels are replaced (it is opaque), the others are left as they are.
     for (i, zone) in state.zones(area).into_iter().enumerate() {
-        let radius = blur_radius(zone.w, zone.h);
+        let radius = blur_radius(zone.w, zone.h, state.scale);
         then(&mut spec, &format!("split=2[blur{i}_under][blur{i}_zone]"));
         spec.push_str(&format!(
             ";[blur{i}_zone]crop={}:{}:{}:{},format=gbrp,avgblur=sizeX={radius},avgblur=sizeX={radius}[blur{i}_over];[blur{i}_under][blur{i}_over]overlay={}:{}:format=rgb",
@@ -1249,6 +1258,37 @@ mod tests {
     }
 
     #[test]
+    fn the_blur_is_never_under_8_pixels_of_the_copy() {
+        // In pixels of the screenshot: an eighth of the zone, 8 at least.
+        assert_eq!(blur_radius(40, 40, ImageScale::Original), 8);
+        assert_eq!(blur_radius(800, 400, ImageScale::Original), 50);
+        // A copy smaller than the screenshot: 8 pixels of the copy at least
+        // (a small zone of a ×4 capture copied at a quarter stays unreadable).
+        assert_eq!(blur_radius(40, 40, ImageScale::Half), 16);
+        assert_eq!(blur_radius(40, 40, ImageScale::Third), 24);
+        assert_eq!(blur_radius(40, 40, ImageScale::Quarter), 32);
+        assert_eq!(blur_radius(800, 400, ImageScale::Half), 50);
+        // Enlarged: already more than 8 pixels of the copy.
+        assert_eq!(blur_radius(40, 40, ImageScale::Double), 8);
+        // Never beyond what `avgblur` takes.
+        assert_eq!(blur_radius(20_000, 20_000, ImageScale::Quarter), 1024);
+
+        // A zone smaller than its radius runs, and is blurred.
+        let temp = tempfile::tempdir().unwrap();
+        let png = temp.path().join("shot.png");
+        write_pattern(&png, 160, 160);
+        let mut edit = state(160, 160);
+        edit.scale = ImageScale::Quarter;
+        edit.blurs = vec![rect(40, 40, 40, 40)];
+        let copy = read(&export_edited_image(&png, &edit, None, "edited").unwrap());
+        assert_eq!((copy.width, copy.height), (40, 40));
+        let mut plain = state(160, 160);
+        plain.scale = ImageScale::Quarter;
+        let unblurred = read(&export_edited_image(&png, &plain, None, "edited").unwrap());
+        assert!(!changed(&copy, &unblurred).is_empty());
+    }
+
+    #[test]
     fn the_graph_comes_in_order() {
         assert_eq!(image_filter(&state(200, 120)), "[in]format=rgb24");
 
@@ -1264,10 +1304,10 @@ mod tests {
             format!(
                 "[in]crop=100:80:50:20,\
                  split=2[blur0_under][blur0_zone];\
-                 [blur0_zone]crop=16:24:10:10,format=gbrp,avgblur=sizeX=8,avgblur=sizeX=8[blur0_over];\
+                 [blur0_zone]crop=16:24:10:10,format=gbrp,avgblur=sizeX=16,avgblur=sizeX=16[blur0_over];\
                  [blur0_under][blur0_over]overlay=10:10:format=rgb,\
                  split=2[blur1_under][blur1_zone];\
-                 [blur1_zone]crop=100:80:0:0,format=gbrp,avgblur=sizeX=10,avgblur=sizeX=10[blur1_over];\
+                 [blur1_zone]crop=100:80:0:0,format=gbrp,avgblur=sizeX=16,avgblur=sizeX=16[blur1_over];\
                  [blur1_under][blur1_over]overlay=0:0:format=rgb,\
                  scale=50:40:flags={SCALE_FLAGS},\
                  {LOOK_INPUT},{look},format=rgb24\

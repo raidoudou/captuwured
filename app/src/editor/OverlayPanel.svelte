@@ -1,11 +1,11 @@
-<script lang="ts">
+<script lang="ts" generics="S extends Overlaid">
   import { onMount } from 'svelte'
 
   import { errorText } from '../lib/api'
   import Icon from '../lib/Icon.svelte'
   import { formatNumber, t } from '../lib/i18n.svelte'
   import Select from '../lib/Select.svelte'
-  import type { EditState, Overlay, OverlayContent } from '../lib/types'
+  import type { Overlay, OverlayContent } from '../lib/types'
   import {
     addOverlay,
     cssHex,
@@ -14,6 +14,7 @@
     MAX_TEXT,
     newGameDate,
     newText,
+    type Overlaid,
     removeOverlay,
     swatches,
     updateOverlay,
@@ -32,10 +33,10 @@
     oncommit,
     onaddlogo,
   }: {
-    edit: EditState
+    edit: S
     selected: number | null
     onselect: (index: number | null) => void
-    oncommit: (next: EditState, merge?: string) => void
+    oncommit: (next: S, merge?: string) => void
     /// « Logo… »: the picker of the app; rejects with the reason.
     onaddlogo: () => Promise<void>
   } = $props()

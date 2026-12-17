@@ -1388,7 +1388,9 @@ mod tests {
             .session
             .as_ref()
             .unwrap()
-            .info
+            .clip()
+            .unwrap()
+            .0
             .clone();
         let out_dir = env.state.paths.dir.join("shares");
         std::fs::create_dir_all(&out_dir).unwrap();

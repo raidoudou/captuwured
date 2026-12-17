@@ -10,8 +10,8 @@ describe('actions of the selection', () => {
     expect(actionsFor([clip(1)])).toEqual(['open', 'edit', 'share', 'rename', 'assign', 'reveal', 'delete'])
   })
 
-  it('a screenshot is never edited, but shared and exported in another format after « Ouvrir le dossier »', () => {
-    expect(actionsFor([shot(2)])).toEqual(['open', 'share', 'rename', 'assign', 'reveal', 'export', 'delete'])
+  it('a screenshot is edited too, shared, and exported in another format after « Ouvrir le dossier »', () => {
+    expect(actionsFor([shot(2)])).toEqual(['open', 'edit', 'share', 'rename', 'assign', 'reveal', 'export', 'delete'])
   })
 
   it('« Exporter en… » is for a screenshot alone', () => {
@@ -28,9 +28,9 @@ describe('actions of the selection', () => {
     expect(actionsFor([])).toEqual([])
   })
 
-  it('the clip to edit is the clip selected alone', () => {
+  it('the media to edit is the clip or the screenshot selected alone', () => {
     expect(editTarget([clip(7)])).toBe(7)
-    expect(editTarget([shot(7)])).toBeNull()
+    expect(editTarget([shot(7)])).toBe(7)
     expect(editTarget([clip(7), clip(8)])).toBeNull()
     expect(editTarget([])).toBeNull()
   })
@@ -58,8 +58,9 @@ describe('E', () => {
     expect(editShortcut(key('E', { shiftKey: true }), [clip(4)])).toBe(4)
   })
 
-  it('does nothing on a screenshot, on two clips or with nothing selected', () => {
-    expect(editShortcut(key('e'), [shot(4)])).toBeNull()
+  it('edits a screenshot too; does nothing on two media or with nothing selected', () => {
+    expect(editShortcut(key('e'), [shot(4)])).toBe(4)
+    expect(editShortcut(key('e'), [clip(4), shot(5)])).toBeNull()
     expect(editShortcut(key('e'), [clip(4), clip(5)])).toBeNull()
     expect(editShortcut(key('e'), [])).toBeNull()
   })

@@ -23,6 +23,9 @@ import type {
   DeleteResult,
   EditorLoad,
   EditorView,
+  ImageEditState,
+  ImageEditorView,
+  ImageExport,
   EditState,
   EngineRequest,
   EngineStatus,
@@ -283,8 +286,8 @@ export const appPendingPage = () => call<Page | null>('app_pending_page')
 
 // Editor.
 
-/// « Éditer »: opens the editor window on the clip `id`, or shows it again
-/// with that clip (`onEditorLoad`). Rejects for a screenshot.
+/// « Éditer »: opens the editor window on the media `id` (a clip or a
+/// screenshot), or shows it again with it (`onEditorLoad`).
 export const editorOpen = (id: number) => call<void>('editor_open', { id })
 /// For the editor page when it loads: the clip it was opened for.
 export const editorPending = () => call<number | null>('editor_pending')
@@ -292,8 +295,34 @@ export const editorPending = () => call<number | null>('editor_pending')
 /// clip `id`: its session closes, unless another clip was asked meanwhile.
 export const editorLeave = (id: number | null) => call<void>('editor_leave', { id })
 /// Loads the clip in the editor (a few hundred milliseconds). The files of
-/// the clip loaded before are deleted and its URLs answer 404.
+/// the clip loaded before are deleted and its URLs answer 404. A screenshot
+/// rejects with the code `EDITOR_IMAGE`: load it with `imageEditorLoad`.
 export const editorLoad = (id: number) => call<EditorView>('editor_load', { id })
+/// Code of an `editor_load` of a screenshot.
+export const EDITOR_IMAGE = 'editor_image'
+
+/// Loads the screenshot `id` in the editor (closes the session shown
+/// before). Saved settings that no longer fit are reset (`warning`).
+export const imageEditorLoad = (id: number) => call<ImageEditorView>('image_editor_load', { id })
+/// Saves the edit settings of the screenshot; rejects with the reason.
+export const imageEditorSave = (id: number, state: ImageEditState) =>
+  call<void>('image_editor_save', { id, state })
+/// « Reset all »: clears the saved settings, answers the raw screenshot.
+export const imageEditorReset = (id: number) => call<ImageEditState>('image_editor_reset', { id })
+/// The exact preview of `state` (crop, zones, look, size; not the overlays,
+/// the page draws them): the URL of a JPEG at most 1 600 px wide, a new one
+/// at each call (the ones before answer 404).
+export const imageEditorPreview = (id: number, state: ImageEditState) =>
+  call<string>('image_editor_preview', { id, state })
+/// Writes the copy beside the screenshot (`<name> (edited).png`…): a PNG is
+/// indexed and answered as a media, a JPEG or a WebP by its path. With
+/// overlays, the layer sent by `editorOverlayPut` (of the size of the copy)
+/// is drawn over it, else rejects with `OVERLAY_SIZE`; a copy over 16 384 px
+/// a side rejects with `IMAGE_TOO_LARGE`.
+export const imageEditorExport = (id: number, state: ImageEditState) =>
+  call<ImageExport>('image_editor_export', { id, state })
+/// Code of an `image_editor_export` whose copy would be too large.
+export const IMAGE_TOO_LARGE = 'image_too_large'
 /// Saves the edit settings of the clip; rejects with the reason when they
 /// are not valid (less than 100 ms kept…).
 export const editorSave = (id: number, state: EditState) => call<void>('editor_save', { id, state })

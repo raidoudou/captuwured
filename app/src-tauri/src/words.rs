@@ -320,6 +320,13 @@ pub(crate) fn edit(error: &EditError) -> String {
     match error {
         EditError::TooShort => tr("error.editor.too_short", &[("ms", &MIN_KEPT_MS)]),
         EditError::Silent => tr("error.editor.silent", &[]),
+        EditError::OverlaySize { .. } | EditError::OverlayMissing { .. } => {
+            tr("error.overlay.size", &[])
+        }
+        EditError::TooLarge { width, height, max } => tr(
+            "error.image_editor.too_large",
+            &[("width", width), ("height", height), ("max", max)],
+        ),
         other => other.to_string(),
     }
 }
@@ -942,6 +949,32 @@ mod tests {
             "At least 100 ms of the clip must be kept"
         );
         assert_eq!(edit(&EditError::Silent), "This clip has no sound.");
+        let stale = EditError::OverlaySize {
+            layer_width: 64,
+            layer_height: 36,
+            width: 32,
+            height: 18,
+        };
+        assert_eq!(
+            edit(&stale),
+            "The overlay layer doesn't fit the size of the copy any more"
+        );
+        assert_eq!(
+            edit(&EditError::OverlayMissing {
+                width: 32,
+                height: 18
+            }),
+            edit(&stale)
+        );
+        let too_large = EditError::TooLarge {
+            width: 27_520,
+            height: 11_520,
+            max: 16_384,
+        };
+        assert_eq!(
+            edit(&too_large),
+            "The copy would be 27520 × 11520 pixels: at most 16384 a side"
+        );
         assert_eq!(
             edit(&EditError::Invalid("preset x".into())),
             EditError::Invalid("preset x".into()).to_string()
@@ -952,6 +985,10 @@ mod tests {
             "2 passages retirés sont trop courts pour l'export rapide : ils seront gardés. Choisissez Précis pour les retirer."
         );
         assert_eq!(edit(&EditError::Silent), "Ce clip n'a pas de son.");
+        assert_eq!(
+            edit(&too_large),
+            "La copie ferait 27520 × 11520 pixels : 16384 au plus par côté"
+        );
         set_language("en");
     }
 

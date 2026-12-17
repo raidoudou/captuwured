@@ -6,6 +6,7 @@
     editorExportCancel,
     editorImportPreset,
     editorLeave,
+    EDITOR_IMAGE,
     EDITOR_OVERTAKEN,
     editorLoad,
     editorOverlayPut,
@@ -34,6 +35,7 @@
     sharesList,
     type Unlisten,
   } from '../lib/api'
+  import ImageEditor from '../image-editor/ImageEditor.svelte'
   import ConfirmPublic from '../library/ConfirmPublic.svelte'
   import { requestShare } from '../library/share'
   import Icon from '../lib/Icon.svelte'
@@ -129,6 +131,12 @@
   let wanted: number | null = null
   /// The page is gone: a load ending later builds nothing.
   let gone = false
+  /// The screenshot shown in the screenshot editor (instead of a clip), its
+  /// name once loaded, and the editor itself (its last change is saved
+  /// before another media or page).
+  let shot = $state<number | null>(null)
+  let shotName = $state<string | null>(null)
+  let imageEditor = $state<ImageEditor>()
 
   const history = new History<EditState | null>(null)
   let canUndo = $state(false)
@@ -349,7 +357,8 @@
       pending = null
       queueSave(id, state)
     }
-    return saving
+    const image = imageEditor?.flush() ?? Promise.resolve()
+    return Promise.all([saving, image]).then(() => {})
   }
 
   /// A change made: kept for Annuler / Rétablir, saved. `next === edit`
@@ -739,6 +748,8 @@
     try {
       const loaded = await editorLoad(id)
       if (gone || wanted !== id) return
+      shot = null
+      shotName = null
       player?.destroy()
       player = new Player(
         loaded.tracks.flatMap((t) => (t.track === 'gvm' ? [] : [{ track: t.track, url: t.url }])),
@@ -770,6 +781,17 @@
       if (gone || wanted !== id) return
       // Another clip was asked meanwhile: its load is the one that counts.
       if (errorCode(e) === EDITOR_OVERTAKEN) return
+      // A screenshot: the screenshot editor loads it.
+      if (errorCode(e) === EDITOR_IMAGE) {
+        player?.destroy()
+        player = null
+        view = null
+        edit = null
+        exportOpen = false
+        shotName = null
+        shot = id
+        return
+      }
       error = errorText(e)
     } finally {
       if (wanted === id) loading = false
@@ -827,10 +849,15 @@
 <div class="win">
   <header class="tb">
     <h1 class="display t">{t('editor.title')}</h1>
-    {#if view}<span class="sep" aria-hidden="true">—</span><span class="file">{view.item.name}</span>{/if}
+    {#if shot !== null && shotName}<span class="sep" aria-hidden="true">—</span><span class="file">{shotName}</span>
+    {:else if view}<span class="sep" aria-hidden="true">—</span><span class="file">{view.item.name}</span>{/if}
   </header>
 
-  {#if view && edit && player}
+  {#if shot !== null}
+    {#key shot}
+      <ImageEditor bind:this={imageEditor} id={shot} onname={(name) => (shotName = name)} onclose={close} />
+    {/key}
+  {:else if view && edit && player}
     {@const shown = view}
     {@const state = edit}
     <div class="body">

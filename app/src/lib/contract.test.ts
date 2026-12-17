@@ -17,6 +17,8 @@ import exportPlan from './fixtures/export_plan.json'
 import gameTiles from './fixtures/game_tiles.json'
 import engineStatus from './fixtures/engine_status.json'
 import gameCount from './fixtures/game_count.json'
+import imageEditorView from './fixtures/image_editor_view.json'
+import imageExport from './fixtures/image_export.json'
 import languageView from './fixtures/language_view.json'
 import libraryChange from './fixtures/library_change.json'
 import mediaItem from './fixtures/media_item.json'
@@ -51,6 +53,8 @@ import type {
   ExportPlan,
   FormatKind,
   HotkeyConfig,
+  ImageEditorView,
+  ImageEditState,
   GameCount,
   LanguageChoice,
   LanguageView,
@@ -107,6 +111,8 @@ const fixtures = {
   exportPlan: exportPlan satisfies Loose<ExportPlan>,
   engineStatus: engineStatus satisfies Loose<EngineStatus>,
   gameCount: gameCount satisfies Loose<GameCount[]>,
+  imageEditorView: imageEditorView satisfies Loose<ImageEditorView>,
+  imageExport: imageExport satisfies string,
   languageView: languageView satisfies Loose<LanguageView>,
   libraryChange: libraryChange satisfies Loose<LibraryChange>,
   mediaItem: mediaItem satisfies Loose<MediaItem>,
@@ -537,6 +543,45 @@ describe('fixtures of the editor', () => {
     expect(view.presets).toEqual(fixtures.presets)
   })
 
+  it('a screenshot loaded in the screenshot editor', () => {
+    const view = fixtures.imageEditorView
+    expectKeys<ImageEditorView>(view, {
+      id: true,
+      name: true,
+      width: true,
+      height: true,
+      url: true,
+      state: true,
+      looks: true,
+      game: true,
+      taken_at: true,
+      warning: true,
+    })
+    expectKeys<ImageEditState>(view.state, {
+      version: true,
+      source: true,
+      crop: true,
+      blurs: true,
+      look: true,
+      look_name: true,
+      overlays: true,
+      scale: true,
+      output: true,
+    })
+    expectKeys<ImageEditState['source']>(view.state.source, { bytes: true, mtime_ms: true, width: true, height: true })
+    expect(view.state.version).toBe(1)
+    expect(view.url).toMatch(/^http:\/\/edit\.localhost\/[0-9a-f]{16}\/screenshot\.jpg$/)
+    expect([view.width, view.height]).toEqual([view.state.source.width, view.state.source.height])
+    expect(['original', 'half', 'third', 'quarter', 'double']).toContain(view.state.scale)
+    expect(['png', 'jpeg', 'webp']).toContain(view.state.output)
+    expect(view.state.crop).toEqual({ x: 320, y: 0, w: 1920, h: 1080 })
+    expect(view.state.blurs).toHaveLength(1)
+    expect(view.looks).toEqual(fixtures.looksView.looks)
+    expect(view.warning).toBeNull()
+    // A JPEG or a WebP copy: its path.
+    expect(fixtures.imageExport).toMatch(/\(edited\)\.webp$/)
+  })
+
   it('the built-in presets, one per format', () => {
     for (const preset of fixtures.presets) expectPreset(preset)
     expect(fixtures.presets.map((p) => p.format)).toEqual(FORMAT_KINDS)
@@ -624,7 +669,9 @@ describe('outside Tauri, the fake backend answers', () => {
     const items = await api.libraryList()
     const clip = items.find((i) => i.kind === 'clip')!
     const shot = items.find((i) => i.kind === 'screenshot')!
-    await expect(api.editorLoad(shot.id)).rejects.toEqual({ code: null, message: 'Only clips can be edited' })
+    // A screenshot goes to the screenshot editor, by a code.
+    const toImage = await api.editorLoad(shot.id).catch((e: unknown) => e)
+    expect(api.errorCode(toImage)).toBe(api.EDITOR_IMAGE)
     await expect(api.editorLoad(-1)).rejects.toEqual({
       code: null,
       message: 'This media is no longer in the library',
@@ -649,6 +696,37 @@ describe('outside Tauri, the fake backend answers', () => {
     unlisten()
     expect(seen[0]).toBe(0)
     expect(seen.at(-1)).toBe(1)
+  })
+
+  it('with a screenshot for the screenshot editor', async () => {
+    const items = await api.libraryList()
+    const clip = items.find((i) => i.kind === 'clip')!
+    const shot = items.find((i) => i.kind === 'screenshot')!
+    const refused = await api.imageEditorLoad(clip.id).catch((e: unknown) => e)
+    expect(api.errorText(refused)).toBe('Only screenshots open in the screenshot editor')
+
+    const view = await api.imageEditorLoad(shot.id)
+    expect([view.width, view.height]).toEqual([shot.width, shot.height])
+    expect(view.state.crop).toBeNull()
+    const edit: ImageEditState = {
+      ...view.state,
+      crop: { x: 0, y: 0, w: 1280, h: 720 },
+      blurs: [{ x: 10, y: 10, w: 200, h: 60 }],
+      scale: 'half',
+    }
+    await api.imageEditorSave(shot.id, edit)
+    expect((await api.imageEditorLoad(shot.id)).state).toEqual(edit)
+    expect(await api.imageEditorPreview(shot.id, edit)).toMatch(/^data:image\/svg\+xml,/)
+    expect(await api.imageEditorReset(shot.id)).toEqual(view.state)
+
+    // A PNG joins the library; a WebP is only written.
+    const copy = await api.imageEditorExport(shot.id, edit)
+    expect(typeof copy === 'object' && copy.name).toMatch(/\(edited\)\.png$/)
+    expect(typeof copy === 'object' && [copy.width, copy.height]).toEqual([640, 360])
+    const webp = await api.imageEditorExport(shot.id, { ...edit, output: 'webp' })
+    expect(webp).toMatch(/\(edited\)\.webp$/)
+    const huge = await api.imageEditorExport(shot.id, { ...edit, crop: null, scale: 'double', source: { ...edit.source, width: 9000 } }).catch((e: unknown) => e)
+    expect(api.errorCode(huge)).toBe(api.IMAGE_TOO_LARGE)
   })
 
   it('with looks, overlay images and the overlay layer', async () => {

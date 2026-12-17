@@ -620,6 +620,62 @@ export interface EditorView {
   presets: Preset[]
 }
 
+// The screenshot editor (`image_edit` of `clipper-edit`, commands
+// `image_editor_*`).
+
+/// `ImageStamp`: the version of the screenshot an edit was made on, with
+/// its size in pixels.
+export interface ImageStamp {
+  bytes: number
+  mtime_ms: number
+  width: number
+  height: number
+}
+
+/// `ImageScale`: the size of the copy against the screenshot cropped.
+export type ImageScale = 'original' | 'half' | 'third' | 'quarter' | 'double'
+
+/// `ImageOutput`: the file of the copy (only a PNG is indexed).
+export type ImageOutput = 'png' | 'jpeg' | 'webp'
+
+/// `ImageEditState`: everything the user set on one screenshot (`version`
+/// is 1). `crop` and `blurs` are in pixels of the screenshot; the overlays
+/// are placed in the frame of the copy.
+export interface ImageEditState {
+  version: number
+  source: ImageStamp
+  crop: Rect | null
+  /// At most 16, inside the screenshot.
+  blurs: Rect[]
+  look: LookValues
+  look_name: string | null
+  /// At most 8.
+  overlays: Overlay[]
+  scale: ImageScale
+  output: ImageOutput
+}
+
+/// `ImageEditorView` of `image_editor_load`. `url` (`edit` protocol) is the
+/// whole screenshot, unedited, as a JPEG at most 1 600 px wide: what the
+/// crop and the zones are drawn on.
+export interface ImageEditorView {
+  id: number
+  name: string
+  width: number
+  height: number
+  url: string
+  state: ImageEditState
+  looks: LookView[]
+  /// For the overlay « game and date ».
+  game: string
+  taken_at: string
+  warning: string | null
+}
+
+/// What `image_editor_export` answers: the PNG copy as the library indexed
+/// it, or the path of a copy it does not index (JPEG, WebP).
+export type ImageExport = MediaItem | string
+
 /// Payload of `editor-load`: the clip the editor window is to load.
 export interface EditorLoad {
   id: number

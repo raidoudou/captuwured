@@ -1,7 +1,8 @@
 //! The `edit` protocol: `http://edit.localhost/<token>/<file>` (WebView2) is
 //! a file of the editing session `<token>` ([`crate::editor`]): `source`
 //! (the clip itself), `proxy.mp4`, `track-<stream_index>.m4a`,
-//! `filmstrip.jpg`.
+//! `filmstrip.jpg`; for a screenshot, `screenshot.jpg` and the previews
+//! `preview-<n>.jpg`.
 //!
 //! The clip is hundreds of megabytes and a `<video>` reads it piece by
 //! piece (its `moov` box is at the end): the protocol serves partial
@@ -358,7 +359,7 @@ mod tests {
     use clipper_edit::SourceInfo;
 
     use super::*;
-    use crate::editor::EditorSession;
+    use crate::editor::{EditorSession, SessionMedia};
 
     const TOKEN: &str = "0123456789abcdef";
 
@@ -449,22 +450,24 @@ mod tests {
             token: TOKEN.into(),
             dir,
             source: source.to_path_buf(),
-            info: SourceInfo {
-                duration_us: 1_000_000,
-                width: 640,
-                height: 360,
-                fps: (30, 1),
-                codec: None,
-                video_bitrate_bps: 0,
-                has_b_frames: false,
-                keyframes_us: vec![0],
-                tracks: Vec::new(),
-                gvm_stream: None,
-            },
-            stamp: clipper_edit::SourceStamp {
-                bytes: 0,
-                mtime_ms: 0,
-                duration_ms: 1_000,
+            media: SessionMedia::Clip {
+                info: SourceInfo {
+                    duration_us: 1_000_000,
+                    width: 640,
+                    height: 360,
+                    fps: (30, 1),
+                    codec: None,
+                    video_bitrate_bps: 0,
+                    has_b_frames: false,
+                    keyframes_us: vec![0],
+                    tracks: Vec::new(),
+                    gvm_stream: None,
+                },
+                stamp: clipper_edit::SourceStamp {
+                    bytes: 0,
+                    mtime_ms: 0,
+                    duration_ms: 1_000,
+                },
             },
             proxy_cancel: Arc::new(AtomicBool::new(false)),
         });

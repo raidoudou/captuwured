@@ -8,7 +8,7 @@
 
 import { errorCode, OVERLAY_SIZE } from '../lib/api'
 import { intl, t } from '../lib/i18n.svelte'
-import type { EditFormat, EditState, Overlay, OverlayContent } from '../lib/types'
+import type { EditFormat, Overlay, OverlayContent } from '../lib/types'
 import { fitCrop, verticalFrame } from './frame'
 
 /// At most this many overlays (`MAX_OVERLAYS` of the core).
@@ -308,25 +308,28 @@ export function newGameDate(): Overlay {
 
 // The edit.
 
+/// An edit with overlays: a clip's or a screenshot's.
+export type Overlaid = { overlays: Overlay[] }
+
 /// `edit` with `overlay` added on top; the same edit when it has eight.
-export function addOverlay(edit: EditState, overlay: Overlay): EditState {
+export function addOverlay<S extends Overlaid>(edit: S, overlay: Overlay): S {
   if (edit.overlays.length >= MAX_OVERLAYS) return edit
   return { ...edit, overlays: [...edit.overlays, overlay] }
 }
 
 /// `edit` with the overlay `index` changed by `change`.
-export function updateOverlay(edit: EditState, index: number, change: Partial<Overlay>): EditState {
+export function updateOverlay<S extends Overlaid>(edit: S, index: number, change: Partial<Overlay>): S {
   if (!edit.overlays[index]) return edit
   return { ...edit, overlays: edit.overlays.map((o, i) => (i === index ? { ...o, ...change } : o)) }
 }
 
 /// `edit` with the overlay `index` replaced by `overlay`.
-export function replaceOverlay(edit: EditState, index: number, overlay: Overlay): EditState {
+export function replaceOverlay<S extends Overlaid>(edit: S, index: number, overlay: Overlay): S {
   if (!edit.overlays[index]) return edit
   return { ...edit, overlays: edit.overlays.map((o, i) => (i === index ? overlay : o)) }
 }
 
-export function removeOverlay(edit: EditState, index: number): EditState {
+export function removeOverlay<S extends Overlaid>(edit: S, index: number): S {
   if (!edit.overlays[index]) return edit
   return { ...edit, overlays: edit.overlays.filter((_, i) => i !== index) }
 }

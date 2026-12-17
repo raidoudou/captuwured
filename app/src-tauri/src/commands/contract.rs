@@ -20,11 +20,12 @@ use serde::Serialize;
 
 use clipper_core::settings::Track;
 use clipper_edit::{
-    EditState, FormatKind, LookValues, SourceInfo, SourceStamp, SourceTrack, builtin_looks,
+    EditState, FormatKind, ImageEditState, ImageOutput, ImageScale, ImageStamp, LookValues,
+    Overlay, OverlayContent, Rect, SourceInfo, SourceStamp, SourceTrack, builtin_looks,
     builtin_preset, builtin_presets, plan_export,
 };
 
-use super::editor::{EditorView, LookView, LooksView, TrackView};
+use super::editor::{EditorView, ImageEditorView, ImageExport, LookView, LooksView, TrackView};
 use super::engine::RunningProgram;
 use super::library::{AssignResult, DeleteResult, GameTile, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
@@ -166,6 +167,61 @@ fn editor_view() -> EditorView {
         state: super::editor::edit_shown(clip_edit()),
         warning: None,
         presets: super::editor::presets_shown(builtin_presets()),
+    }
+}
+
+/// What `image_editor_load` answers for [`screenshot`]: cropped, one zone
+/// blurred, the look Cinema, a text, halved, as a WebP.
+fn image_editor_view() -> ImageEditorView {
+    let shot = screenshot();
+    let stamp = ImageStamp {
+        bytes: shot.bytes,
+        mtime_ms: shot.mtime_ms,
+        width: 2560,
+        height: 1440,
+    };
+    let mut state = ImageEditState::new(stamp);
+    state.crop = Some(Rect {
+        x: 320,
+        y: 0,
+        w: 1920,
+        h: 1080,
+    });
+    state.blurs = vec![Rect {
+        x: 2200,
+        y: 40,
+        w: 300,
+        h: 80,
+    }];
+    let cinema = &builtin_looks()[2];
+    state.look = cinema.values;
+    state.look_name = Some(cinema.name.clone());
+    state.overlays = vec![Overlay {
+        content: OverlayContent::Text {
+            text: "GG".into(),
+            font: "Impact".into(),
+            bold: true,
+            color: "#FFD400".into(),
+            shadow: true,
+        },
+        x: 0.5,
+        y: 0.9,
+        width: 0.2,
+        opacity: 1.0,
+    }];
+    state.scale = ImageScale::Half;
+    state.output = ImageOutput::Webp;
+    ImageEditorView {
+        id: shot.id,
+        name: shot.name,
+        width: stamp.width,
+        height: stamp.height,
+        url: "http://edit.localhost/0123456789abcdef/screenshot.jpg".into(),
+        state,
+        looks: looks_view().looks,
+        game: shot.game,
+        taken_at: shot.taken_at,
+        warning: None,
     }
 }
 
@@ -503,6 +559,16 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
             json(super::editor::presets_shown(builtin_presets())),
         ),
         ("looks_view", json(looks_view())),
+        // The screenshot editor.
+        ("image_editor_view", json(image_editor_view())),
+        (
+            "image_export",
+            json(ImageExport::Written(
+                library(r"Bureau\Bureau 2026-12-12 21-10-02 (edited).webp")
+                    .to_string_lossy()
+                    .into_owned(),
+            )),
+        ),
         // The error of a command that tells it by a code (`editor_load`).
         (
             "command_error",
@@ -659,6 +725,23 @@ fn the_values_the_front_relies_on() {
     assert_eq!(all["presets"][1]["format"], "vertical_crop");
     assert_eq!(all["presets"][0]["codec"], "same");
     assert_eq!(all["presets"][0]["audio"], "all_tracks");
+
+    let image = &all["image_editor_view"];
+    assert_eq!(
+        (image["width"].as_u64(), image["height"].as_u64()),
+        (Some(2560), Some(1440))
+    );
+    assert_eq!(
+        image["state"]["crop"],
+        serde_json::json!({ "x": 320, "y": 0, "w": 1920, "h": 1080 })
+    );
+    assert_eq!(image["state"]["source"]["width"], 2560);
+    assert_eq!(image["state"]["scale"], "half");
+    assert_eq!(image["state"]["output"], "webp");
+    assert_eq!(image["state"]["look_name"], "Cinema");
+    assert_eq!(image["looks"], all["looks_view"]["looks"]);
+    assert!(image["warning"].is_null());
+    assert!(all["image_export"].is_string());
 
     let plan = &all["export_plan"];
     assert_eq!(plan["quality"], "fast");
