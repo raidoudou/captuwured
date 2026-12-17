@@ -1044,7 +1044,12 @@ mod tests {
         fake.kill_engine();
         wait_until("the engine is restarted", || fake.count(RESTARTED) == 1);
         fake.kill_engine();
-        wait_until("the host gives up", || host.status().error.is_some());
+        // The status is set before the toast (`tell_failure`): both waited for.
+        wait_until("the host gives up", || {
+            host.status()
+                .error
+                .is_some_and(|e| fake.count(&format!("toast {e}")) == 1)
+        });
 
         // « Redémarrer le moteur », or settings saved.
         host.start_with(fake.clone(), Config::default(), paths());
@@ -1339,7 +1344,9 @@ mod tests {
         fake.refuse_start.store(true, Ordering::SeqCst);
         let host = fake.host();
         host.start_with(fake.clone(), with_clip_hotkey("Ctrl+K"), paths());
-        wait_until("the failure is told", || host.status().error.is_some());
+        // The status is set before the toast is shown (`tell_failure`, once
+        // the engine lock is released): the toast is what is waited for.
+        wait_until("the failure is told", || !fake.log().is_empty());
         assert_eq!(
             host.status(),
             EngineStatus {
@@ -1389,7 +1396,12 @@ mod tests {
 
         // Dead again right away: not started a third time.
         fake.kill_engine();
-        wait_until("the host gives up", || host.status().error.is_some());
+        // The status is set before the toast (`tell_failure`): both waited for.
+        wait_until("the host gives up", || {
+            host.status()
+                .error
+                .is_some_and(|e| fake.count(&format!("toast {e}")) == 1)
+        });
         let status = host.status();
         assert!(!status.running);
         let error = status.error.unwrap();
@@ -1414,7 +1426,12 @@ mod tests {
         let host = fake.started();
         fake.refuse_start.store(true, Ordering::SeqCst);
         fake.kill_engine();
-        wait_until("the host gives up", || host.status().error.is_some());
+        // The status is set before the toast (`tell_failure`): both waited for.
+        wait_until("the host gives up", || {
+            host.status()
+                .error
+                .is_some_and(|e| fake.count(&format!("toast {e}")) == 1)
+        });
         assert_eq!(
             host.status().error.as_deref(),
             Some("The engine stopped: no encoder")
