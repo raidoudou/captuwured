@@ -1,0 +1,450 @@
+/* Bulle: soft and round. Pill buttons, fields and navigation, round window
+   buttons, cards like bubbles with a 2 px outline and a soft shadow under
+   them, the page a big rounded sheet on the grey of the window, a rounded
+   heavy face. Works with any theme; no matching theme. */
+
+@font-face {
+  font-family: "Nunito";
+  src: url("nunito.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+
+:root {
+  --radius-ctl: 999px;
+  --radius-card: 22px;
+  --radius-dialog: 26px;
+  --radius-window: 16px;
+  --radius-key: 8px;
+  --radius-pill: 999px;
+  --font-text: "Nunito", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Nunito", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-size: 14px;
+  --line-height: 20px;
+  --ctl-height: 40px;
+  --border-width: 2px;
+  --focus-width: 3px;
+  --dur-fast: 0.16s;
+
+  --bu-line: color-mix(in srgb, var(--tx) 10%, transparent);
+  --bu-line-strong: color-mix(in srgb, var(--tx) 16%, transparent);
+  --bu-soft: 0 4px 12px rgb(0 0 0 / 0.06);
+  --bu-lift: 0 6px 14px rgb(0 0 0 / 0.16);
+  --bu-sheet: 0 8px 24px rgb(0 0 0 / 0.06);
+}
+
+body {
+  font-family: var(--font-text);
+  font-weight: 600;
+}
+
+h1 {
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+/* The window is grey; the page sits on it as a rounded sheet. */
+[data-part="app-frame"] {
+  background: var(--sub);
+}
+
+[data-part="title-bar"] {
+  height: 64px;
+  background: transparent;
+}
+
+[data-part="logo-name"] {
+  font-weight: 800;
+}
+
+[data-part="search"] {
+  height: 42px;
+  padding: 0 18px;
+  border: 2px solid var(--bu-line-strong);
+  border-radius: 999px;
+  background: var(--main);
+  box-shadow: var(--bu-soft);
+}
+
+[data-part="window-controls"] {
+  align-items: center;
+  gap: 8px;
+  padding-right: 18px;
+}
+
+[data-part="window-button"] {
+  width: 32px;
+  height: 32px;
+  border: 2px solid var(--bu-line-strong);
+  border-radius: 50%;
+  background: var(--main);
+  color: var(--tx);
+}
+
+[data-part="window-button"]:hover,
+[data-part="window-button"]:focus-visible {
+  background: var(--main);
+  border-color: var(--tx);
+  color: var(--tx);
+}
+
+[data-part="window-button"][data-state="close"] {
+  border-color: var(--tx);
+  background: var(--tx);
+  color: var(--main);
+}
+
+[data-part="window-button"][data-state="close"]:hover,
+[data-part="window-button"][data-state="close"]:focus-visible {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: white;
+}
+
+[data-part="frame-body"] {
+  grid-template-columns: 232px minmax(0, 1fr);
+}
+
+/* The navigation: pills, the current one filled and lifted. */
+[data-part="nav-column"],
+[data-part="nav"] {
+  background: transparent;
+}
+
+[data-part="nav"] {
+  padding: 6px 16px 18px;
+  gap: 8px;
+}
+
+[data-part="nav-item"],
+[data-part="nav-settings"] {
+  height: 46px;
+  gap: 12px;
+  padding: 0 18px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  color: var(--tx);
+  font-weight: 700;
+}
+
+[data-part="nav-item"]:hover,
+[data-part="nav-settings"]:hover,
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible {
+  background: var(--main);
+  border-color: var(--bu-line-strong);
+}
+
+[data-part="nav-settings"] {
+  background: var(--main);
+  border-color: var(--bu-line-strong);
+}
+
+[data-part="nav-item"][aria-current="page"],
+[data-part="nav-settings"][aria-current="page"] {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--on-acc);
+  font-weight: 800;
+  box-shadow: var(--bu-lift);
+}
+
+[data-part="nav-item"][aria-current="page"] [data-part="icon"],
+[data-part="nav-settings"][aria-current="page"] [data-part="icon"] {
+  color: var(--on-acc);
+}
+
+[data-part="nav-item"]::before,
+[data-part="nav-settings"]::before {
+  display: none;
+}
+
+[data-part="nav-note"] {
+  margin-left: 48px;
+}
+
+[data-part="page"] {
+  margin: 0 16px 16px 0;
+  border: 2px solid var(--bu-line);
+  border-radius: 24px;
+  background: var(--main);
+  box-shadow: var(--bu-sheet);
+}
+
+/* Banners: a soft rounded slab. */
+[data-part="status-banner"],
+[data-part="notice"] {
+  border: 2px solid var(--bu-line);
+  border-radius: 22px;
+  background: var(--sub);
+  box-shadow: none;
+}
+
+[data-part="status-dot"] {
+  border-radius: 50%;
+}
+
+[data-part="media-group-title"] {
+  font-weight: 800;
+  font-size: 19px;
+  line-height: 26px;
+}
+
+[data-part="media-group-meta"] {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--sub);
+  font-weight: 700;
+}
+
+[data-part="media-group-toggle"] {
+  border-radius: 999px;
+}
+
+/* Buttons: pills with a 2 px outline, the main one filled and lifted. */
+.btn:not(.ghost),
+[data-part="select"] {
+  padding: 0 16px;
+  border: 2px solid var(--bu-line-strong);
+  border-radius: 999px;
+  background: var(--main);
+  color: var(--tx);
+  box-shadow: var(--bu-soft);
+  font-weight: 800;
+}
+
+.btn:not(.ghost):hover:not(:disabled),
+.btn:not(.ghost):focus-visible,
+[data-part="select"]:hover,
+[data-part="select"]:focus-visible {
+  background: var(--main);
+  border-color: var(--tx);
+}
+
+.btn.pri,
+.btn.pri:hover:not(:disabled),
+.btn.pri:focus-visible {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--on-acc);
+  box-shadow: var(--bu-lift);
+}
+
+.btn.danger,
+.btn.danger:hover:not(:disabled),
+.btn.danger:focus-visible {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: white;
+}
+
+.btn.ghost {
+  border-radius: 999px;
+  color: var(--tx);
+}
+
+.btn.ghost:hover,
+.btn.ghost:focus-visible {
+  background: var(--sub);
+}
+
+.btn:focus-visible,
+[data-part="select"]:focus-visible,
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible,
+[data-part="window-button"]:focus-visible {
+  outline: 3px solid var(--acc);
+  outline-offset: 2px;
+}
+
+.fld,
+[data-part="games-search"],
+[data-part="dialog-input"],
+[data-part="secret-field"],
+[data-part="hotkey-capture-field"] {
+  padding: 0 16px;
+  border: 2px solid var(--bu-line-strong);
+  border-radius: 999px;
+  background: var(--main);
+  box-shadow: none;
+}
+
+.fld:focus-visible,
+[data-part="dialog-input"]:focus-visible {
+  border: 2px solid var(--tx);
+  outline: 0;
+}
+
+.kc {
+  font-family: var(--font-text);
+  font-weight: 800;
+  padding: 2px 7px;
+  border: 2px solid var(--bu-line-strong);
+  border-bottom-width: 3px;
+  border-radius: 8px;
+  background: var(--main);
+  color: var(--tx);
+  box-shadow: none;
+}
+
+/* Menus: rounded bubbles. */
+[data-part="select-menu"],
+[data-part="context-menu"],
+[data-part="context-submenu"],
+[data-part="view-menu-panel"] {
+  border: 2px solid var(--bu-line);
+  border-radius: 18px;
+  background: var(--main);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.14);
+}
+
+[data-part="select-option"],
+[data-part="context-menu-item"] {
+  border-radius: 12px;
+  font-weight: 700;
+}
+
+[data-part="segmented"] {
+  border: 2px solid var(--bu-line);
+  border-radius: 999px;
+  background: var(--sub);
+  box-shadow: none;
+}
+
+[data-part="segmented-option"] {
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+[data-part="segmented-option"]:has(input:checked) {
+  background: var(--acc);
+  color: var(--on-acc);
+  box-shadow: var(--bu-soft);
+}
+
+/* Cards: bubbles with an inner margin around the picture. */
+[data-part="media-card"],
+[data-part="game-tile"],
+[data-part="store-tile"],
+[data-part="theme-tile"],
+[data-part="style-tile"],
+[data-part="setting-row"],
+[data-part="addon-row"],
+[data-part="exclusions"],
+[data-part="tracks"],
+[data-part="profile-editor"] {
+  border: 2px solid var(--bu-line);
+  border-radius: 22px;
+  background: var(--main);
+  box-shadow: var(--bu-soft);
+}
+
+[data-part="media-card"] {
+  padding: 6px;
+}
+
+[data-part="media-card"]:hover,
+[data-part="media-card"]:has([data-part="media-hit"]:focus-visible) {
+  background: var(--main);
+  border-color: var(--bu-line-strong);
+  box-shadow: var(--bu-lift);
+}
+
+[data-part="media-card"]:has([data-part="media-hit"][aria-pressed="true"]) {
+  background: var(--sub);
+  border-color: var(--tx);
+  box-shadow: var(--bu-lift);
+}
+
+[data-part="media-hit"] {
+  border-radius: 22px;
+}
+
+[data-part="media-hit"]:focus-visible {
+  outline: 3px solid var(--acc);
+  outline-offset: 3px;
+}
+
+[data-part="media-card"] [data-part="thumb"] {
+  border-radius: 16px;
+}
+
+[data-part="media-card"] [data-part="media-text"] {
+  padding: 9px 8px 6px;
+}
+
+[data-part="media-name"] {
+  font-weight: 800;
+}
+
+[data-part="media-meta"] {
+  font-weight: 700;
+}
+
+[data-part="media-duration"],
+[data-part="share-badge"] {
+  border-radius: 999px;
+  font-weight: 800;
+}
+
+[data-part="media-check"],
+[data-part="media-more"] {
+  border-radius: 50%;
+}
+
+[data-part="game-tile-image"] {
+  border-radius: 16px;
+}
+
+/* Dialogs and toasts: big rounded sheets. */
+[data-part="dialog"],
+[data-part="reset-dialog"],
+[data-part="export-panel"],
+[data-part="toast"] {
+  border: 2px solid var(--bu-line);
+  border-radius: 26px;
+  background: var(--dialog);
+  box-shadow: 0 18px 44px rgb(0 0 0 / 0.2);
+}
+
+[data-part="dialog-title"],
+[data-part="reset-dialog-title"],
+[data-part="export-panel-title"] {
+  font-weight: 800;
+}
+
+[data-part="toast-timer-bar"] {
+  border-radius: 999px;
+}
+
+/* The editors: rounded panels. */
+[data-part="editor-toolbar"],
+[data-part="image-toolbar"],
+[data-part="look-panel"],
+[data-part="overlay-panel"],
+[data-part="play-bar"],
+[data-part="image-export-bar"],
+[data-part="shares-panel"] {
+  border: 2px solid var(--bu-line);
+  border-radius: 22px;
+  background: var(--main);
+  box-shadow: var(--bu-soft);
+}
+
+[data-part="preview"],
+[data-part="image-stage"] {
+  border-radius: 18px;
+}
+
+[data-part="timeline-strip"] {
+  border-radius: 12px;
+}
+
+[data-part="look-chip"],
+[data-part="crop-ratio"],
+[data-part="format-option"],
+[data-part="quality-option"],
+[data-part="audio-mode-option"] {
+  border-radius: 999px;
+}

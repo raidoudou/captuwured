@@ -1,0 +1,23 @@
+{
+  "author": "Raidtech",
+  "description": "A dense production-studio workspace: compact rows, small gradient buttons, toolbar bands across the page and tight framed cards like a media bin.",
+  "description_fr": "Un espace de travail de studio de production, dense : rangées compactes, petits boutons en dégradé, bandeaux d'outils en travers de la page et cartes serrées et encadrées comme un chutier.",
+  "id": "style-studio",
+  "min_app": "0.1.0",
+  "name": "Studio",
+  "name_fr": "Studio",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": [
+        "ibm-plex-sans.woff2",
+        "ibm-plex-mono-400.woff2",
+        "ibm-plex-mono-500.woff2",
+        "ibm-plex-mono-600.woff2",
+        "OFL-ibm-plex-sans.txt",
+        "OFL-ibm-plex-mono.txt"
+      ]
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

@@ -1,0 +1,21 @@
+{
+  "author": "Raidtech",
+  "description": "A calm, airy look: no borders and no shadows, soft grey fills with generous rounded corners, wide spacing and a light serif for the titles.",
+  "description_fr": "Un style calme et aéré : ni bordures ni ombres, de doux aplats gris aux coins largement arrondis, beaucoup d'espace et un sérif léger pour les titres.",
+  "id": "style-zen",
+  "min_app": "0.1.0",
+  "name": "Zen",
+  "name_fr": "Zen",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": [
+        "inter.woff2",
+        "fraunces.woff2",
+        "OFL-inter.txt",
+        "OFL-fraunces.txt"
+      ]
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

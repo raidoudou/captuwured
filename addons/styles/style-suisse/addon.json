@@ -1,0 +1,21 @@
+{
+  "author": "Raidtech",
+  "description": "A strict grid poster: thin black rules, square corners, huge tight titles, fields and filters underlined, no boxes and no shadows.",
+  "description_fr": "Une affiche à grille stricte : filets noirs fins, coins carrés, titres énormes et serrés, champs et filtres soulignés, ni boîtes ni ombres.",
+  "id": "style-suisse",
+  "min_app": "0.1.0",
+  "name": "Swiss",
+  "name_fr": "Suisse",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": [
+        "inter-tight.woff2",
+        "archivo.woff2",
+        "OFL-inter-tight.txt",
+        "OFL-archivo.txt"
+      ]
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

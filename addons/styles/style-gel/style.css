@@ -1,0 +1,556 @@
+/* Gel: glossy gel buttons on pinstripes. A brushed title bar with the
+   window buttons as three gel spheres on its left, a pill-shaped search,
+   pill buttons with a bright upper half, the current entry of the sidebar
+   a band of accent gel, pictures in white photo frames with a deep shadow.
+   Works with any theme; no matching theme. */
+
+:root {
+  --radius-ctl: 12px;
+  --radius-card: 6px;
+  --radius-dialog: 8px;
+  --radius-window: 6px;
+  --radius-key: 8px;
+  --radius-pill: 999px;
+  --font-text: "Lucida Grande", "Lucida Sans Unicode", "Lucida Sans", Verdana, sans-serif;
+  --font-display: "Lucida Grande", "Lucida Sans Unicode", "Lucida Sans", Verdana, sans-serif;
+  --font-size: 13px;
+  --line-height: 18px;
+  --ctl-height: 26px;
+  --border-width: 1px;
+  --dur-fast: .15s;
+
+  /* The gel: a bright upper half, a break in the middle, a glow below. */
+  --ge-gloss: linear-gradient(180deg, rgb(255 255 255 / 0.75) 0%, rgb(255 255 255 / 0.3) 45%, rgb(255 255 255 / 0) 50%, rgb(255 255 255 / 0.2) 100%);
+  --ge-gloss-soft: linear-gradient(180deg, rgb(255 255 255 / 0.45) 0%, rgb(255 255 255 / 0.15) 50%, rgb(255 255 255 / 0) 51%);
+  --ge-edge: color-mix(in srgb, var(--tx) 50%, transparent);
+  --ge-raise: inset 0 1px 0 rgb(255 255 255 / 0.6), 0 1px 2px rgb(0 0 0 / 0.25);
+  --ge-sphere: radial-gradient(ellipse 60% 35% at 50% 22%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0) 100%);
+  --ge-emboss: 0 1px 0 color-mix(in srgb, var(--main) 80%, transparent);
+  --ge-controls: 96px;
+}
+
+body {
+  font-family: var(--font-text);
+}
+
+h1,
+h2 {
+  font-weight: 700;
+}
+
+[data-part="library-title"],
+[data-part="settings-title"],
+[data-part="addons-title"],
+[data-part="games-title"],
+[data-part="game-title"],
+[data-part="editor-title"] {
+  font-weight: 700;
+  font-size: 18px;
+  line-height: 26px;
+  text-shadow: var(--ge-emboss);
+}
+
+[data-part="media-group-title"] {
+  font-weight: 700;
+  font-size: 14px;
+  text-shadow: var(--ge-emboss);
+}
+
+/* The window: fine horizontal pinstripes behind everything. */
+[data-part="app-frame"] {
+  background: repeating-linear-gradient(180deg, var(--mica) 0, var(--mica) 2px, color-mix(in srgb, var(--mica) 95%, var(--tx)) 2px, color-mix(in srgb, var(--mica) 95%, var(--tx)) 4px);
+  border: 1px solid var(--ge-edge);
+}
+
+/* A brushed metal title bar. */
+[data-part="title-bar"] {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  background:
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.16) 0, rgb(255 255 255 / 0.16) 1px, rgb(0 0 0 / 0.025) 1px, rgb(0 0 0 / 0.025) 3px),
+    linear-gradient(180deg, color-mix(in srgb, var(--sub) 70%, white) 0%, var(--sub) 55%, color-mix(in srgb, var(--sub) 82%, var(--tx)) 100%);
+  border-bottom: 1px solid var(--ge-edge);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.7);
+}
+
+/* The window buttons first, the name after, the search in the middle. */
+[data-part="title-end"] {
+  order: -1;
+  flex: none;
+  width: var(--ge-controls);
+  padding-left: 10px;
+}
+
+[data-part="title-brand"] {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 4px;
+  gap: 8px;
+}
+
+[data-part="title-center"] {
+  flex: 0 1 340px;
+  min-width: 0;
+  justify-content: center;
+}
+
+[data-part="title-bar"]::after {
+  content: "";
+  flex: 1 1 0;
+  padding-left: var(--ge-controls);
+}
+
+[data-part="title-bar"] [data-part="logo"] {
+  width: 18px;
+  height: 18px;
+}
+
+[data-part="logo-name"] {
+  font-family: var(--font-text);
+  font-weight: 700;
+  text-shadow: var(--ge-emboss);
+}
+
+[data-part="search"] {
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--ge-edge);
+  border-radius: 13px;
+  background: var(--field, var(--main));
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.3), 0 1px 0 rgb(255 255 255 / 0.6);
+  font-size: 12px;
+}
+
+[data-part="search"]:has(input:focus-visible) {
+  border-color: var(--acc);
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.3), 0 0 0 3px color-mix(in srgb, var(--acc) 45%, transparent);
+}
+
+/* Three gel spheres of 14 px, each in a 24 px target with its label;
+   the glyph shows when the pointer or the focus is on them. */
+[data-part="window-controls"] {
+  align-self: center;
+  gap: 2px;
+}
+
+[data-part="window-button"] {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--tx);
+}
+
+[data-part="window-button"]::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--tx) 55%, transparent);
+  background: var(--ge-sphere), radial-gradient(circle at 50% 80%, color-mix(in srgb, var(--tx) 18%, var(--main)) 0%, color-mix(in srgb, var(--tx) 45%, var(--main)) 75%);
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.3);
+}
+
+[data-part="window-button"][data-state="close"] {
+  order: -2;
+}
+
+[data-part="window-button"][data-state="min"] {
+  order: -1;
+}
+
+[data-part="window-button"][data-state="close"]::before {
+  background: var(--ge-sphere), radial-gradient(circle at 50% 80%, color-mix(in srgb, var(--danger) 55%, white) 0%, var(--danger) 75%);
+}
+
+[data-part="window-button"][data-state="min"]::before {
+  background: var(--ge-sphere), radial-gradient(circle at 50% 80%, color-mix(in srgb, var(--acc) 40%, white) 0%, var(--acc) 75%);
+}
+
+[data-part="window-button"] > * {
+  position: relative;
+  transform: scale(0.55);
+  opacity: 0;
+}
+
+[data-part="window-controls"]:hover [data-part="window-button"] > *,
+[data-part="window-button"]:focus-visible > * {
+  opacity: 0.85;
+}
+
+[data-part="window-button"]:hover,
+[data-part="window-button"]:focus-visible,
+[data-part="window-button"][data-state="close"]:hover,
+[data-part="window-button"][data-state="close"]:focus-visible {
+  background: transparent;
+  color: rgb(0 0 0 / 0.7);
+}
+
+[data-part="window-button"]:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: -2px;
+}
+
+/* The sidebar: a plain source list; the current entry a band of gel. */
+[data-part="frame-body"] {
+  grid-template-columns: 200px 1fr;
+}
+
+[data-part="nav"] {
+  padding: 8px 0 10px;
+  gap: 2px;
+  background: var(--sub);
+  border-right: 1px solid var(--line-strong, var(--line));
+  box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.5);
+}
+
+[data-part="nav-item"],
+[data-part="nav-settings"] {
+  height: 26px;
+  padding: 0 12px;
+  gap: 8px;
+  border-radius: 0;
+}
+
+[data-part="nav-item"]:hover,
+[data-part="nav-settings"]:hover,
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible {
+  background: color-mix(in srgb, var(--acc) 14%, transparent);
+}
+
+[data-part="nav-item"][aria-current="page"],
+[data-part="nav-settings"][aria-current="page"] {
+  border-top: 1px solid color-mix(in srgb, var(--acc) 70%, white);
+  background: var(--ge-gloss-soft), linear-gradient(180deg, color-mix(in srgb, var(--acc) 80%, white) 0%, var(--acc) 100%);
+  color: var(--on-acc);
+  font-weight: 700;
+}
+
+[data-part="nav-item"][aria-current="page"] [data-part="icon"],
+[data-part="nav-settings"][aria-current="page"] [data-part="icon"] {
+  color: var(--on-acc);
+}
+
+[data-part="nav-item"]::before,
+[data-part="nav-settings"]::before {
+  display: none;
+}
+
+[data-part="nav-badge"] {
+  background: var(--ge-gloss-soft), var(--acc);
+  color: var(--on-acc);
+}
+
+/* The page shows the pinstripes through. */
+[data-part="page"] {
+  background: transparent;
+  border-radius: 0;
+}
+
+[data-part="status-banner"],
+[data-part="notice"] {
+  border: 1px solid color-mix(in srgb, var(--tx) 22%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tx) 4%, transparent);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.12), 0 1px 0 rgb(255 255 255 / 0.6);
+}
+
+[data-part="status-dot"] {
+  border: 1px solid color-mix(in srgb, var(--tx) 55%, transparent);
+  background-image: var(--ge-sphere);
+}
+
+/* Buttons: gel pills. */
+.btn:not(.ghost),
+[data-part="select"] {
+  border: 1px solid var(--ge-edge);
+  border-radius: 13px;
+  background: var(--ge-gloss), var(--ctl, var(--sub));
+  box-shadow: var(--ge-raise);
+}
+
+.btn:not(.ghost):hover:not(:disabled),
+.btn:not(.ghost):focus-visible,
+[data-part="select"]:hover:not(:disabled),
+[data-part="select"]:focus-visible {
+  background: var(--ge-gloss), color-mix(in srgb, var(--acc) 18%, var(--ctl, var(--sub)));
+}
+
+.btn:not(.ghost):focus-visible,
+[data-part="select"]:focus-visible {
+  box-shadow: var(--ge-raise), 0 0 0 3px color-mix(in srgb, var(--acc) 45%, transparent);
+}
+
+.btn:not(.ghost):active:not(:disabled),
+[data-part="select"][aria-expanded="true"] {
+  background: var(--ge-gloss-soft), color-mix(in srgb, var(--acc) 35%, var(--ctl, var(--sub)));
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.3);
+}
+
+.btn.pri {
+  border-color: color-mix(in srgb, var(--acc) 65%, black);
+  background: var(--ge-gloss), var(--acc);
+  color: var(--on-acc);
+}
+
+.btn.pri:hover:not(:disabled),
+.btn.pri:focus-visible {
+  background: var(--ge-gloss), color-mix(in srgb, var(--acc) 85%, white);
+}
+
+.btn.danger {
+  border-color: color-mix(in srgb, var(--danger) 65%, black);
+  background: var(--ge-gloss), var(--danger);
+}
+
+.btn.ghost {
+  border-radius: 13px;
+}
+
+/* Fields: set in, rounded. */
+.fld,
+[data-part="dialog-input"],
+[data-part="games-search"],
+[data-part="secret-field"],
+[data-part="hotkey-capture-field"],
+[data-part="filter-date-input"] {
+  border: 1px solid var(--ge-edge);
+  border-radius: 4px;
+  background: var(--field, var(--main));
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.25);
+}
+
+[data-part="games-search"] {
+  border-radius: 13px;
+}
+
+.fld:focus-visible,
+[data-part="dialog-input"]:focus-visible,
+[data-part="secret-field"]:focus-visible {
+  border-color: var(--acc);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.25), 0 0 0 3px color-mix(in srgb, var(--acc) 45%, transparent);
+}
+
+.kc {
+  border: 1px solid color-mix(in srgb, var(--tx) 45%, transparent);
+  border-radius: 8px;
+  background: var(--ge-gloss), var(--ctl, var(--sub));
+  font-weight: 700;
+}
+
+/* The toggle: a gel track. */
+.tg,
+[data-part="toggle"] {
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.3);
+}
+
+.tg:checked,
+[data-part="toggle"]:checked {
+  background: var(--ge-gloss), var(--acc);
+}
+
+.tg::after,
+[data-part="toggle"]::after {
+  background-image: var(--ge-sphere);
+}
+
+/* Menus: rounded, a deep shadow. */
+[data-part="select-menu"],
+[data-part="context-menu"],
+[data-part="context-submenu"],
+[data-part="view-menu-panel"] {
+  border: 1px solid color-mix(in srgb, var(--tx) 30%, transparent);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+}
+
+[data-part="select-option"],
+[data-part="context-menu-item"] {
+  border-radius: 0;
+}
+
+[data-part="select-option"]:hover,
+[data-part="context-menu-item"]:hover,
+[data-part="context-menu-item"]:focus-visible,
+[data-part="select-option"][aria-selected="true"] {
+  background: var(--ge-gloss-soft), var(--acc);
+  color: var(--on-acc);
+}
+
+[data-part="segmented"] {
+  border: 1px solid var(--ge-edge);
+  border-radius: 13px;
+  background: var(--ge-gloss), var(--ctl, var(--sub));
+  box-shadow: var(--ge-raise);
+  overflow: hidden;
+}
+
+[data-part="segmented-option"] {
+  border-radius: 0;
+}
+
+[data-part="segmented-option"]:has(input:checked) {
+  background: var(--ge-gloss-soft), var(--acc);
+  color: var(--on-acc);
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.3);
+}
+
+[data-part="store-tab"],
+[data-part="game-tab"] {
+  border-radius: 13px;
+}
+
+[data-part="store-tab"][aria-selected="true"],
+[data-part="game-tab"][aria-selected="true"] {
+  background: var(--ge-gloss-soft), var(--acc);
+  color: var(--on-acc);
+}
+
+/* Pictures: white photo frames with a deep drop shadow, text centred. */
+[data-part="media-card"],
+[data-part="game-tile"] {
+  padding: 5px;
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 4px;
+  background: var(--card);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 0.22);
+}
+
+[data-part="media-card"]:hover,
+[data-part="media-card"]:focus-within,
+[data-part="game-tile"]:hover,
+[data-part="game-tile"]:focus-visible {
+  box-shadow: 0 3px 8px rgb(0 0 0 / 0.3);
+}
+
+[data-part="media-card"]:has([data-part="media-hit"][aria-pressed="true"]) {
+  border-color: color-mix(in srgb, var(--acc) 70%, black);
+  background: linear-gradient(180deg, var(--card), color-mix(in srgb, var(--acc) 18%, var(--card)));
+  box-shadow: 0 0 0 2px var(--acc), 0 3px 8px rgb(0 0 0 / 0.35);
+}
+
+[data-part="media-card"] [data-part="thumb"],
+[data-part="game-tile-image"] {
+  border: 1px solid color-mix(in srgb, var(--tx) 35%, transparent);
+  border-radius: 0;
+}
+
+[data-part="media-card"] [data-part="media-text"] {
+  text-align: center;
+}
+
+[data-part="media-card"] [data-part="media-name"] {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+[data-part="media-duration"] {
+  border: 1px solid rgb(255 255 255 / 0.35);
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgb(0 0 0 / 0.5) 0%, rgb(0 0 0 / 0.6) 50%, rgb(0 0 0 / 0.85) 51%, rgb(0 0 0 / 0.75) 100%);
+  color: white;
+  font-weight: 700;
+}
+
+[data-part="share-badge"] {
+  border: 1px solid color-mix(in srgb, var(--tx) 45%, transparent);
+  border-radius: 9px;
+  background: var(--ge-gloss), var(--ctl, var(--sub));
+  color: var(--tx);
+  font-weight: 700;
+}
+
+[data-part="media-check"] {
+  border-radius: 50%;
+}
+
+[data-part="store-tile"],
+[data-part="theme-tile"],
+[data-part="style-tile"],
+[data-part="setting-row"],
+[data-part="addon-row"],
+[data-part="exclusions"],
+[data-part="tracks"],
+[data-part="profile-editor"],
+[data-part="uploader"],
+[data-part="library-move"],
+[data-part="config-error"] {
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 6px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
+}
+
+/* Dialogs and toasts: sheets with a deep shadow. */
+[data-part="dialog"],
+[data-part="reset-dialog"],
+[data-part="export-panel"],
+[data-part="toast"] {
+  border: 1px solid var(--ge-edge);
+  border-radius: 8px;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 0.45);
+}
+
+[data-part="dialog-title"],
+[data-part="reset-dialog-title"],
+[data-part="export-panel-title"],
+[data-part="shares-title"] {
+  font-weight: 700;
+  text-shadow: var(--ge-emboss);
+}
+
+[data-part="toast-header"],
+[data-part="export-panel-header"],
+[data-part="shares-header"] {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--sub) 70%, white), var(--sub));
+}
+
+[data-part="toast-timer-bar"],
+[data-part="nav-progress"] > span {
+  background: var(--ge-gloss), var(--acc);
+}
+
+/* The editors: brushed bars, a set-in stage. */
+[data-part="editor-toolbar"],
+[data-part="image-toolbar"],
+[data-part="play-bar"],
+[data-part="image-export-bar"] {
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 6px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--sub) 70%, white) 0%, var(--sub) 55%, color-mix(in srgb, var(--sub) 88%, var(--tx)) 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6);
+}
+
+[data-part="look-panel"],
+[data-part="overlay-panel"] {
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 6px;
+}
+
+[data-part="preview"],
+[data-part="image-stage"],
+[data-part="timeline-strip"] {
+  border-radius: 4px;
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.35);
+}
+
+[data-part="look-chip"],
+[data-part="overlay-item"],
+[data-part="crop-ratio"],
+[data-part="format-option"],
+[data-part="quality-option"],
+[data-part="audio-mode-option"] {
+  border-radius: 13px;
+}
+
+[data-part="look-chip"][aria-pressed="true"],
+[data-part="overlay-item"][aria-pressed="true"],
+[data-part="crop-ratio"]:has(input:checked),
+[data-part="format-option"]:has(input:checked),
+[data-part="quality-option"]:has(input:checked),
+[data-part="audio-mode-option"]:has(input:checked) {
+  background: var(--ge-gloss-soft), var(--acc);
+  color: var(--on-acc);
+}

@@ -1,0 +1,317 @@
+/* Shelf: a light, friendly desktop. The page is a rounded sheet laid on the
+   window's background, the navigation entries are tabs that run out of the
+   left edge with a round end, every control is a pill. Works with any theme;
+   no matching theme. */
+
+@font-face {
+  font-family: "Roboto";
+  src: url("roboto.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+
+:root {
+  --radius-ctl: 16px;
+  --radius-card: 12px;
+  --radius-dialog: 16px;
+  --radius-window: 12px;
+  --radius-key: 8px;
+  --radius-pill: 999px;
+  --font-text: "Roboto", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Roboto", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-size: 13px;
+  --line-height: 19px;
+  --ctl-height: 32px;
+}
+
+body {
+  font-family: var(--font-text);
+}
+
+h1 {
+  font-weight: 400;
+}
+
+h2,
+[data-part="logo-name"],
+.btn,
+[data-part="nav-item"],
+[data-part="nav-settings"] {
+  font-weight: 500;
+}
+
+/* One background for the frame; the page is a sheet on top of it. */
+[data-part="app-frame"],
+[data-part="nav-column"],
+[data-part="nav"] {
+  background: var(--sub);
+}
+
+[data-part="title-bar"] {
+  height: 44px;
+  background: transparent;
+}
+
+[data-part="search"] {
+  height: 32px;
+  border: 0;
+  border-radius: 16px;
+  padding: 0 16px;
+  background: var(--main);
+  box-shadow: none;
+}
+
+/* Round window buttons, flat until the pointer comes. */
+[data-part="window-controls"] {
+  gap: 4px;
+  padding-right: 8px;
+  align-items: center;
+}
+
+[data-part="window-button"] {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: transparent;
+}
+
+[data-part="window-button"]:hover,
+[data-part="window-button"]:focus-visible {
+  background: color-mix(in srgb, var(--tx) 10%, transparent);
+  color: var(--tx);
+}
+
+[data-part="window-button"][data-state="close"]:hover,
+[data-part="window-button"][data-state="close"]:focus-visible {
+  background: var(--danger);
+  color: white;
+}
+
+/* The navigation: tabs that come out of the left edge, a round end. */
+[data-part="frame-body"] {
+  grid-template-columns: 240px 1fr;
+}
+
+[data-part="nav"] {
+  padding: 8px 16px 12px 0;
+  gap: 4px;
+}
+
+[data-part="nav-item"],
+[data-part="nav-settings"] {
+  height: 40px;
+  gap: 16px;
+  padding: 0 20px 0 22px;
+  border-radius: 0 20px 20px 0;
+}
+
+[data-part="nav-item"]::before,
+[data-part="nav-settings"]::before {
+  display: none;
+}
+
+[data-part="nav-item"]:hover,
+[data-part="nav-settings"]:hover,
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible {
+  background: color-mix(in srgb, var(--tx) 8%, transparent);
+}
+
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible {
+  outline-offset: -2px;
+}
+
+[data-part="nav-item"][aria-current="page"],
+[data-part="nav-settings"][aria-current="page"] {
+  background: var(--acc);
+  color: var(--on-acc);
+}
+
+[data-part="nav-item"][aria-current="page"] [data-part="icon"],
+[data-part="nav-settings"][aria-current="page"] [data-part="icon"] {
+  color: var(--on-acc);
+}
+
+[data-part="nav-item"][aria-current="page"] [data-part="nav-badge"],
+[data-part="nav-settings"][aria-current="page"] [data-part="nav-badge"] {
+  background: var(--on-acc);
+  color: var(--acc);
+}
+
+[data-part="page"] {
+  margin: 0 8px 8px 0;
+  border-radius: 16px;
+  background: var(--main);
+}
+
+[data-part="status-banner"],
+[data-part="notice"] {
+  border: 0;
+  border-radius: 12px;
+  background: var(--sub);
+}
+
+/* Controls: pills, outlined; the main action filled. */
+.btn:not(.ghost),
+[data-part="select"] {
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--main);
+  box-shadow: none;
+}
+
+.btn:not(.ghost):hover:not(:disabled),
+[data-part="select"]:hover,
+.btn:not(.ghost):focus-visible,
+[data-part="select"]:focus-visible {
+  background: color-mix(in srgb, var(--tx) 6%, var(--main));
+}
+
+.btn.pri,
+.btn.danger {
+  border-color: transparent;
+}
+
+.btn.pri {
+  background: var(--acc);
+  color: var(--on-acc);
+}
+
+.btn.pri:hover:not(:disabled),
+.btn.pri:focus-visible {
+  background: color-mix(in srgb, var(--acc) 88%, var(--main));
+}
+
+.btn.danger {
+  background: var(--danger);
+}
+
+.btn.ghost {
+  border-radius: 16px;
+}
+
+.fld,
+[data-part="dialog-input"],
+[data-part="games-search"],
+[data-part="secret-field"],
+[data-part="hotkey-capture-field"] {
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  padding-inline: 14px;
+  background: var(--field, var(--main));
+  box-shadow: none;
+}
+
+.fld:focus-visible,
+[data-part="dialog-input"]:focus-visible {
+  border: 2px solid var(--acc);
+  outline: 0;
+}
+
+.kc {
+  border: 0;
+  border-radius: 8px;
+  padding: 3px 7px;
+  background: var(--main);
+  font-weight: 500;
+}
+
+[data-part="segmented"] {
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: transparent;
+}
+
+[data-part="segmented-option"] {
+  border-radius: 16px;
+}
+
+[data-part="segmented-option"]:has(input:checked) {
+  background: color-mix(in srgb, var(--acc) 18%, var(--main));
+  color: var(--tx);
+}
+
+[data-part="select-menu"],
+[data-part="context-menu"],
+[data-part="context-submenu"],
+[data-part="view-menu-panel"] {
+  border: 0;
+  border-radius: 12px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18), 0 1px 3px rgb(0 0 0 / 0.12);
+}
+
+[data-part="select-option"],
+[data-part="context-menu-item"] {
+  border-radius: 0;
+}
+
+/* Cards: rounded, a hairline, no shadow until the pointer comes. */
+[data-part="media-card"],
+[data-part="game-tile"],
+[data-part="store-tile"],
+[data-part="theme-tile"],
+[data-part="style-tile"],
+[data-part="setting-row"],
+[data-part="addon-row"],
+[data-part="exclusions"],
+[data-part="tracks"],
+[data-part="profile-editor"] {
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+[data-part="media-card"]:hover,
+[data-part="game-tile"]:hover,
+[data-part="game-tile"]:focus-visible,
+[data-part="store-tile"]:hover {
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.14), 0 4px 10px rgb(0 0 0 / 0.08);
+}
+
+[data-part="thumb"] {
+  border-radius: 11px 11px 0 0;
+}
+
+[data-part="share-badge"],
+[data-part="media-duration"],
+[data-part="look-chip"],
+[data-part="store-tab"],
+[data-part="game-tab"] {
+  border-radius: 999px;
+}
+
+/* Dialogs and toasts: rounded sheets. */
+[data-part="dialog"],
+[data-part="reset-dialog"],
+[data-part="export-panel"],
+[data-part="toast"] {
+  border: 0;
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.24), 0 2px 6px rgb(0 0 0 / 0.12);
+}
+
+[data-part="dialog-title"],
+[data-part="reset-dialog-title"],
+[data-part="export-panel-title"] {
+  font-weight: 400;
+}
+
+/* The editors. */
+[data-part="editor-toolbar"],
+[data-part="image-toolbar"],
+[data-part="look-panel"],
+[data-part="overlay-panel"],
+[data-part="play-bar"],
+[data-part="image-export-bar"] {
+  border: 0;
+  border-radius: 12px;
+  background: var(--sub);
+}
+
+[data-part="preview"],
+[data-part="image-stage"],
+[data-part="timeline-strip"] {
+  border-radius: 12px;
+}

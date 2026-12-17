@@ -1,0 +1,21 @@
+{
+  "author": "Raidtech",
+  "description": "Clean and quiet: hairline borders, flat surfaces, small rounded corners, a monospaced touch on the numbers.",
+  "description_fr": "Net et calme : bordures fines comme un cheveu, surfaces plates, petits coins arrondis, une touche de chasse fixe sur les chiffres.",
+  "id": "style-minimal",
+  "min_app": "0.1.0",
+  "name": "Minimal",
+  "name_fr": "Minimal",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": [
+        "geist.woff2",
+        "geist-mono.woff2",
+        "OFL-geist.txt",
+        "OFL-geist-mono.txt"
+      ]
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

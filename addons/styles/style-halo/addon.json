@@ -1,0 +1,16 @@
+{
+  "author": "Raidtech",
+  "description": "A translucent glass frame with a glow: a sheen across the top, the window buttons as one glossy tab, glossy split buttons, tiles that light up under the pointer.",
+  "description_fr": "Un cadre de verre translucide qui rayonne : un reflet en haut de la fenêtre, les boutons de fenêtre en un onglet brillant, des boutons vernis coupés en deux, des vignettes qui s'éclairent sous le pointeur.",
+  "id": "style-halo",
+  "min_app": "0.1.0",
+  "name": "Halo",
+  "name_fr": "Halo",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": []
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

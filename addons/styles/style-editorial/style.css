@@ -1,0 +1,544 @@
+/* Editorial: a magazine page. A serif for titles, captions and asides, a
+   plain sans for the rest; double rules under the bar and above the
+   banner, the current entry of the navigation underlined, pictures without
+   boxes and their captions under them, labels in spaced capitals, 2 px
+   corners. Works with any theme; no matching theme. */
+
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("instrument-sans.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("instrument-serif-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("instrument-serif-400-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+:root {
+  --radius-ctl: 2px;
+  --radius-card: 2px;
+  --radius-dialog: 2px;
+  --radius-window: 2px;
+  --radius-key: 2px;
+  --radius-pill: 9px;
+  --font-text: "Instrument Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Instrument Serif", Georgia, Cambria, "Times New Roman", serif;
+  --font-size: 14px;
+  --line-height: 20px;
+  --ctl-height: 32px;
+  --border-width: 1px;
+  --focus-width: 2px;
+  --dur-fast: 0.12s;
+
+  --ed-rule: 1px solid var(--tx);
+  --ed-double: 3px double var(--tx);
+  --ed-hair: 1px solid color-mix(in srgb, var(--tx) 15%, transparent);
+  --ed-hair-double: 3px double color-mix(in srgb, var(--tx) 20%, transparent);
+}
+
+body {
+  font-family: var(--font-text);
+}
+
+h1,
+h2 {
+  font-family: var(--font-display);
+  font-weight: 400;
+}
+
+[data-part="library-title"],
+[data-part="games-title"],
+[data-part="addons-title"] {
+  font-size: 46px;
+  line-height: 1;
+  letter-spacing: -0.01em;
+}
+
+[data-part="library-header"],
+[data-part="games-header"],
+[data-part="addons-header"] {
+  align-items: flex-end;
+}
+
+[data-part="app-frame"] {
+  background: var(--main);
+}
+
+/* The bar: the masthead, a double rule under it. */
+[data-part="title-bar"] {
+  height: 54px;
+  background: var(--main);
+  border-bottom: var(--ed-double);
+}
+
+[data-part="logo-name"] {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 17px;
+  letter-spacing: 0.01em;
+}
+
+[data-part="search"] {
+  height: 32px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: var(--ed-rule);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-style: italic;
+}
+
+[data-part="window-controls"] {
+  align-items: center;
+  gap: 4px;
+  padding-right: 14px;
+}
+
+[data-part="window-button"] {
+  width: 32px;
+  height: 32px;
+  border-radius: 2px;
+  color: var(--tx);
+}
+
+[data-part="window-button"]:hover,
+[data-part="window-button"]:focus-visible {
+  background: var(--sub);
+  color: var(--tx);
+}
+
+[data-part="frame-body"] {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+/* The navigation: a table of contents, the current entry underlined. */
+[data-part="nav"] {
+  padding: 26px 22px 18px;
+  gap: 4px;
+  background: var(--main);
+  border-right: var(--ed-hair);
+}
+
+[data-part="nav-item"],
+[data-part="nav-settings"] {
+  height: 36px;
+  gap: 12px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--mut);
+}
+
+[data-part="nav-settings"] {
+  height: 40px;
+  padding-top: 4px;
+  border-top: var(--ed-hair-double);
+}
+
+[data-part="nav-item"]:hover,
+[data-part="nav-settings"]:hover,
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible {
+  background: transparent;
+  color: var(--tx);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+[data-part="nav-item"][aria-current="page"],
+[data-part="nav-settings"][aria-current="page"] {
+  background: transparent;
+  color: var(--tx);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+[data-part="nav-item"]::before,
+[data-part="nav-settings"]::before {
+  display: none;
+}
+
+[data-part="nav-note"] {
+  margin-left: 27px;
+  font-style: italic;
+}
+
+[data-part="page"] {
+  background: var(--main);
+}
+
+/* Banners: between a double rule and a single one, the lead in italics. */
+[data-part="status-banner"],
+[data-part="notice"] {
+  border: 0;
+  border-top: var(--ed-double);
+  border-bottom: var(--ed-rule);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-part="status-text"] b,
+[data-part="notice-title"] {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 400;
+  font-size: 17px;
+}
+
+/* Labels in spaced capitals. */
+[data-part="filter-label"],
+[data-part="media-group-meta"],
+[data-part="toolbar-label"],
+[data-part="lanes-label"],
+[data-part="settings-section-title"],
+[data-part="share-badge"] {
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-size: 12px;
+}
+
+[data-part="media-group-header"] {
+  font-family: var(--font-text);
+  padding-top: 10px;
+  border-top: var(--ed-rule);
+}
+
+[data-part="media-group-title"] {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 26px;
+  line-height: 30px;
+}
+
+[data-part="media-group-toggle"] {
+  border-radius: 2px;
+}
+
+[data-part="library-selection-count"],
+[data-part="settings-crumb"] {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 17px;
+}
+
+/* Buttons: a thin frame; the shares button reads as a link. */
+.btn:not(.ghost),
+[data-part="select"] {
+  border: var(--ed-rule);
+  border-radius: 2px;
+  background: var(--main);
+  color: var(--tx);
+  box-shadow: none;
+  font-weight: 500;
+}
+
+.btn:not(.ghost):hover:not(:disabled),
+.btn:not(.ghost):focus-visible,
+[data-part="select"]:hover,
+[data-part="select"]:focus-visible {
+  background: var(--sub);
+}
+
+.btn.pri,
+.btn.pri:hover:not(:disabled),
+.btn.pri:focus-visible {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--on-acc);
+}
+
+.btn.danger,
+.btn.danger:hover:not(:disabled),
+.btn.danger:focus-visible {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: white;
+}
+
+.btn.ghost {
+  border-radius: 2px;
+  color: var(--tx);
+}
+
+.btn.ghost:hover,
+.btn.ghost:focus-visible {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+[data-part="library-shares-button"] {
+  border-color: transparent;
+  background: transparent;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+[data-part="library-shares-button"]:hover,
+[data-part="library-shares-button"]:focus-visible {
+  border-color: transparent;
+  background: transparent;
+  text-decoration-thickness: 2px;
+}
+
+[data-part="library-shares-count"] {
+  text-decoration: none;
+}
+
+.btn:focus-visible,
+[data-part="select"]:focus-visible,
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible,
+[data-part="window-button"]:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+
+/* Fields and the filter bar's choices: underlined. */
+.fld,
+[data-part="games-search"],
+[data-part="dialog-input"],
+[data-part="secret-field"],
+[data-part="hotkey-capture-field"] {
+  border: 0;
+  border-bottom: var(--ed-rule);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.fld:focus-visible,
+[data-part="dialog-input"]:focus-visible {
+  outline: 0;
+  border-bottom: 2px solid var(--tx);
+}
+
+[data-part="filter-bar"] [data-part="select"] {
+  padding: 0 1px;
+  border: 0;
+  border-bottom: var(--ed-rule);
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-part="filter-bar"] [data-part="select"]:hover,
+[data-part="filter-bar"] [data-part="select"]:focus-visible {
+  background: transparent;
+  border-bottom-width: 2px;
+}
+
+.kc {
+  font-family: var(--font-text);
+  font-weight: 500;
+  border: 1px solid color-mix(in srgb, var(--tx) 30%, transparent);
+  border-radius: 2px;
+  background: var(--main);
+  color: var(--tx);
+  box-shadow: none;
+}
+
+/* Menus: a plain sheet with a rule. */
+[data-part="select-menu"],
+[data-part="context-menu"],
+[data-part="context-submenu"],
+[data-part="view-menu-panel"] {
+  border: var(--ed-rule);
+  border-radius: 2px;
+  background: var(--main);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.08);
+}
+
+[data-part="select-option"],
+[data-part="context-menu-item"] {
+  border-radius: 0;
+}
+
+[data-part="context-menu-separator"] {
+  border-top: var(--ed-hair-double);
+}
+
+[data-part="segmented"] {
+  border: var(--ed-rule);
+  border-radius: 2px;
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-part="segmented-option"] {
+  border-radius: 0;
+}
+
+[data-part="segmented-option"]:has(input:checked) {
+  background: var(--tx);
+  color: var(--main);
+  box-shadow: none;
+}
+
+/* Cards: a picture and its caption, no box. Selected, the picture is
+   framed and the caption underlined. */
+[data-part="media-card"] {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-part="media-card"]:hover,
+[data-part="media-card"]:has([data-part="media-hit"]:focus-visible) {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-part="media-card"]:has([data-part="media-hit"][aria-pressed="true"]) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+[data-part="media-card"] [data-part="thumb"] {
+  border-radius: 2px;
+}
+
+[data-part="media-card"]:has([data-part="media-hit"][aria-pressed="true"]) [data-part="thumb"] {
+  outline: 2px solid var(--tx);
+  outline-offset: 3px;
+}
+
+[data-part="media-hit"] {
+  border-radius: 2px;
+}
+
+[data-part="media-card"] [data-part="media-text"] {
+  padding: 10px 0 0;
+}
+
+[data-part="media-card"] [data-part="media-name"] {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 17px;
+  line-height: 22px;
+  text-underline-offset: 3px;
+}
+
+[data-part="media-card"]:hover [data-part="media-name"],
+[data-part="media-card"]:has([data-part="media-hit"]:focus-visible) [data-part="media-name"],
+[data-part="media-card"]:has([data-part="media-hit"][aria-pressed="true"]) [data-part="media-name"] {
+  text-decoration: underline;
+}
+
+[data-part="media-card"] [data-part="media-meta"] {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: var(--ed-hair);
+}
+
+[data-part="media-duration"],
+[data-part="media-check"],
+[data-part="media-more"] {
+  border-radius: 2px;
+}
+
+[data-part="game-tile"],
+[data-part="store-tile"],
+[data-part="theme-tile"],
+[data-part="style-tile"],
+[data-part="addon-row"],
+[data-part="exclusions"],
+[data-part="tracks"],
+[data-part="profile-editor"] {
+  border: var(--ed-hair);
+  border-radius: 2px;
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-part="setting-row"] {
+  border: 0;
+  border-bottom: var(--ed-hair);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-part="game-tile-name"],
+[data-part="store-tile-name"],
+[data-part="addon-row-name"],
+[data-part="theme-tile-name"],
+[data-part="style-tile-name"] {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 17px;
+}
+
+/* Dialogs and toasts: a sheet with a double rule under the title. */
+[data-part="dialog"],
+[data-part="reset-dialog"],
+[data-part="export-panel"],
+[data-part="toast"] {
+  border: var(--ed-rule);
+  border-radius: 2px;
+  background: var(--dialog);
+  box-shadow: 0 14px 36px rgb(0 0 0 / 0.14);
+}
+
+[data-part="dialog-title"],
+[data-part="reset-dialog-title"],
+[data-part="export-panel-title"] {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 28px;
+  line-height: 32px;
+  padding-bottom: 8px;
+  border-bottom: var(--ed-double);
+}
+
+[data-part="toast-title"] {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 17px;
+}
+
+[data-part="toast-timer-bar"] {
+  background: var(--tx);
+  border-radius: 0;
+}
+
+/* The editors: plain panels with a rule. */
+[data-part="editor-toolbar"],
+[data-part="image-toolbar"],
+[data-part="look-panel"],
+[data-part="overlay-panel"],
+[data-part="play-bar"],
+[data-part="image-export-bar"],
+[data-part="shares-panel"] {
+  border: var(--ed-hair);
+  border-radius: 2px;
+  background: var(--main);
+  box-shadow: none;
+}
+
+[data-part="look-panel-title"],
+[data-part="overlay-panel-title"],
+[data-part="shares-title"] {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 22px;
+}

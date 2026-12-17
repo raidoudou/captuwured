@@ -1,0 +1,59 @@
+{
+  "author": "Raidtech",
+  "description": "Everything moulded from one soft surface: controls and cards rise out of it with a light edge and a gentle shade, what is current is pressed in.",
+  "description_fr": "Tout est modelé dans une même surface douce : contrôles et cartes en sortent avec un bord clair et une ombre légère, ce qui est actif s'y enfonce.",
+  "id": "style-neomorphisme",
+  "min_app": "0.1.0",
+  "name": "Neumorphism",
+  "name_fr": "Néomorphisme",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": [
+        "nunito-sans.woff2",
+        "manrope.woff2",
+        "OFL-nunito-sans.txt",
+        "OFL-manrope.txt"
+      ],
+    "theme": {
+      "modes": {
+        "dark": {
+          "--acc": "#E6E6E6",
+          "--card": "#2B2B2B",
+          "--dialog": "#2B2B2B",
+          "--dim": "#7A7A7A",
+          "--field": "#2B2B2B",
+          "--line-strong": "#444444",
+          "--logo": "#E6E6E6",
+          "--logo-acc": "#E6E6E6",
+          "--logo-arc": "#5A5A5A",
+          "--main": "#2B2B2B",
+          "--mica": "#2B2B2B",
+          "--mut": "#A8A8A8",
+          "--on-acc": "#1C1C1C",
+          "--sub": "#2B2B2B",
+          "--tx": "#E6E6E6"
+        },
+        "light": {
+          "--acc": "#111111",
+          "--card": "#EBEBEB",
+          "--dialog": "#EBEBEB",
+          "--dim": "#8A8A8A",
+          "--field": "#EBEBEB",
+          "--line-strong": "#D0D0D0",
+          "--logo": "#111111",
+          "--logo-acc": "#111111",
+          "--logo-arc": "#BDBDBD",
+          "--main": "#EBEBEB",
+          "--mica": "#EBEBEB",
+          "--mut": "#5E5E5E",
+          "--on-acc": "#FFFFFF",
+          "--sub": "#EBEBEB",
+          "--tx": "#111111"
+        }
+      }
+    }
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

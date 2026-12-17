@@ -1,0 +1,19 @@
+{
+  "author": "Raidtech",
+  "description": "Soft and round: pill buttons and fields, round window buttons, bubbly cards with a 2 px outline, the page as a big rounded sheet.",
+  "description_fr": "Doux et rond : boutons et champs en pilule, boutons de fenêtre ronds, cartes en bulle au contour de 2 px, la page comme une grande feuille arrondie.",
+  "id": "style-bulle",
+  "min_app": "0.1.0",
+  "name": "Bubble",
+  "name_fr": "Bulle",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": [
+        "nunito.woff2",
+        "OFL-nunito.txt"
+      ]
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

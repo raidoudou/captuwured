@@ -1,0 +1,26 @@
+{
+  "author": "Raidtech",
+  "description": "A head-up display: cut corners, corner brackets, tick-mark rules, wide uppercase labels and plates of solid colour.",
+  "description_fr": "Un affichage tête haute : coins coupés, équerres d'angle, filets à graduations, libellés en capitales espacées et plaques de couleur pleine.",
+  "id": "style-hud",
+  "min_app": "0.1.0",
+  "name": "HUD",
+  "name_fr": "HUD",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": [
+        "chakra-petch-400.woff2",
+        "chakra-petch-500.woff2",
+        "chakra-petch-600.woff2",
+        "chakra-petch-700.woff2",
+        "ibm-plex-mono-400.woff2",
+        "ibm-plex-mono-500.woff2",
+        "ibm-plex-mono-600.woff2",
+        "OFL-chakra-petch.txt",
+        "OFL-ibm-plex-mono.txt"
+      ]
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

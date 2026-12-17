@@ -1,0 +1,16 @@
+{
+  "author": "Raidtech",
+  "description": "Glossy gel buttons on pinstripes: a brushed title bar with three gel spheres on its left, pill buttons with a bright upper half, a band of accent gel in the sidebar, pictures in white photo frames.",
+  "description_fr": "Des boutons en gel brillant sur fines rayures : une barre de titre brossée avec trois sphères de gel à gauche, des boutons en pilule à la moitié haute éclatante, une bande de gel accentuée dans la barre latérale, des images en cadres photo blancs.",
+  "id": "style-gel",
+  "min_app": "0.1.0",
+  "name": "Gel",
+  "name_fr": "Gel",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": []
+  },
+  "type": "style",
+  "version": "1.0.0"
+}
