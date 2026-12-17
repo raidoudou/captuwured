@@ -1,0 +1,52 @@
+{
+  "author": "Raidtech",
+  "description": "The app drawn by hand on dot paper: ink outlines, wobbly corners, handwritten letters.",
+  "description_fr": "L'app dessinée à la main sur papier pointé : contours à l'encre, coins tremblés, lettres manuscrites.",
+  "id": "style-croquis",
+  "min_app": "0.1.0",
+  "name": "Sketch",
+  "name_fr": "Croquis",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": [],
+    "theme": {
+      "modes": {
+        "dark": {
+          "--acc": "#FFFFFF",
+          "--card": "#111111",
+          "--dialog": "#151515",
+          "--dim": "#8A8A8A",
+          "--line-strong": "#4A4A4A",
+          "--logo": "#FFFFFF",
+          "--logo-acc": "#FFFFFF",
+          "--logo-arc": "#8A8A8A",
+          "--main": "#111111",
+          "--mica": "#111111",
+          "--mut": "#BDBDBD",
+          "--on-acc": "#111111",
+          "--sub": "#1E1E1E",
+          "--tx": "#FFFFFF"
+        },
+        "light": {
+          "--acc": "#111111",
+          "--card": "#FFFFFF",
+          "--dialog": "#FFFFFF",
+          "--dim": "#8A8A8A",
+          "--line-strong": "#BDBDBD",
+          "--logo": "#111111",
+          "--logo-acc": "#111111",
+          "--logo-arc": "#BDBDBD",
+          "--main": "#FFFFFF",
+          "--mica": "#FFFFFF",
+          "--mut": "#5E5E5E",
+          "--on-acc": "#FFFFFF",
+          "--sub": "#F4F4F4",
+          "--tx": "#111111"
+        }
+      }
+    }
+  },
+  "type": "style",
+  "version": "1.0.0"
+}
