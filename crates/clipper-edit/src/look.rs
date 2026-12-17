@@ -162,8 +162,12 @@ pub fn look_filter(values: &LookValues) -> Option<String> {
         ));
     }
     if values.saturation != neutral.saturation {
+        // At its default strength `huesaturation` spares the pixels of
+        // little colour and never reaches grey; at strength 100 it is the
+        // plain linear blend towards the luma (Rec. 709 weights, as CSS
+        // `saturate()` of the preview): the chroma follows 1 + s, grey at −1.
         chain.push(format!(
-            "huesaturation=saturation={}",
+            "huesaturation=saturation={}:strength=100:rw=0.2126:gw=0.7152:bw=0.0722",
             number(values.saturation)
         ));
     }
@@ -295,7 +299,11 @@ mod tests {
         );
         assert_eq!(
             only(|v| v.saturation = -1.0),
-            some("huesaturation=saturation=-1")
+            some("huesaturation=saturation=-1:strength=100:rw=0.2126:gw=0.7152:bw=0.0722")
+        );
+        assert_eq!(
+            only(|v| v.saturation = 0.5),
+            some("huesaturation=saturation=0.5:strength=100:rw=0.2126:gw=0.7152:bw=0.0722")
         );
         assert_eq!(only(|v| v.vibrance = 0.3), some("vibrance=intensity=0.3"));
         assert_eq!(

@@ -65,7 +65,7 @@ Two corrections found while planning, binding on this plan:
   - contrast c>0 → `colorlevels=rimin=k:gimin=k:bimin=k:rimax=1-k:gimax=1-k:bimax=1-k`,
     c<0 → `colorlevels=romin=k:gomin=k:bomin=k:romax=1-k:gomax=1-k:bomax=1-k`,
     with k = |c| × 0.25
-  - saturation s → `huesaturation=saturation=s`
+  - saturation s → `huesaturation=saturation=s:strength=100:rw=0.2126:gw=0.7152:bw=0.0722` (linear to Rec. 709 grey at −1, as CSS `saturate(1+s)`)
   - vibrance v → `vibrance=intensity=v`
   - temperature T → `colortemperature=temperature=T`
   - sharpness h → `cas=strength=h`

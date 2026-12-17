@@ -1055,9 +1055,11 @@ mod tests {
         edit.overlays = vec![text_overlay()];
         edit.look.saturation = -1.0;
         preview_edited_image(&png, &edit, 150, &out).unwrap();
-        // (`huesaturation` at −1 takes most of the colour, not all of it.)
+        // Saturation −1: grey (the luma of (200, 60, 30) is about 88).
         let [r, g, b] = mean_rgb(&out);
-        assert!(r < 170.0 && g > 68.0 && b > 45.0, "({r}, {g}, {b})");
+        for c in [r, g, b] {
+            assert!((c - 88.0).abs() < 5.0, "({r}, {g}, {b})");
+        }
         assert_eq!(files_in(dir.path()), ["preview.jpg", "x.png"]);
     }
 
@@ -1070,11 +1072,45 @@ mod tests {
         edit.look.saturation = -1.0;
         let copy = read(&export_edited_image(&png, &edit, None, "edited").unwrap());
         assert_eq!((copy.width, copy.height), (64, 48));
-        // Less colour everywhere (`huesaturation` at −1 takes most of it,
-        // not all): the three channels come closer.
+        // No colour left anywhere: grey, the luma of (200, 60, 30).
         for (x, y) in [(0, 0), (32, 24), (63, 47)] {
             let [b, g, r] = at(&copy, x, y);
-            assert!(r < 170 && g > 68 && b > 45, "({b}, {g}, {r}) at {x},{y}");
+            for c in [b, g, r] {
+                assert!(c.abs_diff(88) <= 3, "({b}, {g}, {r}) at {x},{y}");
+            }
+        }
+    }
+
+    /// The saturation slider on real pixels: −1 is grey (the luma of
+    /// Rec. 709, as the CSS preview's `saturate(0)`), −0.5 halfway there,
+    /// +0.5 more colour: the chroma follows 1 + s, on every colour.
+    #[test]
+    fn saturation_goes_linearly_to_grey() {
+        let dir = tempfile::tempdir().unwrap();
+        for rgb in [
+            [200u8, 60, 30],
+            [30, 200, 60],
+            [60, 30, 200],
+            [160, 144, 128],
+        ] {
+            let [r, g, b] = rgb.map(f64::from);
+            let png = dir.path().join(format!("{r}-{g}-{b}.png"));
+            write_png(&png, 16, 16, [rgb[2], rgb[1], rgb[0]]);
+            let grey = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            for s in [-1.0, -0.5, 0.5] {
+                let mut edit = state(16, 16);
+                edit.look.saturation = s;
+                let path = export_edited_image(&png, &edit, None, "edited").unwrap();
+                let [ob, og, or] = at(&read(&path), 8, 8).map(f64::from);
+                std::fs::remove_file(&path).unwrap();
+                let want = [r, g, b].map(|c| (grey + (1.0 + s) * (c - grey)).clamp(0.0, 255.0));
+                for (got, wanted) in [or, og, ob].into_iter().zip(want) {
+                    assert!(
+                        (got - wanted).abs() <= 3.0,
+                        "{rgb:?} at {s}: ({or}, {og}, {ob}), want {want:?}"
+                    );
+                }
+            }
         }
     }
 
