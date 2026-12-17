@@ -4,6 +4,13 @@
    framed in the accent, dense tiles, group titles ruled under. Works with
    any theme; no matching theme. */
 
+@font-face {
+  font-family: "Noto Sans";
+  src: url("noto-sans.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+
 :root {
   --radius-ctl: 3px;
   --radius-card: 3px;

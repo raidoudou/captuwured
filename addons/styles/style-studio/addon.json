@@ -9,7 +9,14 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "ibm-plex-sans.woff2",
+        "ibm-plex-mono-400.woff2",
+        "ibm-plex-mono-500.woff2",
+        "ibm-plex-mono-600.woff2",
+        "OFL-ibm-plex-sans.txt",
+        "OFL-ibm-plex-mono.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"

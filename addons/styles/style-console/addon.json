@@ -9,7 +9,18 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "barlow-400.woff2",
+        "barlow-500.woff2",
+        "barlow-600.woff2",
+        "barlow-700.woff2",
+        "barlow-condensed-400.woff2",
+        "barlow-condensed-500.woff2",
+        "barlow-condensed-600.woff2",
+        "barlow-condensed-700.woff2",
+        "OFL-barlow.txt",
+        "OFL-barlow-condensed.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"

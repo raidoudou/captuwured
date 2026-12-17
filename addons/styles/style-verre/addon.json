@@ -9,7 +9,10 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "plus-jakarta-sans.woff2",
+        "OFL-plus-jakarta-sans.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"

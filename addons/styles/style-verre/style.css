@@ -4,6 +4,13 @@
    translucent rounded panes with a bright edge. Works with any theme; no
    matching theme. */
 
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("plus-jakarta-sans.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+
 :root {
   --radius-ctl: 12px;
   --radius-card: 16px;

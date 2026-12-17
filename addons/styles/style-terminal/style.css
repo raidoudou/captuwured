@@ -3,6 +3,13 @@
    reverse video (text colour as the fill) for what is current or selected.
    Works with any theme; no matching theme. */
 
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("jetbrains-mono.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+
 :root {
   --radius-ctl: 0;
   --radius-card: 0;

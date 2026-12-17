@@ -9,7 +9,12 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": [],
+    "files": [
+        "nunito-sans.woff2",
+        "manrope.woff2",
+        "OFL-nunito-sans.txt",
+        "OFL-manrope.txt"
+      ],
     "theme": {
       "modes": {
         "dark": {

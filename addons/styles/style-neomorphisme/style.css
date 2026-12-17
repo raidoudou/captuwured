@@ -5,6 +5,20 @@
    lighter and a little darker, so it works with any theme; its matching
    theme gives one even grey for every surface, light or dark. */
 
+@font-face {
+  font-family: "Nunito Sans";
+  src: url("nunito-sans.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Manrope";
+  src: url("manrope.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+
 :root {
   --radius-ctl: 14px;
   --radius-card: 14px;

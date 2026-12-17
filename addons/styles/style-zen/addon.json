@@ -9,7 +9,12 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "inter.woff2",
+        "fraunces.woff2",
+        "OFL-inter.txt",
+        "OFL-fraunces.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"

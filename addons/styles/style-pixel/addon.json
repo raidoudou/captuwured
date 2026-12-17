@@ -9,7 +9,13 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "pixelify-sans.woff2",
+        "silkscreen-400.woff2",
+        "silkscreen-700.woff2",
+        "OFL-pixelify-sans.txt",
+        "OFL-silkscreen.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"

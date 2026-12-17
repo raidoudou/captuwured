@@ -3,6 +3,13 @@
    left edge with a round end, every control is a pill. Works with any theme;
    no matching theme. */
 
+@font-face {
+  font-family: "Roboto";
+  src: url("roboto.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+
 :root {
   --radius-ctl: 16px;
   --radius-card: 12px;

@@ -9,7 +9,13 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "instrument-sans.woff2",
+        "instrument-serif-400.woff2",
+        "instrument-serif-400-italic.woff2",
+        "OFL-instrument-sans.txt",
+        "OFL-instrument-serif.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"

@@ -9,7 +9,11 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "cantarell-400.woff2",
+        "cantarell-700.woff2",
+        "OFL-cantarell.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"

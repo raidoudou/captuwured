@@ -3,6 +3,13 @@
    round corners, tonal buttons with no border, outlined chips for the
    filters. Works with any theme; no matching theme. */
 
+@font-face {
+  font-family: "Roboto";
+  src: url("roboto.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+
 :root {
   --radius-ctl: 20px;
   --radius-card: 12px;

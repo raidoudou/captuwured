@@ -9,7 +9,17 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "chakra-petch-400.woff2",
+        "chakra-petch-500.woff2",
+        "chakra-petch-600.woff2",
+        "chakra-petch-700.woff2",
+        "ibm-plex-mono-400.woff2",
+        "ibm-plex-mono-500.woff2",
+        "ibm-plex-mono-600.woff2",
+        "OFL-chakra-petch.txt",
+        "OFL-ibm-plex-mono.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"

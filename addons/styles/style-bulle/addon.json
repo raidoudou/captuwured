@@ -9,7 +9,10 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "nunito.woff2",
+        "OFL-nunito.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"

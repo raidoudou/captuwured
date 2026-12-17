@@ -4,6 +4,27 @@
    shadow. Square everything, a pixel font, no smoothing.
    Works with any theme; no matching theme. */
 
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("pixelify-sans.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Silkscreen";
+  src: url("silkscreen-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Silkscreen";
+  src: url("silkscreen-700.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
 :root {
   --radius-ctl: 0;
   --radius-card: 0;
@@ -432,6 +453,15 @@ h2 {
 
 [data-part="media-name"] {
   font-weight: 600;
+}
+
+/* The pixel face mixes up 2 and 8, 5 and S at card sizes: names, dates,
+   sizes and durations take a crisp fixed-width face instead. */
+[data-part="media-name"],
+[data-part="media-date"],
+[data-part="media-size"],
+[data-part="media-duration"] {
+  font-family: "Lucida Console", Consolas, monospace;
 }
 
 [data-part="media-duration"] {

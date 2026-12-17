@@ -9,7 +9,13 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "space-grotesk.woff2",
+        "space-mono-400.woff2",
+        "space-mono-700.woff2",
+        "OFL-space-grotesk.txt",
+        "OFL-space-mono.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"

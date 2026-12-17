@@ -9,7 +9,12 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "geist.woff2",
+        "geist-mono.woff2",
+        "OFL-geist.txt",
+        "OFL-geist-mono.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"

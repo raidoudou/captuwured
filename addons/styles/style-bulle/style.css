@@ -3,6 +3,13 @@
    them, the page a big rounded sheet on the grey of the window, a rounded
    heavy face. Works with any theme; no matching theme. */
 
+@font-face {
+  font-family: "Nunito";
+  src: url("nunito.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+
 :root {
   --radius-ctl: 999px;
   --radius-card: 22px;

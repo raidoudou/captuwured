@@ -9,7 +9,10 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "jetbrains-mono.woff2",
+        "OFL-jetbrains-mono.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"

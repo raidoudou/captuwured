@@ -9,7 +9,10 @@
   "style": {
     "contract": 1,
     "css": "style.css",
-    "files": []
+    "files": [
+        "noto-sans.woff2",
+        "OFL-noto-sans.txt"
+      ]
   },
   "type": "style",
   "version": "1.0.0"
