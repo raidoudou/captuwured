@@ -27,6 +27,7 @@ import {
   setSpeed,
   setStart,
   speedOf,
+  speedPieceAt,
   speedSpans,
   splitAt,
   toggleRemoved,
@@ -191,6 +192,16 @@ describe('sound', () => {
 describe('speed', () => {
   /// The raw clip split at 60 s.
   const halves = () => splitAt(raw(), 60_000)
+
+  it('speedPieceAt offers the speed of a kept piece only', () => {
+    // 12 s to 48 s kept, 48 s to 65 s removed, 65 s to 120 s kept.
+    const s = mockup()
+    expect(speedPieceAt(s, 20_000)).toBe(12_000)
+    expect(speedPieceAt(s, 50_000)).toBeNull()
+    expect(speedPieceAt(s, 70_000)).toBe(65_000)
+    expect(speedPieceAt(s, s.end_ms)).toBe(65_000)
+    expect(speedPieceAt(s, 5_000)).toBeNull()
+  })
 
   it('setSpeed stores a piece start and drops speed 1', () => {
     const s = setSpeed(halves(), 60_000, 2)

@@ -18,8 +18,8 @@
       label: ms === 0 ? t('editor.fade.none') : t('editor.seconds', { value: formatNumber(ms / 1000) }),
     })),
   )
-  /// An edit with two lengths shows the first.
-  let fade = $derived(edit.fade_in_ms || edit.fade_out_ms)
+  /// Both fades have the same length (`setFades` writes them together).
+  let fade = $derived(edit.fade_in_ms)
 </script>
 
 <span class="opt" id="{uid}-fade">{t('editor.fade.label')}</span>

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import looksFixture from '../lib/fixtures/looks_view.json'
 import type { LookValues, LookView } from '../lib/types'
-import { NEUTRAL_LOOK, SLIDERS, cssPreview, isNeutral, moveSlider, pickLook } from './look'
+import { NEUTRAL_LOOK, SLIDERS, cssPreview, isNeutral, lookGone, moveSlider, pickLook } from './look'
 
 const looks = looksFixture.looks as LookView[]
 const look = (name: string) => looks.find((l) => l.name === name)!
@@ -82,5 +82,12 @@ describe('choosing', () => {
     // Out of bounds: kept inside; not a number: nothing changes.
     expect(moveSlider(values, name, 'exposure', 5, looks).values.exposure).toBe(2)
     expect(moveSlider(values, name, 'exposure', Number.NaN, looks)).toEqual({ values, name })
+  })
+
+  it('tells a look name no longer in the list', () => {
+    expect(lookGone('Cinema', looks)).toBe(false)
+    expect(lookGone('My deleted look', looks)).toBe(true)
+    expect(lookGone(null, looks)).toBe(false)
+    expect(lookGone('Cinema', [])).toBe(true)
   })
 })

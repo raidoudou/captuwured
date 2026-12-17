@@ -7,6 +7,7 @@
   import FrameOverlay from '../editor/FrameOverlay.svelte'
   import { editorKey } from '../editor/keys'
   import { leaving } from '../editor/leaving'
+  import { lookGone, sameValues } from '../editor/look'
   import LookPanel from '../editor/LookPanel.svelte'
   import OverlayLayer from '../editor/OverlayLayer.svelte'
   import OverlayPanel from '../editor/OverlayPanel.svelte'
@@ -246,6 +247,8 @@
   async function readLooks(): Promise<void> {
     try {
       looks = (await looksList()).looks
+      // A look of the user deleted: the edit keeps its values, not its name.
+      if (edit && lookGone(edit.look_name, looks)) commit(setImageLook(edit, edit.look, null))
     } catch (e) {
       actionError = refusal(t('editor.look.error.list'), e)
     }
@@ -256,7 +259,7 @@
     const values = edit.look
     const saved = await lookSave(name, values)
     await readLooks()
-    if (edit && JSON.stringify(edit.look) === JSON.stringify(values)) commit(setImageLook(edit, values, saved.name))
+    if (edit && sameValues(edit.look, values)) commit(setImageLook(edit, values, saved.name))
   }
 
   async function importLook(): Promise<void> {

@@ -116,11 +116,10 @@
           <button aria-label={t('library.action.open')} title={t('library.action.open')} onclick={() => act(() => libraryOpen(item.id))}>
             <Icon name="open" size={16} />
           </button>
-          {#if item.kind === 'clip'}
-            <button aria-label={t('library.action.edit')} title={t('library.action.edit')} onclick={() => act(() => editorOpen(item.id))}>
-              <Icon name="scissors" size={16} />
-            </button>
-          {/if}
+          <!-- A clip opens in the clip editor, a screenshot in the screenshot editor. -->
+          <button aria-label={t('library.action.edit')} title={t('library.action.edit')} onclick={() => act(() => editorOpen(item.id))}>
+            <Icon name="scissors" size={16} />
+          </button>
           <button
             aria-label={t('shares.show_in_library')}
             title={t('shares.show_in_library')}

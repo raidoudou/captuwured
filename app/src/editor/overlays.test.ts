@@ -20,6 +20,7 @@ import {
   outputFrame,
   OVERLAY_IMAGE,
   overlayBox,
+  overlayText,
   placed,
   removeOverlay,
   sized,
@@ -238,6 +239,17 @@ describe('the edit', () => {
     expect(removeOverlay(changed, 5)).toBe(changed)
   })
 
+  it('takes a typed text as the core does: one line, never empty', () => {
+    expect(overlayText('GG')).toBe('GG')
+    expect(overlayText(' GG ')).toBe(' GG ')
+    expect(overlayText('G\tG\u0007\u007f\u0085')).toBe('GG')
+    expect(overlayText('')).toBeNull()
+    expect(overlayText('\t\r\n')).toBeNull()
+    // The default text is one the core takes.
+    const content = newText().content
+    expect(content.kind === 'text' && overlayText(content.text)).toBe(content.kind === 'text' && content.text)
+  })
+
   it('offers the eight colours, the accent of the theme as its hex', () => {
     expect(cssHex('rgb(58, 123, 213)')).toBe('#3A7BD5')
     expect(cssHex(' #3a7bd5 ')).toBe('#3A7BD5')
@@ -312,7 +324,10 @@ describe('the export', () => {
         return image
       }),
     )
-    await expect(refused).rejects.toEqual({ code: OVERLAY_IMAGE, message: 'The image “gone.png” couldn\'t be read' })
+    await expect(refused).rejects.toEqual({
+      code: OVERLAY_IMAGE,
+      message: 'The image “gone.png” couldn\'t be read: The image can\'t be read',
+    })
     expect(put).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
     expect(FakeCanvas.made).toEqual([])

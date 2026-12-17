@@ -72,6 +72,12 @@ export function isNeutral(values: LookValues): boolean {
   return sameValues(values, NEUTRAL_LOOK)
 }
 
+/// Whether the look `name` set on an edit is no longer in `looks` (a look
+/// of the user deleted): the edit keeps its values, without the name.
+export function lookGone(name: string | null, looks: readonly Pick<LookView, 'name'>[]): boolean {
+  return name !== null && !looks.some((look) => look.name === name)
+}
+
 /// A chip clicked: the values of the look (a copy) and its name.
 export function pickLook(look: LookView): { values: LookValues; name: string } {
   return { values: { ...look.values }, name: look.name }

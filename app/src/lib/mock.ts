@@ -8,7 +8,8 @@
 
 import enCatalog from '../../locales/en.json'
 import frCatalog from '../../locales/fr.json'
-import { keptMs, keptRanges } from '../editor/edit'
+import { keptMs, keptRanges, pieces, speedOf } from '../editor/edit'
+import { isNeutral } from '../editor/look'
 import type { Backend, InvokeArgs, Unlisten } from './api'
 import editorViewFixture from './fixtures/editor_view.json'
 import engineStatusFixture from './fixtures/engine_status.json'
@@ -537,7 +538,12 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
     (container === 'mp4' || container === 'mkv') &&
     state.format.kind === 'original' &&
     state.format.crop === null &&
-    // As the core: overlays change the pictures, which are encoded again.
+    // As the core: a look, a fade, a speed (of a kept piece) or overlays
+    // change the pictures, which are encoded again. Normalisation does not.
+    isNeutral(state.look) &&
+    state.fade_in_ms === 0 &&
+    state.fade_out_ms === 0 &&
+    !pieces(state).some((p) => !p.removed && speedOf(state, p.from) !== 1) &&
     state.overlays.length === 0
   const fast = fastAllowed && state.quality === 'fast'
   const exact = keptRanges(state)
