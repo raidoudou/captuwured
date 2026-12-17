@@ -1,0 +1,16 @@
+{
+  "author": "Raidtech",
+  "description": "A magazine page: serif titles and captions, double rules, links underlined, pictures without boxes, labels in spaced capitals.",
+  "description_fr": "Une page de magazine : titres et légendes à empattements, doubles filets, liens soulignés, images sans boîte, étiquettes en capitales espacées.",
+  "id": "style-editorial",
+  "min_app": "0.1.0",
+  "name": "Editorial",
+  "name_fr": "Éditorial",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": []
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

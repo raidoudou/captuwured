@@ -1,0 +1,358 @@
+/* Minimal: clean and quiet. One surface, hairline borders drawn from the
+   theme's text colour, small 6 px corners, no shadow at rest, numbers in a
+   monospaced face. Works with any theme; no matching theme. */
+
+:root {
+  --radius-ctl: 6px;
+  --radius-card: 6px;
+  --radius-dialog: 8px;
+  --radius-window: 8px;
+  --radius-key: 4px;
+  --radius-pill: 4px;
+  --font-text: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Geist", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-size: 13px;
+  --line-height: 19px;
+  --ctl-height: 28px;
+  --border-width: 1px;
+  --focus-width: 2px;
+  --dur-fast: 0.1s;
+
+  --mn-mono: "Geist Mono", "Cascadia Mono", Consolas, monospace;
+  --mn-line: color-mix(in srgb, var(--tx) 9%, transparent);
+  --mn-line-strong: color-mix(in srgb, var(--tx) 16%, transparent);
+  --mn-fill: color-mix(in srgb, var(--tx) 5%, transparent);
+  --mn-ring: 0 0 0 1px var(--tx);
+}
+
+body {
+  font-family: var(--font-text);
+}
+
+h1 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+/* One flat surface: the bar, the column and the page share it. */
+[data-part="app-frame"] {
+  background: var(--main);
+}
+
+[data-part="title-bar"] {
+  height: 44px;
+  background: var(--main);
+  border-bottom: 1px solid var(--mn-line);
+}
+
+[data-part="logo-name"] {
+  font-weight: 500;
+}
+
+[data-part="search"] {
+  height: 28px;
+  border: 1px solid var(--mn-line);
+  border-radius: 6px;
+  background: var(--main);
+  box-shadow: none;
+}
+
+[data-part="window-controls"] {
+  align-items: center;
+  gap: 2px;
+  padding-right: 8px;
+}
+
+[data-part="window-button"] {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--mut);
+}
+
+[data-part="window-button"]:hover,
+[data-part="window-button"]:focus-visible {
+  background: var(--mn-fill);
+  color: var(--tx);
+}
+
+[data-part="frame-body"] {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+/* The navigation: quiet entries, the current one on a faint fill. */
+[data-part="nav"] {
+  padding: 10px 8px;
+  gap: 1px;
+  background: var(--main);
+  border-right: 1px solid var(--mn-line);
+}
+
+[data-part="nav-item"],
+[data-part="nav-settings"] {
+  height: 30px;
+  gap: 10px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--mut);
+}
+
+[data-part="nav-item"]:hover,
+[data-part="nav-settings"]:hover,
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible {
+  background: var(--mn-fill);
+  color: var(--tx);
+}
+
+[data-part="nav-item"][aria-current="page"],
+[data-part="nav-settings"][aria-current="page"] {
+  background: var(--mn-fill);
+  color: var(--tx);
+  font-weight: 500;
+}
+
+[data-part="nav-item"]::before,
+[data-part="nav-settings"]::before {
+  display: none;
+}
+
+[data-part="nav-badge"] {
+  border-radius: 4px;
+  font-family: var(--mn-mono);
+  font-weight: 500;
+}
+
+[data-part="page"] {
+  background: var(--main);
+}
+
+/* Banners: a hairline box, no fill. */
+[data-part="status-banner"],
+[data-part="notice"] {
+  border: 1px solid var(--mn-line);
+  border-radius: 6px;
+  background: var(--main);
+  box-shadow: none;
+}
+
+[data-part="filter-bar"] {
+  border-bottom: 1px solid var(--mn-line);
+}
+
+[data-part="media-group-title"] {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+[data-part="media-group-meta"],
+[data-part="media-size"],
+[data-part="media-duration"],
+[data-part="library-shares-count"],
+[data-part="library-selection-count"],
+[data-part="timecode"],
+[data-part="look-slider-value"],
+[data-part="lane-volume-value"] {
+  font-family: var(--mn-mono);
+}
+
+/* Buttons: white with a hairline, the main one filled. */
+.btn:not(.ghost),
+[data-part="select"] {
+  border: 1px solid var(--mn-line);
+  border-radius: 6px;
+  background: var(--main);
+  color: var(--tx);
+  box-shadow: none;
+  font-weight: 500;
+}
+
+.btn:not(.ghost):hover:not(:disabled),
+.btn:not(.ghost):focus-visible,
+[data-part="select"]:hover,
+[data-part="select"]:focus-visible {
+  background: var(--mn-fill);
+  border-color: var(--mn-line-strong);
+}
+
+.btn.pri,
+.btn.pri:hover:not(:disabled),
+.btn.pri:focus-visible {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--on-acc);
+}
+
+.btn.danger,
+.btn.danger:hover:not(:disabled),
+.btn.danger:focus-visible {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-acc);
+}
+
+.btn.ghost {
+  border-radius: 6px;
+  color: var(--tx);
+}
+
+.btn.ghost:hover,
+.btn.ghost:focus-visible {
+  background: var(--mn-fill);
+}
+
+.fld,
+[data-part="games-search"],
+[data-part="dialog-input"],
+[data-part="secret-field"],
+[data-part="hotkey-capture-field"] {
+  border: 1px solid var(--mn-line);
+  border-radius: 6px;
+  background: var(--main);
+  box-shadow: none;
+}
+
+.fld:focus-visible,
+[data-part="dialog-input"]:focus-visible {
+  border: 1px solid var(--tx);
+  outline: 0;
+}
+
+.kc {
+  font-family: var(--mn-mono);
+  font-weight: 400;
+  border: 1px solid var(--mn-line);
+  border-radius: 4px;
+  background: var(--sub);
+  color: var(--tx);
+  box-shadow: none;
+}
+
+.tg {
+  border-radius: 999px;
+}
+
+/* Menus: a hairline and one soft shadow. */
+[data-part="select-menu"],
+[data-part="context-menu"],
+[data-part="context-submenu"],
+[data-part="view-menu-panel"] {
+  border: 1px solid var(--mn-line);
+  border-radius: 8px;
+  background: var(--main);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.08);
+}
+
+[data-part="select-option"],
+[data-part="context-menu-item"] {
+  border-radius: 4px;
+}
+
+[data-part="segmented"] {
+  border: 1px solid var(--mn-line);
+  border-radius: 6px;
+  background: var(--main);
+  box-shadow: none;
+}
+
+[data-part="segmented-option"] {
+  border-radius: 4px;
+}
+
+[data-part="segmented-option"]:has(input:checked) {
+  background: var(--mn-fill);
+  box-shadow: none;
+}
+
+/* Cards: a hairline frame, no shadow; selected, a 1 px ring of ink. */
+[data-part="media-card"],
+[data-part="game-tile"],
+[data-part="store-tile"],
+[data-part="theme-tile"],
+[data-part="style-tile"],
+[data-part="setting-row"],
+[data-part="addon-row"],
+[data-part="exclusions"],
+[data-part="tracks"],
+[data-part="profile-editor"] {
+  border: 1px solid var(--mn-line);
+  border-radius: 6px;
+  background: var(--main);
+  box-shadow: none;
+}
+
+[data-part="media-card"]:hover,
+[data-part="media-card"]:has([data-part="media-hit"]:focus-visible) {
+  background: var(--main);
+  border-color: var(--mn-line-strong);
+  box-shadow: none;
+}
+
+[data-part="media-card"]:has([data-part="media-hit"][aria-pressed="true"]) {
+  background: var(--main);
+  border-color: var(--tx);
+  box-shadow: var(--mn-ring);
+}
+
+[data-part="media-hit"] {
+  border-radius: 6px;
+}
+
+[data-part="thumb"] {
+  border-radius: 5px 5px 0 0;
+  border-bottom: 1px solid var(--mn-line);
+}
+
+[data-part="media-duration"] {
+  border-radius: 4px;
+}
+
+[data-part="share-badge"] {
+  border-radius: 4px;
+}
+
+[data-part="media-check"] {
+  border-radius: 4px;
+}
+
+[data-part="media-name"] {
+  font-weight: 500;
+}
+
+/* Dialogs and toasts: flat sheets with a hairline. */
+[data-part="dialog"],
+[data-part="reset-dialog"],
+[data-part="export-panel"],
+[data-part="toast"] {
+  border: 1px solid var(--mn-line);
+  border-radius: 8px;
+  background: var(--dialog);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.12);
+}
+
+[data-part="dialog-title"],
+[data-part="reset-dialog-title"],
+[data-part="export-panel-title"] {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* The editors: hairline panels. */
+[data-part="editor-toolbar"],
+[data-part="image-toolbar"],
+[data-part="look-panel"],
+[data-part="overlay-panel"],
+[data-part="play-bar"],
+[data-part="image-export-bar"],
+[data-part="shares-panel"] {
+  border: 1px solid var(--mn-line);
+  border-radius: 6px;
+  background: var(--main);
+  box-shadow: none;
+}
+
+[data-part="look-chip"],
+[data-part="timeline-piece"] {
+  border-radius: 4px;
+}

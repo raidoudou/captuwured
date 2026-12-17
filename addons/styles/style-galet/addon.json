@@ -1,0 +1,16 @@
+{
+  "author": "Raidtech",
+  "description": "A calm, rounded desktop: a header bar that continues the sidebar, round window buttons, borderless buttons on a light tint, bold titles, white cards with soft corners and a barely-there shadow.",
+  "description_fr": "Un bureau calme et arrondi : une barre d'en-tête qui prolonge la barre latérale, des boutons de fenêtre ronds, des boutons sans bordure sur une teinte légère, des titres gras, des cartes blanches aux coins doux et à l'ombre à peine visible.",
+  "id": "style-galet",
+  "min_app": "0.1.0",
+  "name": "Pebble",
+  "name_fr": "Galet",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": []
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

@@ -1,0 +1,16 @@
+{
+  "author": "Raidtech",
+  "description": "Raw and loud: square corners, thick ink frames, hard offset shadows, heavy titles and monospaced labels.",
+  "description_fr": "Brut et franc : coins carrés, cadres épais à l'encre, ombres décalées et dures, titres massifs et étiquettes à chasse fixe.",
+  "id": "style-brutal",
+  "min_app": "0.1.0",
+  "name": "Brutal",
+  "name_fr": "Brutal",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": []
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

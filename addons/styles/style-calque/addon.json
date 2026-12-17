@@ -1,0 +1,16 @@
+{
+  "author": "Raidtech",
+  "description": "Big, soft and tonal: a tall header with a wide round search, large pill-shaped navigation entries, the page as a sheet with deep round corners.",
+  "description_fr": "Grand, doux et tonal : un en-tête haut avec une large recherche arrondie, de grandes entrées de navigation en pilule, la page en feuille aux coins très arrondis.",
+  "id": "style-calque",
+  "min_app": "0.1.0",
+  "name": "Layer",
+  "name_fr": "Calque",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": []
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

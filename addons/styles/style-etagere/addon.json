@@ -1,0 +1,16 @@
+{
+  "author": "Raidtech",
+  "description": "A light, friendly desktop: the page as a rounded sheet, navigation tabs with a round end, pill-shaped buttons and fields.",
+  "description_fr": "Un bureau clair et accueillant : la page en feuille arrondie, des onglets de navigation au bout arrondi, des boutons et des champs en pilule.",
+  "id": "style-etagere",
+  "min_app": "0.1.0",
+  "name": "Shelf",
+  "name_fr": "Étagère",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": []
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

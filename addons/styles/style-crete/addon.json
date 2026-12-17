@@ -1,0 +1,16 @@
+{
+  "author": "Raidtech",
+  "description": "A crisp, compact desktop: small corners, controls with a faint shade and a hairline that takes the accent, outlined round window buttons, the current entry framed in the accent, dense tiles.",
+  "description_fr": "Un bureau net et compact : de petits coins, des commandes au léger dégradé et au filet qui prend l'accent, des boutons de fenêtre ronds tracés au trait, l'entrée courante encadrée de l'accent, des vignettes serrées.",
+  "id": "style-crete",
+  "min_app": "0.1.0",
+  "name": "Ridge",
+  "name_fr": "Crête",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": []
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

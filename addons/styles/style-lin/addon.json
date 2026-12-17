@@ -1,0 +1,16 @@
+{
+  "author": "Raidtech",
+  "description": "A calm, tidy desktop: a soft gradient header, round raised window buttons, controls lit from the top, cards that float a little.",
+  "description_fr": "Un bureau calme et soigné : un en-tête en léger dégradé, des boutons de fenêtre ronds en relief, des contrôles éclairés par le haut, des cartes qui flottent un peu.",
+  "id": "style-lin",
+  "min_app": "0.1.0",
+  "name": "Linen",
+  "name_fr": "Lin",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": []
+  },
+  "type": "style",
+  "version": "1.0.0"
+}

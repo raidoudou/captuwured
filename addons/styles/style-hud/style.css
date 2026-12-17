@@ -1,0 +1,662 @@
+/* HUD: a head-up display. Corners cut at 45 degrees, corner brackets on the
+   page, rules with tick marks, wide uppercase labels on solid plates; the
+   current entry and the selected card turn to the text colour. Clipped
+   shapes keep their focus ring inside (a negative offset) so it shows.
+   Works with any theme; no matching theme. */
+
+:root {
+  --radius-ctl: 0;
+  --radius-card: 0;
+  --radius-dialog: 0;
+  --radius-window: 0;
+  --radius-key: 0;
+  --radius-pill: 0;
+  --font-text: "Chakra Petch", Bahnschrift, "Segoe UI", sans-serif;
+  --font-display: "Chakra Petch", Bahnschrift, "Segoe UI", sans-serif;
+  --font-size: 13px;
+  --line-height: 18px;
+  --ctl-height: 32px;
+  --border-width: 1px;
+  --focus-width: 2px;
+
+  --hud-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+  --hud-tick: var(--line-strong, color-mix(in srgb, var(--tx) 30%, transparent));
+  --hud-plate: var(--sub);
+  --hud-cut-s: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+  --hud-cut: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  --hud-cut-l: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  --hud-cut-end: polygon(0 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%);
+  --hud-slant: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+}
+
+body {
+  font-family: var(--font-text);
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+}
+
+/* The frame: a grey deck, the page a plate with a cut corner. */
+[data-part="app-frame"],
+[data-part="nav-column"],
+[data-part="nav"] {
+  background: var(--mica);
+}
+
+[data-part="title-bar"] {
+  height: 44px;
+  background-color: var(--mica);
+  background-image: repeating-linear-gradient(90deg, var(--hud-tick) 0 1px, transparent 1px 10px);
+  background-size: 100% 5px;
+  background-position: bottom;
+  background-repeat: no-repeat;
+  border-bottom: 1px solid var(--hud-tick);
+}
+
+[data-part="logo-name"] {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+[data-part="search"] {
+  height: 28px;
+  border: 0;
+  border-radius: 0;
+  background: var(--field, var(--main));
+  box-shadow: inset 0 0 0 1px var(--hud-tick);
+  clip-path: var(--hud-cut-s);
+  font-family: var(--hud-mono);
+  font-size: 12px;
+}
+
+[data-part="search"]:focus-within {
+  box-shadow: inset 0 0 0 2px var(--tx);
+}
+
+/* Window buttons: small cut plates, the close one solid. */
+[data-part="window-controls"] {
+  align-items: center;
+  gap: 4px;
+  padding-right: 12px;
+}
+
+[data-part="window-button"] {
+  width: 32px;
+  height: 24px;
+  border-radius: 0;
+  background: var(--hud-plate);
+  color: var(--tx);
+  clip-path: var(--hud-cut-s);
+}
+
+[data-part="window-button"][data-state="close"] {
+  background: var(--tx);
+  color: var(--main);
+}
+
+[data-part="window-button"]:hover,
+[data-part="window-button"]:focus-visible {
+  background: color-mix(in srgb, var(--tx) 18%, var(--hud-plate));
+  color: var(--tx);
+}
+
+[data-part="window-button"][data-state="close"]:hover,
+[data-part="window-button"][data-state="close"]:focus-visible {
+  background: var(--danger, var(--tx));
+  color: white;
+}
+
+[data-part="window-button"]:focus-visible {
+  outline-offset: -4px;
+}
+
+/* The navigation: wide uppercase entries, the current one a solid cut
+   plate; a tick rule down its edge. */
+[data-part="nav"] {
+  padding: 14px 14px 12px 10px;
+  gap: 4px;
+  background-image: repeating-linear-gradient(180deg, var(--hud-tick) 0 1px, transparent 1px 12px);
+  background-size: 5px 100%;
+  background-position: right;
+  background-repeat: no-repeat;
+}
+
+[data-part="nav-item"],
+[data-part="nav-settings"] {
+  height: 34px;
+  gap: 12px;
+  padding: 0 14px;
+  border-radius: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--tx);
+  clip-path: var(--hud-cut);
+}
+
+[data-part="nav-item"]::before,
+[data-part="nav-settings"]::before {
+  display: none;
+}
+
+[data-part="nav-item"]:hover,
+[data-part="nav-settings"]:hover,
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible {
+  background: var(--hud-plate);
+}
+
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible {
+  outline-offset: -4px;
+}
+
+[data-part="nav-item"][aria-current="page"],
+[data-part="nav-settings"][aria-current="page"] {
+  background: var(--tx);
+  color: var(--main);
+}
+
+[data-part="nav-item"][aria-current="page"] [data-part="icon"],
+[data-part="nav-settings"][aria-current="page"] [data-part="icon"] {
+  color: var(--main);
+}
+
+[data-part="nav-item"][aria-current="page"]:focus-visible,
+[data-part="nav-settings"][aria-current="page"]:focus-visible {
+  outline-color: var(--main);
+}
+
+[data-part="nav-badge"],
+[data-part="library-shares-count"] {
+  border-radius: 0;
+  background: var(--tx);
+  color: var(--main);
+  font-family: var(--hud-mono);
+  font-weight: 500;
+  letter-spacing: 0;
+  clip-path: var(--hud-slant);
+}
+
+[data-part="nav-item"][aria-current="page"] [data-part="nav-badge"],
+[data-part="nav-settings"][aria-current="page"] [data-part="nav-badge"] {
+  background: var(--main);
+  color: var(--tx);
+}
+
+[data-part="nav-progress"] {
+  border-radius: 0;
+}
+
+/* The page: a plate with its top-left corner cut and two brackets. */
+[data-part="page"] {
+  position: relative;
+  margin: 10px 10px 0 0;
+  background: linear-gradient(135deg, transparent 11px, var(--tx) 11px 12.5px, var(--main) 12.5px);
+}
+
+[data-part="page"]::before,
+[data-part="page"]::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+[data-part="page"]::before {
+  right: 6px;
+  top: 6px;
+  border-top: 2px solid var(--tx);
+  border-right: 2px solid var(--tx);
+}
+
+[data-part="page"]::after {
+  left: 6px;
+  bottom: 6px;
+  border-bottom: 2px solid var(--tx);
+  border-left: 2px solid var(--tx);
+}
+
+[data-part="library-title"],
+[data-part="settings-title"],
+[data-part="addons-title"],
+[data-part="games-title"],
+[data-part="game-title"],
+[data-part="editor-title"],
+[data-part="dialog-title"],
+[data-part="reset-dialog-title"],
+[data-part="export-panel-title"],
+[data-part="shares-title"],
+[data-part="media-group-title"],
+[data-part="settings-group-title"],
+[data-part="settings-section-title"] {
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+[data-part="media-group-meta"],
+[data-part="media-meta"],
+[data-part="filter-label"],
+[data-part="status-detail"],
+[data-part="status-keys"],
+[data-part="timecode"],
+[data-part="media-duration"] {
+  font-family: var(--hud-mono);
+}
+
+[data-part="media-group-meta"],
+[data-part="media-meta"],
+[data-part="status-keys"] {
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+/* Buttons: cut plates with uppercase labels. */
+.btn {
+  border: 0;
+  border-radius: 0;
+  background: var(--hud-plate);
+  color: var(--tx);
+  padding: 0 14px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  clip-path: var(--hud-cut);
+}
+
+.btn:hover:not(:disabled),
+.btn:focus-visible {
+  background: color-mix(in srgb, var(--tx) 14%, var(--hud-plate));
+}
+
+.btn:focus-visible {
+  outline-offset: -4px;
+}
+
+.btn.pri,
+.btn.pri:hover:not(:disabled) {
+  background: var(--acc);
+  color: var(--on-acc);
+}
+
+.btn.pri:focus-visible {
+  outline-color: var(--on-acc);
+}
+
+.btn.danger,
+.btn.danger:hover:not(:disabled) {
+  background: var(--danger);
+  color: white;
+}
+
+.btn.ghost {
+  background: transparent;
+  color: var(--tx);
+}
+
+[data-part="select"] {
+  border: 0;
+  border-left: 2px solid var(--tx);
+  border-radius: 0;
+  background: var(--hud-plate);
+  color: var(--tx);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  clip-path: var(--hud-cut-end);
+}
+
+[data-part="select"]:hover,
+[data-part="select"]:focus-visible,
+[data-part="select"][aria-expanded="true"] {
+  background: color-mix(in srgb, var(--tx) 14%, var(--hud-plate));
+}
+
+[data-part="select"]:focus-visible {
+  outline-offset: -4px;
+}
+
+/* Fields: a white plate with a cut corner and a mark on the left. */
+.fld,
+[data-part="dialog-input"],
+[data-part="games-search"],
+[data-part="secret-field"],
+[data-part="hotkey-capture-field"] {
+  border: 0;
+  border-left: 2px solid var(--tx);
+  border-radius: 0;
+  background: var(--field, var(--main));
+  color: var(--tx);
+  box-shadow: inset 0 0 0 1px var(--hud-tick);
+  clip-path: var(--hud-cut-end);
+}
+
+.fld:focus-visible {
+  border: 0;
+  border-left: 2px solid var(--tx);
+  box-shadow: inset 0 0 0 2px var(--tx);
+}
+
+.kc {
+  font-family: var(--hud-mono);
+  font-weight: 500;
+  font-size: 11px;
+  padding: 1px 4px;
+  border: 0;
+  border-left: 2px solid var(--tx);
+  border-radius: 0;
+  background: var(--main);
+  color: var(--tx);
+}
+
+/* The toggle: a cut track with a square knob. */
+.tg {
+  border-radius: 0;
+  clip-path: var(--hud-cut-s);
+}
+
+.tg::after {
+  border-radius: 0;
+}
+
+/* Banners: plates with corner brackets. */
+[data-part="status-banner"],
+[data-part="notice"],
+[data-part="settings-warning"],
+[data-part="settings-message"] {
+  position: relative;
+  border: 0;
+  border-radius: 0;
+  background: var(--hud-plate);
+  box-shadow: none;
+  clip-path: var(--hud-cut);
+}
+
+[data-part="status-banner"]::before,
+[data-part="status-banner"]::after {
+  content: "";
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  pointer-events: none;
+}
+
+[data-part="status-banner"]::before {
+  right: 3px;
+  top: 3px;
+  border-top: 1.5px solid var(--tx);
+  border-right: 1.5px solid var(--tx);
+}
+
+[data-part="status-banner"]::after {
+  left: 3px;
+  bottom: 3px;
+  border-bottom: 1.5px solid var(--tx);
+  border-left: 1.5px solid var(--tx);
+}
+
+[data-part="status-dot"] {
+  border-radius: 0;
+  clip-path: var(--hud-cut-s);
+}
+
+[data-part="filter-bar"] {
+  border-bottom: 1px solid var(--line, var(--hud-tick));
+  background-image: repeating-linear-gradient(90deg, var(--hud-tick) 0 1px, transparent 1px 8px);
+  background-size: 100% 4px;
+  background-position: bottom;
+  background-repeat: no-repeat;
+}
+
+[data-part="media-group-header"] {
+  background-image: repeating-linear-gradient(90deg, var(--hud-tick) 0 1px, transparent 1px 6px);
+  background-size: 100% 5px;
+  background-position: bottom;
+  background-repeat: no-repeat;
+}
+
+/* Menus: cut plates, the line under the pointer solid. */
+[data-part="select-menu"],
+[data-part="context-menu"],
+[data-part="context-submenu"],
+[data-part="view-menu-panel"] {
+  border: 0;
+  border-left: 2px solid var(--tx);
+  border-radius: 0;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--hud-tick);
+  clip-path: var(--hud-cut-l);
+}
+
+[data-part="select-option"],
+[data-part="context-menu-item"] {
+  border-radius: 0;
+}
+
+[data-part="select-option"][aria-selected="true"],
+[data-part="context-menu-item"]:hover,
+[data-part="context-menu-item"]:focus-visible {
+  background: var(--tx);
+  color: var(--main);
+}
+
+/* Choices and tabs: the chosen one a solid plate. */
+[data-part="segmented"],
+[data-part="crop-ratios"],
+[data-part="format-picker"],
+[data-part="quality-picker"],
+[data-part="audio-mode-picker"] {
+  border: 0;
+  border-radius: 0;
+  background: var(--hud-plate);
+  clip-path: var(--hud-cut);
+}
+
+[data-part="segmented-option"],
+[data-part="crop-ratio"],
+[data-part="format-option"],
+[data-part="quality-option"],
+[data-part="audio-mode-option"] {
+  border-radius: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+[data-part="segmented-option"]:has(input:checked),
+[data-part="crop-ratio"]:has(input:checked),
+[data-part="format-option"]:has(input:checked),
+[data-part="quality-option"]:has(input:checked),
+[data-part="audio-mode-option"]:has(input:checked) {
+  background: var(--tx);
+  color: var(--main);
+  box-shadow: none;
+}
+
+[data-part="store-tab"],
+[data-part="game-tab"] {
+  border-radius: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  clip-path: var(--hud-cut);
+}
+
+[data-part="store-tab"][aria-selected="true"],
+[data-part="game-tab"][aria-selected="true"] {
+  background: var(--tx);
+  color: var(--main);
+}
+
+[data-part="store-tab"]:focus-visible,
+[data-part="game-tab"]:focus-visible {
+  outline-offset: -4px;
+}
+
+/* Cards: cut plates with a mark on the left; the selected one solid. */
+[data-part="media-card"],
+[data-part="game-tile"],
+[data-part="store-tile"],
+[data-part="theme-tile"],
+[data-part="style-tile"],
+[data-part="setting-row"],
+[data-part="addon-row"],
+[data-part="exclusions"],
+[data-part="tracks"],
+[data-part="profile-editor"],
+[data-part="uploader"],
+[data-part="library-move"] {
+  border: 0;
+  border-left: 2px solid var(--hud-tick);
+  border-radius: 0;
+  background: var(--hud-plate);
+  box-shadow: none;
+}
+
+/* Only the small tiles are cut: the rows and boxes of the settings may
+   hold things that reach past their edge. */
+[data-part="media-card"],
+[data-part="game-tile"],
+[data-part="store-tile"],
+[data-part="theme-tile"],
+[data-part="style-tile"] {
+  clip-path: var(--hud-cut-l);
+}
+
+[data-part="media-card"] {
+  padding: 4px;
+}
+
+[data-part="media-card"]:has([data-part="media-hit"][aria-pressed="true"]) {
+  border-left-color: var(--tx);
+  background: var(--tx);
+  color: var(--main);
+}
+
+[data-part="media-card"]:has([data-part="media-hit"][aria-pressed="true"]) [data-part="media-meta"] {
+  color: color-mix(in srgb, var(--main) 80%, var(--tx));
+}
+
+[data-part="media-hit"]:focus-visible,
+[data-part="game-tile"]:focus-visible {
+  outline-offset: -4px;
+}
+
+[data-part="thumb"] {
+  border-radius: 0;
+  clip-path: polygon(7px 0, 100% 0, 100% 100%, 0 100%, 0 7px);
+}
+
+[data-part="media-hit"],
+[data-part="thumb-image"],
+[data-part="game-tile-image"],
+[data-part="style-tile-preview"],
+[data-part="theme-tile-previews"] {
+  border-radius: 0;
+}
+
+[data-part="media-name"] {
+  font-weight: 600;
+}
+
+[data-part="media-duration"] {
+  border-radius: 0;
+  background: var(--tx);
+  color: var(--main);
+  padding: 0 7px;
+  clip-path: var(--hud-slant);
+}
+
+[data-part="share-badge"] {
+  border-radius: 0;
+  background: var(--main);
+  color: var(--tx);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+}
+
+[data-part="media-check"],
+[data-part="media-more"] {
+  border-radius: 0;
+}
+
+[data-part="media-row"] {
+  border-radius: 0;
+}
+
+[data-part="media-row"]:has([data-part="media-hit"][aria-pressed="true"]) {
+  background: var(--tx);
+  color: var(--main);
+}
+
+/* Dialogs and panels: cut plates with a solid edge. */
+[data-part="dialog"],
+[data-part="reset-dialog"],
+[data-part="export-panel"],
+[data-part="shares-panel"],
+[data-part="toast"] {
+  border: 0;
+  border-left: 3px solid var(--tx);
+  border-radius: 0;
+  background: var(--dialog, var(--card));
+  color: var(--tx);
+  box-shadow: inset 0 0 0 1px var(--hud-tick);
+  clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
+}
+
+[data-part="toast-timer"],
+[data-part="toast-timer-bar"],
+[data-part="export-progress"],
+[data-part="preview-progress"] {
+  border-radius: 0;
+}
+
+[data-part="toast-timer-bar"] {
+  background: var(--tx);
+}
+
+/* The editors: cut plates. */
+[data-part="editor-toolbar"],
+[data-part="image-toolbar"],
+[data-part="look-panel"],
+[data-part="overlay-panel"],
+[data-part="play-bar"],
+[data-part="image-export-bar"] {
+  border: 0;
+  border-radius: 0;
+  background: var(--hud-plate);
+  box-shadow: none;
+  clip-path: var(--hud-cut-l);
+}
+
+[data-part="preview"],
+[data-part="image-stage"],
+[data-part="timeline-strip"],
+[data-part="timeline-piece"],
+[data-part="lane"],
+[data-part="look-chip"],
+[data-part="overlay-item"],
+[data-part="overlay-swatch"],
+[data-part="crop-grip"],
+[data-part="blur-zone"] {
+  border-radius: 0;
+}
+
+[data-part="look-chip"][aria-pressed="true"],
+[data-part="look-toggle"][aria-pressed="true"],
+[data-part="overlay-toggle"][aria-pressed="true"],
+[data-part="blur-toggle"][aria-pressed="true"],
+[data-part="lane-mute"][aria-pressed="true"] {
+  background: var(--tx);
+  color: var(--main);
+}

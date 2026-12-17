@@ -1,0 +1,336 @@
+/* Glass: frosted panes over a soft, cloudy backdrop. The window's
+   background is a gentle gradient with blurred light and shade; the
+   navigation, the page, the controls and the cards float on it as
+   translucent rounded panes with a bright edge. Works with any theme; no
+   matching theme. */
+
+:root {
+  --radius-ctl: 12px;
+  --radius-card: 16px;
+  --radius-dialog: 20px;
+  --radius-window: 12px;
+  --radius-key: 6px;
+  --radius-pill: 999px;
+  --font-text: "Plus Jakarta Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-size: 14px;
+  --line-height: 20px;
+  --ctl-height: 34px;
+
+  /* The pane: the page colour, see-through, with a lighter edge. */
+  --gl-edge-color: color-mix(in srgb, var(--main) 78%, white);
+  --gl-edge: 1px solid color-mix(in srgb, var(--gl-edge-color) 92%, transparent);
+  --gl-pane: color-mix(in srgb, var(--main) 62%, transparent);
+  --gl-pane-strong: color-mix(in srgb, var(--main) 78%, transparent);
+  --gl-pane-solid: color-mix(in srgb, var(--dialog) 94%, transparent);
+  --gl-blur: blur(20px) saturate(1.2);
+  --gl-float: 0 8px 32px rgb(0 0 0 / 0.1);
+  --gl-soft: 0 2px 8px rgb(0 0 0 / 0.06);
+}
+
+body {
+  font-family: var(--font-text);
+}
+
+h1 {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+[data-part="logo-name"],
+.btn,
+[data-part="nav-item"],
+[data-part="nav-settings"] {
+  font-weight: 600;
+}
+
+/* The backdrop: a soft gradient with blurred patches of light and shade. */
+[data-part="app-frame"] {
+  background:
+    radial-gradient(circle at 6% 4%, var(--main) 0, color-mix(in srgb, var(--main) 55%, transparent) 14%, transparent 34%),
+    radial-gradient(circle at 92% 38%, color-mix(in srgb, var(--tx) 22%, transparent) 0, transparent 32%),
+    radial-gradient(circle at 48% 108%, color-mix(in srgb, var(--main) 80%, transparent) 0, transparent 40%),
+    radial-gradient(circle at 12% 88%, color-mix(in srgb, var(--tx) 18%, transparent) 0, transparent 24%),
+    radial-gradient(circle at 70% 4%, color-mix(in srgb, var(--acc) 14%, transparent) 0, transparent 30%),
+    linear-gradient(135deg, var(--sub) 0%, color-mix(in srgb, var(--sub) 78%, var(--tx)) 55%, var(--sub) 100%);
+}
+
+[data-part="title-bar"],
+[data-part="nav-column"] {
+  background: transparent;
+}
+
+[data-part="title-bar"] {
+  height: 54px;
+}
+
+[data-part="title-brand"] {
+  padding-left: 22px;
+}
+
+[data-part="search"] {
+  height: 34px;
+  border: var(--gl-edge);
+  border-radius: 14px;
+  background: var(--gl-pane-strong);
+  backdrop-filter: var(--gl-blur);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.06);
+}
+
+/* Round glass window buttons. */
+[data-part="window-controls"] {
+  gap: 8px;
+  padding-right: 14px;
+  align-items: center;
+}
+
+[data-part="window-button"] {
+  width: 28px;
+  height: 28px;
+  border: var(--gl-edge);
+  border-radius: 50%;
+  background: var(--gl-pane);
+  backdrop-filter: var(--gl-blur);
+  font-size: 9px;
+}
+
+[data-part="window-button"]:hover,
+[data-part="window-button"]:focus-visible {
+  background: var(--gl-pane-strong);
+  color: var(--tx);
+}
+
+[data-part="window-button"][data-state="close"]:hover,
+[data-part="window-button"][data-state="close"]:focus-visible {
+  background: var(--danger);
+  color: white;
+}
+
+/* The navigation: a floating glass pane. */
+[data-part="frame-body"] {
+  grid-template-columns: 236px 1fr;
+}
+
+[data-part="nav"] {
+  margin: 0 12px 12px;
+  padding: 10px;
+  gap: 4px;
+  border: var(--gl-edge);
+  border-radius: 18px;
+  background: var(--gl-pane);
+  box-shadow: var(--gl-float);
+}
+
+[data-part="nav-item"],
+[data-part="nav-settings"] {
+  height: 40px;
+  gap: 12px;
+  padding: 0 12px;
+  border-radius: 12px;
+}
+
+[data-part="nav-item"]::before,
+[data-part="nav-settings"]::before {
+  display: none;
+}
+
+[data-part="nav-item"]:hover,
+[data-part="nav-settings"]:hover,
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible {
+  background: var(--gl-pane-strong);
+}
+
+[data-part="nav-item"][aria-current="page"],
+[data-part="nav-settings"][aria-current="page"] {
+  background: var(--acc);
+  color: var(--on-acc);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.2);
+}
+
+[data-part="nav-item"][aria-current="page"] [data-part="icon"],
+[data-part="nav-settings"][aria-current="page"] [data-part="icon"] {
+  color: var(--on-acc);
+}
+
+[data-part="nav-item"][aria-current="page"] [data-part="nav-badge"],
+[data-part="nav-settings"][aria-current="page"] [data-part="nav-badge"] {
+  background: var(--on-acc);
+  color: var(--acc);
+}
+
+/* The page: a larger glass pane. */
+[data-part="page"] {
+  margin: 0 12px 12px 0;
+  border: var(--gl-edge);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--main) 72%, transparent);
+  box-shadow: var(--gl-float);
+}
+
+[data-part="status-banner"],
+[data-part="notice"] {
+  border: var(--gl-edge);
+  border-radius: 14px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.06);
+}
+
+/* Controls: small glass panes; the main action solid. */
+.btn:not(.ghost),
+[data-part="select"] {
+  border: var(--gl-edge);
+  border-radius: 12px;
+  background: var(--gl-pane-strong);
+  box-shadow: var(--gl-soft);
+}
+
+.btn:not(.ghost):hover:not(:disabled),
+[data-part="select"]:hover,
+.btn:not(.ghost):focus-visible,
+[data-part="select"]:focus-visible {
+  background: color-mix(in srgb, var(--main) 92%, transparent);
+}
+
+.btn.pri {
+  border-color: transparent;
+  background: var(--acc);
+  color: var(--on-acc);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.16);
+}
+
+.btn.pri:hover:not(:disabled),
+.btn.pri:focus-visible {
+  background: color-mix(in srgb, var(--acc) 88%, var(--main));
+}
+
+.btn.danger {
+  border-color: transparent;
+  background: var(--danger);
+  color: var(--on-acc);
+}
+
+.btn.ghost {
+  border-radius: 12px;
+}
+
+.fld,
+[data-part="dialog-input"],
+[data-part="games-search"],
+[data-part="secret-field"],
+[data-part="hotkey-capture-field"] {
+  border: var(--gl-edge);
+  border-radius: 12px;
+  background: var(--gl-pane-strong);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.05);
+}
+
+.fld:focus-visible,
+[data-part="dialog-input"]:focus-visible {
+  border-color: var(--acc);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 30%, transparent);
+}
+
+.kc {
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--main);
+}
+
+[data-part="segmented"] {
+  border: var(--gl-edge);
+  border-radius: 12px;
+  background: var(--gl-pane);
+}
+
+[data-part="segmented-option"] {
+  border-radius: 10px;
+}
+
+[data-part="segmented-option"]:has(input:checked) {
+  background: var(--main);
+  box-shadow: var(--gl-soft);
+}
+
+[data-part="select-menu"],
+[data-part="context-menu"],
+[data-part="context-submenu"],
+[data-part="view-menu-panel"] {
+  border: var(--gl-edge);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--card) 82%, transparent);
+  backdrop-filter: var(--gl-blur);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.16);
+}
+
+[data-part="select-option"],
+[data-part="context-menu-item"] {
+  border-radius: 8px;
+}
+
+/* Cards: glass tiles with a bright edge. */
+[data-part="media-card"],
+[data-part="game-tile"],
+[data-part="store-tile"],
+[data-part="theme-tile"],
+[data-part="style-tile"],
+[data-part="setting-row"],
+[data-part="addon-row"],
+[data-part="exclusions"],
+[data-part="tracks"],
+[data-part="profile-editor"] {
+  border: var(--gl-edge);
+  border-radius: 16px;
+  background: var(--gl-pane);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.08);
+}
+
+[data-part="media-card"]:has([aria-pressed="true"]) {
+  border-color: var(--tx);
+  background: color-mix(in srgb, var(--main) 92%, transparent);
+  box-shadow: 0 0 0 1px var(--tx), 0 8px 24px rgb(0 0 0 / 0.14);
+}
+
+[data-part="thumb"] {
+  border-radius: 15px 15px 0 0;
+}
+
+[data-part="share-badge"],
+[data-part="media-duration"],
+[data-part="look-chip"],
+[data-part="store-tab"],
+[data-part="game-tab"] {
+  border-radius: 10px;
+}
+
+/* Dialogs and toasts: frosted sheets. */
+[data-part="dialog"],
+[data-part="reset-dialog"],
+[data-part="export-panel"],
+[data-part="toast"] {
+  border: var(--gl-edge);
+  border-radius: 20px;
+  background: var(--gl-pane-solid);
+  box-shadow: 0 20px 50px rgb(0 0 0 / 0.24);
+}
+
+[data-part="dialog"]::backdrop {
+  backdrop-filter: blur(4px);
+}
+
+/* The editors. */
+[data-part="editor-toolbar"],
+[data-part="image-toolbar"],
+[data-part="look-panel"],
+[data-part="overlay-panel"],
+[data-part="play-bar"],
+[data-part="image-export-bar"] {
+  border: var(--gl-edge);
+  border-radius: 16px;
+  background: var(--gl-pane);
+}
+
+[data-part="preview"],
+[data-part="image-stage"],
+[data-part="timeline-strip"] {
+  border-radius: 14px;
+}

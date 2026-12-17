@@ -1,0 +1,354 @@
+/* Layer: big, soft and tonal. A tall header with a wide round search, large
+   navigation entries shaped as full pills, the page as a sheet with deep
+   round corners, tonal buttons with no border, outlined chips for the
+   filters. Works with any theme; no matching theme. */
+
+:root {
+  --radius-ctl: 20px;
+  --radius-card: 12px;
+  --radius-dialog: 28px;
+  --radius-window: 12px;
+  --radius-key: 6px;
+  --radius-pill: 999px;
+  --font-text: "Roboto", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Roboto", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-size: 14px;
+  --line-height: 20px;
+  --ctl-height: 40px;
+
+  /* The tonal fills: the text colour laid thinly over the surface. */
+  --ly-tone: color-mix(in srgb, var(--tx) 8%, var(--main));
+  --ly-tone-hover: color-mix(in srgb, var(--tx) 13%, var(--main));
+  --ly-lift: 0 1px 2px rgb(0 0 0 / 0.2), 0 1px 3px 1px rgb(0 0 0 / 0.1);
+}
+
+body {
+  font-family: var(--font-text);
+  letter-spacing: 0.1px;
+}
+
+h1 {
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.btn,
+[data-part="nav-item"],
+[data-part="nav-settings"] {
+  font-weight: 500;
+}
+
+[data-part="app-frame"],
+[data-part="nav-column"],
+[data-part="nav"] {
+  background: var(--sub);
+}
+
+/* A tall header: the name large, the search a wide round bar. */
+[data-part="title-bar"] {
+  height: 64px;
+  background: transparent;
+}
+
+[data-part="title-brand"] {
+  padding-left: 20px;
+}
+
+[data-part="logo-name"] {
+  font-size: 20px;
+  font-weight: 400;
+}
+
+[data-part="search"] {
+  height: 48px;
+  gap: 14px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 24px;
+  background: var(--ly-tone);
+  box-shadow: none;
+  font-size: 14px;
+}
+
+[data-part="search"]:focus-within {
+  background: var(--main);
+  box-shadow: var(--ly-lift);
+}
+
+[data-part="window-controls"] {
+  gap: 2px;
+  padding-right: 8px;
+  align-items: center;
+}
+
+[data-part="window-button"] {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: transparent;
+}
+
+[data-part="window-button"]:hover,
+[data-part="window-button"]:focus-visible {
+  background: color-mix(in srgb, var(--tx) 10%, transparent);
+  color: var(--tx);
+}
+
+[data-part="window-button"][data-state="close"]:hover,
+[data-part="window-button"][data-state="close"]:focus-visible {
+  background: var(--danger);
+  color: white;
+}
+
+/* The navigation: large full pills, the current one filled. */
+[data-part="frame-body"] {
+  grid-template-columns: 256px 1fr;
+}
+
+[data-part="nav"] {
+  padding: 4px 12px 16px;
+  gap: 4px;
+}
+
+[data-part="nav-item"],
+[data-part="nav-settings"] {
+  height: 56px;
+  gap: 12px;
+  padding: 0 24px 0 16px;
+  border-radius: 28px;
+}
+
+[data-part="nav-item"]::before,
+[data-part="nav-settings"]::before {
+  display: none;
+}
+
+[data-part="nav-item"]:hover,
+[data-part="nav-settings"]:hover,
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible {
+  background: color-mix(in srgb, var(--tx) 8%, transparent);
+}
+
+[data-part="nav-item"][aria-current="page"],
+[data-part="nav-settings"][aria-current="page"] {
+  background: var(--acc);
+  color: var(--on-acc);
+  font-weight: 700;
+}
+
+[data-part="nav-item"][aria-current="page"] [data-part="icon"],
+[data-part="nav-settings"][aria-current="page"] [data-part="icon"] {
+  color: var(--on-acc);
+}
+
+[data-part="nav-item"][aria-current="page"] [data-part="nav-badge"],
+[data-part="nav-settings"][aria-current="page"] [data-part="nav-badge"] {
+  background: var(--on-acc);
+  color: var(--acc);
+}
+
+[data-part="nav-note"] {
+  margin-left: 52px;
+}
+
+/* The page: a sheet with deep round corners. */
+[data-part="page"] {
+  margin: 0 12px 12px 0;
+  border-radius: 28px;
+  background: var(--main);
+}
+
+[data-part="status-banner"],
+[data-part="notice"] {
+  border: 0;
+  border-radius: 12px;
+  background: var(--sub);
+}
+
+/* Buttons: tonal, no border; the main action filled. */
+.btn:not(.ghost) {
+  padding: 0 20px 0 16px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--ly-tone);
+  box-shadow: none;
+}
+
+.btn:not(.ghost):hover:not(:disabled),
+.btn:not(.ghost):focus-visible {
+  background: var(--ly-tone-hover);
+}
+
+.btn.pri {
+  background: var(--acc);
+  color: var(--on-acc);
+}
+
+.btn.pri:hover:not(:disabled),
+.btn.pri:focus-visible {
+  background: color-mix(in srgb, var(--acc) 90%, var(--on-acc));
+  box-shadow: var(--ly-lift);
+}
+
+.btn.danger {
+  background: var(--danger);
+  color: var(--on-acc);
+}
+
+.btn.ghost {
+  border-radius: 20px;
+}
+
+/* Filter chips and pickers: outlined, a small corner. */
+[data-part="select"] {
+  height: 32px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--mut);
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  font-weight: 500;
+}
+
+[data-part="select"]:hover,
+[data-part="select"]:focus-visible,
+[data-part="select"][aria-expanded="true"] {
+  background: color-mix(in srgb, var(--tx) 8%, transparent);
+}
+
+.fld,
+[data-part="dialog-input"],
+[data-part="games-search"],
+[data-part="secret-field"],
+[data-part="hotkey-capture-field"] {
+  border: 1px solid var(--mut);
+  border-radius: 8px;
+  padding-inline: 14px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.fld:focus-visible,
+[data-part="dialog-input"]:focus-visible {
+  border: 2px solid var(--acc);
+  outline: 0;
+}
+
+.kc {
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 7px;
+  background: var(--ly-tone);
+  font-weight: 500;
+}
+
+[data-part="segmented"] {
+  border: 1px solid var(--mut);
+  border-radius: 20px;
+  background: transparent;
+}
+
+[data-part="segmented-option"] {
+  border-radius: 20px;
+}
+
+[data-part="segmented-option"]:has(input:checked) {
+  background: color-mix(in srgb, var(--acc) 22%, var(--main));
+  color: var(--tx);
+}
+
+[data-part="select-menu"],
+[data-part="context-menu"],
+[data-part="context-submenu"],
+[data-part="view-menu-panel"] {
+  border: 0;
+  border-radius: 8px;
+  background: var(--ly-tone);
+  box-shadow: 0 2px 6px 2px rgb(0 0 0 / 0.15), 0 1px 2px rgb(0 0 0 / 0.3);
+}
+
+[data-part="select-option"],
+[data-part="context-menu-item"] {
+  min-height: 40px;
+  border-radius: 0;
+}
+
+/* Cards: rounded, a 2 px outline. */
+[data-part="media-card"],
+[data-part="game-tile"],
+[data-part="store-tile"],
+[data-part="theme-tile"],
+[data-part="style-tile"],
+[data-part="setting-row"],
+[data-part="addon-row"],
+[data-part="exclusions"],
+[data-part="tracks"],
+[data-part="profile-editor"] {
+  border: 2px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+[data-part="thumb"] {
+  border-radius: 10px 10px 0 0;
+}
+
+[data-part="media-group-title"] {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 400;
+}
+
+[data-part="share-badge"],
+[data-part="media-duration"] {
+  border-radius: 8px;
+}
+
+[data-part="look-chip"],
+[data-part="store-tab"],
+[data-part="game-tab"] {
+  border-radius: 8px;
+}
+
+/* Dialogs and toasts: tonal sheets with deep corners. */
+[data-part="dialog"],
+[data-part="reset-dialog"],
+[data-part="export-panel"] {
+  border: 0;
+  border-radius: 28px;
+  background: var(--dialog);
+  box-shadow: 0 4px 8px 3px rgb(0 0 0 / 0.15), 0 1px 3px rgb(0 0 0 / 0.3);
+}
+
+[data-part="toast"] {
+  border: 0;
+  border-radius: 16px;
+  box-shadow: 0 4px 8px 3px rgb(0 0 0 / 0.15), 0 1px 3px rgb(0 0 0 / 0.3);
+}
+
+[data-part="dialog-title"],
+[data-part="reset-dialog-title"],
+[data-part="export-panel-title"] {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 400;
+}
+
+/* The editors. */
+[data-part="editor-toolbar"],
+[data-part="image-toolbar"],
+[data-part="look-panel"],
+[data-part="overlay-panel"],
+[data-part="play-bar"],
+[data-part="image-export-bar"] {
+  border: 0;
+  border-radius: 16px;
+  background: var(--sub);
+}
+
+[data-part="preview"],
+[data-part="image-stage"],
+[data-part="timeline-strip"] {
+  border-radius: 16px;
+}

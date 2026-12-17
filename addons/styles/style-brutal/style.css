@@ -1,0 +1,479 @@
+/* Brutal: raw and loud. Square corners, 2 to 3 px frames in the theme's
+   text colour, hard offset shadows of the same ink, heavy grotesque titles,
+   monospaced labels. Pressed, a button sinks onto its shadow. Works with any
+   theme; no matching theme. */
+
+:root {
+  --radius-ctl: 0;
+  --radius-card: 0;
+  --radius-dialog: 0;
+  --radius-window: 0;
+  --radius-key: 0;
+  --radius-pill: 0;
+  --font-text: "Space Grotesk", Bahnschrift, "Segoe UI", system-ui, sans-serif;
+  --font-display: "Space Grotesk", Bahnschrift, "Segoe UI", system-ui, sans-serif;
+  --font-size: 14px;
+  --line-height: 20px;
+  --ctl-height: 36px;
+  --border-width: 2px;
+  --focus-width: 3px;
+  --dur-fast: 0.08s;
+
+  --br-mono: "Space Mono", "Cascadia Mono", Consolas, monospace;
+  --br-ink: 2px solid var(--tx);
+  --br-rule: 3px solid var(--tx);
+  --br-drop: 4px 4px 0 var(--tx);
+  --br-drop-small: 3px 3px 0 var(--tx);
+  --br-drop-soft: 4px 4px 0 color-mix(in srgb, var(--tx) 30%, transparent);
+}
+
+body {
+  font-family: var(--font-text);
+  font-weight: 500;
+}
+
+h1 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+[data-part="library-title"],
+[data-part="games-title"],
+[data-part="addons-title"] {
+  font-size: 34px;
+  line-height: 40px;
+}
+
+[data-part="app-frame"] {
+  background: var(--main);
+}
+
+/* The bar: a thick rule under it. */
+[data-part="title-bar"] {
+  height: 58px;
+  background: var(--main);
+  border-bottom: var(--br-rule);
+}
+
+[data-part="logo-name"] {
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+
+[data-part="search"] {
+  height: 36px;
+  border: var(--br-ink);
+  border-radius: 0;
+  background: var(--main);
+  box-shadow: var(--br-drop);
+}
+
+[data-part="window-controls"] {
+  align-items: center;
+  gap: 8px;
+  padding-right: 16px;
+}
+
+[data-part="window-button"] {
+  width: 30px;
+  height: 30px;
+  border: var(--br-ink);
+  border-radius: 0;
+  background: var(--main);
+  color: var(--tx);
+}
+
+[data-part="window-button"]:hover,
+[data-part="window-button"]:focus-visible {
+  background: var(--tx);
+  color: var(--main);
+}
+
+[data-part="window-button"][data-state="close"] {
+  background: var(--tx);
+  color: var(--main);
+}
+
+[data-part="window-button"][data-state="close"]:hover,
+[data-part="window-button"][data-state="close"]:focus-visible {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: white;
+}
+
+[data-part="frame-body"] {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+/* The navigation: framed blocks on a grey column, the current one filled. */
+[data-part="nav"] {
+  padding: 18px 16px;
+  gap: 10px;
+  background: var(--sub);
+  border-right: var(--br-rule);
+}
+
+[data-part="nav-item"],
+[data-part="nav-settings"] {
+  height: 42px;
+  gap: 12px;
+  border: var(--br-ink);
+  border-radius: 0;
+  background: var(--main);
+  color: var(--tx);
+  font-weight: 700;
+}
+
+[data-part="nav-item"]:hover,
+[data-part="nav-settings"]:hover,
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible {
+  background: var(--main);
+  box-shadow: var(--br-drop-small);
+}
+
+[data-part="nav-item"][aria-current="page"],
+[data-part="nav-settings"][aria-current="page"] {
+  background: var(--acc);
+  border-color: var(--tx);
+  color: var(--on-acc);
+  box-shadow: var(--br-drop-soft);
+}
+
+[data-part="nav-item"][aria-current="page"] [data-part="icon"],
+[data-part="nav-settings"][aria-current="page"] [data-part="icon"] {
+  color: var(--on-acc);
+}
+
+[data-part="nav-item"]::before,
+[data-part="nav-settings"]::before {
+  display: none;
+}
+
+[data-part="nav-badge"] {
+  border-radius: 0;
+  font-family: var(--br-mono);
+  font-weight: 700;
+}
+
+[data-part="page"] {
+  background: var(--main);
+}
+
+/* Banners: a framed slab with a hard shadow. */
+[data-part="status-banner"],
+[data-part="notice"] {
+  border: var(--br-ink);
+  border-radius: 0;
+  background: var(--sub);
+  box-shadow: var(--br-drop);
+}
+
+[data-part="media-group-header"] {
+  padding-bottom: 6px;
+  border-bottom: var(--br-rule);
+}
+
+[data-part="media-group-title"] {
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 26px;
+  letter-spacing: -0.02em;
+}
+
+[data-part="media-group-meta"],
+[data-part="media-meta"],
+[data-part="media-duration"],
+[data-part="filter-label"],
+[data-part="library-shares-count"],
+[data-part="library-selection-count"],
+[data-part="timecode"],
+[data-part="toolbar-label"],
+[data-part="look-slider-value"],
+[data-part="lane-volume-value"] {
+  font-family: var(--br-mono);
+}
+
+[data-part="filter-label"],
+[data-part="toolbar-label"],
+[data-part="lanes-label"] {
+  text-transform: uppercase;
+}
+
+/* Buttons: framed, a hard shadow; pressed, they land on it. */
+.btn:not(.ghost),
+[data-part="select"] {
+  border: var(--br-ink);
+  border-radius: 0;
+  background: var(--main);
+  color: var(--tx);
+  box-shadow: var(--br-drop-small);
+  font-weight: 700;
+  transition: transform var(--dur-fast), box-shadow var(--dur-fast);
+}
+
+.btn:not(.ghost):hover:not(:disabled),
+.btn:not(.ghost):focus-visible,
+[data-part="select"]:hover,
+[data-part="select"]:focus-visible {
+  background: var(--sub);
+  box-shadow: var(--br-drop);
+}
+
+.btn:not(.ghost):active:not(:disabled),
+[data-part="select"][aria-expanded="true"] {
+  transform: translate(3px, 3px);
+  box-shadow: none;
+}
+
+.btn.pri,
+.btn.pri:hover:not(:disabled),
+.btn.pri:focus-visible {
+  background: var(--acc);
+  border-color: var(--tx);
+  color: var(--on-acc);
+}
+
+.btn.danger,
+.btn.danger:hover:not(:disabled),
+.btn.danger:focus-visible {
+  background: var(--danger);
+  border-color: var(--tx);
+  color: white;
+}
+
+.btn.ghost {
+  border: 2px solid transparent;
+  border-radius: 0;
+  color: var(--tx);
+}
+
+.btn.ghost:hover,
+.btn.ghost:focus-visible {
+  background: transparent;
+  border-color: var(--tx);
+}
+
+.btn:focus-visible,
+[data-part="select"]:focus-visible,
+[data-part="nav-item"]:focus-visible,
+[data-part="nav-settings"]:focus-visible,
+[data-part="window-button"]:focus-visible {
+  outline: 3px solid var(--acc);
+  outline-offset: 3px;
+}
+
+.fld,
+[data-part="games-search"],
+[data-part="dialog-input"],
+[data-part="secret-field"],
+[data-part="hotkey-capture-field"] {
+  border: var(--br-ink);
+  border-radius: 0;
+  background: var(--main);
+  box-shadow: none;
+}
+
+.fld:focus-visible,
+[data-part="dialog-input"]:focus-visible {
+  border: var(--br-ink);
+  outline: 0;
+  box-shadow: var(--br-drop-small);
+}
+
+.kc {
+  font-family: var(--br-mono);
+  font-weight: 700;
+  border: var(--br-ink);
+  border-radius: 0;
+  background: var(--main);
+  color: var(--tx);
+  box-shadow: none;
+}
+
+.tg {
+  border: var(--br-ink);
+  border-radius: 0;
+}
+
+.tg::after {
+  border-radius: 0;
+}
+
+/* Menus: framed boxes with the hard shadow. */
+[data-part="select-menu"],
+[data-part="context-menu"],
+[data-part="context-submenu"],
+[data-part="view-menu-panel"] {
+  border: var(--br-ink);
+  border-radius: 0;
+  background: var(--main);
+  box-shadow: var(--br-drop);
+}
+
+[data-part="select-option"],
+[data-part="context-menu-item"] {
+  border-radius: 0;
+  font-weight: 600;
+}
+
+[data-part="select-option"][aria-selected="true"],
+[data-part="context-menu-item"]:hover,
+[data-part="context-menu-item"]:focus-visible {
+  background: var(--tx);
+  color: var(--main);
+}
+
+[data-part="context-menu-separator"] {
+  border-top: var(--br-ink);
+}
+
+[data-part="segmented"] {
+  border: var(--br-ink);
+  border-radius: 0;
+  background: var(--main);
+  box-shadow: var(--br-drop-small);
+}
+
+[data-part="segmented-option"] {
+  border-radius: 0;
+  font-weight: 700;
+}
+
+[data-part="segmented-option"]:has(input:checked) {
+  background: var(--tx);
+  color: var(--main);
+  box-shadow: none;
+}
+
+/* Cards: a 2 px frame and a hard shadow; selected, the frame doubles and
+   the shadow drops further. */
+[data-part="media-card"],
+[data-part="game-tile"],
+[data-part="store-tile"],
+[data-part="theme-tile"],
+[data-part="style-tile"],
+[data-part="setting-row"],
+[data-part="addon-row"],
+[data-part="exclusions"],
+[data-part="tracks"],
+[data-part="profile-editor"] {
+  border: var(--br-ink);
+  border-radius: 0;
+  background: var(--main);
+  box-shadow: var(--br-drop);
+}
+
+[data-part="media-card"]:hover,
+[data-part="media-card"]:has([data-part="media-hit"]:focus-visible) {
+  background: var(--main);
+  box-shadow: 6px 6px 0 var(--tx);
+}
+
+[data-part="media-card"]:has([data-part="media-hit"][aria-pressed="true"]) {
+  background: var(--sub);
+  border-color: var(--tx);
+  box-shadow: 0 0 0 2px var(--tx), 7px 7px 0 var(--tx);
+}
+
+[data-part="media-hit"] {
+  border-radius: 0;
+}
+
+[data-part="media-hit"]:focus-visible {
+  outline: 3px solid var(--acc);
+  outline-offset: 4px;
+}
+
+[data-part="thumb"],
+[data-part="game-tile-image"] {
+  border-radius: 0;
+}
+
+[data-part="media-card"] [data-part="thumb"] {
+  border-bottom: var(--br-ink);
+}
+
+[data-part="media-card"] [data-part="media-duration"] {
+  right: 0;
+  bottom: 0;
+  border-radius: 0;
+  background: var(--tx);
+  color: var(--main);
+  font-weight: 700;
+}
+
+[data-part="share-badge"] {
+  border-radius: 0;
+  font-family: var(--br-mono);
+  font-weight: 700;
+}
+
+[data-part="media-check"],
+[data-part="media-more"] {
+  border-radius: 0;
+  border: var(--br-ink);
+}
+
+[data-part="media-name"] {
+  font-weight: 700;
+}
+
+/* Dialogs and toasts: framed slabs with a deep hard shadow. */
+[data-part="dialog"],
+[data-part="reset-dialog"],
+[data-part="export-panel"],
+[data-part="toast"] {
+  border: 3px solid var(--tx);
+  border-radius: 0;
+  background: var(--dialog);
+  box-shadow: 8px 8px 0 var(--tx);
+}
+
+[data-part="dialog"]::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+
+[data-part="dialog-title"],
+[data-part="reset-dialog-title"],
+[data-part="export-panel-title"] {
+  font-weight: 700;
+  font-size: 22px;
+  line-height: 28px;
+  letter-spacing: -0.02em;
+}
+
+[data-part="toast-timer-bar"] {
+  background: var(--tx);
+  border-radius: 0;
+}
+
+/* The editors: framed panels, a framed stage. */
+[data-part="editor-toolbar"],
+[data-part="image-toolbar"],
+[data-part="look-panel"],
+[data-part="overlay-panel"],
+[data-part="play-bar"],
+[data-part="image-export-bar"],
+[data-part="shares-panel"] {
+  border: var(--br-ink);
+  border-radius: 0;
+  background: var(--main);
+  box-shadow: var(--br-drop-small);
+}
+
+[data-part="preview"],
+[data-part="image-stage"],
+[data-part="timeline-strip"] {
+  border: var(--br-ink);
+  border-radius: 0;
+}
+
+[data-part="look-chip"],
+[data-part="timeline-piece"],
+[data-part="lane"],
+[data-part="overlay-swatch"] {
+  border-radius: 0;
+}

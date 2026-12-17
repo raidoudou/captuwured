@@ -1,0 +1,16 @@
+{
+  "author": "Raidtech",
+  "description": "Translucent panes over a soft, cloudy backdrop: the navigation, the page and the cards float as rounded glass with a bright edge.",
+  "description_fr": "Des panneaux translucides sur un fond doux et nuageux : la navigation, la page et les cartes flottent comme du verre arrondi au bord lumineux.",
+  "id": "style-verre",
+  "min_app": "0.1.0",
+  "name": "Glass",
+  "name_fr": "Verre",
+  "style": {
+    "contract": 1,
+    "css": "style.css",
+    "files": []
+  },
+  "type": "style",
+  "version": "1.0.0"
+}
