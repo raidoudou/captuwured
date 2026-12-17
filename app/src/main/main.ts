@@ -15,8 +15,8 @@ const theme = startTheme(rememberedTheme())
 const setting = await settingsGet()
   .then((view) => view.config?.ui.theme ?? 'auto')
   .catch(() => 'auto' as const)
-theme.set(setting)
-void onConfigChanged((config) => theme.set(config.ui.theme))
+theme.set(setting, { remember: true })
+void onConfigChanged((config) => theme.set(config.ui.theme, { remember: true }))
 // The texts in the language of the app from the first render, then live.
 await startLanguage()
 

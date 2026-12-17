@@ -18,11 +18,11 @@ const theme = startTheme(rememberedTheme())
 let changed = false
 void onConfigChanged((config) => {
   changed = true
-  theme.set(config.ui.theme)
+  theme.set(config.ui.theme, { remember: true })
 })
 void settingsGet()
   .then((view) => {
-    if (!changed) theme.set(view.config?.ui.theme ?? 'auto')
+    if (!changed) theme.set(view.config?.ui.theme ?? 'auto', { remember: true })
   })
   .catch(() => undefined)
 

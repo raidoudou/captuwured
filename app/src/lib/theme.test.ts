@@ -99,7 +99,14 @@ describe('startTheme', () => {
     expect(rememberedTheme()).toBe('auto')
     const control = startTheme(rememberedTheme())
     expect(kept.size).toBe(0)
-    control.set('system-dark')
+    // A theme tried in Settings, not saved: shown, not kept.
+    control.set('captuwured-light')
+    expect(theme()).toBe('captuwured-light')
+    expect(kept.size).toBe(0)
+    // The saved one: kept.
+    control.set('system-dark', { remember: true })
+    expect(kept.get(THEME_STORAGE_KEY)).toBe('system-dark')
+    control.set('system-light')
     expect(kept.get(THEME_STORAGE_KEY)).toBe('system-dark')
     expect(rememberedTheme()).toBe('system-dark')
     startTheme(rememberedTheme())

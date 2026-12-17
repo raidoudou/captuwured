@@ -64,9 +64,13 @@ function rememberTheme(setting: ThemeSetting, storage: Pick<Storage, 'setItem'> 
 
 /// Applies `initial` now (call it before mounting the page). Only `auto`
 /// follows the light / dark mode of Windows (WebView2 gives it as
-/// `prefers-color-scheme`); a chosen theme stays. `set` on `config-changed`;
-/// it keeps the setting for the next start (`rememberedTheme`).
-export function startTheme(initial: ThemeSetting): { set(setting: ThemeSetting): void; stop(): void } {
+/// `prefers-color-scheme`); a chosen theme stays. `set` on `config-changed`
+/// with `remember` (the saved setting, kept for the next start:
+/// `rememberedTheme`); without it (a theme tried in Settings), only shown.
+export function startTheme(initial: ThemeSetting): {
+  set(setting: ThemeSetting, options?: { remember?: boolean }): void
+  stop(): void
+} {
   const system = matchMedia('(prefers-color-scheme: dark)')
   let setting = initial
   const apply = () => document.documentElement.setAttribute('data-theme', resolveTheme(setting, system.matches))
@@ -77,11 +81,11 @@ export function startTheme(initial: ThemeSetting): { set(setting: ThemeSetting):
   apply()
   setTitleBar(setting)
   return {
-    set(next: ThemeSetting) {
+    set(next: ThemeSetting, options?: { remember?: boolean }) {
       setting = next
       apply()
       setTitleBar(next)
-      rememberTheme(next)
+      if (options?.remember) rememberTheme(next)
     },
     stop() {
       system.removeEventListener('change', onSystemChange)

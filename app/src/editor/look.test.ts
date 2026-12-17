@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import looksFixture from '../lib/fixtures/looks_view.json'
 import type { LookValues, LookView } from '../lib/types'
-import { NEUTRAL_LOOK, SLIDERS, cssPreview, isNeutral, lookGone, moveSlider, pickLook } from './look'
+import { MAX_LOOK_NAME, NEUTRAL_LOOK, SLIDERS, cssPreview, isNeutral, lookGone, moveSlider, pickLook } from './look'
 
 const looks = looksFixture.looks as LookView[]
 const look = (name: string) => looks.find((l) => l.name === name)!
@@ -82,6 +82,15 @@ describe('choosing', () => {
     // Out of bounds: kept inside; not a number: nothing changes.
     expect(moveSlider(values, name, 'exposure', 5, looks).values.exposure).toBe(2)
     expect(moveSlider(values, name, 'exposure', Number.NaN, looks)).toEqual({ values, name })
+  })
+
+  it('gives no name to an edit for a look named longer than an edit takes', () => {
+    const long: LookView = { name: 'L'.repeat(MAX_LOOK_NAME + 1), label: 'L', builtin: false, values: { ...NEUTRAL_LOOK, exposure: 1.5 } }
+    expect(pickLook(long)).toEqual({ values: long.values, name: null })
+    const fits: LookView = { ...long, name: 'é'.repeat(MAX_LOOK_NAME) }
+    expect(pickLook(fits).name).toBe(fits.name)
+    // Sliders brought to its values: no name either.
+    expect(moveSlider(NEUTRAL_LOOK, null, 'exposure', 1.5, [...looks, long]).name).toBeNull()
   })
 
   it('tells a look name no longer in the list', () => {

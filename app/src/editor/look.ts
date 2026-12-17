@@ -78,9 +78,24 @@ export function lookGone(name: string | null, looks: readonly Pick<LookView, 'na
   return name !== null && !looks.some((look) => look.name === name)
 }
 
+/// `state` without the look name `name` (a look deleted); the same object
+/// when it has another name or none.
+export function withoutLookName<S extends { look_name: string | null }>(state: S, name: string): S {
+  return state.look_name === name ? { ...state, look_name: null } : state
+}
+
+/// The most characters of the `look_name` of an edit (`MAX_LOOK_NAME`).
+export const MAX_LOOK_NAME = 64
+
+/// `name` as the `look_name` of an edit: none for a longer one (a look file
+/// written before the limit); the edit keeps the values.
+function editName(name: string): string | null {
+  return [...name].length > MAX_LOOK_NAME ? null : name
+}
+
 /// A chip clicked: the values of the look (a copy) and its name.
-export function pickLook(look: LookView): { values: LookValues; name: string } {
-  return { values: { ...look.values }, name: look.name }
+export function pickLook(look: LookView): { values: LookValues; name: string | null } {
+  return { values: { ...look.values }, name: editName(look.name) }
 }
 
 /// The name the values go by: `name` while they still are its look's, else
@@ -88,7 +103,8 @@ export function pickLook(look: LookView): { values: LookValues; name: string } {
 function nameOf(values: LookValues, name: string | null, looks: readonly LookView[]): string | null {
   const kept = looks.find((l) => l.name === name)
   if (kept && sameValues(kept.values, values)) return name
-  return looks.find((l) => sameValues(l.values, values))?.name ?? null
+  const found = looks.find((l) => sameValues(l.values, values))
+  return found ? editName(found.name) : null
 }
 
 /// A slider moved to `value` (kept in its bounds; not a number changes

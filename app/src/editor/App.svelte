@@ -87,7 +87,7 @@
   import { editorKey } from './keys'
   import FadeSelect from './FadeSelect.svelte'
   import Lanes from './Lanes.svelte'
-  import { cssPreview, isNeutral, lookGone, sameValues } from './look'
+  import { cssPreview, isNeutral, lookGone, sameValues, withoutLookName } from './look'
   import LookPanel from './LookPanel.svelte'
   import { leaving } from './leaving'
   import OverlayLayer from './OverlayLayer.svelte'
@@ -482,8 +482,15 @@
   async function readLooks(): Promise<void> {
     try {
       looks = (await looksList()).looks
-      // A look of the user deleted: the edit keeps its values, not its name.
-      if (edit && lookGone(edit.look_name, looks)) commit(setLook(edit, edit.look, null))
+      // A look of the user deleted: the edit keeps its values, not its name,
+      // in its past too (no step: Undo never brings the name back).
+      const list = looks
+      history.rewrite((s) => (s?.look_name && lookGone(s.look_name, list) ? withoutLookName(s, s.look_name) : s))
+      const present = history.present
+      if (edit && present && present !== edit) {
+        edit = present
+        save(present)
+      }
     } catch (e) {
       actionError = refusal(t('editor.look.error.list'), e)
     }

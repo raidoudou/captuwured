@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import keptRangesCases from '../lib/fixtures/kept-ranges.json'
 import { speak } from '../lib/testLanguage'
+import { withoutLookName } from './look'
 import type { EditState } from '../lib/types'
 import {
   History,
@@ -345,6 +346,26 @@ describe('format names', () => {
 })
 
 describe('History', () => {
+  it('rewrites every state without a step: a deleted look name is gone from the past too', () => {
+    type S = { look_name: string | null; n: number } | null
+    const h = new History<S>(null)
+    h.push({ look_name: 'Mine', n: 1 })
+    h.push({ look_name: 'Mine', n: 2 })
+    h.push({ look_name: 'Vivid', n: 3 })
+    h.undo()
+    h.rewrite((s) => (s ? withoutLookName(s, 'Mine') : s))
+    expect(h.present).toEqual({ look_name: null, n: 2 })
+    expect([h.canUndo, h.canRedo]).toEqual([true, true])
+    expect(h.undo()).toEqual({ look_name: null, n: 1 })
+    expect(h.undo()).toBeNull()
+    h.redo()
+    h.redo()
+    expect(h.redo()).toEqual({ look_name: 'Vivid', n: 3 })
+    // A state that keeps its name is the same object.
+    const kept = { look_name: 'Vivid', n: 4 }
+    expect(withoutLookName(kept, 'Mine')).toBe(kept)
+  })
+
   it('undoes and redoes', () => {
     const h = new History(0)
     h.push(1)

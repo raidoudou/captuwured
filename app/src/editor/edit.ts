@@ -361,6 +361,13 @@ export class History<T> {
     this.#states[this.#at] = state
   }
 
+  /// Every state changed by `change`, as if it had always been so (a look
+  /// deleted: its name gone from the past too). No step is added; Undo and
+  /// Redo stay where they were.
+  rewrite(change: (state: T) => T): void {
+    this.#states = this.#states.map(change)
+  }
+
   undo(): T {
     if (this.canUndo) this.#at--
     return this.present

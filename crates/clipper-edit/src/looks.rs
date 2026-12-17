@@ -72,11 +72,15 @@ impl LookFile {
     }
 }
 
-/// The look of the TOML `text`, or why it is refused.
+/// The look of the TOML `text`, or why it is refused. A name longer than
+/// [`MAX_LOOK_NAME`] is read (a file written before the limit stays
+/// listed); only a new look's is refused ([`check_new_name`]).
 pub fn parse_look(text: &str) -> Result<Look, LookError> {
     let file: LookFile = toml::from_str(text).map_err(|e| LookError::Toml(e.to_string()))?;
     let name = file.name.trim().to_string();
-    check_name_length(&name)?;
+    if name.is_empty() {
+        return Err(LookError::EmptyName);
+    }
     let values = file.values();
     values.validate()?;
     Ok(Look {
@@ -348,11 +352,9 @@ mod tests {
             Err(LookError::Toml(_))
         ));
         assert_eq!(parse_look("name = \"  \""), Err(LookError::EmptyName));
+        // A long name is read: only a new look's is refused.
         let long = format!("name = \"{}\"", "a".repeat(MAX_LOOK_NAME + 1));
-        assert_eq!(
-            parse_look(&long),
-            Err(LookError::NameTooLong { max: MAX_LOOK_NAME })
-        );
+        assert_eq!(parse_look(&long).unwrap().name.len(), MAX_LOOK_NAME + 1);
         assert_eq!(
             parse_look("name = \"A\"\ngrain = 2"),
             Err(LookError::OutOfRange {
@@ -378,6 +380,23 @@ mod tests {
         assert!(looks[..6].iter().all(|look| look.builtin));
         assert!(looks[6..].iter().all(|look| !look.builtin));
         assert!(errors.is_empty(), "{errors:?}");
+
+        // A file whose name is longer than a new look's may be stays listed.
+        let long = "L".repeat(MAX_LOOK_NAME + 1);
+        write(
+            &dir,
+            "long.toml",
+            &format!("name = \"{long}\"\nexposure = 0.5"),
+        );
+        let (looks, errors) = load_looks(&dir);
+        assert!(looks.iter().any(|look| look.name == long));
+        assert!(errors.is_empty(), "{errors:?}");
+        // Imported, it is a new look: refused.
+        let other = temp.path().join("other");
+        assert_eq!(
+            import_look(&other, &dir.join("long.toml")),
+            Err(LookError::NameTooLong { max: MAX_LOOK_NAME })
+        );
 
         // No folder: the built-in looks alone.
         let (looks, errors) = load_looks(&temp.path().join("none"));
