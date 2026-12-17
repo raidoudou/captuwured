@@ -5,6 +5,7 @@ members = [
     "crates/clipper-library",
     "crates/clipper-edit",
     "crates/clipper-upload",
+    "crates/clipper-addons",
     "crates/clipper-cli",
     "app/src-tauri",
 ]
@@ -45,6 +46,12 @@ ctrlc = { version = "3", features = ["termination"] }
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
 # Fireshare media id (xxh3_128 of the head of the file).
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
+# Add-ons (plan 14, approved by the user on 2026-12-17): the `.cwaddon` archive (deflate
+# only), its SHA-256, the signature of the catalogue (verify in the app, sign in the CLI).
+zip = { version = "9", default-features = false, features = ["deflate"] }
+sha2 = "0.11"
+minisign-verify = "0.3"
+minisign = "0.11"
 # The `#[implement]` macro of windows names this crate.
 windows-core = "0.101"
 windows = { version = "0.101", features = [
