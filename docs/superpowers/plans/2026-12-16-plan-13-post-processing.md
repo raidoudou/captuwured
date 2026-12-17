@@ -95,7 +95,7 @@ Two corrections found while planning, binding on this plan:
   `cas=strength=0.4`). Output side ≤ 16384 px: `double` beyond it is
   refused (`image_too_large`).
 - **Blur zone**: `crop` of the zone, `avgblur=sizeX=r` twice with
-  r = max(8, round(min(w,h)/8)), overlaid back at its place; at most 16
+  r = clamp(round(min(w,h)/8), 8 × shrink, 1024) (shrink 1/2/3/4 for original or double/half/third/quarter: never under 8 px of the copy), overlaid back at its place; at most 16
   zones; zones are in source pixels, clipped to the crop.
 - **Overlay layer**: one RGBA PNG exactly the output size; ≤ 64 MiB; any
   other size is refused (`overlay_size`).

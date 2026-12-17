@@ -1371,62 +1371,98 @@ pub(crate) fn image_editor_reset_impl(
     Ok(ImageEditState::new(stamp))
 }
 
-/// The exact preview of `edit` of the screenshot `id`, loaded in the
-/// editor: a JPEG of the copy at most [`PREVIEW_WIDTH`] wide, without its
-/// overlays (the page draws them), made on a thread below normal priority.
-/// Answers its URL, a new one at each call (`preview-<n>.jpg`); the
-/// previews before it are deleted. Blocks: not for the UI thread.
-pub(crate) fn image_editor_preview_impl(
+/// A preview of the screenshot `id` asked for: its number, given when it is
+/// asked (before waiting for the work lock, so the numbers follow the
+/// order of the questions), and where it goes.
+struct PreviewSlot {
+    n: u32,
+    token: String,
+    source: std::path::PathBuf,
+    stamp: ImageStamp,
+    path: std::path::PathBuf,
+    url: String,
+    dir: std::path::PathBuf,
+}
+
+/// Numbers the next preview of the screenshot `id`, loaded in the editor.
+fn reserve_preview(state: &AppState, id: i64) -> Result<PreviewSlot, CommandError> {
+    let mut slot = lock(&state.editor);
+    let session = slot
+        .session
+        .as_mut()
+        .filter(|session| session.media_id == id)
+        .ok_or_else(image_not_open)?;
+    let SessionMedia::Screenshot { stamp, previews } = &mut session.media else {
+        return Err(image_not_open().into());
+    };
+    let (n, stamp) = (*previews, *stamp);
+    *previews += 1;
+    let file = EditFile::Preview(n);
+    Ok(PreviewSlot {
+        n,
+        token: session.token.clone(),
+        source: session.source.clone(),
+        stamp,
+        path: session.path(file),
+        url: session.url(file),
+        dir: session.dir.clone(),
+    })
+}
+
+/// Makes the preview `slot` of `edit`, one at a time; the previews
+/// numbered before it are deleted, never one after it (a later question
+/// may have been answered first).
+fn make_preview(
     state: &AppState,
-    id: i64,
+    slot: PreviewSlot,
     mut edit: ImageEditState,
 ) -> Result<String, CommandError> {
-    let (source, stamp) = image_session(state, id)?;
-    edit.source = stamp;
+    edit.source = slot.stamp;
     // One at a time; the session does not delete its folder meanwhile.
     let _working = editor::proxy_work();
-    let (n, path, url, dir) = {
-        let mut slot = lock(&state.editor);
-        let session = slot
-            .session
-            .as_mut()
-            .filter(|session| session.media_id == id)
-            .ok_or_else(image_not_open)?;
-        let SessionMedia::Screenshot { previews, .. } = &mut session.media else {
-            return Err(image_not_open().into());
-        };
-        let n = *previews;
-        *previews += 1;
-        let file = EditFile::Preview(n);
-        (
-            n,
-            session.path(file),
-            session.url(file),
-            session.dir.clone(),
-        )
-    };
+    let open = lock(&state.editor)
+        .session
+        .as_ref()
+        .is_some_and(|session| session.token == slot.token);
+    if !open {
+        return Err(image_not_open().into());
+    }
     let failed = "error.image_editor.preview_failed";
+    let (source, path) = (&slot.source, &slot.path);
     editor::in_background(
         "clipper-app-image-preview",
         THREAD_PRIORITY_BELOW_NORMAL,
-        || preview_edited_image(&source, &edit, PREVIEW_WIDTH, &path),
+        || preview_edited_image(source, &edit, PREVIEW_WIDTH, path),
     )
     .map_err(|e| titled(&tr(failed, &[]), e))?
     .map_err(|e| image_error(failed, e))?;
-    // The previews before it are no longer shown.
-    if let Ok(entries) = std::fs::read_dir(&dir) {
+    if let Ok(entries) = std::fs::read_dir(&slot.dir) {
         for entry in entries.flatten() {
             let name = entry.file_name();
             if let Some(EditFile::Preview(older)) = name.to_str().and_then(EditFile::parse)
-                && older < n
+                && older < slot.n
             {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
     }
-    Ok(url)
+    Ok(slot.url)
 }
 
+/// The exact preview of `edit` of the screenshot `id`, loaded in the
+/// editor: a JPEG of the copy at most [`PREVIEW_WIDTH`] wide, without its
+/// overlays (the page draws them), made on a thread below normal priority.
+/// Answers its URL, a new one at each call (`preview-<n>.jpg`, numbered as
+/// asked); the previews asked before it are deleted. Blocks: not for the UI
+/// thread.
+pub(crate) fn image_editor_preview_impl(
+    state: &AppState,
+    id: i64,
+    edit: ImageEditState,
+) -> Result<String, CommandError> {
+    let slot = reserve_preview(state, id)?;
+    make_preview(state, slot, edit)
+}
 /// Writes the copy of the screenshot `id`, loaded in the editor, edited as
 /// `edit` says, beside it ([`export_edited_image`]: `<name> (edited).png`,
 /// ` (2)`… when taken), on a thread below normal priority. A PNG copy is
@@ -2194,6 +2230,10 @@ pub(crate) mod tests {
         assert_eq!(served.status(), StatusCode::OK);
         assert_eq!(served.headers()["content-type"], "image/jpeg");
         assert_eq!(&served.body()[..2], [0xFF, 0xD8], "a JPEG");
+        // Its source is the PNG itself.
+        let source = edit_response(&state, &format!("/{token}/source"), None);
+        assert_eq!(source.status(), StatusCode::OK);
+        assert_eq!(source.headers()["content-type"], "image/png");
 
         // The commands of the clip editor refuse the screenshot, and the
         // other way round.
@@ -2297,6 +2337,41 @@ pub(crate) mod tests {
         assert_eq!(
             again.warning.as_deref(),
             Some("The saved settings no longer fit this screenshot: they were reset.")
+        );
+    }
+
+    #[test]
+    fn an_older_preview_finishing_last_keeps_the_newer_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, _, shot) = library(temp.path(), &[]);
+        let view = load_image(&state, shot.id).unwrap();
+        // Asked in this order, made in the other.
+        let older = reserve_preview(&state, shot.id).unwrap();
+        let newer = reserve_preview(&state, shot.id).unwrap();
+        assert_eq!((older.n, newer.n), (0, 1));
+        let newer_url = make_preview(&state, newer, view.state.clone()).unwrap();
+        let older_url = make_preview(&state, older, view.state.clone()).unwrap();
+        assert!(newer_url.ends_with("/preview-1.jpg"), "{newer_url}");
+        assert_eq!(
+            edit_response(&state, path_of(&newer_url), None).status(),
+            StatusCode::OK,
+            "the newer preview is still there"
+        );
+        // The next one cleans both.
+        let next = image_editor_preview_impl(&state, shot.id, view.state.clone()).unwrap();
+        assert!(next.ends_with("/preview-2.jpg"), "{next}");
+        for gone in [&older_url, &newer_url] {
+            assert_eq!(
+                edit_response(&state, path_of(gone), None).status(),
+                StatusCode::NOT_FOUND
+            );
+        }
+        // A session closed meanwhile: refused, nothing written.
+        let late = reserve_preview(&state, shot.id).unwrap();
+        crate::editor::close_session(&state);
+        assert_eq!(
+            make_preview(&state, late, view.state).unwrap_err().message,
+            "This screenshot isn't open in the Editor"
         );
     }
 

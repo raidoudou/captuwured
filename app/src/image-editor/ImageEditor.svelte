@@ -54,6 +54,7 @@
     outputSize,
     PreviewQueue,
     removeBlur,
+    SaveQueue,
     setCrop,
     setImageLook,
     setOutput,
@@ -82,7 +83,6 @@
 
   /// Steps of the same key closer than this make one change.
   const MERGE_MS = 1000
-  const SAVE_SOON_MS = 400
 
   let view = $state.raw<ImageEditorView | null>(null)
   let edit = $state.raw<ImageEditState | null>(null)
@@ -96,8 +96,12 @@
   let canUndo = $state(false)
   let canRedo = $state(false)
   let lastStep: { key: string; at: number } | null = null
-  let saving: Promise<void> = Promise.resolve()
-  let pending: { state: ImageEditState; timer: ReturnType<typeof setTimeout> } | null = null
+  const saves = new SaveQueue(
+    (state) => imageEditorSave(id, state),
+    (error) => {
+      if (!gone) saveError = error
+    },
+  )
 
   /// The exact preview shown (`null` until the first one).
   let previewUrl = $state<string | null>(null)
@@ -179,40 +183,10 @@
     canRedo = history.canRedo
   }
 
-  function queueSave(state: ImageEditState): void {
-    saving = saving.then(() =>
-      imageEditorSave(id, state).then(
-        () => {
-          if (!gone) saveError = null
-        },
-        (e) => {
-          if (!gone) saveError = String(e)
-        },
-      ),
-    )
-  }
-
-  function save(state: ImageEditState): void {
-    if (pending) clearTimeout(pending.timer)
-    pending = null
-    queueSave(state)
-  }
-
-  function saveSoon(state: ImageEditState): void {
-    if (pending) clearTimeout(pending.timer)
-    pending = { state, timer: setTimeout(flush, SAVE_SOON_MS) }
-  }
-
   /// The save to come sent now; resolves once every save is answered (the
   /// page saves the last change before the session closes).
   export function flush(): Promise<void> {
-    if (pending) {
-      const { state, timer } = pending
-      clearTimeout(timer)
-      pending = null
-      queueSave(state)
-    }
-    return saving
+    return saves.flush()
   }
 
   /// A change made: kept for Undo / Redo, saved. `next === edit` does
@@ -226,8 +200,8 @@
     edit = next
     written = null
     syncHistory()
-    if (merge) saveSoon(next)
-    else save(next)
+    if (merge) saves.soon(next)
+    else saves.save(next)
   }
 
   function travel(next: ImageEditState | null): void {
@@ -236,7 +210,7 @@
     edit = next
     written = null
     syncHistory()
-    if (next) save(next)
+    if (next) saves.save(next)
   }
 
   const undo = () => history.canUndo && travel(history.undo())
@@ -577,11 +551,11 @@
         <span class="done" role="status"><b>{t('image_editor.export.done')}</b>{t('common.colon')}{fileName(copy.path)}</span>
         {#if copy.item}
           {@const item = copy.item}
-          <button class="btn sm ghost" onclick={() => libraryShow(item.id).catch((e) => (actionError = String(e)))}>
+          <button class="btn sm ghost" onclick={() => libraryShow(item.id).catch((e) => (actionError = errorText(e)))}>
             {t('shares.show_in_library')}
           </button>
         {:else}
-          <button class="btn sm ghost" onclick={() => libraryRevealPath(copy.path).catch((e) => (actionError = String(e)))}>
+          <button class="btn sm ghost" onclick={() => libraryRevealPath(copy.path).catch((e) => (actionError = errorText(e)))}>
             {t('library.action.reveal')}
           </button>
         {/if}

@@ -250,7 +250,6 @@
   "image_editor.blur.full": "{count} zones floutées au plus",
   "image_editor.blur.hint": "Faites glisser sur l'image pour flouter une zone.",
   "image_editor.error.export": "La copie n'a pas été écrite",
-  "image_editor.error.load": "La capture n'a pas pu être ouverte.",
   "image_editor.error.preview": "L'aperçu n'a pas été mis à jour",
   "image_editor.export": "Exporter",
   "image_editor.export.done": "Copie écrite",

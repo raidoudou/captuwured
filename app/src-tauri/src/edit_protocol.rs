@@ -246,9 +246,18 @@ pub(crate) fn edit_response(
         .session
         .as_ref()
         .filter(|session| session.token == token)
-        .map(|session| session.path(file));
+        .map(|session| {
+            // The source of a screenshot's session is the PNG itself.
+            let png = file == EditFile::Source && session.screenshot().is_some();
+            let kind = if png {
+                "image/png"
+            } else {
+                file.content_type()
+            };
+            (session.path(file), kind)
+        });
     match on_disk {
-        Some(on_disk) => file_response(&on_disk, file.content_type(), range),
+        Some((on_disk, kind)) => file_response(&on_disk, kind, range),
         None => empty(StatusCode::NOT_FOUND),
     }
 }

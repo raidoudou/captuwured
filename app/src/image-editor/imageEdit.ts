@@ -3,6 +3,7 @@
 // history keeps them), and the exact preview asked once the changes stop.
 // The rules are those of `clipper-edit/src/image_edit.rs`.
 
+import { errorText } from '../lib/api'
 import { t } from '../lib/i18n.svelte'
 import type { ImageEditState, ImageOutput, ImageScale, LookValues, Rect } from '../lib/types'
 import { sameValues } from '../editor/look'
@@ -156,12 +157,16 @@ export function previewKey(s: ImageEditState): string {
 }
 
 /// The exact preview, asked `PREVIEW_DELAY_MS` after the last change of a
-/// burst (once for the whole burst); only the answer to the last question
-/// is given (`onurl`), an older one arriving later is dropped.
+/// burst (once for the whole burst). One question at a time: a burst that
+/// ends while a preview is being made waits for it, and only its latest
+/// state is asked then (not at all when the preview made shows it).
 export class PreviewQueue {
   #timer: ReturnType<typeof setTimeout> | null = null
-  #asked = 0
+  /// The key of the preview asked last (made or being made).
   #key: string | null = null
+  #running = false
+  /// The latest state, held while a preview is being made.
+  #waiting: ImageEditState | null = null
   #gone = false
 
   constructor(
@@ -175,32 +180,97 @@ export class PreviewQueue {
   /// unless it shows the same as the one asked last.
   change(state: ImageEditState): void {
     if (this.#gone) return
-    const key = previewKey(state)
     if (this.#timer !== null) clearTimeout(this.#timer)
-    this.#timer = null
-    if (key === this.#key) return
     this.#timer = setTimeout(() => {
       this.#timer = null
-      this.#key = key
-      const asked = ++this.#asked
-      this.ask(state).then(
-        (url) => {
-          if (!this.#gone && asked === this.#asked) this.onurl(url)
-        },
-        (error) => {
-          if (this.#gone || asked !== this.#asked) return
-          // Asked again at the next change.
-          this.#key = null
-          this.onerror(error)
-        },
-      )
+      if (this.#running) this.#waiting = state
+      else this.#send(state)
     }, this.delay)
+  }
+
+  #send(state: ImageEditState): void {
+    const key = previewKey(state)
+    if (key === this.#key) return
+    this.#key = key
+    this.#running = true
+    this.ask(state).then(
+      (url) => {
+        this.#running = false
+        if (this.#gone) return
+        this.onurl(url)
+        this.#next()
+      },
+      (error) => {
+        this.#running = false
+        if (this.#gone) return
+        // Asked again at the next change.
+        this.#key = null
+        this.onerror(error)
+        this.#next()
+      },
+    )
+  }
+
+  /// The state held meanwhile, if any, asked now.
+  #next(): void {
+    const waiting = this.#waiting
+    this.#waiting = null
+    if (waiting) this.#send(waiting)
   }
 
   /// The page is gone: nothing more is asked nor given.
   dispose(): void {
     this.#gone = true
+    this.#waiting = null
     if (this.#timer !== null) clearTimeout(this.#timer)
     this.#timer = null
+  }
+}
+
+/// The saves of the edit, sent in order (`image_editor_save`): at once, or
+/// `SAVE_SOON_MS` after the last step of a series (`soon`; a later state
+/// replaces the one to come). Each answer is told (`onerror`): `null` when
+/// saved, else the text of the refusal.
+export const SAVE_SOON_MS = 400
+
+export class SaveQueue {
+  #saving: Promise<void> = Promise.resolve()
+  #pending: { state: ImageEditState; timer: ReturnType<typeof setTimeout> } | null = null
+
+  constructor(
+    private readonly send: (state: ImageEditState) => Promise<void>,
+    private readonly onerror: (error: string | null) => void,
+  ) {}
+
+  save(state: ImageEditState): void {
+    this.#drop()
+    this.#queue(state)
+  }
+
+  soon(state: ImageEditState): void {
+    this.#drop()
+    this.#pending = { state, timer: setTimeout(() => void this.flush(), SAVE_SOON_MS) }
+  }
+
+  /// The save to come sent now; resolves once every save is answered.
+  flush(): Promise<void> {
+    const pending = this.#pending
+    this.#drop()
+    if (pending) this.#queue(pending.state)
+    return this.#saving
+  }
+
+  #drop(): void {
+    if (this.#pending) clearTimeout(this.#pending.timer)
+    this.#pending = null
+  }
+
+  #queue(state: ImageEditState): void {
+    this.#saving = this.#saving.then(() =>
+      this.send(state).then(
+        () => this.onerror(null),
+        (e) => this.onerror(errorText(e)),
+      ),
+    )
   }
 }

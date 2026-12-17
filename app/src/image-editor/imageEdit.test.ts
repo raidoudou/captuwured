@@ -13,6 +13,7 @@ import {
   PREVIEW_DELAY_MS,
   PreviewQueue,
   removeBlur,
+  SaveQueue,
   setCrop,
   setImageLook,
   setOutput,
@@ -125,6 +126,49 @@ describe('undo and redo', () => {
   })
 })
 
+describe('the saves', () => {
+  it('are sent in order, and a refused save shows its message', async () => {
+    const sent: ImageEditState[] = []
+    const errors: (string | null)[] = []
+    const saves = new SaveQueue(
+      async (state) => {
+        sent.push(state)
+        // As the app refuses it: a `CommandError`.
+        if (state.blurs.length > 0) throw { code: null, message: 'invalid edit: 17 blur zones, at most 16' }
+      },
+      (error) => errors.push(error),
+    )
+    const s = raw()
+    saves.save(s)
+    saves.save(addBlur(s, { x: 0, y: 0, w: 20, h: 20 }))
+    await saves.flush()
+    expect(sent).toHaveLength(2)
+    expect(errors).toEqual([null, 'invalid edit: 17 blur zones, at most 16'])
+  })
+
+  it('soon: once the steps stop, or at once when flushed', async () => {
+    vi.useFakeTimers()
+    try {
+      const sent: string[] = []
+      const saves = new SaveQueue(
+        async (state) => void sent.push(state.scale),
+        () => {},
+      )
+      saves.soon(setScale(raw(), 'half'))
+      saves.soon(setScale(raw(), 'third'))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(sent).toEqual([])
+      await saves.flush()
+      expect(sent).toEqual(['third'])
+      saves.soon(setScale(raw(), 'quarter'))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent).toEqual(['third', 'quarter'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('the exact preview', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -168,22 +212,52 @@ describe('the exact preview', () => {
     queue.dispose()
   })
 
-  it('gives only the answer to the last question', async () => {
+  it('never has two questions in flight, and asks the latest state after the one running', async () => {
     const answers: ((url: string) => void)[] = []
+    const asked: ImageEditState[] = []
     const shown: string[] = []
+    let running = 0
+    let most = 0
     const queue = new PreviewQueue(
-      () => new Promise<string>((resolve) => answers.push(resolve)),
+      (state) => {
+        asked.push(state)
+        most = Math.max(most, ++running)
+        return new Promise<string>((resolve) =>
+          answers.push((url) => {
+            running--
+            resolve(url)
+          }),
+        )
+      },
       (url) => shown.push(url),
       () => {},
     )
     queue.change(setScale(raw(), 'half'))
     await vi.advanceTimersByTimeAsync(PREVIEW_DELAY_MS)
+    expect(asked).toHaveLength(1)
+    // Two more bursts while the first preview is being made: held.
     queue.change(setScale(raw(), 'third'))
     await vi.advanceTimersByTimeAsync(PREVIEW_DELAY_MS)
-    answers[1]('new.jpg')
-    answers[0]('old.jpg')
+    queue.change(setScale(raw(), 'quarter'))
+    await vi.advanceTimersByTimeAsync(PREVIEW_DELAY_MS * 3)
+    expect(asked).toHaveLength(1)
+    answers[0]('half.jpg')
     await vi.advanceTimersByTimeAsync(0)
-    expect(shown).toEqual(['new.jpg'])
+    // Then only the latest is asked.
+    expect(asked.map((a) => a.scale)).toEqual(['half', 'quarter'])
+    answers[1]('quarter.jpg')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(most).toBe(1)
+    expect(shown.at(-1)).toBe('quarter.jpg')
+    // Back to the state of the one running while it runs: nothing more.
+    queue.change(setScale(raw(), 'half'))
+    await vi.advanceTimersByTimeAsync(PREVIEW_DELAY_MS)
+    queue.change(setScale(raw(), 'quarter'))
+    await vi.advanceTimersByTimeAsync(PREVIEW_DELAY_MS)
+    answers[2]('half-again.jpg')
+    await vi.advanceTimersByTimeAsync(PREVIEW_DELAY_MS)
+    expect(asked.map((a) => a.scale)).toEqual(['half', 'quarter', 'half', 'quarter'])
+    expect(most).toBe(1)
   })
 
   it('tells a failure, and asks again at the next change', async () => {

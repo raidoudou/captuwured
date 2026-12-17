@@ -250,7 +250,6 @@
   "image_editor.blur.full": "{count} blurred zones at most",
   "image_editor.blur.hint": "Drag on the image to blur a zone.",
   "image_editor.error.export": "The copy wasn't written",
-  "image_editor.error.load": "The screenshot couldn't be opened.",
   "image_editor.error.preview": "The preview wasn't updated",
   "image_editor.export": "Export",
   "image_editor.export.done": "Copy written",
