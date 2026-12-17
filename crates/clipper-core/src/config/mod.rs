@@ -198,6 +198,9 @@ fn serialize_short_f32<S: serde::Serializer>(
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     pub theme: Theme,
+    /// The style (skin) of the windows: Windows 11, built in, or a style
+    /// add-on.
+    pub style: Style,
     /// [`LANGUAGE_SYSTEM`] (the language of Windows when the app has it,
     /// else English) or a language code (`en`, `fr`, a pack's). A code the
     /// app has no catalog for shows English: never an error.
@@ -211,6 +214,7 @@ impl Default for UiConfig {
     fn default() -> Self {
         UiConfig {
             theme: Theme::default(),
+            style: Style::default(),
             language: LANGUAGE_SYSTEM.into(),
         }
     }
@@ -340,6 +344,69 @@ impl<'de> Deserialize<'de> for Theme {
             ))
         })
     }
+}
+
+/// The style of the windows: `windows11` (built in, the default) or a style
+/// add-on, `addon:<id>`. Any other text reads as `windows11`: a style can
+/// never keep the settings from loading.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Style {
+    #[default]
+    Windows11,
+    Addon { id: String },
+}
+
+impl Style {
+    /// As written in `config.toml`.
+    pub fn as_setting(&self) -> String {
+        match self {
+            Style::Windows11 => "windows11".into(),
+            Style::Addon { id } => format!("addon:{id}"),
+        }
+    }
+
+    /// Reads a setting; anything unknown is Windows 11.
+    pub fn from_setting(text: &str) -> Style {
+        match text.strip_prefix("addon:") {
+            Some(id) if addon_id_ok(id) => Style::Addon { id: id.to_owned() },
+            _ => Style::Windows11,
+        }
+    }
+}
+
+impl Serialize for Style {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.as_setting())
+    }
+}
+
+impl<'de> Deserialize<'de> for Style {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Style::from_setting(&String::deserialize(d)?))
+    }
+}
+
+/// `config` with its style still usable: a style add-on that `installed`
+/// no longer knows (`None`), or made for another contract than `contract`,
+/// becomes Windows 11, written to `config.toml`; its id is returned for the
+/// notice. Anything else is returned as it is, nothing written.
+pub fn settle_addon_style(
+    paths: &ConfigPaths,
+    config: Config,
+    installed: &dyn Fn(&str) -> Option<u32>,
+    contract: u32,
+) -> Result<(Config, Option<String>), CoreError> {
+    let Style::Addon { id } = &config.ui.style else {
+        return Ok((config, None));
+    };
+    if installed(id) == Some(contract) {
+        return Ok((config, None));
+    }
+    let dropped = id.clone();
+    let mut chosen = config;
+    chosen.ui.style = Style::Windows11;
+    edit::save_config(paths, &chosen)?;
+    Ok((chosen, Some(dropped)))
 }
 
 /// `[addons]`: the store of add-ons.
@@ -924,6 +991,69 @@ mod tests {
         // A built-in theme is never touched.
         let (same, fell) = settle_addon_theme(&paths, settled.clone(), &|_| false, false).unwrap();
         assert_eq!((same, fell), (settled, false));
+    }
+
+    #[test]
+    fn style_defaults_to_windows11() {
+        let (_temp, paths) = temp_paths();
+        assert_eq!(load_config(&paths).unwrap().ui.style, Style::Windows11);
+    }
+
+    #[test]
+    fn style_round_trips() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[ui]\nstyle = \"addon:style-retro95\"\n");
+        let config = load_config(&paths).unwrap();
+        let retro = Style::Addon { id: "style-retro95".into() };
+        assert_eq!(config.ui.style, retro);
+        let mut written = config.clone();
+        written.ui.style = Style::Windows11;
+        edit::save_config(&paths, &written).unwrap();
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(text.contains("style = \"windows11\""), "{text}");
+        written.ui.style = retro.clone();
+        edit::save_config(&paths, &written).unwrap();
+        assert_eq!(load_config(&paths).unwrap().ui.style, retro);
+    }
+
+    #[test]
+    fn bad_style_reads_as_windows11() {
+        let (_temp, paths) = temp_paths();
+        for bad in ["addon:Bad Id", "addon:", "aero", "addon:style-x:dark"] {
+            write_config(&paths, &format!("[ui]\nstyle = \"{bad}\"\n"));
+            assert_eq!(load_config(&paths).unwrap().ui.style, Style::Windows11, "{bad}");
+        }
+    }
+
+    #[test]
+    fn settle_style_missing_falls_back() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[ui]\nstyle = \"addon:style-retro95\"\n");
+        let config = load_config(&paths).unwrap();
+        let (settled, dropped) = settle_addon_style(&paths, config, &|_| None, 1).unwrap();
+        assert_eq!(dropped.as_deref(), Some("style-retro95"));
+        assert_eq!(settled.ui.style, Style::Windows11);
+        assert_eq!(load_config(&paths).unwrap().ui.style, Style::Windows11);
+    }
+
+    #[test]
+    fn settle_style_wrong_contract_falls_back() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[ui]\nstyle = \"addon:style-retro95\"\n");
+        let config = load_config(&paths).unwrap();
+        let (settled, dropped) = settle_addon_style(&paths, config, &|_| Some(2), 1).unwrap();
+        assert_eq!(dropped.as_deref(), Some("style-retro95"));
+        assert_eq!(settled.ui.style, Style::Windows11);
+    }
+
+    #[test]
+    fn settle_style_installed_keeps() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[ui]\nstyle = \"addon:style-retro95\"\n");
+        let config = load_config(&paths).unwrap();
+        let installed = |id: &str| (id == "style-retro95").then_some(1);
+        let (kept, dropped) = settle_addon_style(&paths, config.clone(), &installed, 1).unwrap();
+        assert_eq!((kept, dropped), (config, None));
     }
 
     #[test]
