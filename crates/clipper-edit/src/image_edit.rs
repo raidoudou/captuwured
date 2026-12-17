@@ -19,7 +19,7 @@ use crate::EditError;
 use crate::filters::OVERLAY_INPUT;
 use crate::image::{ImageFormat, encode, write_free};
 use crate::look::{LOOK_INPUT, LookValues, look_filter};
-use crate::model::{FormatKind, MAX_OVERLAYS, Overlay, Rect};
+use crate::model::{FormatKind, MAX_OVERLAYS, Overlay, Rect, check_look_name};
 use crate::plan::export_stem;
 use crate::source::invalid;
 use crate::video::{Filter, overlay_layer};
@@ -193,6 +193,7 @@ impl ImageEditState {
         self.look
             .validate()
             .map_err(|e| invalid(format!("look: {e}")))?;
+        check_look_name(self.look_name.as_deref())?;
         if self.overlays.len() > MAX_OVERLAYS {
             return Err(invalid(format!(
                 "{} overlays, at most {MAX_OVERLAYS}",
@@ -1335,7 +1336,9 @@ mod tests {
             edit.scale = scale;
             let spec = image_filter(&edit);
             assert!(
-                spec.ends_with(&format!("flags={SCALE_FLAGS},{REDUCE_SHARPEN},format=rgb24")),
+                spec.ends_with(&format!(
+                    "flags={SCALE_FLAGS},{REDUCE_SHARPEN},format=rgb24"
+                )),
                 "{scale:?}: {spec}"
             );
         }
@@ -1344,7 +1347,10 @@ mod tests {
         assert!(!image_filter(&edit).contains("cas="));
         edit.scale = ImageScale::Double;
         let spec = image_filter(&edit);
-        assert!(spec.contains(DOUBLE_SHARPEN) && !spec.contains(REDUCE_SHARPEN), "{spec}");
+        assert!(
+            spec.contains(DOUBLE_SHARPEN) && !spec.contains(REDUCE_SHARPEN),
+            "{spec}"
+        );
     }
 
     #[test]

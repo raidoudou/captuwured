@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use clipper_core::library::reserve_path;
 use serde::{Deserialize, Serialize};
 
-use crate::look::{Look, LookError, LookValues, NEUTRAL_TEMPERATURE, builtin_looks};
+use crate::look::{Look, LookError, LookValues, MAX_LOOK_NAME, NEUTRAL_TEMPERATURE, builtin_looks};
 use crate::mux::rename_to_free_name;
 
 /// Largest look file read: a look is a few hundred bytes; anything larger
@@ -76,9 +76,7 @@ impl LookFile {
 pub fn parse_look(text: &str) -> Result<Look, LookError> {
     let file: LookFile = toml::from_str(text).map_err(|e| LookError::Toml(e.to_string()))?;
     let name = file.name.trim().to_string();
-    if name.is_empty() {
-        return Err(LookError::EmptyName);
-    }
+    check_name_length(&name)?;
     let values = file.values();
     values.validate()?;
     Ok(Look {
@@ -86,6 +84,17 @@ pub fn parse_look(text: &str) -> Result<Look, LookError> {
         values,
         builtin: false,
     })
+}
+
+/// Refuses an empty name, or one longer than [`MAX_LOOK_NAME`] characters.
+fn check_name_length(name: &str) -> Result<(), LookError> {
+    if name.is_empty() {
+        return Err(LookError::EmptyName);
+    }
+    if name.chars().count() > MAX_LOOK_NAME {
+        return Err(LookError::NameTooLong { max: MAX_LOOK_NAME });
+    }
+    Ok(())
 }
 
 fn same_name(a: &str, b: &str) -> bool {
@@ -174,9 +183,7 @@ pub fn load_looks(dir: &Path) -> (Vec<Look>, Vec<(PathBuf, LookError)>) {
 /// Refuses `name` for a new user look of `dir`: empty, a built-in look's,
 /// or another user look's (case aside).
 fn check_new_name(dir: &Path, name: &str) -> Result<(), LookError> {
-    if name.is_empty() {
-        return Err(LookError::EmptyName);
-    }
+    check_name_length(name)?;
     if is_builtin_name(name) {
         return Err(LookError::NameBuiltin(name.into()));
     }
@@ -341,6 +348,11 @@ mod tests {
             Err(LookError::Toml(_))
         ));
         assert_eq!(parse_look("name = \"  \""), Err(LookError::EmptyName));
+        let long = format!("name = \"{}\"", "a".repeat(MAX_LOOK_NAME + 1));
+        assert_eq!(
+            parse_look(&long),
+            Err(LookError::NameTooLong { max: MAX_LOOK_NAME })
+        );
         assert_eq!(
             parse_look("name = \"A\"\ngrain = 2"),
             Err(LookError::OutOfRange {
@@ -498,6 +510,12 @@ mod tests {
             })
         ));
         assert_eq!(save_look(&dir, " ", &values), Err(LookError::EmptyName));
+        // At most 64 characters (not bytes).
+        assert_eq!(
+            save_look(&dir, &"é".repeat(MAX_LOOK_NAME + 1), &values),
+            Err(LookError::NameTooLong { max: MAX_LOOK_NAME })
+        );
+        assert!(save_look(&dir, &"é".repeat(MAX_LOOK_NAME), &values).is_ok());
 
         // Another name whose file name is the same: written beside it.
         let other = save_look(&dir, "Night? <raid>", &LookValues::default()).unwrap();

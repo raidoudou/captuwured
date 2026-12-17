@@ -87,6 +87,10 @@ impl LookValues {
     }
 }
 
+/// The most characters of the name of a look (a look file's, the
+/// `look_name` of an edit).
+pub const MAX_LOOK_NAME: usize = 64;
+
 /// A look: built-in (name frozen in English, translated by the app) or the
 /// user's own (a file).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -114,6 +118,9 @@ pub enum LookError {
     },
     #[error("name: the name is empty")]
     EmptyName,
+    /// A name longer than [`MAX_LOOK_NAME`] characters.
+    #[error("name: at most {max} characters")]
+    NameTooLong { max: usize },
     /// Another user look has this name (case aside).
     #[error("the name \"{0}\" is already taken")]
     NameTaken(String),
@@ -144,8 +151,17 @@ pub(crate) fn number(value: f64) -> String {
 /// exposure, colorlevels, huesaturation, vibrance, colortemperature, cas,
 /// vignette, noise. `None` when the look is neutral. Most of these filters
 /// work on RGB pictures: the graph converts once before the chain (see
-/// [`LOOK_INPUT`]) and once after it.
+/// [`LOOK_INPUT`]) and once after it. The caller validates the values
+/// ([`LookValues::validate`]); one that is not a number gives `None` rather
+/// than a filter FFmpeg would refuse.
 pub fn look_filter(values: &LookValues) -> Option<String> {
+    if values
+        .fields()
+        .iter()
+        .any(|(_, value, _, _)| !value.is_finite())
+    {
+        return None;
+    }
     let neutral = LookValues::default();
     let mut chain = Vec::new();
     if values.exposure != neutral.exposure {
@@ -187,8 +203,9 @@ pub fn look_filter(values: &LookValues) -> Option<String> {
         let angle = values.vignette * std::f64::consts::PI / 2.0;
         chain.push(format!("vignette=angle={}", number(angle)));
     }
-    if values.grain != neutral.grain {
-        let strength = (values.grain * 30.0).round();
+    // A grain under 1/60 rounds to a strength of 0: no filter.
+    let strength = (values.grain * 30.0).round();
+    if values.grain != neutral.grain && strength != 0.0 {
         chain.push(format!("noise=alls={}:allf=t+u", number(strength)));
     }
     (!chain.is_empty()).then(|| chain.join(","))
@@ -315,6 +332,35 @@ mod tests {
         assert_eq!(only(|v| v.vignette = 1.0), some("vignette=angle=1.570796"));
         assert_eq!(only(|v| v.grain = 0.5), some("noise=alls=15:allf=t+u"));
         assert_eq!(only(|v| v.grain = 0.15), some("noise=alls=5:allf=t+u"));
+    }
+
+    #[test]
+    fn a_grain_too_small_to_show_adds_no_filter() {
+        assert_eq!(only(|v| v.grain = 0.01), None);
+        assert_eq!(only(|v| v.grain = 1.0 / 61.0), None);
+        assert_eq!(
+            only(|v| v.grain = 0.02),
+            Some("noise=alls=1:allf=t+u".into())
+        );
+        // With another slider: that one alone.
+        let chain = only(|v| {
+            v.grain = 0.01;
+            v.exposure = 0.5;
+        });
+        assert_eq!(chain, Some("exposure=exposure=0.5".into()));
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_number_gives_no_filter() {
+        assert_eq!(only(|v| v.exposure = f64::NAN), None);
+        assert_eq!(
+            only(|v| {
+                v.contrast = 0.4;
+                v.temperature = f64::INFINITY;
+            }),
+            None
+        );
+        assert_eq!(only(|v| v.grain = f64::NEG_INFINITY), None);
     }
 
     #[test]
