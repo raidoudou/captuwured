@@ -179,7 +179,7 @@
 
   // The theme picked shows at once (saved, it reaches the other windows).
   $effect(() => {
-    theme.set(form?.theme ?? view?.config?.ui.theme ?? 'system')
+    theme.set(form?.theme ?? view?.config?.ui.theme ?? 'auto')
   })
 
   // The memory of the buffer with the settings of the form.
@@ -236,7 +236,7 @@
     return () => {
       subscriptions.forEach((s) => s.then((unlisten) => unlisten()))
       // A theme tried but not saved goes away with the page.
-      theme.set(view?.config?.ui.theme ?? 'system')
+      theme.set(view?.config?.ui.theme ?? 'auto')
     }
   })
 

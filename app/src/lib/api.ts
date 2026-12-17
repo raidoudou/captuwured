@@ -23,6 +23,9 @@ import type {
   DeleteResult,
   EditorLoad,
   EditorView,
+  ImageEditState,
+  ImageEditorView,
+  ImageExport,
   EditState,
   EngineRequest,
   EngineStatus,
@@ -40,9 +43,13 @@ import type {
   LibraryQuery,
   LibraryRescan,
   LibrarySelect,
+  LooksView,
+  LookValues,
+  LookView,
   MediaItem,
   MoveProgress,
   MoveReport,
+  OverlayImage,
   Page,
   Preset,
   ProfileOverrides,
@@ -60,12 +67,15 @@ import type {
   UploaderView,
 } from './types'
 
+/// The arguments of a command: named, or a raw body (ditor_overlay_put).
+export type InvokeArgs = Record<string, unknown> | Uint8Array
+
 /// Stops listening to an event.
 export type Unlisten = () => void
 
 /// What `api.ts` needs of a backend: Tauri, or the fake one.
 export interface Backend {
-  invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>
+  invoke<T>(command: string, args?: InvokeArgs): Promise<T>
   listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten>
   thumbUrl(item: MediaItem): string
   coverUrl(cover: Cover): string
@@ -87,7 +97,7 @@ export function isTauri(): boolean {
 }
 
 const tauriBackend: Backend = {
-  invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  invoke<T>(command: string, args?: InvokeArgs): Promise<T> {
     return invoke<T>(command, args)
   },
   listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten> {
@@ -158,7 +168,7 @@ function backend(): Promise<Backend> {
   return Promise.reject(outsideTheApp())
 }
 
-async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+async function call<T>(command: string, args?: InvokeArgs): Promise<T> {
   return (await backend()).invoke<T>(command, args)
 }
 
@@ -276,8 +286,8 @@ export const appPendingPage = () => call<Page | null>('app_pending_page')
 
 // Editor.
 
-/// « Éditer »: opens the editor window on the clip `id`, or shows it again
-/// with that clip (`onEditorLoad`). Rejects for a screenshot.
+/// « Éditer »: opens the editor window on the media `id` (a clip or a
+/// screenshot), or shows it again with it (`onEditorLoad`).
 export const editorOpen = (id: number) => call<void>('editor_open', { id })
 /// For the editor page when it loads: the clip it was opened for.
 export const editorPending = () => call<number | null>('editor_pending')
@@ -285,8 +295,34 @@ export const editorPending = () => call<number | null>('editor_pending')
 /// clip `id`: its session closes, unless another clip was asked meanwhile.
 export const editorLeave = (id: number | null) => call<void>('editor_leave', { id })
 /// Loads the clip in the editor (a few hundred milliseconds). The files of
-/// the clip loaded before are deleted and its URLs answer 404.
+/// the clip loaded before are deleted and its URLs answer 404. A screenshot
+/// rejects with the code `EDITOR_IMAGE`: load it with `imageEditorLoad`.
 export const editorLoad = (id: number) => call<EditorView>('editor_load', { id })
+/// Code of an `editor_load` of a screenshot.
+export const EDITOR_IMAGE = 'editor_image'
+
+/// Loads the screenshot `id` in the editor (closes the session shown
+/// before). Saved settings that no longer fit are reset (`warning`).
+export const imageEditorLoad = (id: number) => call<ImageEditorView>('image_editor_load', { id })
+/// Saves the edit settings of the screenshot; rejects with the reason.
+export const imageEditorSave = (id: number, state: ImageEditState) =>
+  call<void>('image_editor_save', { id, state })
+/// « Reset all »: clears the saved settings, answers the raw screenshot.
+export const imageEditorReset = (id: number) => call<ImageEditState>('image_editor_reset', { id })
+/// The exact preview of `state` (crop, zones, look, size; not the overlays,
+/// the page draws them): the URL of a JPEG at most 1 600 px wide, a new one
+/// at each call (the ones before answer 404).
+export const imageEditorPreview = (id: number, state: ImageEditState) =>
+  call<string>('image_editor_preview', { id, state })
+/// Writes the copy beside the screenshot (`<name> (edited).png`…): a PNG is
+/// indexed and answered as a media, a JPEG or a WebP by its path. With
+/// overlays, the layer sent by `editorOverlayPut` (of the size of the copy)
+/// is drawn over it, else rejects with `OVERLAY_SIZE`; a copy over 16 384 px
+/// a side rejects with `IMAGE_TOO_LARGE`.
+export const imageEditorExport = (id: number, state: ImageEditState) =>
+  call<ImageExport>('image_editor_export', { id, state })
+/// Code of an `image_editor_export` whose copy would be too large.
+export const IMAGE_TOO_LARGE = 'image_too_large'
 /// Saves the edit settings of the clip; rejects with the reason when they
 /// are not valid (less than 100 ms kept…).
 export const editorSave = (id: number, state: EditState) => call<void>('editor_save', { id, state })
@@ -310,13 +346,44 @@ export const editorProxy = (id: number) => call<string>('editor_proxy', { id })
 /// `<name>.mp4` beside the clip (` (2)`… when taken). Answers once started,
 /// with the name the copy is to have (cleaned, ` (2)`… when taken; without
 /// `.mp4`); the rest comes as `onEditorExport`. Rejects with « Un export est
-/// déjà en cours » or « Ce nom n'est pas valide ».
+/// déjà en cours » or « Ce nom n'est pas valide », as a `CommandError`
+/// (`errorText`). With overlays, the layer sent by `editorOverlayPut` is
+/// drawn over the pictures: a layer missing or not of the plan's
+/// `width`×`height` rejects with the code `OVERLAY_SIZE` (draw it again at
+/// that size, send it, ask again).
 export const editorExport = (id: number, state: EditState, preset: string, name: string) =>
   call<string>('editor_export', { id, state, preset, name })
+/// Code of an `editor_export` whose overlay layer is missing or of another
+/// size than the copy.
+export const OVERLAY_SIZE = 'overlay_size'
 /// Stops the export that runs: it ends `cancelled`, without a toast.
 export const editorExportCancel = () => call<void>('editor_export_cancel')
 /// Stops the buffer if it records (an export `waiting` for it), never starts it.
 export const editorPauseBuffer = () => call<void>('editor_pause_buffer')
+/// The overlay layer of the clip loaded (a PNG of the size of the copy, at
+/// most 64 MiB), sent as raw bytes for the exports to come; `null` removes it.
+/// Rejects with a `CommandError` without a code (not a PNG, too large).
+export const editorOverlayPut = (png: Uint8Array | null) =>
+  call<void>('editor_overlay_put', png ?? new Uint8Array(0))
+
+/// The looks: the built-in ones (labels in the language in use), then the
+/// user's own.
+export const looksList = () => call<LooksView>('looks_list')
+/// « Save as a look »: rejects with the reason as a `CommandError` (name
+/// empty, taken, a built-in look's in any language; a slider out of range).
+export const lookSave = (name: string, values: LookValues) => call<LookView>('look_save', { name, values })
+/// « Import a look »: the file picker of Windows (`.toml`); `null` when
+/// cancelled. Rejects with the reason (a `CommandError`) for an invalid file
+/// or a name taken.
+export const lookImport = () => call<LookView | null>('look_import')
+/// Deletes the user look `name` (to the recycle bin); a built-in look is
+/// refused (a `CommandError`).
+export const lookDelete = (name: string) => call<void>('look_delete', { name })
+/// « Logo »: the file picker of Windows (PNG, at most 16 MiB), the image
+/// copied among the overlay images; `null` when cancelled.
+export const overlayImageAdd = () => call<OverlayImage | null>('overlay_image_add')
+/// The overlay image `file` as a `data:` URL; a name with a path is refused.
+export const overlayImageRead = (file: string) => call<string>('overlay_image_read', { file })
 /// « Afficher dans la bibliothèque »: opens the library window and selects
 /// the media `id` in it (`onLibrarySelect`).
 export const libraryShow = (id: number) => call<void>('library_show', { id })

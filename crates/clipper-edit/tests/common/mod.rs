@@ -24,8 +24,10 @@ pub struct ClipSpec<'a> {
     pub keyint: u32,
     /// `(title, frequency in Hz)` of each audio track, in order. An empty
     /// title: a track without title; 0 Hz: silence. The tones peak at
-    /// [`TONE_PEAK`].
+    /// `peak`.
     pub tracks: Vec<(&'a str, f32)>,
+    /// Peak of the tones, full scale being 1: [`TONE_PEAK`] by default.
+    pub peak: f32,
 }
 
 impl Default for ClipSpec<'_> {
@@ -46,6 +48,7 @@ impl Default for ClipSpec<'_> {
                 ("Micro", 660.0),
                 ("Jeu + Voix + Micro", 330.0),
             ],
+            peak: TONE_PEAK,
         }
     }
 }
@@ -66,7 +69,7 @@ pub fn make_clip(path: &Path, spec: &ClipSpec) {
     ));
     for &(_, hz) in &spec.tracks {
         let source = if hz > 0.0 {
-            let tone = format!("{TONE_PEAK}*sin(2*PI*{hz}*t)");
+            let tone = format!("{}*sin(2*PI*{hz}*t)", spec.peak);
             format!("aevalsrc=exprs={tone}|{tone}:sample_rate=48000")
         } else {
             "anullsrc=sample_rate=48000:channel_layout=stereo".to_string()

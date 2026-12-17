@@ -215,15 +215,56 @@ impl Default for UiConfig {
     }
 }
 
-/// Light or dark windows. Written `system` (follows the Windows app
-/// setting), `light` or `dark`.
+/// The theme of the windows, one of the four the app ships: the look of
+/// Windows 11 (`system-light`, `system-dark`) or the colours of the app
+/// (`captuwured-light`, `captuwured-dark`). `auto`, the model's value, is
+/// « not chosen yet »: at its first launch the app replaces it once with
+/// the Captuwured theme matching the mode of Windows ([`settle_theme`]);
+/// it does not follow Windows afterwards.
+///
+/// The values of older settings are read: `system` as `auto`, `light` and
+/// `dark` as the Windows 11 themes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Theme {
     #[default]
-    System,
-    Light,
-    Dark,
+    #[serde(alias = "system")]
+    Auto,
+    #[serde(alias = "light")]
+    SystemLight,
+    #[serde(alias = "dark")]
+    SystemDark,
+    CaptuwuredLight,
+    CaptuwuredDark,
+}
+
+impl Theme {
+    /// The theme of a first launch: Captuwured, light or dark as Windows.
+    pub fn first_launch(windows_dark: bool) -> Theme {
+        if windows_dark {
+            Theme::CaptuwuredDark
+        } else {
+            Theme::CaptuwuredLight
+        }
+    }
+}
+
+/// `config` with its theme chosen: when it is [`Theme::Auto`], the one of
+/// [`Theme::first_launch`], written to `config.toml` so that it stays.
+/// Anything else is returned as it is, nothing written. Refused (and
+/// nothing written) as [`edit::save_config`] refuses.
+pub fn settle_theme(
+    paths: &ConfigPaths,
+    config: Config,
+    windows_dark: bool,
+) -> Result<Config, CoreError> {
+    if config.ui.theme != Theme::Auto {
+        return Ok(config);
+    }
+    let mut chosen = config;
+    chosen.ui.theme = Theme::first_launch(windows_dark);
+    edit::save_config(paths, &chosen)?;
+    Ok(chosen)
 }
 
 /// `[hotkeys]`: the six combinations, in the form [`Hotkey::parse`] reads.
@@ -640,21 +681,76 @@ mod tests {
         assert!(default.feedback_sound);
         assert!(!default.screenshots.clipboard);
         assert!(default.detection.exclude.is_empty());
-        assert_eq!(default.ui.theme, Theme::System);
+        assert_eq!(default.ui.theme, Theme::Auto);
         assert!(
             DEFAULT_CONFIG
                 .replace("\r\n", "\n")
-                .contains("\n[ui]\ntheme = \"system\"")
+                .contains("\n[ui]\ntheme = \"auto\"")
         );
     }
 
     #[test]
-    fn a_config_without_ui_follows_the_system_theme() {
+    fn a_config_without_ui_has_no_theme_chosen() {
         let (_temp, paths) = temp_paths();
         write_config(&paths, "feedback_sound = false\n");
-        assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::System);
-        write_config(&paths, "[ui]\ntheme = \"dark\"\n");
-        assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::Dark);
+        assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::Auto);
+        write_config(&paths, "[ui]\ntheme = \"captuwured-dark\"\n");
+        assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::CaptuwuredDark);
+    }
+
+    #[test]
+    fn the_themes_of_older_settings_are_read() {
+        let (_temp, paths) = temp_paths();
+        for (old, theme) in [
+            ("system", Theme::Auto),
+            ("light", Theme::SystemLight),
+            ("dark", Theme::SystemDark),
+        ] {
+            write_config(&paths, &format!("[ui]\ntheme = \"{old}\"\n"));
+            assert_eq!(load_config(&paths).unwrap().ui.theme, theme, "{old}");
+        }
+    }
+
+    #[test]
+    fn the_first_launch_takes_the_captuwured_theme_of_windows_and_keeps_it() {
+        let (_temp, paths) = temp_paths();
+        let fresh = load_config(&paths).unwrap();
+        assert_eq!(fresh.ui.theme, Theme::Auto);
+        let settled = settle_theme(&paths, fresh, true).unwrap();
+        assert_eq!(settled.ui.theme, Theme::CaptuwuredDark);
+        // Written: Windows turning light later changes nothing.
+        let read = load_config(&paths).unwrap();
+        assert_eq!(read, settled);
+        assert_eq!(
+            settle_theme(&paths, read, false).unwrap().ui.theme,
+            Theme::CaptuwuredDark
+        );
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(text.contains("theme = \"captuwured-dark\""), "{text}");
+
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[ui]\ntheme = \"system\"\n");
+        let old = load_config(&paths).unwrap();
+        assert_eq!(
+            settle_theme(&paths, old, false).unwrap().ui.theme,
+            Theme::CaptuwuredLight
+        );
+        assert_eq!(
+            load_config(&paths).unwrap().ui.theme,
+            Theme::CaptuwuredLight
+        );
+    }
+
+    #[test]
+    fn a_chosen_theme_is_left_alone() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[ui]\ntheme = \"system-light\"\n");
+        let config = load_config(&paths).unwrap();
+        assert_eq!(settle_theme(&paths, config.clone(), true).unwrap(), config);
+        assert_eq!(
+            std::fs::read_to_string(paths.config_file()).unwrap(),
+            "[ui]\ntheme = \"system-light\"\n"
+        );
     }
 
     #[test]
@@ -682,7 +778,12 @@ mod tests {
         let message = config_error("feedback_sound = true\n[ui]\ntheme = \"blue\"\n");
         assert!(message.contains("line 3"), "{message}");
         assert!(message.contains("blue"), "{message}");
-        for allowed in ["system", "light", "dark"] {
+        for allowed in [
+            "system-light",
+            "system-dark",
+            "captuwured-light",
+            "captuwured-dark",
+        ] {
             assert!(message.contains(allowed), "{message}");
         }
     }
@@ -693,7 +794,7 @@ mod tests {
             library_dir: Some(PathBuf::from(r"D:\Clips")),
             ..Config::default()
         };
-        config.ui.theme = Theme::Light;
+        config.ui.theme = Theme::CaptuwuredLight;
         config.profile.resolution = Some(Resolution::Height(1440));
         config.profile.bitrate_mbps = Some(Bitrate::Mbps(80));
         config.profile.upload_auto = Some(false);
@@ -714,7 +815,7 @@ mod tests {
         assert_eq!(json["profile"]["bitrate_mbps"], "auto");
         assert_eq!(json["profile"]["codec"], "hevc");
         assert_eq!(json["profile"]["tracks"][4], "gvm");
-        assert_eq!(json["ui"]["theme"], "system");
+        assert_eq!(json["ui"]["theme"], "auto");
         assert_eq!(json["share"]["default_destination"], "fireshare");
         assert_eq!(json["share"]["upload_limit_mbps"], 5.0);
         // Unset profile keys are left out, not null.

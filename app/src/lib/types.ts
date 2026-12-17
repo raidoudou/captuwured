@@ -199,8 +199,9 @@ export type Resolution = 'native' | '720p' | '900p' | '1080p' | '1440p' | '2160p
 /// `Bitrate`: `"auto"` or whole Mbit/s.
 export type Bitrate = 'auto' | number
 
-/// `Theme`.
-export type Theme = 'system' | 'light' | 'dark'
+/// `Theme`: one of the four themes the app ships, or `auto` (not chosen
+/// yet; the app chooses it at its first launch).
+export type Theme = 'auto' | 'system-light' | 'system-dark' | 'captuwured-light' | 'captuwured-dark'
 
 /// `ProfileOverrides`: what a profile sets; a key left out is inherited.
 export interface ProfileOverrides {
@@ -408,6 +409,71 @@ export interface AudioEdit {
 /// `Quality` of an export: packet copy, or re-encoding.
 export type Quality = 'fast' | 'precise'
 
+/// `LookValues`: the sliders of a look, each at its neutral value when it
+/// changes nothing: `exposure` 0 (−2 to 2 stops), `contrast`, `saturation`
+/// and `vibrance` 0 (−1 to 1), `temperature` 6500 (2000 to 12000 K),
+/// `sharpness`, `vignette` and `grain` 0 (0 to 1).
+export interface LookValues {
+  exposure: number
+  contrast: number
+  saturation: number
+  vibrance: number
+  temperature: number
+  sharpness: number
+  vignette: number
+  grain: number
+}
+
+/// `LookView`: a look to choose. `name` is what an edit keeps in
+/// `look_name` (a built-in look's is English, whatever the language);
+/// `label` is what is shown.
+export interface LookView {
+  name: string
+  label: string
+  builtin: boolean
+  values: LookValues
+}
+
+/// `LooksView` of `looks_list`: the built-in looks, then the user's own.
+export interface LooksView {
+  looks: LookView[]
+}
+
+/// `OverlayImage`: an image of the overlays folder, by the file name an
+/// overlay keeps, with its content as a `data:image/png;base64,` URL.
+export interface OverlayImage {
+  file: string
+  data_url: string
+}
+
+/// `PieceSpeed`: the speed of the piece that starts at `start_ms`
+/// (`start_ms` of the edit or a point of `splits_ms`): 0.25, 0.5, 0.75,
+/// 1.5, 2, 3 or 4. A piece at speed 1 is not listed.
+export interface PieceSpeed {
+  start_ms: number
+  speed: number
+}
+
+/// `OverlayContent`: a text (`font` one of Segoe UI, Segoe UI Black,
+/// Bahnschrift, Consolas, Georgia, Impact; `color` a `#RRGGBB`; at most 200
+/// characters), an image of the overlays folder by its file name, or the
+/// name of the game and the date of the clip.
+export type OverlayContent =
+  | { kind: 'text'; text: string; font: string; bold: boolean; color: string; shadow: boolean }
+  | { kind: 'image'; file: string }
+  | { kind: 'game_date' }
+
+/// `Overlay`: something drawn over the pictures of the copy. `x` and `y`
+/// (0 to 1) are its centre in the output frame, `width` (0.02 to 1) its
+/// width as a share of the frame's, `opacity` goes from 0 to 1.
+export interface Overlay {
+  content: OverlayContent
+  x: number
+  y: number
+  width: number
+  opacity: number
+}
+
 /// `EditState`: everything the user set on one clip (`version` is 1). The
 /// clip from `start_ms` to `end_ms` is split at every point of `splits_ms`;
 /// `removed_ms` lists the starts (`start_ms` or a point) of the pieces
@@ -426,6 +492,20 @@ export interface EditState {
   preset: string | null
   /// The core reads an edit saved before it could be chosen as `mp4`.
   container: Container
+  /// The sliders of the look: what counts. Neutral in an edit saved before
+  /// the looks (as every field below has its default there).
+  look: LookValues
+  /// Name of the look chosen, for the page; `null`: none.
+  look_name: string | null
+  /// Fades from and to black and silence: 0 (none), 250, 500, 1000 or 2000.
+  fade_in_ms: number
+  fade_out_ms: number
+  /// Whether the loudness of the copy is normalised.
+  normalize: boolean
+  /// The pieces played at another speed than 1, sorted by `start_ms`.
+  speeds: PieceSpeed[]
+  /// At most 8.
+  overlays: Overlay[]
 }
 
 /// `Container` of an exported copy: `mp4` (the default, the only one the
@@ -507,8 +587,8 @@ export interface TrackView {
 }
 
 /// `CommandError`: the error of a command that says what happened by a code
-/// (`editor_load`), with its text in the language in use. Other commands
-/// fail with the text alone.
+/// (`editor_load`, `editor_export`), with its text in the language in use.
+/// Other commands fail with the text alone.
 export interface CommandError {
   /// `null`: a plain error, to show.
   code: string | null
@@ -539,6 +619,62 @@ export interface EditorView {
   /// (`%APPDATA%\Captuwured\presets\*.toml`) by name.
   presets: Preset[]
 }
+
+// The screenshot editor (`image_edit` of `clipper-edit`, commands
+// `image_editor_*`).
+
+/// `ImageStamp`: the version of the screenshot an edit was made on, with
+/// its size in pixels.
+export interface ImageStamp {
+  bytes: number
+  mtime_ms: number
+  width: number
+  height: number
+}
+
+/// `ImageScale`: the size of the copy against the screenshot cropped.
+export type ImageScale = 'original' | 'half' | 'third' | 'quarter' | 'double'
+
+/// `ImageOutput`: the file of the copy (only a PNG is indexed).
+export type ImageOutput = 'png' | 'jpeg' | 'webp'
+
+/// `ImageEditState`: everything the user set on one screenshot (`version`
+/// is 1). `crop` and `blurs` are in pixels of the screenshot; the overlays
+/// are placed in the frame of the copy.
+export interface ImageEditState {
+  version: number
+  source: ImageStamp
+  crop: Rect | null
+  /// At most 16, inside the screenshot.
+  blurs: Rect[]
+  look: LookValues
+  look_name: string | null
+  /// At most 8.
+  overlays: Overlay[]
+  scale: ImageScale
+  output: ImageOutput
+}
+
+/// `ImageEditorView` of `image_editor_load`. `url` (`edit` protocol) is the
+/// whole screenshot, unedited, as a JPEG at most 1 600 px wide: what the
+/// crop and the zones are drawn on.
+export interface ImageEditorView {
+  id: number
+  name: string
+  width: number
+  height: number
+  url: string
+  state: ImageEditState
+  looks: LookView[]
+  /// For the overlay « game and date ».
+  game: string
+  taken_at: string
+  warning: string | null
+}
+
+/// What `image_editor_export` answers: the PNG copy as the library indexed
+/// it, or the path of a copy it does not index (JPEG, WebP).
+export type ImageExport = MediaItem | string
 
 /// Payload of `editor-load`: the clip the editor window is to load.
 export interface EditorLoad {

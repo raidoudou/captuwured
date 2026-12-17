@@ -78,10 +78,25 @@
     },
     "container": "mp4",
     "end_ms": 120000,
+    "fade_in_ms": 0,
+    "fade_out_ms": 0,
     "format": {
       "crop": null,
       "kind": "original"
     },
+    "look": {
+      "contrast": 0.0,
+      "exposure": 0.0,
+      "grain": 0.0,
+      "saturation": 0.0,
+      "sharpness": 0.0,
+      "temperature": 6500.0,
+      "vibrance": 0.0,
+      "vignette": 0.0
+    },
+    "look_name": null,
+    "normalize": false,
+    "overlays": [],
     "preset": null,
     "quality": "fast",
     "removed_ms": [],
@@ -90,6 +105,7 @@
       "duration_ms": 120000,
       "mtime_ms": 1765569873000
     },
+    "speeds": [],
     "splits_ms": [],
     "start_ms": 0,
     "version": 1

@@ -21,7 +21,11 @@
 #   image2 muxers (screenshots as WebP or JPEG; libwebp and its libsharpyuv built static);
 # - a few filters for the editor (Plan 5): cut, crop, scale, volume, mix, and the blurred
 #   background of the vertical format (split, avgblur, overlay, setsar). avgblur (MIT),
-#   applied twice, stands in for boxblur, which needs --enable-gpl.
+#   applied twice, stands in for boxblur, which needs --enable-gpl;
+# - the post-processing filters (Plan 13), all LGPL and without external library: the
+#   looks (exposure, colorlevels, huesaturation, vibrance, colortemperature, cas, vignette,
+#   noise; eq needs --enable-gpl and is not used), fade, ebur128 (loudness measure; its
+#   true peak uses swresample) and atempo (speed without pitch change).
 # Nothing else is autodetected (--disable-autodetect): the DLLs depend only on Windows
 # system DLLs, which the end of this script checks.
 set -euo pipefail
@@ -125,7 +129,7 @@ export PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig"
     --enable-parser=h264,hevc,av1,aac,mpeg4video,png,mjpeg \
     --enable-bsfs \
     --enable-protocol=file \
-    --enable-filter=buffer,buffersink,abuffer,abuffersink,format,aformat,null,anull,scale,crop,trim,atrim,setpts,asetpts,volume,amix,aresample,concat,split,avgblur,overlay,setsar,fps,palettegen,paletteuse
+    --enable-filter=buffer,buffersink,abuffer,abuffersink,format,aformat,null,anull,scale,crop,trim,atrim,setpts,asetpts,volume,amix,aresample,concat,split,avgblur,overlay,setsar,fps,palettegen,paletteuse,exposure,colorlevels,huesaturation,vibrance,colortemperature,cas,vignette,noise,fade,ebur128,atempo
 make -j"$JOBS"
 make install
 CONFIGURE_LINE=$(sed -n 's/^FFMPEG_CONFIGURATION=//p' ffbuild/config.mak)

@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use clipper_edit::{
-    Container, EditError, EditState, ExportPlan, Format, FormatKind, Quality, Rect, SourceInfo,
-    SourceStamp, analyze, builtin_preset, export, make_proxy, plan_export,
+    Container, EditError, EditState, ExportPlan, Format, FormatKind, PieceSpeed, Quality, Rect,
+    SourceInfo, SourceStamp, analyze, builtin_preset, export, make_proxy, plan_export,
 };
 use common::{ClipSpec, ffprobe, is_faststart, make_clip, tmp};
 
@@ -314,6 +314,90 @@ fn precise_cuts_are_frame_accurate() {
     assert_eq!(decode_errors(&copy), "");
 }
 
+/// The pictures of a copy follow the speed of each piece: dropped in a
+/// faster one, repeated in a slower one, one in every slot of the copy.
+/// (The pitch of the sound is checked without pictures, in `export_fast.rs`.)
+#[test]
+#[ignore = "needs AMD GPU"]
+fn precise_speed_is_frame_accurate() {
+    let frame = 1.0 / 30.0;
+    // A piece of 4 s at twice the speed: 2 s, 60 pictures.
+    let source = clip("precise-speed");
+    let info = analyze(&source).unwrap();
+    let mut state = raw(&info);
+    state.start_ms = 1_000;
+    state.end_ms = 5_000;
+    state.quality = Quality::Precise;
+    state.speeds = vec![PieceSpeed {
+        start_ms: 1_000,
+        speed: 2.0,
+    }];
+    let plan1 = plan(&state, &info, &source);
+    assert_eq!(plan1.segments_us, vec![(1_000_000, 5_000_000)]);
+    assert_eq!(plan1.speeds, [2.0]);
+    assert_eq!(plan1.duration_ms, 2_000);
+    let copy = run(&source, &state, "4 s of the 8 s clip at twice the speed");
+    let probe = ffprobe(&copy);
+    let video = &probe.streams[0];
+    assert_eq!(video.codec_type, "video");
+    assert!(video.start_time_s.abs() <= 0.03, "{video:?}");
+    assert!(
+        (video.duration_s - 2.0).abs() <= frame + 0.001,
+        "video lasts {}",
+        video.duration_s
+    );
+    assert!((video.avg_fps - 30.0).abs() <= 0.2, "fps {}", video.avg_fps);
+    let pictures = count_frames(&copy);
+    assert!((59..=61).contains(&pictures), "{pictures} pictures");
+    assert_eq!(decode_errors(&copy), "");
+
+    // 2 s at twice the speed, 1 s at a quarter of it, 1 s removed, 1 s as
+    // it is: 1 s + 4 s + 1 s, a picture in every slot.
+    let source = clip("precise-speeds");
+    let mut state = raw(&info);
+    state.start_ms = 1_000;
+    state.end_ms = 6_000;
+    state.splits_ms = vec![3_000, 4_000, 5_000];
+    state.removed_ms = vec![4_000];
+    state.quality = Quality::Precise;
+    state.speeds = vec![
+        PieceSpeed {
+            start_ms: 1_000,
+            speed: 2.0,
+        },
+        PieceSpeed {
+            start_ms: 3_000,
+            speed: 0.25,
+        },
+    ];
+    let plan2 = plan(&state, &info, &source);
+    assert_eq!(plan2.speeds, [2.0, 0.25, 1.0]);
+    assert_eq!(plan2.duration_ms, 6_000);
+    let copy = run(&source, &state, "pieces of the 8 s clip at three speeds");
+    let probe = ffprobe(&copy);
+    let video = &probe.streams[0];
+    assert!(
+        (video.duration_s - 6.0).abs() <= frame + 0.001,
+        "video lasts {}",
+        video.duration_s
+    );
+    assert!((video.avg_fps - 30.0).abs() <= 0.2, "fps {}", video.avg_fps);
+    let pictures = count_frames(&copy);
+    assert!((179..=181).contains(&pictures), "{pictures} pictures");
+    assert_eq!(decode_errors(&copy), "");
+    // The sound of each piece has its speed too: every track lasts as long
+    // as the pictures.
+    assert!(probe.streams.len() > 1);
+    for stream in &probe.streams[1..] {
+        assert!(
+            (stream.duration_s - 6.0).abs() <= 0.05,
+            "{} lasts {}",
+            stream.title,
+            stream.duration_s
+        );
+    }
+}
+
 #[test]
 #[ignore = "needs AMD GPU"]
 fn a_precise_export_to_mkv_is_a_matroska_file() {
@@ -550,6 +634,78 @@ fn cancel_stops_a_precise_export() {
     let result = export(&gone, &info, &plan, dir, &cancel, &mut |_| {});
     assert!(matches!(result, Err(EditError::Ffmpeg(_))), "{result:?}");
     assert_eq!(files(dir), before);
+}
+
+/// The first picture of the video of the file at `path`, as RGB samples.
+fn first_picture_rgb(path: &Path) -> Vec<u8> {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    out.stdout
+}
+
+/// An overlay layer drawn by the page, exported: an opaque red square on the
+/// top-left quarter of a 1280×720 copy lands there, and nowhere else. The
+/// copy has a black and white look: the red is the layer's, drawn after it.
+#[test]
+#[ignore = "needs AMD GPU"]
+fn an_overlay_lands_where_placed() {
+    let source = clip("overlay");
+    let dir = source.parent().unwrap();
+    let info = analyze(&source).unwrap();
+    let mut state = cuts(&info);
+    state.look.saturation = -1.0;
+    let mut plan = plan(&state, &info, &source);
+    assert_eq!((plan.width, plan.height), (1280, 720));
+    // The layer: transparent, a red square over its top-left quarter.
+    let layer = dir.join("overlay.png");
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("color=c=red:s=640x360,format=rgba,pad=1280:720:0:0:color=0x00000000")
+        .args(["-frames:v", "1", "-pix_fmt", "rgba"])
+        .arg(&layer)
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    plan.overlay = Some(layer.clone());
+    let cancel = AtomicBool::new(false);
+    let copy = export(&source, &info, &plan, dir, &cancel, &mut |_| {}).unwrap();
+    std::fs::remove_file(&layer).unwrap();
+    let probe = ffprobe(&copy);
+    assert_eq!((probe.streams[0].width, probe.streams[0].height), (1280, 720));
+    assert_eq!(count_frames(&copy), 132);
+    assert_eq!(decode_errors(&copy), "");
+
+    let rgb = first_picture_rgb(&copy);
+    assert_eq!(rgb.len(), 1280 * 720 * 3);
+    let red = |x: usize, y: usize| {
+        let [r, g, b] = rgb[(y * 1280 + x) * 3..][..3] else {
+            unreachable!()
+        };
+        i32::from(r) - i32::from(g.max(b)) > 120
+    };
+    let mut misplaced = Vec::new();
+    for y in (4..720).step_by(8) {
+        for x in (4..1280).step_by(8) {
+            // Away from the edge of the square (the chroma is shared by
+            // 2×2 pixels, and the encoder blurs it a little).
+            let inside = x < 632 && y < 352;
+            let outside = x > 648 || y > 368;
+            if (inside && !red(x, y)) || (outside && red(x, y)) {
+                misplaced.push((x, y));
+            }
+        }
+    }
+    assert!(
+        misplaced.is_empty(),
+        "{} samples misplaced, from {:?}",
+        misplaced.len(),
+        misplaced.first()
+    );
 }
 
 /// Not a check: says how long the exports and the proxy of a clip of your

@@ -65,7 +65,7 @@ Two corrections found while planning, binding on this plan:
   - contrast c>0 → `colorlevels=rimin=k:gimin=k:bimin=k:rimax=1-k:gimax=1-k:bimax=1-k`,
     c<0 → `colorlevels=romin=k:gomin=k:bomin=k:romax=1-k:gomax=1-k:bomax=1-k`,
     with k = |c| × 0.25
-  - saturation s → `huesaturation=saturation=s`
+  - saturation s → `huesaturation=saturation=s:strength=100:rw=0.2126:gw=0.7152:bw=0.0722` (linear to Rec. 709 grey at −1, as CSS `saturate(1+s)`)
   - vibrance v → `vibrance=intensity=v`
   - temperature T → `colortemperature=temperature=T`
   - sharpness h → `cas=strength=h`
@@ -95,7 +95,7 @@ Two corrections found while planning, binding on this plan:
   `cas=strength=0.4`). Output side ≤ 16384 px: `double` beyond it is
   refused (`image_too_large`).
 - **Blur zone**: `crop` of the zone, `avgblur=sizeX=r` twice with
-  r = max(8, round(min(w,h)/8)), overlaid back at its place; at most 16
+  r = clamp(round(min(w,h)/8), 8 × shrink, 1024) (shrink 1/2/3/4 for original or double/half/third/quarter: never under 8 px of the copy), overlaid back at its place; at most 16
   zones; zones are in source pixels, clipped to the crop.
 - **Overlay layer**: one RGBA PNG exactly the output size; ≤ 64 MiB; any
   other size is refused (`overlay_size`).

@@ -1,13 +1,16 @@
-/* The tokens of the front: the only file with colors. Style « Windows 11 »:
-   the values of the Windows 11 design (WinUI 3 theme resources, as the
-   Settings app shows them), light and dark; only the tokens change between
-   the two. Both blocks define the same set of tokens (checked by
-   theme.test.ts).
+/* The tokens of the front: the only file with colors. Style « Windows 11 »,
+   in the four themes the app ships (`[ui] theme`): Système Clair and
+   Système Sombre, the values of the Windows 11 design (WinUI 3 theme
+   resources, as the Settings app shows them), and Captuwured Clair and
+   Captuwured Sombre, the same tokens in the colours of the app. Only the
+   tokens change between themes: every block defines the same set (checked
+   by theme.test.ts).
 
    As in the Settings app, the pages sit on the mica itself (`--main` is
    the mica); the cards are the layer above it, the dialogs the one above. */
 
-:root[data-theme="light"] {
+:root[data-theme="system-light"] {
+  /* Système Clair: the look of Windows 11, the logo « Mono ». */
   color-scheme: light;
   --mica: #F3F3F3;
   --main: #F3F3F3;
@@ -19,9 +22,15 @@
   --dim: #878787;
   --acc: #005FB8;
   --on-acc: #FFFFFF;
-  /* The logo: one colour, the ink of the theme (the icons of Windows use
-     the same pair, docs/design/logo/make.py). */
+  /* The logo, in the three roles of a palette (docs/design/palettes-64.json):
+     --logo the left half and the name, --logo-arc the inner arc, --logo-acc
+     the lifted half and « UwU » of logo-title. The base themes use the
+     « Mono » palette: the three are the ink of the theme (the icons of
+     Windows use the same pair, docs/design/logo/make.py); an installed
+     theme can give them its palette. */
   --logo: #1B1B1B;
+  --logo-arc: #1B1B1B;
+  --logo-acc: #1B1B1B;
   --line: rgba(0,0,0,.0578);
   /* The outline of a card: in light the line, in dark darker than the
      mica (Windows draws its cards so). */
@@ -102,7 +111,110 @@
   --ic-light: #FFFFFF;
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="captuwured-light"] {
+  /* Captuwured Clair: the palette « Rose poudre » (docs/design/palettes-64.json)
+     on the tokens of the Windows 11 style: the mica in its ground, a little
+     deeper, the text in its main colour, the accent darkened to #B23A55 for
+     text and buttons (4.9:1 on the mica, white on it 5.8:1). The logo takes
+     the palette as it is. ok / danger, the editor and the icons keep the
+     values of Windows. */
+  color-scheme: light;
+  --mica: #F6EAEA;
+  --main: #F6EAEA;
+  --card: #FCF6F6;
+  --sub: #F9F0F0;
+  --dialog: #FFFAFA;
+  --tx: #40262A;
+  --mut: #6E5257;
+  --dim: #957A7F;
+  --acc: #B23A55;
+  --on-acc: #FFFFFF;
+  /* The logo: the palette, main / support / accent. */
+  --logo: #40262A;
+  --logo-arc: #EBC9CB;
+  --logo-acc: #D9667A;
+  --line: rgba(64,38,42,.0578);
+  /* The outline of a card: in light the line, in dark darker than the
+     mica (Windows draws its cards so). */
+  --card-line: rgba(64,38,42,.0578);
+  --ok: #0F7B0F;
+  --ok-bg: #DFF6DD;
+  --danger: #C42B1C;
+  --danger-bg: #FDF3F2;
+  --shadow: 0 1px 2px rgba(0,0,0,.05);
+
+  --field: #FCF6F6;
+  --line-strong: rgba(64,38,42,.1622);
+  --hover: rgba(64,38,42,.0373);
+  /* The selected entry of the column, and a control pressed. */
+  --selected: rgba(64,38,42,.0578);
+  /* The buttons and drop-downs of Windows 11: their fill (see-through, so
+     they stand out on a card as on the mica), and an outline
+     barely there (in light the bottom edge darker, in dark the top one
+     lighter). */
+  --ctl: rgba(255,250,250,.7);
+  --ctl-hover: rgba(255,247,247,.5);
+  --ctl-line: rgba(64,38,42,.0578);
+  --ctl-top: rgba(64,38,42,.0578);
+  --ctl-bottom: rgba(64,38,42,.1622);
+  --acc-bg: #F6DDE2;
+  --scrim: rgba(0,0,0,.66);
+  --on-scrim: #FFFFFF;
+  --close-bg: #C42B1C;
+  --on-close: #FFFFFF;
+  --menu: #FFF8F8;
+  --shadow-hover: 0 4px 12px rgba(0,0,0,.1);
+  --shadow-menu: 0 8px 16px rgba(0,0,0,.14), 0 0 2px rgba(0,0,0,.1);
+  --backdrop: rgba(0,0,0,.3);
+
+  /* The editor (mockup of plan 5, option B): the stage under the video,
+     dark in both themes (a video is looked at on dark), and one color per
+     audio track, for its dot and its waveform. */
+  --stage: #1A1A1A;
+  --on-stage: #FFFFFF;
+  --trk-mix: #6B7580;
+  --trk-game: #A8692C;
+  --trk-voice: #3F67A8;
+  --trk-mic: #1F8A63;
+
+  /* The hues of the colour icons (Icon.svelte, form "c"), as the icons of
+     the Windows 11 Settings: a gradient from a (top left) to b, c the deep
+     details, --ic-light the light ones. The same in both themes. */
+  --ic-blue-a: #0FAFFF;
+  --ic-blue-b: #0067BF;
+  --ic-blue-c: #003580;
+  --ic-sky-a: #6CE0FF;
+  --ic-sky-b: #29A7E0;
+  --ic-sky-c: #0B6A9E;
+  --ic-teal-a: #43E5CA;
+  --ic-teal-b: #0F9E95;
+  --ic-teal-c: #0B6A64;
+  --ic-green-a: #9DEB6B;
+  --ic-green-b: #2E9E3B;
+  --ic-green-c: #125F2A;
+  --ic-yellow-a: #FFD94A;
+  --ic-yellow-b: #F2A100;
+  --ic-yellow-c: #A35A00;
+  --ic-orange-a: #FFA44A;
+  --ic-orange-b: #E8590C;
+  --ic-orange-c: #9C3200;
+  --ic-red-a: #FF8A80;
+  --ic-red-b: #D9262C;
+  --ic-red-c: #8F0F17;
+  --ic-pink-a: #F98ECF;
+  --ic-pink-b: #D13A96;
+  --ic-pink-c: #8A1A60;
+  --ic-purple-a: #C9A2FF;
+  --ic-purple-b: #7B3FE4;
+  --ic-purple-c: #4A1A9E;
+  --ic-grey-a: #C6CED8;
+  --ic-grey-b: #7A8594;
+  --ic-grey-c: #3E4752;
+  --ic-light: #FFFFFF;
+}
+
+:root[data-theme="system-dark"] {
+  /* Système Sombre: the look of Windows 11, the logo « Mono inversé ». */
   color-scheme: dark;
   --mica: #202020;
   --main: #202020;
@@ -114,7 +226,10 @@
   --dim: #9D9D9D;
   --acc: #60CDFF;
   --on-acc: #000000;
+  /* « Mono inversé »: the three roles of the logo in white. */
   --logo: #FFFFFF;
+  --logo-arc: #FFFFFF;
+  --logo-acc: #FFFFFF;
   --line: rgba(255,255,255,.0698);
   --card-line: rgba(0,0,0,.2);
   --ok: #6CCB5F;
@@ -138,6 +253,95 @@
   --close-bg: #C42B1C;
   --on-close: #FFFFFF;
   --menu: #2C2C2C;
+  --shadow-hover: 0 4px 12px rgba(0,0,0,.45);
+  --shadow-menu: 0 8px 16px rgba(0,0,0,.4), 0 0 2px rgba(0,0,0,.4);
+  --backdrop: rgba(0,0,0,.5);
+
+  --stage: #141414;
+  --on-stage: #FFFFFF;
+  --trk-mix: #8C96A1;
+  --trk-game: #D09A5C;
+  --trk-voice: #7C9CD0;
+  --trk-mic: #4FB892;
+
+  /* The hues of the colour icons (Icon.svelte, form "c"), as the icons of
+     the Windows 11 Settings: a gradient from a (top left) to b, c the deep
+     details, --ic-light the light ones. The same in both themes. */
+  --ic-blue-a: #0FAFFF;
+  --ic-blue-b: #0067BF;
+  --ic-blue-c: #003580;
+  --ic-sky-a: #6CE0FF;
+  --ic-sky-b: #29A7E0;
+  --ic-sky-c: #0B6A9E;
+  --ic-teal-a: #43E5CA;
+  --ic-teal-b: #0F9E95;
+  --ic-teal-c: #0B6A64;
+  --ic-green-a: #9DEB6B;
+  --ic-green-b: #2E9E3B;
+  --ic-green-c: #125F2A;
+  --ic-yellow-a: #FFD94A;
+  --ic-yellow-b: #F2A100;
+  --ic-yellow-c: #A35A00;
+  --ic-orange-a: #FFA44A;
+  --ic-orange-b: #E8590C;
+  --ic-orange-c: #9C3200;
+  --ic-red-a: #FF8A80;
+  --ic-red-b: #D9262C;
+  --ic-red-c: #8F0F17;
+  --ic-pink-a: #F98ECF;
+  --ic-pink-b: #D13A96;
+  --ic-pink-c: #8A1A60;
+  --ic-purple-a: #C9A2FF;
+  --ic-purple-b: #7B3FE4;
+  --ic-purple-c: #4A1A9E;
+  --ic-grey-a: #C6CED8;
+  --ic-grey-b: #7A8594;
+  --ic-grey-c: #3E4752;
+  --ic-light: #FFFFFF;
+}
+
+:root[data-theme="captuwured-dark"] {
+  /* Captuwured Sombre: « Rose poudre nuit » (docs/design/logos/gen10.py),
+     the dark of Rose poudre: ground #2A1A1D, text #FBF1F1, accent #E8818F
+     (6.3:1 on the mica, the ground on it as well). */
+  color-scheme: dark;
+  --mica: #2A1A1D;
+  --main: #2A1A1D;
+  --card: #362428;
+  --sub: #3D2A2F;
+  --dialog: #362428;
+  --tx: #FBF1F1;
+  --mut: #D9C5C8;
+  --dim: #A88F94;
+  --acc: #E8818F;
+  --on-acc: #2A1A1D;
+  /* The logo: the palette, main / support / accent. */
+  --logo: #FBF1F1;
+  --logo-arc: #6B4A4F;
+  --logo-acc: #E8818F;
+  --line: rgba(251,241,241,.0698);
+  --card-line: rgba(0,0,0,.2);
+  --ok: #6CCB5F;
+  --ok-bg: #393D1B;
+  --danger: #FF99A4;
+  --danger-bg: #442726;
+  --shadow: 0 1px 2px rgba(0,0,0,.4);
+
+  --field: #26171A;
+  --line-strong: rgba(251,241,241,.14);
+  --hover: rgba(251,241,241,.0605);
+  --selected: rgba(251,241,241,.0837);
+  --ctl: rgba(251,241,241,.0605);
+  --ctl-hover: rgba(251,241,241,.0837);
+  --ctl-line: rgba(251,241,241,.03);
+  --ctl-top: rgba(251,241,241,.07);
+  --ctl-bottom: rgba(251,241,241,.02);
+  --acc-bg: #4A2C33;
+  --scrim: rgba(0,0,0,.66);
+  --on-scrim: #FFFFFF;
+  --close-bg: #C42B1C;
+  --on-close: #FFFFFF;
+  --menu: #3A272C;
   --shadow-hover: 0 4px 12px rgba(0,0,0,.45);
   --shadow-menu: 0 8px 16px rgba(0,0,0,.4), 0 0 2px rgba(0,0,0,.4);
   --backdrop: rgba(0,0,0,.5);

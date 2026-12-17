@@ -6,7 +6,7 @@
 // (`requestVideoFrameCallback`), and playing stops at the end of what is kept.
 
 import type { GainTrack } from './edit'
-import { nextKeptIn, type Ranges } from './timeline'
+import { nextKeptIn, speedAtIn, type Ranges, type SpeedSpan } from './timeline'
 
 /// What to do with one `<audio>` given the video's clock (seconds).
 export type SyncAction = { kind: 'none' } | { kind: 'rate'; rate: number } | { kind: 'seek'; to: number }
@@ -24,12 +24,13 @@ const SYNC_EVERY_MS = 200
 
 /// `video` and `audio` are the clocks of the `<video>` and of one `<audio>`,
 /// in seconds. Stopped, any audible gap is closed by a jump at once.
-export function syncAction(video: number, audio: number, playing: boolean): SyncAction {
+/// `speed` is the speed of the piece played: the nudges go around it.
+export function syncAction(video: number, audio: number, playing: boolean, speed = 1): SyncAction {
   const gap = video - audio
   // A micro-second of margin: `10.015 - 10` is a hair above 0.015 in floats.
   if (Math.abs(gap) <= TOLERANCE_S + 1e-6) return { kind: 'none' }
   if (!playing || Math.abs(gap) > NUDGE_LIMIT_S) return { kind: 'seek', to: video }
-  return { kind: 'rate', rate: gap > 0 ? 1 + NUDGE : 1 - NUDGE }
+  return { kind: 'rate', rate: speed * (gap > 0 ? 1 + NUDGE : 1 - NUDGE) }
 }
 
 /// One audio track of the clip: its file (`edit` protocol).
@@ -59,6 +60,10 @@ export class Player {
   #lanes = new Map<GainTrack, Lane>()
   #video: FrameVideo | null = null
   #ranges: Ranges = []
+  #spans: readonly SpeedSpan[] = []
+  /// The speed of the piece under the video (the `<audio>` follow it, the
+  /// browser keeping their pitch, as `atempo` does in the export).
+  #rate = 1
   #timer: ReturnType<typeof setInterval> | null = null
   #frame: number | null = null
   #detach: (() => void) | null = null
@@ -102,6 +107,7 @@ export class Player {
       on('ended', () => this.#stopped()),
       on('seeking', () => this.#each((lane) => lane.element.pause())),
       on('seeked', () => {
+        this.#speedAt(v.currentTime * 1000)
         this.#align()
         if (!v.paused) this.#playLanes()
         this.onTime?.(v.currentTime * 1000)
@@ -119,6 +125,22 @@ export class Player {
   /// The kept parts of the clip: the rest is skipped.
   setRanges(ranges: Ranges): void {
     this.#ranges = ranges
+  }
+
+  /// The pieces played at another speed than 1.
+  setSpeeds(spans: readonly SpeedSpan[]): void {
+    this.#spans = spans
+    if (this.#video) this.#speedAt(this.#video.currentTime * 1000)
+  }
+
+  /// The video and the tracks at the speed of the piece under `ms`.
+  #speedAt(ms: number): void {
+    const v = this.#video
+    const rate = speedAtIn(this.#spans, ms)
+    if (!v || (rate === this.#rate && v.playbackRate === rate)) return
+    this.#rate = rate
+    v.playbackRate = rate
+    this.#each(({ element }) => (element.playbackRate = rate))
   }
 
   /// The gain of a track, at once (a glide of a volume slider).
@@ -193,12 +215,12 @@ export class Player {
     this.#lanes.forEach(action)
   }
 
-  /// Every track at the video's position, at normal speed.
+  /// Every track at the video's position, at the speed of the piece.
   #align(): void {
     const v = this.#video
     if (!v) return
     this.#each(({ element }) => {
-      element.playbackRate = 1
+      element.playbackRate = this.#rate
       if (syncAction(v.currentTime, element.currentTime, false).kind === 'seek') element.currentTime = v.currentTime
     })
   }
@@ -236,8 +258,8 @@ export class Player {
     if (!v || v.paused || v.seeking) return
     this.#each(({ element }) => {
       if (element.paused || element.seeking) return
-      const action = syncAction(v.currentTime, element.currentTime, true)
-      if (action.kind === 'none') element.playbackRate = 1
+      const action = syncAction(v.currentTime, element.currentTime, true, this.#rate)
+      if (action.kind === 'none') element.playbackRate = this.#rate
       else if (action.kind === 'rate') element.playbackRate = action.rate
       else element.currentTime = action.to
     })
@@ -257,6 +279,7 @@ export class Player {
   #at(ms: number): void {
     const v = this.#video
     if (!v) return
+    this.#speedAt(ms)
     if (!v.paused && this.#ranges.length > 0) {
       const next = nextKeptIn(this.#ranges, ms)
       if (next === null) {

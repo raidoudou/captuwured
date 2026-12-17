@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use clipper_edit::{SourceInfo, SourceStamp};
+use clipper_edit::{ImageStamp, SourceInfo, SourceStamp};
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY};
 
 use crate::state::{AppState, lock};
@@ -63,7 +63,7 @@ pub struct EditorSlot {
     pub generation: u64,
 }
 
-/// The clip loaded in the editor window.
+/// The media loaded in the editor window: a clip, or a screenshot.
 pub struct EditorSession {
     pub media_id: i64,
     /// 16 hexadecimal digits, drawn for this session: the first part of the
@@ -71,15 +71,26 @@ pub struct EditorSession {
     pub token: String,
     /// The folder of its temporary files.
     pub dir: PathBuf,
-    /// The clip itself: read, never written.
+    /// The media itself: read, never written.
     pub source: PathBuf,
-    pub info: SourceInfo,
-    /// The clip as it was loaded: what every edit of this session is made
-    /// on (the `source` an edit sent by the window carries is replaced by
-    /// it, never trusted).
-    pub stamp: SourceStamp,
+    pub media: SessionMedia,
     /// Raised when the session closes: the proxy being made stops.
     pub proxy_cancel: Arc<AtomicBool>,
+}
+
+/// What the session knows of its media, as it was loaded: what every edit
+/// of this session is made on (the `source` an edit sent by the window
+/// carries is replaced by it, never trusted).
+pub enum SessionMedia {
+    Clip {
+        info: SourceInfo,
+        stamp: SourceStamp,
+    },
+    Screenshot {
+        stamp: ImageStamp,
+        /// The previews made so far: the next one is `preview-<previews>.jpg`.
+        previews: u32,
+    },
 }
 
 /// A file of a session, as the `edit` protocol names it.
@@ -93,6 +104,29 @@ pub enum EditFile {
     Track(usize),
     /// `filmstrip.jpg`.
     Filmstrip,
+    /// `screenshot.jpg`: the whole screenshot, unedited, at most
+    /// [`PREVIEW_WIDTH`] wide (the crop and the blur zones are drawn on it).
+    Screenshot,
+    /// `preview-<n>.jpg`: the `n`-th preview of the edited screenshot.
+    Preview(u32),
+}
+
+/// The widest picture of the screenshot editor ([`EditFile::Screenshot`],
+/// [`EditFile::Preview`]).
+pub const PREVIEW_WIDTH: u32 = 1600;
+
+/// The number in `name` between `prefix` and `suffix`: digits only.
+fn numbered<T: std::str::FromStr>(
+    name: &str,
+    prefix: &str,
+    suffix: &str,
+    max_digits: usize,
+) -> Option<T> {
+    let digits = name.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    let valid = !digits.is_empty()
+        && digits.len() <= max_digits
+        && digits.bytes().all(|b| b.is_ascii_digit());
+    valid.then(|| digits.parse().ok()).flatten()
 }
 
 impl EditFile {
@@ -102,16 +136,10 @@ impl EditFile {
             "source" => Some(EditFile::Source),
             "proxy.mp4" => Some(EditFile::Proxy),
             "filmstrip.jpg" => Some(EditFile::Filmstrip),
-            _ => {
-                let index = name.strip_prefix("track-")?.strip_suffix(".m4a")?;
-                let digits = !index.is_empty()
-                    && index.len() <= 4
-                    && index.bytes().all(|b| b.is_ascii_digit());
-                digits
-                    .then(|| index.parse().ok())
-                    .flatten()
-                    .map(EditFile::Track)
-            }
+            "screenshot.jpg" => Some(EditFile::Screenshot),
+            _ => numbered(name, "track-", ".m4a", 4)
+                .map(EditFile::Track)
+                .or_else(|| numbered(name, "preview-", ".jpg", 9).map(EditFile::Preview)),
         }
     }
 
@@ -121,6 +149,8 @@ impl EditFile {
             EditFile::Proxy => "proxy.mp4".into(),
             EditFile::Track(index) => format!("track-{index}.m4a"),
             EditFile::Filmstrip => "filmstrip.jpg".into(),
+            EditFile::Screenshot => "screenshot.jpg".into(),
+            EditFile::Preview(n) => format!("preview-{n}.jpg"),
         }
     }
 
@@ -128,12 +158,40 @@ impl EditFile {
         match self {
             EditFile::Source | EditFile::Proxy => "video/mp4",
             EditFile::Track(_) => "audio/mp4",
-            EditFile::Filmstrip => "image/jpeg",
+            EditFile::Filmstrip | EditFile::Screenshot | EditFile::Preview(_) => "image/jpeg",
         }
     }
 }
 
+/// The overlay layer of a session: a transparent PNG of the size of the
+/// copy, drawn by the window and sent with `editor_overlay_put`. Not served
+/// by the `edit` protocol: only the export reads it.
+pub const OVERLAY_LAYER: &str = "overlay.png";
+
 impl EditorSession {
+    /// `(analysis, stamp)` of the clip of the session; `None` for a
+    /// screenshot.
+    pub fn clip(&self) -> Option<(&SourceInfo, SourceStamp)> {
+        match &self.media {
+            SessionMedia::Clip { info, stamp } => Some((info, *stamp)),
+            SessionMedia::Screenshot { .. } => None,
+        }
+    }
+
+    /// The stamp of the screenshot of the session; `None` for a clip.
+    pub fn screenshot(&self) -> Option<ImageStamp> {
+        match &self.media {
+            SessionMedia::Screenshot { stamp, .. } => Some(*stamp),
+            SessionMedia::Clip { .. } => None,
+        }
+    }
+
+    /// Where the overlay layer of the session is ([`OVERLAY_LAYER`]; it may
+    /// not exist).
+    pub fn overlay_layer(&self) -> PathBuf {
+        self.dir.join(OVERLAY_LAYER)
+    }
+
     /// Where `file` is on the disk (it may not exist).
     pub fn path(&self, file: EditFile) -> PathBuf {
         match file {
@@ -212,19 +270,23 @@ pub(crate) fn new_token() -> String {
 /// What identifies the version of the file at `path`, analysed as `info`.
 pub(crate) fn stamp(path: &Path, info: &SourceInfo) -> std::io::Result<SourceStamp> {
     let meta = std::fs::metadata(path)?;
-    // As the library does.
-    let mtime_ms = match meta.modified() {
+    Ok(SourceStamp {
+        bytes: meta.len(),
+        mtime_ms: mtime_ms(&meta),
+        duration_ms: u64::try_from(info.duration_us / 1000).unwrap_or(0),
+    })
+}
+
+/// The modification time of a file, in milliseconds since 1970, as the
+/// library reads it.
+pub(crate) fn mtime_ms(meta: &std::fs::Metadata) -> i64 {
+    match meta.modified() {
         Ok(time) => match time.duration_since(UNIX_EPOCH) {
             Ok(since) => since.as_millis() as i64,
             Err(e) => -(e.duration().as_millis() as i64),
         },
         Err(_) => 0,
-    };
-    Ok(SourceStamp {
-        bytes: meta.len(),
-        mtime_ms,
-        duration_ms: u64::try_from(info.duration_us / 1000).unwrap_or(0),
-    })
+    }
 }
 
 /// Sets the priority of the calling thread; a refusal goes to the log.
@@ -319,6 +381,9 @@ mod tests {
             ("track-2.m4a", EditFile::Track(2), "audio/mp4"),
             ("track-0.m4a", EditFile::Track(0), "audio/mp4"),
             ("filmstrip.jpg", EditFile::Filmstrip, "image/jpeg"),
+            ("screenshot.jpg", EditFile::Screenshot, "image/jpeg"),
+            ("preview-0.jpg", EditFile::Preview(0), "image/jpeg"),
+            ("preview-17.jpg", EditFile::Preview(17), "image/jpeg"),
         ] {
             assert_eq!(EditFile::parse(name), Some(file), "{name}");
             assert_eq!(file.name(), name);
@@ -334,6 +399,12 @@ mod tests {
             "track-12345.m4a",
             "track-1.m4a.part",
             "proxy.mp4.part",
+            "preview-.jpg",
+            "preview--1.jpg",
+            "preview-1.png",
+            "preview-1234567890.jpg",
+            "preview-1.jpg.part",
+            "Screenshot.jpg",
             "..",
         ] {
             assert_eq!(EditFile::parse(bad), None, "{bad}");

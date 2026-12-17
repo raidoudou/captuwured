@@ -39,10 +39,10 @@ describe('toForm / fromForm', () => {
   it('keep an AV1 codec and a dark theme', () => {
     const config = defaults()
     config.profile.codec = 'av1'
-    config.ui.theme = 'dark'
+    config.ui.theme = 'system-dark'
     const form = toForm(config)
     expect(form.codec).toBe('av1')
-    expect(form.theme).toBe('dark')
+    expect(form.theme).toBe('system-dark')
     expect(fromForm(form, config)).toEqual(config)
   })
 
@@ -54,7 +54,7 @@ describe('toForm / fromForm', () => {
     expect(form.language).toBe('fr')
     expect(fromForm(form, config)).toEqual(config)
     form.language = 'en'
-    expect(fromForm(form, config).ui).toEqual({ theme: 'system', language: 'en' })
+    expect(fromForm(form, config).ui).toEqual({ theme: 'auto', language: 'en' })
   })
 
   it('give back a config with other values untouched', () => {
@@ -199,7 +199,7 @@ describe('rebase', () => {
     changed.hotkeys.screenshot = 'Alt+F3'
     changed.hotkeys.hotsample_x3 = 'Alt+F7'
     changed.profile.buffer_seconds = 300
-    changed.ui.theme = 'dark'
+    changed.ui.theme = 'system-dark'
     const after = toForm(changed)
 
     const next = rebase(form, before, after)
@@ -216,7 +216,7 @@ describe('rebase', () => {
     expect(next.exclude).toEqual(['obs64.exe'])
     expect(next.feedback_sound).toBe(false)
     expect(next.buffer_seconds).toBe(300)
-    expect(next.theme).toBe('dark')
+    expect(next.theme).toBe('system-dark')
     expect(isDirty(next, after)).toBe(true)
   })
 
@@ -246,7 +246,7 @@ describe('isDirty', () => {
   it('sees a change anywhere in the form', () => {
     const saved = toForm(defaults())
     const changes: ((f: SettingsForm) => void)[] = [
-      (f) => (f.theme = 'dark'),
+      (f) => (f.theme = 'system-dark'),
       (f) => (f.autostart = true),
       (f) => (f.hotkeys.clip = 'Ctrl+K'),
       (f) => (f.fps = 30),

@@ -38,7 +38,7 @@ impl ImageFormat {
     }
 
     /// Largest width or height of a picture of this format.
-    fn max_side(self) -> u32 {
+    pub(crate) fn max_side(self) -> u32 {
         match self {
             ImageFormat::Jpeg => 65_500,
             ImageFormat::Webp => 16_383,
@@ -68,10 +68,20 @@ pub fn export_image(source: &Path, format: ImageFormat) -> Result<PathBuf, EditE
     drop(image);
 
     let asked = source.with_extension(format.extension());
-    let (final_path, part_path) = reserve_path(&asked)?;
-    let written = encoded
-        .write(&part_path)
-        .and_then(|()| rename_to_free_name(&part_path, &asked, final_path));
+    write_free(&asked, |part| encoded.write(part))
+}
+
+/// Writes a file as `asked`, or ` (2)`, ` (3)`… when the name is taken:
+/// `write` writes it at the `.part` path it is given, renamed once complete.
+/// Returns the path written. No file is ever replaced, and a failure leaves
+/// no file.
+pub(crate) fn write_free(
+    asked: &Path,
+    write: impl FnOnce(&Path) -> Result<(), EditError>,
+) -> Result<PathBuf, EditError> {
+    let (final_path, part_path) = reserve_path(asked)?;
+    let written =
+        write(&part_path).and_then(|()| rename_to_free_name(&part_path, asked, final_path));
     if written.is_err() {
         let _ = std::fs::remove_file(&part_path);
     }
@@ -79,7 +89,7 @@ pub fn export_image(source: &Path, format: ImageFormat) -> Result<PathBuf, EditE
 }
 
 /// A picture encoded, not yet written.
-enum Encoded {
+pub(crate) enum Encoded {
     /// A whole JPEG file.
     Jpeg(Vec<u8>),
     /// A WebP picture and the parameters of its encoder: the `webp` muxer
@@ -89,7 +99,7 @@ enum Encoded {
 
 impl Encoded {
     /// Writes the file at `path`, replacing it.
-    fn write(self, path: &Path) -> Result<(), EditError> {
+    pub(crate) fn write(self, path: &Path) -> Result<(), EditError> {
         match self {
             Encoded::Jpeg(jpeg) => Ok(std::fs::write(path, jpeg)?),
             Encoded::Webp(mut packet, parameters) => {
@@ -120,7 +130,7 @@ impl Encoded {
 }
 
 /// Encodes `image` in `format`.
-fn encode(image: &BgraImage, format: ImageFormat) -> Result<Encoded, EditError> {
+pub(crate) fn encode(image: &BgraImage, format: ImageFormat) -> Result<Encoded, EditError> {
     let (name, what, range) = match format {
         ImageFormat::Jpeg => ("mjpeg", "cannot encode the JPEG", color::Range::JPEG),
         ImageFormat::Webp => ("libwebp", "cannot encode the WebP", color::Range::MPEG),
@@ -224,7 +234,7 @@ fn yuv420(image: &BgraImage, range: color::Range) -> Result<frame::Video, EditEr
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::process::Command;
 
     use clipper_core::screenshot::encode_png;
@@ -232,7 +242,7 @@ mod tests {
     use super::*;
 
     /// Writes a `width`×`height` PNG of one colour (B, G, R) at `path`.
-    fn write_png(path: &Path, width: u32, height: u32, bgr: [u8; 3]) {
+    pub(crate) fn write_png(path: &Path, width: u32, height: u32, bgr: [u8; 3]) {
         let image = BgraImage {
             width,
             height,
@@ -242,7 +252,7 @@ mod tests {
     }
 
     /// `codec,width,height` of the picture at `path`, as ffprobe reads it.
-    fn probe(path: &Path) -> String {
+    pub(crate) fn probe(path: &Path) -> String {
         let out = Command::new("ffprobe")
             .args(["-v", "error", "-select_streams", "v:0"])
             .args(["-show_entries", "stream=codec_name,width,height"])
@@ -260,7 +270,7 @@ mod tests {
     }
 
     /// Mean (R, G, B) of the picture at `path`, as the full ffmpeg decodes it.
-    fn mean_rgb(path: &Path) -> [f64; 3] {
+    pub(crate) fn mean_rgb(path: &Path) -> [f64; 3] {
         let out = Command::new("ffmpeg")
             .args(["-v", "error", "-i"])
             .arg(path)
@@ -284,7 +294,7 @@ mod tests {
         sum.map(|total| total / pixels.len() as f64)
     }
 
-    fn files_in(dir: &Path) -> Vec<String> {
+    pub(crate) fn files_in(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

@@ -61,5 +61,5 @@ upload_limit_mbps = 5.0  # upload rate while playing (upload_when = "limited"), 
 public_ok = []           # uploaders whose "public file" warning was accepted
 
 [ui]
-theme = "system"         # system (follows Windows), light, dark
+theme = "auto"           # system-light, system-dark, captuwured-light, captuwured-dark (auto: chosen at the first launch from the mode of Windows)
 language = "system"      # system (follows Windows), en, fr, or the code of a language pack

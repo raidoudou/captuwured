@@ -66,8 +66,10 @@ autres que le français.
 | Programme, DLL FFmpeg, licences | `%LOCALAPPDATA%\Captuwured\` (`licenses\`) |
 | Réglages | `%APPDATA%\Captuwured\config.toml` |
 | Profils par jeu | `%APPDATA%\Captuwured\profiles\<exe>.toml` |
-| Index de la bibliothèque (SQLite), réglages de l'éditeur par clip | `%APPDATA%\Captuwured\library.db` |
+| Index de la bibliothèque (SQLite), réglages de l'éditeur par clip et par screenshot | `%APPDATA%\Captuwured\library.db` |
 | Préréglages d'export de l'utilisateur | `%APPDATA%\Captuwured\presets\*.toml` |
+| Looks de l'utilisateur (éditeur) | `%APPDATA%\Captuwured\looks\*.toml` |
+| Images de logo des incrustations (éditeur) | `%APPDATA%\Captuwured\overlays\` |
 | Packs de langue | `%APPDATA%\Captuwured\languages\<code>.json` |
 | Images des jeux (page Jeux) | `%APPDATA%\Captuwured\covers\` |
 | Icônes des .exe des jeux (cache, reconstructible) | `%LOCALAPPDATA%\Captuwured\exe-icons\` |
@@ -170,8 +172,11 @@ tierces, puis la commiter :
 
 Le logo (« Anneau tranché ») vient de `docs\design\logo\`. `python docs\design\logo\make.py` (avec Pillow) écrit ses
 fichiers et toutes les icônes de l'app : `app\src-tauri\icons\` (via `npm run tauri icon`), les petites tailles
-calées sur la grille de pixels (`icons\sized\`, `icon.ico`) et le favicon. Le logo est d'une seule couleur : noir
-en thème clair, blanc en thème sombre (`--logo` dans l'interface). Les icônes de la zone de notification et des
+calées sur la grille de pixels (`icons\sized\`, `icon.ico`) et le favicon, ainsi que `logo-title` (le logo suivi du
+nom, en haut à gauche de l'app). Dans l'interface, le logo prend les trois couleurs du thème (`--logo`, `--logo-arc`,
+`--logo-acc`). L'app a quatre thèmes : Captuwured clair (palette Rose poudre) et Captuwured sombre (Rose poudre
+nuit), Système clair et Système sombre (le look de Windows 11, logo noir ou blanc). Au premier lancement, elle prend
+Captuwured clair ou sombre selon le mode des applications Windows, puis garde le choix. Les icônes de la zone de notification et des
 fenêtres suivent le thème de la barre des tâches de Windows et changent en direct ; celle du `.exe` et de l'installeur
 (menu Démarrer, Explorateur) est fixée à la compilation : marque blanche sur une tuile sombre arrondie avec contour.
 
@@ -181,8 +186,14 @@ Le projet compile son propre FFmpeg, **réduit** à ce que l'app utilise : encod
 et AV1 (dav1d), PNG (zlib), mux MP4 et quelques filtres pour l'éditeur (dont `avgblur`, sous licence MIT, pour le fond
 flou : `boxblur` exigerait une build GPL). Pour les autres formats d'export s'ajoutent les mux Matroska, WebM et GIF,
 l'encodeur Opus (libopus), l'encodeur GIF et ses filtres de palette, et l'encodeur WebP (libwebp) ; Opus et libwebp
-sont compilés en statique dans les DLL. Les DLL font environ 13 Mo, contre 160 Mo
-pour un build complet. La recette est dans `scripts\ffmpeg\` :
+sont compilés en statique dans les DLL. Le post-traitement de l'éditeur ajoute `exposure`, `colorlevels`,
+`huesaturation`, `vibrance`, `colortemperature`, `cas`, `vignette` et `noise` (looks et curseurs), `fade` (fondus),
+`ebur128` (mesure du volume) et `atempo` (vitesse sans changer la hauteur du son) ; le calque de texte et de logo passe
+par `overlay`, déjà là pour le fond flou. Tous sont sous LGPL et ne demandent aucune bibliothèque extérieure ; `eq`,
+`boxblur` et `smartblur`, réservés à la GPL, ne sont pas utilisés (les zones floutées prennent `avgblur`), et
+`drawtext` n'est pas compilé : la page de l'éditeur dessine elle-même le texte. Le build reste LGPL (`--enable-gpl`
+n'est jamais donné). Les DLL font environ 13 Mo, contre 160 Mo pour un build complet. La recette est dans
+`scripts\ffmpeg\` :
 
 - `Dockerfile` : la chaîne de compilation (Ubuntu, MinGW-w64), dans un conteneur Linux ;
 - `build.sh` : la configuration exacte, avec la raison de chaque composant ;
@@ -221,7 +232,8 @@ La version majeure de FFmpeg doit rester celle que prend en charge la crate `ffm
 
 - Captuwured : GPL-3.0-or-later (`LICENSE`).
 - FFmpeg : bibliothèques sous LGPL-2.1-or-later, compilées par le projet sans modification des sources, liées
-  dynamiquement et remplaçables par l'utilisateur. Elles contiennent dav1d (BSD-2-Clause), zlib (licence zlib), Opus et
+  dynamiquement et remplaçables par l'utilisateur. Seuls des filtres LGPL sont activés (pas de `--enable-gpl` ; les
+  filtres de l'éditeur sont listés dans « FFmpeg épinglé »). Elles contiennent dav1d (BSD-2-Clause), zlib (licence zlib), Opus et
   libwebp (BSD-3-Clause) et les en-têtes AMD AMF (MIT), dont les notices sont jointes. Version exacte, sources et conditions :
   `app\src-tauri\licenses\FFMPEG.md`.
 - Crates Rust et paquets npm inclus dans l'app : `app\src-tauri\licenses\THIRD-PARTY.txt`, généré par
@@ -381,7 +393,9 @@ précédente). La racine se change avec `library_dir` dans `config.toml`.
 Le PNG reste l'original d'un screenshot. « Exporter en… » (menu d'un screenshot dans la bibliothèque) en écrit une
 copie **JPEG** (qualité ≈ 95 %) ou **WebP** (avec perte, qualité 90) à côté de lui, même nom, extension `.jpg` ou
 `.webp` (` (2)`… si le nom est pris). La copie n'entre pas dans la bibliothèque (seuls les `.mp4` et `.png` en sont) :
-la notification « Copie exportée : <nom> » propose « Ouvrir le dossier ».
+la notification « Copie exportée : <nom> » propose « Ouvrir le dossier ». Pour rogner, flouter une zone, changer le
+look, la taille ou ajouter des incrustations, « Éditer » ouvre le screenshot dans l'éditeur (voir « Éditeur de
+screenshots »).
 
 ### Raccourcis
 
@@ -431,14 +445,15 @@ telle quelle).
 
 ## Éditeur
 
-L'éditeur coupe un clip, le rogne, en règle le son piste par piste et en exporte une copie. **L'original n'est jamais
-modifié** : ni réécrit, ni renommé, ni déplacé.
+L'éditeur coupe un clip, le rogne, en règle le son piste par piste, lui donne un look, des fondus, un niveau de
+volume, des vitesses et des incrustations, et en exporte une copie. Il édite aussi les screenshots (voir « Éditeur de
+screenshots »). **L'original n'est jamais modifié** : ni réécrit, ni renommé, ni déplacé.
 
 ### Ouvrir
 
-« Éditer » dans la bibliothèque : menu d'une carte, barre d'outils de la sélection ou touche `E` sur un clip
-sélectionné. Seuls les clips s'éditent, pas les screenshots. Il n'y a qu'une fenêtre d'éditeur : « Éditer » sur un
-autre clip la réutilise. Elle est détruite à la fermeture, avec ses fichiers temporaires.
+« Éditer » dans la bibliothèque : menu d'une carte, barre d'outils de la sélection ou touche `E` sur un clip ou un
+screenshot sélectionné. Il n'y a qu'une fenêtre d'éditeur : « Éditer » sur un autre média la réutilise. Elle est
+détruite à la fermeture, avec ses fichiers temporaires.
 
 La vidéo est lue telle quelle par la fenêtre. Si WebView2 ne sait pas lire le HEVC (extension HEVC de Windows
 absente), l'app fabrique une copie d'aperçu H.264 (1280 px de large au plus), avec une progression ; elle ne sert qu'à
@@ -458,6 +473,17 @@ l'image.
   - **Pistes séparées** : Jeu, Voix et Micro (celles présentes dans le clip), chacune avec son volume (0 à 200 %) et
     son muet ; le son exporté est leur somme, sans les autres sons du PC. Toucher une piste passe dans ce mode.
   - Tout s'entend en direct pendant la lecture. La piste Jeu + Voix + Micro n'est pas proposée.
+  - **Normaliser le volume** (interrupteur au-dessus des pistes) : amène la copie à −14 LUFS intégrés, crête vraie à
+    −1 dBTP au plus. Le volume est mesuré sur la première piste de la copie (le Mix) avec `ebur128` de FFmpeg, et le
+    même gain, entre −20 et +20 dB, va à toutes les pistes. Un clip silencieux (sous −70 LUFS) est laissé tel quel.
+- **Fondu entrée/sortie** (à côté du son, ou dans la barre de lecture pour un clip sans son) : Aucun, 0,25 s, 0,5 s,
+  1 s ou 2 s, la même durée aux deux bouts. L'image et le son fondent ensemble : la copie commence sur une image noire
+  dans le silence et finit sur une. Les incrustations fondent avec l'image.
+- **Vitesse** (barre de lecture, pour le passage sous la tête de lecture) : ×0,25, ×0,5, ×0,75, ×1, ×1,5, ×2, ×3 ou
+  ×4. Le son garde sa hauteur (`atempo`). Sur la frise, un passage accéléré ou ralenti garde sa longueur d'origine et
+  porte un badge « ×N » ; l'horloge et le total donnent la durée de la copie. Couper un passage donne sa vitesse aux
+  deux moitiés ; une vitesse dont le passage a disparu est abandonnée.
+- **Look** (barre d'outils) : voir « Looks ». **Incrustations** (barre d'outils) : voir « Incrustations ».
 
 Les réglages sont **enregistrés au fil de l'eau** dans `library.db`, liés au clip : ils survivent au renommage et au
 déplacement du fichier, et disparaissent avec lui. « Tout réinitialiser » revient au clip brut. Si le fichier a changé
@@ -497,7 +523,9 @@ son. », et aucun fichier n'est écrit.
 - **Rapide** : l'image est copiée sans réencodage. Les coupes tombent sur les images clés (une par seconde dans les
   clips de l'app) : un début de morceau recule à l'image clé précédente, on ne perd donc jamais ce qu'on voulait
   garder. La frise montre les coupes ajustées et le panneau l'écart. Le son est toujours réencodé (AAC). Possible
-  seulement en format Original, sans rognage, et pour une vidéo sans B-frames (c'est le cas des clips de l'app).
+  seulement en format Original, sans rognage, et pour une vidéo sans B-frames (c'est le cas des clips de l'app) ; pas
+  avec un look autre que neutre, un fondu, une vitesse sur un passage gardé ou des incrustations (la normalisation du
+  volume seule garde le mode Rapide).
 - **Précis** : l'image est réencodée par l'encodeur AMF, coupée à l'image près. En format Original : codec de
   l'original (H.264 s'il est inconnu), débit de l'original ramené à la surface gardée (4 Mbit/s au moins).
 - **Original** garde en tête un Mix (d'origine, ou recalculé en Pistes séparées), puis Jeu, Voix et Micro avec leurs
@@ -547,6 +575,86 @@ Seuls `name` et `format` sont obligatoires ; une clé absente prend la valeur du
 Les formats verticaux n'ont que le Mix (`audio = "all"` est refusé). Au-delà de `max_duration_s`, l'export n'est pas
 bloqué : le panneau affiche « Plus long que 60 s : la plateforme refusera peut-être la copie. ». Un préréglage qui
 fixe le codec (autre que `same`), la taille ou le débit exporte toujours en mode Précis.
+
+### Looks
+
+« Look » (barre d'outils) ouvre un panneau latéral : des looks tout faits, puis huit curseurs pour les ajuster. Looks
+intégrés : Neutre, Vif, Cinéma, Froid, Chaud, Noir et blanc ; puis les vôtres. L'aperçu suit les curseurs à peu près
+(filtres CSS, sans netteté ni grain, le fond de « Vertical · fond flou » non filtré) ; l'export est exact, fait par
+FFmpeg en mode Précis. Dans un GIF le look passe avant la palette ; une copie audio seule (M4A) ignore le look, les
+fondus de l'image et les incrustations, et garde les réglages du son.
+
+| Curseur | Plage (neutre d'abord) | Filtre FFmpeg |
+|---|---|---|
+| Exposition | 0, −2 à 2 IL | `exposure` |
+| Contraste | 0, −1 à 1 | `colorlevels` |
+| Saturation | 0, −1 à 1 (−1 : gris, noir et blanc) | `huesaturation` |
+| Vibrance | 0, −1 à 1 | `vibrance` |
+| Température | 6500, 2000 à 12000 K | `colortemperature` |
+| Netteté | 0, 0 à 1 | `cas` |
+| Vignette | 0, 0 à 1 | `vignette` |
+| Grain | 0, 0 à 1 | `noise` |
+
+« Enregistrer comme look… » écrit les curseurs sous un nom dans `%APPDATA%\Captuwured\looks\`, un fichier `.toml` par
+look ; « Importer… » y copie un fichier choisi (` (2)`, ` (3)`… si le nom de fichier est pris) ; un look de
+l'utilisateur se supprime depuis le panneau (son fichier va dans la Corbeille). Les règles sont celles des préréglages
+d'export : les looks intégrés d'abord, puis les vôtres par nom ; un fichier de plus de 64 Kio, invalide, ou dont le nom
+est déjà pris (majuscules ignorées, nom d'un look intégré dans n'importe quelle langue compris) est refusé avec la
+raison à l'import, et ignoré (noté dans le journal) s'il est déposé à la main.
+
+Exemple, `looks\Moody.toml` (les clés sont en anglais) :
+
+```toml
+name = "Moody"
+exposure = -0.2      # −2 à 2
+contrast = 0.25      # −1 à 1
+saturation = -0.3    # −1 à 1
+vibrance = 0.1       # −1 à 1
+temperature = 5600   # 2000 à 12000, 6500 neutre
+sharpness = 0.2      # 0 à 1
+vignette = 0.4       # 0 à 1
+grain = 0.1          # 0 à 1
+```
+
+Seul `name` est obligatoire ; un curseur absent est neutre. Toute autre clé est refusée.
+
+### Incrustations
+
+« Incrustations » (barre d'outils) ouvre un panneau latéral pour ajouter jusqu'à 8 incrustations sur la copie,
+combinées librement :
+
+- **Texte** (200 caractères au plus) : police (Segoe UI, Segoe UI Black, Bahnschrift, Consolas, Georgia, Impact,
+  toutes fournies avec Windows), gras, ombre ;
+- **Logo…** : une image PNG (16 Mo au plus), copiée dans `%APPDATA%\Captuwured\overlays\` quand on la choisit (` (2)`
+  si le nom est pris) et désignée par son nom de fichier ;
+- **Jeu et date** : le jeu du clip et sa date de prise, dans la langue de l'app.
+
+Chacune se place en la faisant glisser sur l'aperçu, se redimensionne par son coin (flèches du clavier : 1 %, `Maj` :
+10 %), avec une opacité et, pour un texte, une couleur parmi huit pastilles (blanc, noir, l'accent du thème, jaune,
+rouge, vert, cyan, magenta). La page de l'éditeur dessine les incrustations dans un seul PNG transparent à la taille
+exacte de la copie, et FFmpeg le pose sur les images (`overlay`), après le look et avant les fondus. Si le rognage, le
+format ou le préréglage ont changé la taille entre-temps, le calque est redessiné à la nouvelle taille, jamais étiré.
+Un logo dont le fichier ne peut pas être lu refuse l'export, en le nommant.
+
+### Éditeur de screenshots
+
+« Éditer » sur un screenshot l'ouvre dans le même éditeur, avec ses propres outils ; les réglages sont enregistrés au
+fil de l'eau dans `library.db`, liés au screenshot, et « Tout réinitialiser » les efface.
+
+- **Rogner…** : proportions libres, 16:9, 4:3 ou 1:1.
+- **Flouter une zone** : faire glisser sur l'image pour tracer une zone floutée (16 au plus), pour cacher des noms, le
+  chat ou des informations personnelles. Chaque zone est fortement floutée (`avgblur` deux fois, au moins 8 px de la
+  copie), limitée au rognage.
+- **Look** et **Incrustations** : comme pour les clips (logo, jeu et date compris).
+- **Taille** : Originale, ½, ⅓, ¼ (par exemple pour ramener une capture agrandie ×2, ×3 ou ×4 à la taille de l'écran),
+  ou ×2 (agrandir : Lanczos puis accentuation par `cas`). Un côté fait 16384 px au plus (16383 en WebP) : un ×2 plus
+  grand est refusé.
+- **Format** : PNG, JPEG (qualité ≈ 95 %) ou WebP (avec perte, qualité 90).
+
+L'aperçu est calculé par FFmpeg (les incrustations dessinées par-dessus par la page). « Exporter » écrit `<nom de
+l'original> (édité).png|jpg|webp` à côté de l'original (`(edited)` quand l'app est en anglais ; ` (2)`… si le nom est
+pris), via un `.part` puis renommé. Une copie PNG entre dans la bibliothèque et l'éditeur propose « Afficher dans la
+bibliothèque » ; une copie JPEG ou WebP non, et l'éditeur propose « Ouvrir le dossier ».
 
 ## Partage
 

@@ -9,10 +9,11 @@
 import enCatalog from '../../locales/en.json'
 import frCatalog from '../../locales/fr.json'
 import { keptMs, keptRanges } from '../editor/edit'
-import type { Backend, Unlisten } from './api'
+import type { Backend, InvokeArgs, Unlisten } from './api'
 import editorViewFixture from './fixtures/editor_view.json'
 import engineStatusFixture from './fixtures/engine_status.json'
 import exportPlanFixture from './fixtures/export_plan.json'
+import looksViewFixture from './fixtures/looks_view.json'
 import mediaItemFixture from './fixtures/media_item.json'
 import profilesViewFixture from './fixtures/profiles_view.json'
 import settingsViewFixture from './fixtures/settings_view.json'
@@ -36,13 +37,20 @@ import type {
   GameProfile,
   GameTile,
   HotkeyConfig,
+  ImageEditorView,
+  ImageEditState,
+  ImageStamp,
   LanguageView,
   LibraryQuery,
   LibraryRescan,
+  LooksView,
+  LookValues,
+  LookView,
   MediaItem,
   Move,
   MoveProgress,
   MoveReport,
+  OverlayImage,
   Page,
   Preset,
   ProfileOverrides,
@@ -57,6 +65,7 @@ import type {
   ShareStartResult,
   ShownToast,
   SxcuPreview,
+  Theme,
   TrackView,
   UploaderView,
 } from './types'
@@ -145,7 +154,8 @@ function checkHotkeys(hotkeys: HotkeyConfig): void {
 const clone = <T>(value: T): T => structuredClone(value)
 
 // For the visual review, from the address of the page:
-// `?theme=light|dark|system` the theme of `config.toml`, `?lang=en|fr`
+// `?theme=system-light|system-dark|captuwured-light|captuwured-dark|auto`
+// the theme of `config.toml`, `?lang=en|fr`
 // its language (default: that of the browser), `?media=N` the
 // size of the library (`0`: empty), `?rescan=skipped|missing` a library
 // that is moving or whose folder is missing.
@@ -180,7 +190,8 @@ const editorVideo = params.get('video')
 
 const media = generateMedia(Number.isInteger(mediaCount) && mediaCount >= 0 ? mediaCount : MOCK_MEDIA_COUNT)
 let settings = clone(settingsViewFixture as SettingsView)
-if (settings.config && (theme === 'light' || theme === 'dark' || theme === 'system')) settings.config.ui.theme = theme
+const THEMES: readonly Theme[] = ['auto', 'system-light', 'system-dark', 'captuwured-light', 'captuwured-dark']
+if (settings.config && THEMES.includes(theme as Theme)) settings.config.ui.theme = theme as Theme
 if (settings.config && languageParam) settings.config.ui.language = languageParam
 if (brokenConfig) {
   settings = {
@@ -335,12 +346,122 @@ const IMPORTED: Preset = {
   audio: 'mix_only',
 }
 
+/// The looks: those of the fixture (the built-in ones, then « Moody »);
+/// « Importer… » adds « Night » (once: then its name is taken).
+const looks: LookView[] = clone(looksViewFixture.looks as LookView[])
+const IMPORTED_LOOK: LookView = {
+  name: 'Night',
+  label: 'Night',
+  builtin: false,
+  values: { ...looks[0].values, exposure: -0.5, temperature: 8000 },
+}
+/// The labels of the built-in looks in French, refused as names too.
+const FRENCH_LOOKS = ['neutral', 'vivid', 'cinema', 'cold', 'warm', 'black_and_white'].map((key) =>
+  String((frCatalog as Record<string, string>)[`look.${key}`]).toLowerCase(),
+)
+
+/// Whether `name` is a built-in look's, in any language.
+function isBuiltinLook(name: string): boolean {
+  const lower = name.toLowerCase()
+  return (
+    FRENCH_LOOKS.includes(lower) ||
+    looks.some((l) => l.builtin && (l.name.toLowerCase() === lower || l.label.toLowerCase() === lower))
+  )
+}
+
+/// The overlay images added, by file name: all the same transparent pixel.
+const overlayImages = new Map<string, string>()
+const TINY_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+/// The size of the overlay layer sent (`editor_overlay_put`); `null`: none.
+let overlayLayer: { width: number; height: number } | null = null
+
+/// `(width, height)` of a PNG, read in its header; `null`: not a PNG.
+function pngSize(png: Uint8Array): { width: number; height: number } | null {
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  if (png.length < 24 || signature.some((byte, i) => png[i] !== byte)) return null
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength)
+  return { width: view.getUint32(16), height: view.getUint32(20) }
+}
+
 /// The clip `id`, as `editor_open` and `editor_load` find it.
 function editedClip(id: unknown): MediaItem {
   const item = media.find((m) => m.id === id)
   if (!item) throw "This media is no longer in the library"
   if (item.kind !== 'clip') throw "Only clips can be edited"
   return item
+}
+
+/// The screenshot `id`, as `image_editor_*` find it.
+function editedShot(id: unknown): MediaItem {
+  const item = media.find((m) => m.id === id)
+  if (!item) throw "This media is no longer in the library"
+  if (item.kind !== 'screenshot') throw 'Only screenshots open in the screenshot editor'
+  return item
+}
+
+/// The edit settings saved per screenshot.
+const imageEdits = new Map<number, ImageEditState>()
+
+function shotStamp(item: MediaItem): ImageStamp {
+  return { bytes: item.bytes, mtime_ms: item.mtime_ms, width: item.width ?? 0, height: item.height ?? 0 }
+}
+
+/// The raw screenshot `item`: the look neutral, nothing else.
+function rawImageEdit(item: MediaItem): ImageEditState {
+  return {
+    version: 1,
+    source: shotStamp(item),
+    crop: null,
+    blurs: [],
+    look: clone(looks[0].values),
+    look_name: null,
+    overlays: [],
+    scale: 'original',
+    output: 'png',
+  }
+}
+
+/// `image_output_size`: the crop, then the scale (at least 1 px a side).
+function imageOutputSize(state: ImageEditState): { width: number; height: number } | null {
+  const crop = state.crop ?? { x: 0, y: 0, w: state.source.width, h: state.source.height }
+  if (crop.w <= 0 || crop.h <= 0) return null
+  const factor = { original: 1, half: 1 / 2, third: 1 / 3, quarter: 1 / 4, double: 2 }[state.scale]
+  return { width: Math.max(1, Math.round(crop.w * factor)), height: Math.max(1, Math.round(crop.h * factor)) }
+}
+
+/// A fake screenshot `width`×`height` (a sky, hills, a HUD); with `state`,
+/// its preview: cropped (`viewBox`), the zones blurred, the look roughly
+/// (CSS filter), at most 1 600 px wide.
+function fakeShot(width: number, height: number, state?: ImageEditState): string {
+  const crop = state?.crop ?? { x: 0, y: 0, w: width, h: height }
+  const size = state ? (imageOutputSize(state) ?? { width, height }) : { width, height }
+  const shrink = Math.min(1, 1600 / size.width)
+  const [w, h] = [Math.round(size.width * shrink), Math.round(size.height * shrink)]
+  const u = width / 100
+  const blurs = (state?.blurs ?? [])
+    .map((r, i) => `<clipPath id="z${i}"><rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"/></clipPath>` +
+      `<g clip-path="url(#z${i})" filter="url(#b)"><use href="#scene"/></g>`)
+    .join('')
+  const look = state?.look
+  const filter = look
+    ? `filter:brightness(${2 ** look.exposure}) contrast(${1 + look.contrast}) saturate(${Math.max(0, 1 + look.saturation)})`
+    : ''
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${w}" height="${h}" ` +
+    `viewBox="${crop.x} ${crop.y} ${crop.w} ${crop.h}" preserveAspectRatio="none" style="${filter}">` +
+    `<defs><linearGradient id="sky" y2="1" x2="0"><stop stop-color="#1b2a5a"/><stop offset=".6" stop-color="#c06a3e"/>` +
+    `<stop offset="1" stop-color="#f2b36b"/></linearGradient><filter id="b"><feGaussianBlur stdDeviation="${u * 1.5}"/></filter></defs>` +
+    `<g id="scene"><rect width="${width}" height="${height}" fill="url(#sky)"/>` +
+    `<circle cx="${70 * u}" cy="${height * 0.55}" r="${9 * u}" fill="#ffd9a0"/>` +
+    `<path d="M0 ${height * 0.75} Q ${25 * u} ${height * 0.55} ${50 * u} ${height * 0.72} T ${width} ${height * 0.68} V ${height} H 0 Z" fill="#2b1d2e"/>` +
+    `<rect x="${3 * u}" y="${3 * u}" width="${22 * u}" height="${5 * u}" rx="${u}" fill="#0008"/>` +
+    `<text x="${4.5 * u}" y="${6.6 * u}" font-family="Consolas" font-size="${2.6 * u}" fill="#fff">Player_42  HP 87</text>` +
+    `<rect x="${78 * u}" y="${88 * height / 100}" width="${19 * u}" height="${4 * u}" rx="${u}" fill="#0008"/></g>` +
+    blurs +
+    `</svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
 }
 
 /// The raw clip `item`: the state of the fixture, on its length. With
@@ -413,7 +534,11 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
   if (keptMs(state) < 100) throw 'invalid edit: less than 100 ms kept'
   const container = state.container
   const fastAllowed =
-    (container === 'mp4' || container === 'mkv') && state.format.kind === 'original' && state.format.crop === null
+    (container === 'mp4' || container === 'mkv') &&
+    state.format.kind === 'original' &&
+    state.format.crop === null &&
+    // As the core: overlays change the pictures, which are encoded again.
+    state.overlays.length === 0
   const fast = fastAllowed && state.quality === 'fast'
   const exact = keptRanges(state)
   const kept = exact.map(([from, to]): [number, number] => [fast ? Math.floor(from / 1000) * 1000 : from, to])
@@ -700,7 +825,8 @@ const commands: Record<string, (args: Args) => unknown> = {
     return page
   },
   editor_open: (args) => {
-    const item = editedClip(args.id)
+    const item = media.find((m) => m.id === args.id)
+    if (!item) throw "This media is no longer in the library"
     editorPending = item.id
     navigate('editor')
     emit('editor-load', { id: item.id })
@@ -712,6 +838,9 @@ const commands: Record<string, (args: Args) => unknown> = {
   editor_load: async (args): Promise<EditorView> => {
     // As the app: a `CommandError`, with no code for a plain error.
     let item: MediaItem
+    if (media.find((m) => m.id === args.id)?.kind === 'screenshot') {
+      throw { code: 'editor_image', message: 'This is a screenshot: it opens in the screenshot editor' }
+    }
     try {
       item = editedClip(args.id)
     } catch (message) {
@@ -758,12 +887,25 @@ const commands: Record<string, (args: Args) => unknown> = {
     return editorViewFixture.source_url.replace(/source$/, 'proxy.mp4')
   },
   editor_export: (args) => {
-    const item = editedClip(args.id)
-    const name = String(args.name).replace(/[<>:"/\\|?*]/g, '').trim()
-    if (!name || /^[. ]*$/.test(name)) throw "This name isn't valid"
-    if (exporting) throw 'An export is already running'
+    // As the app: a `CommandError`, with no code for a plain error.
+    const refused = (message: unknown) => ({ code: null, message: String(message) })
+    let item: MediaItem
+    let plan: ExportPlan
     const state = args.state as EditState
-    fakePlan(item, state, String(args.preset))
+    try {
+      item = editedClip(args.id)
+      plan = fakePlan(item, state, String(args.preset))
+    } catch (message) {
+      throw refused(message)
+    }
+    const name = String(args.name).replace(/[<>:"/\\|?*]/g, '').trim()
+    if (!name || /^[. ]*$/.test(name)) throw refused("This name isn't valid")
+    if (exporting) throw refused('An export is already running')
+    // The layer drawn before the crop, the format or the preset changed.
+    const layerFits = overlayLayer?.width === plan.width && overlayLayer?.height === plan.height
+    if (plan.has_video && state.overlays.length > 0 && !layerFits) {
+      throw { code: 'overlay_size', message: "The overlay layer doesn't fit the size of the copy any more" }
+    }
     // As the app: ` (2)`… when the name is taken in the folder of the clip.
     const folder = item.path.slice(0, item.path.lastIndexOf('\\') + 1).toLowerCase()
     // The copies outside the library (MKV, WebM, GIF, M4A) are kept here.
@@ -782,6 +924,132 @@ const commands: Record<string, (args: Args) => unknown> = {
     if (!status.buffer) return
     status.buffer = null
     emit('engine-status', status)
+  },
+  editor_overlay_put: (args) => {
+    const png = args as unknown as Uint8Array
+    if (png.length === 0) {
+      overlayLayer = null
+      return
+    }
+    const refused = (message: string) => ({ code: null, message })
+    if (png.length > 64 * 1024 * 1024) throw refused('The overlay layer is too large (64 MiB at most)')
+    const size = pngSize(png)
+    if (!size) throw refused("The overlay layer isn't a valid PNG")
+    overlayLayer = size
+  },
+  image_editor_load: async (args): Promise<ImageEditorView> => {
+    let item: MediaItem
+    try {
+      item = editedShot(args.id)
+    } catch (message) {
+      throw { code: null, message: String(message) }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const stamp = shotStamp(item)
+    return {
+      id: item.id,
+      name: item.name,
+      width: stamp.width,
+      height: stamp.height,
+      url: fakeShot(stamp.width, stamp.height),
+      state: clone(imageEdits.get(item.id) ?? rawImageEdit(item)),
+      looks: clone(looks),
+      game: item.game,
+      taken_at: item.taken_at,
+      warning: null,
+    }
+  },
+  image_editor_save: (args) => {
+    const item = editedShot(args.id)
+    const state = args.state as ImageEditState
+    if (state.blurs.length > 16) throw `invalid edit: ${state.blurs.length} blur zones, at most 16`
+    imageEdits.set(item.id, { ...clone(state), source: shotStamp(item) })
+  },
+  image_editor_reset: (args): ImageEditState => {
+    const item = editedShot(args.id)
+    imageEdits.delete(item.id)
+    return rawImageEdit(item)
+  },
+  image_editor_preview: async (args): Promise<string> => {
+    const item = editedShot(args.id)
+    const state = args.state as ImageEditState
+    const size = imageOutputSize(state)
+    if (!size) throw { code: null, message: 'invalid edit' }
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    return fakeShot(item.width ?? 0, item.height ?? 0, state)
+  },
+  image_editor_export: async (args): Promise<MediaItem | string> => {
+    const refused = (message: string, code: string | null = null) => ({ code, message })
+    const item = editedShot(args.id)
+    const state = args.state as ImageEditState
+    const size = imageOutputSize(state)
+    if (!size) throw refused('invalid edit')
+    if (Math.max(size.width, size.height) > 16384) {
+      throw refused(`The copy would be ${size.width} × ${size.height} pixels: at most 16384 a side`, 'image_too_large')
+    }
+    const layerFits = overlayLayer?.width === size.width && overlayLayer?.height === size.height
+    if (state.overlays.length > 0 && !layerFits) {
+      throw refused("The overlay layer doesn't fit the size of the copy any more", 'overlay_size')
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const folder = item.path.slice(0, item.path.lastIndexOf('\\') + 1)
+    const stem = item.name.replace(/\.[^.]*$/, '')
+    const ext = state.output === 'jpeg' ? 'jpg' : state.output
+    const taken = (name: string) =>
+      [...media.map((m) => m.path), ...unindexed].some((p) => p.toLowerCase() === `${folder}${name}`.toLowerCase())
+    let name = `${stem} (edited).${ext}`
+    for (let n = 2; taken(name); n++) name = `${stem} (edited) (${n}).${ext}`
+    const path = folder + name
+    if (state.output !== 'png') {
+      unindexed.push(path)
+      return path
+    }
+    const id = media.reduce((max, m) => Math.max(max, m.id), 0) + 1
+    const copy: MediaItem = { ...item, id, name, path, width: size.width, height: size.height, upload_status: 'none', share_url: null }
+    media.unshift(copy)
+    emit('library-changed', { added: [copy], updated: [], removed: [], reset: false, root_missing: null })
+    return clone(copy)
+  },
+  looks_list: (): LooksView => ({ looks: clone(looks) }),
+  look_save: (args): LookView => {
+    const name = String(args.name).trim()
+    const refused = (why: string) => ({ code: null, message: `The look wasn't saved: ${why}` })
+    if (!name) throw refused('the name is empty')
+    if (isBuiltinLook(name)) throw refused(`the name “${name}” is that of a built-in look`)
+    if (looks.some((l) => l.name.toLowerCase() === name.toLowerCase())) throw refused(`the name “${name}” is already taken`)
+    const look: LookView = { name, label: name, builtin: false, values: clone(args.values as LookValues) }
+    looks.push(look)
+    return look
+  },
+  look_import: (): LookView => {
+    if (looks.some((l) => l.name.toLowerCase() === IMPORTED_LOOK.name.toLowerCase())) {
+      throw { code: null, message: `The look wasn't imported: the name “${IMPORTED_LOOK.name}” is already taken` }
+    }
+    looks.push(clone(IMPORTED_LOOK))
+    return clone(IMPORTED_LOOK)
+  },
+  look_delete: (args) => {
+    const name = String(args.name).trim()
+    const refused = (why: string) => ({ code: null, message: `The look wasn't deleted: ${why}` })
+    if (isBuiltinLook(name)) throw refused(`the name “${name}” is that of a built-in look`)
+    const at = looks.findIndex((l) => !l.builtin && l.name.toLowerCase() === name.toLowerCase())
+    if (at < 0) throw refused(`no look is named “${name}”`)
+    looks.splice(at, 1)
+  },
+  overlay_image_add: (): OverlayImage => {
+    let file = 'logo.png'
+    for (let n = 2; overlayImages.has(file); n++) file = `logo (${n}).png`
+    overlayImages.set(file, TINY_PNG)
+    return { file, data_url: TINY_PNG }
+  },
+  overlay_image_read: (args): string => {
+    const file = String(args.file)
+    // As the app: a `CommandError`, with no code.
+    const refused = (message: string) => ({ code: null, message })
+    if (!file || /[/\\:]/.test(file) || file.includes('..')) throw refused(`“${file}” isn't the name of an overlay image`)
+    const url = overlayImages.get(file)
+    if (!url) throw refused("The image can't be read: file not found")
+    return url
   },
   library_show: (args) => {
     const item = media.find((m) => m.id === args.id)
@@ -1180,10 +1448,11 @@ function mockThumbUrl(item: MediaItem): string {
 }
 
 export const mockBackend: Backend = {
-  async invoke<T>(command: string, args: Args = {}): Promise<T> {
+  async invoke<T>(command: string, args: InvokeArgs = {}): Promise<T> {
     const run = commands[command]
     if (!run) throw `Unknown command of the fake backend: ${command}`
-    return clone(await run(args)) as T
+    // A raw body (`editor_overlay_put`) comes as it is.
+    return clone(await run(args as Args)) as T
   },
   async listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten> {
     const set = listeners.get(event) ?? new Set()

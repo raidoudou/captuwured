@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use clipper_core::audio::AacEncoder;
 use clipper_edit::{
-    AudioMode, Container, EditError, EditState, ExportPlan, FormatKind, Quality, SourceInfo,
-    SourceStamp, Writer, analyze, builtin_preset, export, plan_export,
+    AudioMode, Container, EditError, EditState, ExportPlan, FormatKind, PieceSpeed, Quality,
+    SourceInfo, SourceStamp, Writer, analyze, builtin_preset, export, plan_export,
 };
 use common::{ClipSpec, ffprobe, is_faststart, make_clip, tmp};
 use ffmpeg_next::{Packet, Rational, codec};
@@ -501,6 +501,293 @@ fn a_hevc_clip_is_copied_with_its_tag() {
         probe.duration_s
     );
     assert_eq!(decode_errors(&copy), "");
+}
+
+/// Exports `state` of the clip at `source` as its sound alone (an M4A):
+/// what a precise export makes of the sound (fades, speeds), without the
+/// pictures and so without a GPU.
+fn run_sound(source: &Path, state: &EditState) -> (ExportPlan, PathBuf) {
+    let info = analyze(source).unwrap();
+    let mut state = state.clone();
+    state.container = Container::M4a;
+    let stem = source.file_stem().unwrap().to_str().unwrap();
+    let plan = plan_export(
+        &state,
+        &info,
+        &builtin_preset(FormatKind::Original),
+        stem,
+        "edited",
+    )
+    .unwrap();
+    assert!(!plan.has_video);
+    let cancel = AtomicBool::new(false);
+    let mut steps: Vec<f32> = Vec::new();
+    let copy = export(
+        source,
+        &info,
+        &plan,
+        source.parent().unwrap(),
+        &cancel,
+        &mut |p| steps.push(p),
+    )
+    .unwrap();
+    assert_eq!(steps.first(), Some(&0.0));
+    assert_eq!(steps.last(), Some(&1.0));
+    assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+    (plan, copy)
+}
+
+/// Integrated loudness, in LUFS, of the audio track `track` of the file at
+/// `path`, measured by the `ffmpeg` of the `PATH` (`ebur128`).
+fn loudness(path: &Path, track: usize) -> f64 {
+    let out = Command::new("ffmpeg")
+        .args(["-hide_banner", "-nostats", "-i"])
+        .arg(path)
+        .args(["-map", &format!("0:a:{track}")])
+        .args(["-af", "ebur128", "-f", "null", "-"])
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "ffmpeg could not measure: {text}");
+    // The summary, at the end: `    I:         -14.0 LUFS`.
+    let summary = text.rsplit("Integrated loudness:").next().unwrap();
+    summary
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("I:")?.trim().strip_suffix("LUFS"))
+        .and_then(|lufs| lufs.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no integrated loudness in: {text}"))
+}
+
+/// Frequency, in Hz, of the tone in `samples` (48 kHz), from the number of
+/// times it crosses zero.
+fn pitch(samples: &[f32]) -> f64 {
+    let crossings = samples
+        .windows(2)
+        .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
+        .count();
+    crossings as f64 / 2.0 / (samples.len() as f64 / 48_000.0)
+}
+
+/// −60 dBFS.
+const SILENT: f32 = 0.001;
+
+/// Fades of 500 ms: every track of the copy is silent in its first and its
+/// last 5 ms, and rises and falls between them.
+#[test]
+fn fades_start_and_end_silent() {
+    let source = clip("fades");
+    let info = analyze(&source).unwrap();
+    let mut state = cuts(&info);
+    state.fade_in_ms = 500;
+    state.fade_out_ms = 500;
+    let (plan, copy) = run_sound(&source, &state);
+    assert_eq!((plan.fade_in_ms, plan.fade_out_ms), (500, 500));
+    assert_eq!(plan.duration_ms, 4_400);
+    assert_eq!(plan.audio.len(), 4);
+    for (track, level) in [(0, 0.5f32), (1, 0.5), (2, 0.0), (3, 0.5)] {
+        let samples = decode_track(&copy, track);
+        let len = samples.len();
+        assert!((len as i64 - 211_200).abs() <= 480, "{len} samples");
+        let (first, last) = (peak(&samples[..240]), peak(&samples[len - 240..]));
+        assert!(first < SILENT, "track {track} starts at {first}");
+        assert!(last < SILENT, "track {track} ends at {last}");
+        // Half-way through each fade, about half the level; between the
+        // fades, all of it.
+        let around = |at: usize| peak(&samples[at - 240..at + 240]);
+        for (what, high, wanted) in [
+            ("in the fade in", around(12_000), level / 2.0),
+            ("between the fades", peak(&samples[24_000..len - 24_480]), level),
+            ("in the fade out", around(211_200 - 12_000), level / 2.0),
+        ] {
+            assert!(
+                (high - wanted).abs() <= 0.06,
+                "track {track} peaks at {high} {what}"
+            );
+        }
+        // The sound only rises in the fade in, and only falls in the fade
+        // out: each 50 ms is louder (quieter) than the one before.
+        if level > 0.0 {
+            let steps: Vec<f32> = samples[..24_000].chunks(2_400).map(peak).collect();
+            assert!(steps.windows(2).all(|w| w[0] < w[1]), "{steps:?}");
+            let steps: Vec<f32> = samples[211_200 - 24_000..211_200]
+                .chunks(2_400)
+                .map(peak)
+                .collect();
+            assert!(steps.windows(2).all(|w| w[0] > w[1]), "{steps:?}");
+        }
+    }
+
+    // Without fades, the copy starts and ends with its sound.
+    let (_, plain) = run_sound(&source, &cuts(&info));
+    let samples = decode_track(&plain, 1);
+    assert!(peak(&samples[..240]) > 0.3 && peak(&samples[samples.len() - 2_400..]) > 0.3);
+}
+
+/// A tone at −30 LUFS, normalised: −14 LUFS, every track with the gain of
+/// the Mix.
+#[test]
+fn normalisation_reaches_minus_14_lufs() {
+    let source = tmp("loudness").join(format!("{STEM}.mp4"));
+    // 1 kHz at −30 dBFS in both channels is −30 LUFS.
+    make_clip(
+        &source,
+        &ClipSpec {
+            seconds: 4,
+            tracks: vec![("Mix", 1000.0), ("Jeu", 220.0)],
+            peak: 0.0316,
+            ..ClipSpec::default()
+        },
+    );
+    let before = loudness(&source, 0);
+    assert!((before + 30.0).abs() <= 0.5, "the source is at {before} LUFS");
+    let info = analyze(&source).unwrap();
+    let mut state = raw(&info);
+
+    // Not asked for: the sound keeps its level.
+    let plain = run(&source, &state).unwrap();
+    let kept = loudness(&plain, 0);
+    assert!((kept + 30.0).abs() <= 0.5, "the copy is at {kept} LUFS");
+
+    state.normalize = true;
+    let plan = plan(&state, &info, &source);
+    assert!(plan.normalize);
+    let cancel = AtomicBool::new(false);
+    let mut steps: Vec<f32> = Vec::new();
+    let dir = source.parent().unwrap();
+    let copy = export(&source, &info, &plan, dir, &cancel, &mut |p| steps.push(p)).unwrap();
+    let after = loudness(&copy, 0);
+    assert!((after + 14.0).abs() <= 1.0, "the copy is at {after} LUFS");
+    // The gain of the Mix (16 dB) on the other track too.
+    let game = tone(&decode_track(&copy, 1), 220.0);
+    assert!((0.18..=0.22).contains(&game), "220 Hz at {game}");
+    assert_eq!(decode_errors(&copy), "");
+    // The measure then the rendering: the progress never goes back.
+    assert_eq!(steps.first(), Some(&0.0));
+    assert_eq!(steps.last(), Some(&1.0));
+    assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+
+    // A loud clip is turned down, to a true peak of −1 dBTP at most: full
+    // scale tones (−0.1 LUFS) end at −14 LUFS.
+    let loud = tmp("loud").join(format!("{STEM}.mp4"));
+    make_clip(
+        &loud,
+        &ClipSpec {
+            seconds: 4,
+            tracks: vec![("Mix", 1000.0)],
+            peak: 0.98,
+            ..ClipSpec::default()
+        },
+    );
+    let info = analyze(&loud).unwrap();
+    let mut state = raw(&info);
+    state.normalize = true;
+    let copy = run(&loud, &state).unwrap();
+    let after = loudness(&copy, 0);
+    assert!((after + 14.0).abs() <= 1.0, "the copy is at {after} LUFS");
+}
+
+/// Nothing to measure: no gain, and a copy all the same.
+#[test]
+fn a_silent_clip_normalised_exports_silence() {
+    let source = tmp("silence").join(format!("{STEM}.mp4"));
+    make_clip(
+        &source,
+        &ClipSpec {
+            seconds: 3,
+            tracks: vec![("Mix", 0.0), ("Jeu", 0.0), ("Micro", 0.0)],
+            ..ClipSpec::default()
+        },
+    );
+    let info = analyze(&source).unwrap();
+    let mut state = raw(&info);
+    state.normalize = true;
+    let plan = plan(&state, &info, &source);
+    assert!(plan.normalize);
+    let copy = run(&source, &state).unwrap();
+    let probe = ffprobe(&copy);
+    assert_eq!(probe.streams.len(), 1 + plan.audio.len());
+    assert!((probe.duration_s - 3.0).abs() <= 0.05, "{probe:?}");
+    for track in 0..plan.audio.len() {
+        let samples = decode_track(&copy, track);
+        assert!(samples.len() > 140_000, "{}", samples.len());
+        assert!(samples.iter().all(|s| s.is_finite()));
+        assert!(peak(&samples) < SILENT, "track {track}: {}", peak(&samples));
+    }
+    assert_eq!(decode_errors(&copy), "");
+
+    // Nearly silent (−86 dBFS, under the −70 LUFS of the measure): left as
+    // it is, not turned up by 20 dB.
+    let faint = tmp("faint").join(format!("{STEM}.mp4"));
+    make_clip(
+        &faint,
+        &ClipSpec {
+            seconds: 3,
+            tracks: vec![("Mix", 1000.0)],
+            peak: 0.00005,
+            ..ClipSpec::default()
+        },
+    );
+    let info = analyze(&faint).unwrap();
+    let mut state = raw(&info);
+    state.normalize = true;
+    let copy = run(&faint, &state).unwrap();
+    let high = peak(&decode_track(&copy, 0));
+    assert!(high < 0.0002, "the faint clip peaks at {high}");
+}
+
+/// A piece played faster or slower lasts less or more, at the same pitch.
+#[test]
+fn speed_keeps_the_pitch() {
+    let source = tmp("speed").join(format!("{STEM}.mp4"));
+    make_clip(
+        &source,
+        &ClipSpec {
+            seconds: 4,
+            tracks: vec![("Mix", 1000.0)],
+            ..ClipSpec::default()
+        },
+    );
+    let info = analyze(&source).unwrap();
+    let speed = |start_ms, speed| PieceSpeed { start_ms, speed };
+
+    // Twice as fast: half as long.
+    let mut state = raw(&info);
+    state.end_ms = 4_000;
+    state.speeds = vec![speed(0, 2.0)];
+    let (plan, copy) = run_sound(&source, &state);
+    assert_eq!(plan.speeds, [2.0]);
+    assert_eq!(plan.duration_ms, 2_000);
+    let probe = ffprobe(&copy);
+    assert!((probe.duration_s - 2.0).abs() <= 0.03, "{probe:?}");
+    let samples = decode_track(&copy, 0);
+    assert!(
+        (samples.len() as i64 - 96_000).abs() <= 480,
+        "{}",
+        samples.len()
+    );
+    let middle = &samples[9_600..86_400];
+    assert!((pitch(middle) - 1000.0).abs() <= 20.0, "{} Hz", pitch(middle));
+    assert!((peak(middle) - 0.5).abs() <= 0.1, "peaks at {}", peak(middle));
+    assert_eq!(decode_errors(&copy), "");
+
+    // 2 s four times as fast, then 2 s four times as slow (both in two
+    // steps of `atempo`): 0.5 s then 8 s.
+    state.splits_ms = vec![2_000];
+    state.speeds = vec![speed(0, 4.0), speed(2_000, 0.25)];
+    let (plan, copy) = run_sound(&source, &state);
+    assert_eq!(plan.speeds, [4.0, 0.25]);
+    assert_eq!(plan.duration_ms, 8_500);
+    let samples = decode_track(&copy, 0);
+    assert!(
+        (samples.len() as i64 - 408_000).abs() <= 480,
+        "{}",
+        samples.len()
+    );
+    for (from, to) in [(4_800, 19_200), (33_600, 398_400)] {
+        let part = &samples[from..to];
+        assert!((pitch(part) - 1000.0).abs() <= 20.0, "{} Hz", pitch(part));
+        assert!((peak(part) - 0.5).abs() <= 0.1, "peaks at {}", peak(part));
+    }
 }
 
 /// `(type, codec, title, default)` of each stream of the file at `path`.

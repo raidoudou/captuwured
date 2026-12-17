@@ -1,0 +1,710 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+
+  import { History } from '../editor/edit'
+  import { refusal } from '../editor/exporting'
+  import { aspectCrop } from '../editor/frame'
+  import FrameOverlay from '../editor/FrameOverlay.svelte'
+  import { editorKey } from '../editor/keys'
+  import { leaving } from '../editor/leaving'
+  import LookPanel from '../editor/LookPanel.svelte'
+  import OverlayLayer from '../editor/OverlayLayer.svelte'
+  import OverlayPanel from '../editor/OverlayPanel.svelte'
+  import {
+    addOverlay,
+    captureDate,
+    imagedLayer,
+    loadImage,
+    newImage,
+    replaceOverlay,
+    withLayer,
+    type OverlayEnv,
+  } from '../editor/overlays'
+  import {
+    EDITOR_OVERTAKEN,
+    editorOverlayPut,
+    errorCode,
+    errorText,
+    IMAGE_TOO_LARGE,
+    imageEditorExport,
+    imageEditorLoad,
+    imageEditorPreview,
+    imageEditorReset,
+    imageEditorSave,
+    libraryRevealPath,
+    libraryShow,
+    lookDelete,
+    lookImport,
+    looksList,
+    lookSave,
+    overlayImageAdd,
+    overlayImageRead,
+  } from '../lib/api'
+  import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n.svelte'
+  import Notices, { type Notice } from '../lib/Notices.svelte'
+  import Select from '../lib/Select.svelte'
+  import type { ImageEditorView, ImageEditState, LookView, MediaItem, Overlay, Rect } from '../lib/types'
+  import BlurZones from './BlurZones.svelte'
+  import {
+    addBlur,
+    canBlur,
+    IMAGE_OUTPUTS,
+    IMAGE_SCALES,
+    maxSide,
+    outputSize,
+    PreviewQueue,
+    removeBlur,
+    saveBeforeLeave,
+    SaveQueue,
+    setCrop,
+    setImageLook,
+    setOutput,
+    setScale,
+    tooLarge,
+  } from './imageEdit'
+  import ImageToolbar from './ImageToolbar.svelte'
+
+  // The screenshot editor, in the frame of the clip editor: the toolbar, the
+  // exact preview of the copy (made by the core, asked 200 ms after the last
+  // change), the crop frame, the blur zones and the overlays drawn over it,
+  // the look and overlays panels at its side, and the export bar (size,
+  // file, « Export »). Every change goes through `commit`: kept for Undo /
+  // Redo and saved (`image_editor_save`, in order). Mounted for one
+  // screenshot (`{#key}` of the page).
+  let {
+    id,
+    onname,
+    onclose,
+  }: {
+    id: number
+    /// The name of the screenshot, once loaded (for the title bar).
+    onname: (name: string) => void
+    onclose: () => void
+  } = $props()
+
+  /// Steps of the same key closer than this make one change.
+  const MERGE_MS = 1000
+
+  let view = $state.raw<ImageEditorView | null>(null)
+  let edit = $state.raw<ImageEditState | null>(null)
+  let loadError = $state<string | null>(null)
+  let saveError = $state<string | null>(null)
+  let actionError = $state<string | null>(null)
+  let previewError = $state<string | null>(null)
+  let gone = false
+
+  const history = new History<ImageEditState | null>(null)
+  let canUndo = $state(false)
+  let canRedo = $state(false)
+  let lastStep: { key: string; at: number } | null = null
+  const saves = new SaveQueue(
+    (state) => imageEditorSave(id, state),
+    (error) => {
+      if (!gone) saveError = error
+    },
+  )
+
+  /// The exact preview shown (`null` until the first one).
+  let previewUrl = $state<string | null>(null)
+  let previewing = $state(false)
+  const queue = new PreviewQueue(
+    (state) => {
+      previewing = true
+      return imageEditorPreview(id, state)
+    },
+    (url) => {
+      previewing = false
+      previewUrl = url
+      previewError = null
+    },
+    (e) => {
+      previewing = false
+      previewError = refusal(t('image_editor.error.preview'), e)
+    },
+  )
+
+  /// « Crop… » open: the crop being drawn, its proportions. « Blur a zone »
+  /// open.
+  let draft = $state.raw<Rect | null>(null)
+  let ratio = $state<number | null>(null)
+  let blurring = $state(false)
+  let whole = $derived(draft !== null || blurring)
+
+  let lookOpen = $state(false)
+  let looks = $state.raw<LookView[]>([])
+  let overlayOpen = $state(false)
+  let overlayChosen = $state<number | null>(null)
+  let images = $state.raw(new Map<string, HTMLImageElement>())
+  const asked = new Set<string>()
+  let overlayEnv = $derived<OverlayEnv>({
+    game: view?.game ?? '',
+    date: captureDate(view?.taken_at ?? ''),
+    images,
+  })
+  let chosenOverlay = $derived(overlayChosen !== null && edit && overlayChosen < edit.overlays.length ? overlayChosen : null)
+
+  /// The export going on, and the copy written (a media of the library for
+  /// a PNG, else its path).
+  let exporting = $state(false)
+  let written = $state.raw<{ item: MediaItem | null; path: string } | null>(null)
+
+  let size = $derived(edit ? outputSize(edit) : null)
+  let large = $derived(!!edit && tooLarge(edit))
+
+  /// The stage, and the box of the picture in it (`contain`): the whole
+  /// screenshot while cropping or blurring, else the copy.
+  let stageWidth = $state(0)
+  let stageHeight = $state(0)
+  let box = $derived.by(() => {
+    const w = whole ? (view?.width ?? 0) : (size?.width ?? 0)
+    const h = whole ? (view?.height ?? 0) : (size?.height ?? 0)
+    if (!w || !h || !stageWidth || !stageHeight) return { width: 0, height: 0 }
+    const scale = Math.min(stageWidth / w, stageHeight / h)
+    return { width: Math.round(w * scale), height: Math.round(h * scale) }
+  })
+
+  let notices = $derived.by(() => {
+    const list: Notice[] = []
+    if (view?.warning) list.push({ key: 'warning', tone: 'info', text: view.warning })
+    if (saveError) {
+      list.push({ key: 'save', tone: 'danger', title: t('editor.error.save'), detail: saveError, dismiss: () => (saveError = null) })
+    }
+    if (previewError) list.push({ key: 'preview', tone: 'danger', text: previewError, dismiss: () => (previewError = null) })
+    if (actionError) list.push({ key: 'action', tone: 'danger', text: actionError, dismiss: () => (actionError = null) })
+    return list
+  })
+
+  // The preview follows the edit.
+  $effect(() => {
+    if (edit) queue.change(edit)
+  })
+
+  function syncHistory(): void {
+    canUndo = history.canUndo
+    canRedo = history.canRedo
+  }
+
+  /// The save to come sent now; resolves once every save is answered (the
+  /// page saves the last change before the session closes).
+  export function flush(): Promise<void> {
+    return saves.flush()
+  }
+
+  /// A change made: kept for Undo / Redo, saved. `next === edit` does
+  /// nothing; `merge`: the steps of one key close together make one change.
+  function commit(next: ImageEditState, merge?: string): void {
+    if (!edit || next === edit) return
+    const now = Date.now()
+    if (merge && lastStep?.key === merge && now - lastStep.at < MERGE_MS && history.canUndo) history.replace(next)
+    else history.push(next)
+    lastStep = merge ? { key: merge, at: now } : null
+    edit = next
+    written = null
+    syncHistory()
+    if (merge) saves.soon(next)
+    else saves.save(next)
+  }
+
+  function travel(next: ImageEditState | null): void {
+    lastStep = null
+    draft = null
+    edit = next
+    written = null
+    syncHistory()
+    if (next) saves.save(next)
+  }
+
+  const undo = () => history.canUndo && travel(history.undo())
+  const redo = () => history.canRedo && travel(history.redo())
+
+  // Crop.
+
+  const wholeRect = (): Rect => ({ x: 0, y: 0, w: view?.width ?? 0, h: view?.height ?? 0 })
+
+  function openCrop(): void {
+    if (!edit) return
+    blurring = false
+    ratio = null
+    draft = edit.crop ?? wholeRect()
+  }
+
+  function chooseRatio(r: number | null): void {
+    ratio = r
+    if (r && draft) draft = aspectCrop(draft, r)
+  }
+
+  function applyCrop(): void {
+    if (!edit || !draft) return
+    const crop = draft
+    draft = null
+    commit(setCrop(edit, crop))
+  }
+
+  // Looks.
+
+  async function readLooks(): Promise<void> {
+    try {
+      looks = (await looksList()).looks
+    } catch (e) {
+      actionError = refusal(t('editor.look.error.list'), e)
+    }
+  }
+
+  async function saveLook(name: string): Promise<void> {
+    if (!edit) return
+    const values = edit.look
+    const saved = await lookSave(name, values)
+    await readLooks()
+    if (edit && JSON.stringify(edit.look) === JSON.stringify(values)) commit(setImageLook(edit, values, saved.name))
+  }
+
+  async function importLook(): Promise<void> {
+    if (await lookImport()) await readLooks()
+  }
+
+  async function deleteLook(name: string): Promise<void> {
+    await lookDelete(name)
+    await readLooks()
+  }
+
+  // Overlays.
+
+  async function loadOverlayImage(file: string): Promise<HTMLImageElement> {
+    const have = images.get(file)
+    if (have) return have
+    const image = await loadImage(await overlayImageRead(file))
+    images = new Map(images).set(file, image)
+    return image
+  }
+
+  $effect(() => {
+    for (const overlay of edit?.overlays ?? []) {
+      if (overlay.content.kind !== 'image' || asked.has(overlay.content.file)) continue
+      const file = overlay.content.file
+      asked.add(file)
+      loadOverlayImage(file).catch((e) => (actionError = refusal(t('editor.overlay.error.read', { file }), e)))
+    }
+  })
+
+  async function addLogo(): Promise<void> {
+    const added = await overlayImageAdd()
+    if (!added || !edit) return
+    const image = await loadImage(added.data_url)
+    images = new Map(images).set(added.file, image)
+    asked.add(added.file)
+    const next = addOverlay(edit, newImage(added.file))
+    if (next === edit) return
+    commit(next)
+    overlayChosen = next.overlays.length - 1
+  }
+
+  function placeOverlay(index: number, overlay: Overlay, merge?: string): void {
+    if (edit) commit(replaceOverlay(edit, index, overlay), merge)
+  }
+
+  // Reset, export.
+
+  async function resetAll(): Promise<void> {
+    if (!edit) return
+    actionError = null
+    try {
+      await flush()
+      const raw = await imageEditorReset(id)
+      if (gone || !edit) return
+      // Kept in the history: Undo brings the settings back.
+      history.push(raw)
+      travel(raw)
+      saveError = null
+    } catch (e) {
+      actionError = refusal(t('editor.error.reset'), e)
+    }
+  }
+
+  async function exportCopy(): Promise<void> {
+    if (!edit || exporting) return
+    const state = edit
+    exporting = true
+    actionError = null
+    written = null
+    try {
+      const run = () => imageEditorExport(id, state)
+      // With overlays, their layer is drawn at the size of the copy and
+      // sent first; drawn again if the app finds it stale (`overlay_size`).
+      const copy =
+        state.overlays.length === 0
+          ? await run()
+          : await withLayer({
+              size: async () => ({ ...outputSize(state), has_video: true }),
+              draw: (width, height) => imagedLayer(state.overlays, width, height, loadOverlayImage, () => overlayEnv),
+              put: editorOverlayPut,
+              run,
+            })
+      if (gone) return
+      written = typeof copy === 'string' ? { item: null, path: copy } : { item: copy, path: copy.path }
+    } catch (e) {
+      if (gone) return
+      actionError =
+        errorCode(e) === IMAGE_TOO_LARGE ? errorText(e) : refusal(t('image_editor.error.export'), e)
+    } finally {
+      exporting = false
+    }
+  }
+
+  const fileName = (path: string) => path.slice(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
+
+  // Keyboard: Undo / Redo; Escape leaves « Crop… » and « Blur a zone ».
+
+  function onKey(event: KeyboardEvent): void {
+    if (event.defaultPrevented || !edit) return
+    if (document.querySelector('dialog:modal')) return
+    if ((draft || blurring) && event.key === 'Escape') {
+      event.preventDefault()
+      draft = null
+      blurring = false
+      return
+    }
+    const command = editorKey(event)
+    if (command !== 'undo' && command !== 'redo') return
+    event.preventDefault()
+    if (command === 'undo') undo()
+    else redo()
+  }
+
+  onMount(() => {
+    void (async () => {
+      try {
+        const loaded = await imageEditorLoad(id)
+        if (gone) return
+        view = loaded
+        looks = loaded.looks
+        edit = loaded.state
+        history.reset(loaded.state)
+        syncHistory()
+        onname(loaded.name)
+      } catch (e) {
+        // Another media was asked meanwhile: its load is the one that counts.
+        if (gone || errorCode(e) === EDITOR_OVERTAKEN) return
+        loadError = errorText(e)
+      }
+    })()
+    const leave = () => void flush()
+    window.addEventListener('pagehide', leave)
+    return () => {
+      gone = true
+      queue.dispose()
+      window.removeEventListener('pagehide', leave)
+      // The last change saved before the page closes the session: by then
+      // the page no longer reaches this component (`bind:this` is cleared).
+      saveBeforeLeave(saves, leaving)
+    }
+  })
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+{#if view && edit}
+  {@const shown = view}
+  {@const state = edit}
+  <div class="body">
+    <ImageToolbar
+      cropping={draft !== null}
+      {blurring}
+      {ratio}
+      {canUndo}
+      {canRedo}
+      {lookOpen}
+      {overlayOpen}
+      oncrop={openCrop}
+      onratio={chooseRatio}
+      onwhole={() => {
+        ratio = null
+        draft = wholeRect()
+      }}
+      oncropcancel={() => (draft = null)}
+      oncropapply={applyCrop}
+      onblur={() => {
+        draft = null
+        blurring = !blurring
+      }}
+      onundo={undo}
+      onredo={redo}
+      onreset={() => void resetAll()}
+      {onclose}
+      onlook={() => {
+        lookOpen = !lookOpen
+        if (lookOpen) {
+          overlayOpen = false
+          void readLooks()
+        }
+      }}
+      onoverlay={() => {
+        overlayOpen = !overlayOpen
+        if (overlayOpen) lookOpen = false
+      }}
+    />
+
+    {#if notices.length > 0}<div class="notices"><Notices {notices} /></div>{/if}
+
+    <div class="view">
+      <div class="stage" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
+        {#if box.width > 0}
+          <div class="pic" style:width="{box.width}px" style:height="{box.height}px">
+            {#if whole}
+              <img src={shown.url} alt={shown.name} width={box.width} height={box.height} draggable="false" />
+              {#if draft}
+                <div class="layer">
+                  <FrameOverlay
+                    width={box.width}
+                    height={box.height}
+                    format={{ kind: 'original', crop: state.crop }}
+                    source={{ width: shown.width, height: shown.height }}
+                    {draft}
+                    {ratio}
+                    oncenter={() => {}}
+                    ondraft={(crop) => (draft = crop)}
+                  />
+                </div>
+              {:else}
+                <div class="layer">
+                  <BlurZones
+                    width={box.width}
+                    height={box.height}
+                    source={{ width: shown.width, height: shown.height }}
+                    zones={state.blurs}
+                    crop={state.crop}
+                    full={!canBlur(state)}
+                    onadd={(zone) => edit && commit(addBlur(edit, zone))}
+                    onremove={(i) => edit && commit(removeBlur(edit, i))}
+                  />
+                </div>
+              {/if}
+            {:else}
+              {#if previewUrl}
+                <img src={previewUrl} alt={shown.name} width={box.width} height={box.height} draggable="false" />
+              {/if}
+              {#if state.overlays.length > 0}
+                <div class="layer">
+                  <OverlayLayer
+                    frame={{ x: 0, y: 0, w: box.width, h: box.height }}
+                    overlays={state.overlays}
+                    env={overlayEnv}
+                    selected={chosenOverlay}
+                    onselect={(i) => {
+                      overlayChosen = i
+                      overlayOpen = true
+                      lookOpen = false
+                    }}
+                    onplace={placeOverlay}
+                  />
+                </div>
+              {/if}
+            {/if}
+          </div>
+        {/if}
+        {#if !whole && (previewing || !previewUrl)}
+          <span class="tag" role="status">{t('image_editor.previewing')}</span>
+        {/if}
+      </div>
+      {#if lookOpen}
+        <LookPanel
+          values={state.look}
+          lookName={state.look_name}
+          {looks}
+          onchange={(values, name, merge) => edit && commit(setImageLook(edit, values, name), merge)}
+          onsave={saveLook}
+          onimport={importLook}
+          ondelete={deleteLook}
+        />
+      {/if}
+      {#if overlayOpen}
+        <OverlayPanel
+          edit={state}
+          selected={chosenOverlay}
+          onselect={(i) => (overlayChosen = i)}
+          oncommit={(next, merge) => commit(next, merge)}
+          onaddlogo={addLogo}
+        />
+      {/if}
+    </div>
+
+    <div class="bar">
+      <span class="lbl-sm" id="image-size-t">{t('image_editor.size')}</span>
+      <Select
+        class="sm"
+        labelledby="image-size-t"
+        value={state.scale}
+        options={IMAGE_SCALES}
+        onchange={(scale) => edit && commit(setScale(edit, scale))}
+      />
+      <span class="lbl-sm" id="image-format-t">{t('image_editor.format')}</span>
+      <Select
+        class="sm"
+        labelledby="image-format-t"
+        value={state.output}
+        options={IMAGE_OUTPUTS}
+        onchange={(output) => edit && commit(setOutput(edit, output))}
+      />
+      {#if size}
+        <span class="dim" class:bad={large}>
+          {large ? t('image_editor.too_large', { max: maxSide(state.output) }) : t('image_editor.output', size)}
+        </span>
+      {/if}
+      <span class="grow"></span>
+      {#if written}
+        {@const copy = written}
+        <span class="done" role="status"><b>{t('image_editor.export.done')}</b>{t('common.colon')}{fileName(copy.path)}</span>
+        {#if copy.item}
+          {@const item = copy.item}
+          <button class="btn sm ghost" onclick={() => libraryShow(item.id).catch((e) => (actionError = errorText(e)))}>
+            {t('shares.show_in_library')}
+          </button>
+        {:else}
+          <button class="btn sm ghost" onclick={() => libraryRevealPath(copy.path).catch((e) => (actionError = errorText(e)))}>
+            {t('library.action.reveal')}
+          </button>
+        {/if}
+      {/if}
+      <button class="btn sm pri" disabled={exporting || large} onclick={() => void exportCopy()}>
+        <Icon name="check" size={14} />{exporting ? t('image_editor.exporting') : t('image_editor.export')}
+      </button>
+    </div>
+  </div>
+{:else}
+  <div class="empty">
+    {#if loadError}
+      <p class="error" role="alert">{loadError}</p>
+    {:else}
+      <p class="muted">{t('image_editor.loading')}</p>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0 14px 14px;
+  }
+
+  .notices {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .view {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 10px;
+  }
+
+  .stage {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    border-radius: 7px;
+    overflow: hidden;
+    background: var(--stage);
+    color: var(--on-stage);
+    display: grid;
+    place-items: center;
+  }
+
+  .pic {
+    position: relative;
+  }
+
+  .pic img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    user-select: none;
+  }
+
+  .layer {
+    position: absolute;
+    inset: 0;
+  }
+
+  .tag {
+    position: absolute;
+    left: 10px;
+    top: 10px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: var(--scrim);
+    color: var(--on-scrim);
+    font-size: 12px;
+    pointer-events: none;
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 0 0;
+    flex: none;
+  }
+
+  .bar :global(.sel.sm) {
+    height: 28px;
+    font-size: 12.5px;
+  }
+
+  .lbl-sm {
+    font-size: 12.5px;
+    color: var(--mut);
+  }
+
+  .dim {
+    font-size: 12px;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+
+  .dim.bad {
+    color: var(--danger);
+  }
+
+  .done {
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  .grow {
+    flex: 1;
+  }
+
+  .btn.sm {
+    height: 28px;
+    padding: 0 10px;
+    gap: 6px;
+    font-size: 12.5px;
+  }
+
+  .empty {
+    flex: 1;
+    padding: 24px 28px;
+    background: var(--main);
+  }
+
+  .muted {
+    color: var(--mut);
+  }
+
+  .error {
+    color: var(--danger);
+  }
+</style>

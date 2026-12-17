@@ -5,7 +5,7 @@
 
 use std::io::ErrorKind;
 
-use clipper_edit::{EditError, MIN_KEPT_MS, PlanWarning, PresetError, ShareRefusal};
+use clipper_edit::{EditError, LookError, MIN_KEPT_MS, PlanWarning, PresetError, ShareRefusal};
 use clipper_library::AssignKept;
 use clipper_upload::fireshare::PublicError;
 use clipper_upload::secrets::{SecretAction, SecretError};
@@ -284,6 +284,25 @@ pub(crate) fn preset(error: &PresetError) -> String {
     }
 }
 
+/// Why a look is refused, or could not be saved, imported or deleted.
+pub(crate) fn look(error: &LookError) -> String {
+    match error {
+        LookError::TooLarge { size, max_kib } => {
+            tr("error.look.too_large", &[("size", size), ("max", max_kib)])
+        }
+        LookError::Toml(detail) => tr("error.look.toml", &[("detail", detail)]),
+        LookError::OutOfRange { field, min, max } => tr(
+            "error.look.out_of_range",
+            &[("field", field), ("min", min), ("max", max)],
+        ),
+        LookError::EmptyName => tr("error.look.empty_name", &[]),
+        LookError::NameTaken(name) => tr("error.look.name_taken", &[("name", name)]),
+        LookError::NameBuiltin(name) => tr("error.look.name_builtin", &[("name", name)]),
+        LookError::NotFound(name) => tr("error.look.not_found", &[("name", name)]),
+        LookError::Io(detail) => tr("error.look.io", &[("detail", detail)]),
+    }
+}
+
 /// A warning of an export plan.
 pub(crate) fn plan_warning(warning: &PlanWarning) -> String {
     match warning {
@@ -301,6 +320,13 @@ pub(crate) fn edit(error: &EditError) -> String {
     match error {
         EditError::TooShort => tr("error.editor.too_short", &[("ms", &MIN_KEPT_MS)]),
         EditError::Silent => tr("error.editor.silent", &[]),
+        EditError::OverlaySize { .. } | EditError::OverlayMissing { .. } => {
+            tr("error.overlay.size", &[])
+        }
+        EditError::TooLarge { width, height, max } => tr(
+            "error.image_editor.too_large",
+            &[("width", width), ("height", height), ("max", max)],
+        ),
         other => other.to_string(),
     }
 }
@@ -842,6 +868,65 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_look_says_why() {
+        let cases = [
+            (
+                LookError::TooLarge {
+                    size: 70_000,
+                    max_kib: 64,
+                },
+                "file too big (70000 bytes): a look is 64 KiB at most",
+            ),
+            (
+                LookError::Toml("expected `=`, line 1, column 6".into()),
+                "invalid TOML: expected `=`, line 1, column 6",
+            ),
+            (
+                LookError::OutOfRange {
+                    field: "exposure",
+                    min: -2.0,
+                    max: 2.0,
+                },
+                "exposure: between -2 and 2",
+            ),
+            (LookError::EmptyName, "the name is empty"),
+            (
+                LookError::NameTaken("Moody".into()),
+                "the name “Moody” is already taken",
+            ),
+            (
+                LookError::NameBuiltin("Vif".into()),
+                "the name “Vif” is that of a built-in look",
+            ),
+            (
+                LookError::NotFound("Moody".into()),
+                "no look is named “Moody”",
+            ),
+            (
+                LookError::Io("Access is denied.".into()),
+                "file error: Access is denied.",
+            ),
+        ];
+        for (error, text) in cases {
+            assert_eq!(look(&error), text);
+        }
+        set_language("fr");
+        assert_eq!(
+            look(&LookError::OutOfRange {
+                field: "temperature",
+                min: 2000.0,
+                max: 12000.0,
+            }),
+            "temperature : entre 2000 et 12000"
+        );
+        assert_eq!(
+            look(&LookError::NameTaken("Moody".into())),
+            "le nom « Moody » est déjà pris"
+        );
+        set_language("en");
+    }
+
+    #[test]
     fn the_warnings_of_a_plan_and_the_refusals_of_an_edit_are_told() {
         assert_eq!(
             plan_warning(&PlanWarning::RemovalsKept(1)),
@@ -864,6 +949,32 @@ mod tests {
             "At least 100 ms of the clip must be kept"
         );
         assert_eq!(edit(&EditError::Silent), "This clip has no sound.");
+        let stale = EditError::OverlaySize {
+            layer_width: 64,
+            layer_height: 36,
+            width: 32,
+            height: 18,
+        };
+        assert_eq!(
+            edit(&stale),
+            "The overlay layer doesn't fit the size of the copy any more"
+        );
+        assert_eq!(
+            edit(&EditError::OverlayMissing {
+                width: 32,
+                height: 18
+            }),
+            edit(&stale)
+        );
+        let too_large = EditError::TooLarge {
+            width: 27_520,
+            height: 11_520,
+            max: 16_384,
+        };
+        assert_eq!(
+            edit(&too_large),
+            "The copy would be 27520 × 11520 pixels: at most 16384 a side"
+        );
         assert_eq!(
             edit(&EditError::Invalid("preset x".into())),
             EditError::Invalid("preset x".into()).to_string()
@@ -874,6 +985,10 @@ mod tests {
             "2 passages retirés sont trop courts pour l'export rapide : ils seront gardés. Choisissez Précis pour les retirer."
         );
         assert_eq!(edit(&EditError::Silent), "Ce clip n'a pas de son.");
+        assert_eq!(
+            edit(&too_large),
+            "La copie ferait 27520 × 11520 pixels : 16384 au plus par côté"
+        );
         set_language("en");
     }
 

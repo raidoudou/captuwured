@@ -2,7 +2,16 @@
   import Icon from '../lib/Icon.svelte'
   import { formatNumber, t } from '../lib/i18n.svelte'
   import type { AudioMode, EditState, TrackView } from '../lib/types'
-  import { activeMode, SEPARATE_TRACKS, setAudioMode, setGain, setMuted, type GainTrack } from './edit'
+  import {
+    activeMode,
+    SEPARATE_TRACKS,
+    setAudioMode,
+    setGain,
+    setMuted,
+    setNormalize,
+    type GainTrack,
+  } from './edit'
+  import FadeSelect from './FadeSelect.svelte'
   import { type Ranges } from './timeline'
 
   // The sound (mockup B): « Son d'origine | Pistes séparées », then one line
@@ -152,6 +161,20 @@
       {#if mode === 'separate' && hasMix}
         <span class="note">{t('editor.sound.separate_note')}</span>
       {/if}
+      <span class="grow"></span>
+      <FadeSelect {edit} {oncommit} />
+      <label class="opt norm">
+        {t('editor.sound.normalize')}
+        <input
+          type="checkbox"
+          role="switch"
+          class="tg"
+          checked={edit.normalize}
+          aria-describedby="norm-d"
+          onchange={(e) => oncommit(setNormalize(edit, e.currentTarget.checked))}
+        />
+      </label>
+      <span class="visually-hidden" id="norm-d">{t('editor.sound.normalize_note')}</span>
     </div>
   </div>
 
@@ -266,6 +289,24 @@
   .note {
     font-size: 12px;
     color: var(--dim);
+  }
+
+  .grow {
+    flex: 1;
+  }
+
+  .opt {
+    font-size: 12.5px;
+    color: var(--mut);
+    white-space: nowrap;
+  }
+
+  .norm {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: 6px;
+    cursor: pointer;
   }
 
   .lane .side {

@@ -2,12 +2,18 @@
 //! alone. The front shows it as is (fast-mode cuts, warnings) and never moves
 //! cuts to keyframes itself.
 
+use std::path::PathBuf;
+
 use clipper_core::library::{EDITED_WORD, is_edited_word};
 use clipper_core::settings::{Codec, Track};
 use serde::Serialize;
 
 use crate::EditError;
-use crate::filters::{VERTICAL_HEIGHT, VERTICAL_WIDTH, even, fit_crop, scaled_to, video_filter_to};
+use crate::filters::{
+    Finish, VERTICAL_HEIGHT, VERTICAL_WIDTH, even, finished, fit_crop, lanczos_scaled_to,
+    scaled_to, video_filter_to,
+};
+use crate::look::look_filter;
 use crate::model::{AudioMode, Container, EditState, Format, FormatKind, Quality, Rect};
 use crate::presets::{Preset, PresetAudio, PresetCodec};
 
@@ -75,7 +81,7 @@ pub struct ExportPlan {
     pub start_extra_ms: u64,
     /// Removed passages kept anyway by the fast mode (too short).
     pub removals_dropped: u32,
-    /// Length of the copy.
+    /// Length of the copy: of each part, its length divided by its speed.
     pub duration_ms: u64,
     pub width: u32,
     pub height: u32,
@@ -85,9 +91,33 @@ pub struct ExportPlan {
     /// lower for a share copy or a GIF. Not shown to the front.
     #[serde(skip)]
     pub fps: (i32, i32),
-    /// FFmpeg video filter of the precise export; empty in fast mode and
-    /// without video.
+    /// FFmpeg video filter of the precise export, the look and the fades
+    /// included; empty in fast mode and without video.
     pub video_filter: String,
+    /// The filters of the look ([`look_filter`]), as `video_filter` has
+    /// them; `None`: a neutral look, or no picture. Not shown to the front.
+    #[serde(skip)]
+    pub look: Option<String>,
+    /// Fade from black and from silence at the start, in ms; 0: none. Not
+    /// shown to the front.
+    #[serde(skip)]
+    pub fade_in_ms: u32,
+    /// Fade to black and to silence at the end, in ms; 0: none. Not shown
+    /// to the front.
+    #[serde(skip)]
+    pub fade_out_ms: u32,
+    /// Whether the loudness of the sound is normalised (never without
+    /// sound). Not shown to the front.
+    #[serde(skip)]
+    pub normalize: bool,
+    /// The speed of each part of `segments_us`, in order. Not shown to the
+    /// front.
+    #[serde(skip)]
+    pub speeds: Vec<f64>,
+    /// The picture drawn over those of the copy (a transparent PNG of the
+    /// size of the copy); `None`: nothing is drawn. Not shown to the front.
+    #[serde(skip)]
+    pub overlay: Option<PathBuf>,
     /// Audio tracks of the copy, in order; none in a GIF.
     pub audio: Vec<OutTrack>,
     /// Codec of the audio tracks.
@@ -151,7 +181,17 @@ pub fn plan_export(
     let vertical = kind.is_vertical();
     let container = state.container;
     let has_video = container != Container::M4a;
+    // The kept parts, each at its speed. A look, a fade, a speed or an
+    // overlay changes the pictures: they are encoded again. Normalisation
+    // does not: the sound always is.
+    let parts = state.kept_parts();
+    let sped = parts.iter().any(|&(_, _, speed)| speed != 1.0);
     let fast_allowed = matches!(container, Container::Mp4 | Container::Mkv)
+        && state.look.is_neutral()
+        && !sped
+        && state.fade_in_ms == 0
+        && state.fade_out_ms == 0
+        && state.overlays.is_empty()
         && state.format == (Format::Original { crop: None })
         && !info.has_b_frames
         && info.codec.is_some()
@@ -167,10 +207,9 @@ pub fn plan_export(
     };
     let fast = quality == Quality::Fast;
 
-    let kept = state.kept_ranges();
-    let exact: Vec<(i64, i64)> = kept
+    let exact: Vec<(i64, i64)> = parts
         .iter()
-        .map(|&(from, to)| (ms_to_us(from), ms_to_us(to)))
+        .map(|&(from, to, _)| (ms_to_us(from), ms_to_us(to)))
         .collect();
     let mut warnings = Vec::new();
     let (segments_us, removals_dropped) = if fast {
@@ -185,11 +224,21 @@ pub fn plan_export(
         (Some(asked), Some(written)) => ((asked.0 - written.0).max(0) / 1000) as u64,
         _ => 0,
     };
+    // In fast mode no part has a speed, and the cuts may have merged some.
+    let speeds: Vec<f64> = if fast {
+        vec![1.0; segments_us.len()]
+    } else {
+        parts.iter().map(|&(_, _, speed)| speed).collect()
+    };
     let duration_ms = if fast {
         let total: i64 = segments_us.iter().map(|(from, to)| to - from).sum();
         (total / 1000) as u64
     } else {
-        state.kept_ms()
+        let total: f64 = parts
+            .iter()
+            .map(|&(from, to, speed)| (to - from) as f64 / speed)
+            .sum();
+        total.round() as u64
     };
 
     let (width, height, codec, video_bitrate_bps) = if vertical {
@@ -266,14 +315,35 @@ pub fn plan_export(
         info.fps
     };
 
+    // What is seen only: a copy without pictures has no look.
+    let look = if has_video {
+        look_filter(&state.look)
+    } else {
+        None
+    };
+    let finish = Finish {
+        look: look.as_deref(),
+        fade_in_ms: state.fade_in_ms,
+        fade_out_ms: state.fade_out_ms,
+        duration_ms,
+        fps,
+    };
     let video_filter = if fast || !has_video {
         String::new()
-    } else if container == Container::Webm && !vertical {
-        // The original image (cropped or not) scaled to the AV1 size.
-        let filter = video_filter_to(&state.format, info.width, info.height, (width, height));
-        scaled_to(&filter, unaligned, width, height)
     } else {
-        video_filter_to(&state.format, info.width, info.height, (width, height))
+        let filter = video_filter_to(&state.format, info.width, info.height, (width, height));
+        let sized = match container {
+            // The original image (cropped or not) scaled to the AV1 size.
+            Container::Webm if !vertical => scaled_to(&filter, unaligned, width, height),
+            // The pictures of a GIF get their look at the size of the GIF
+            // (grain and sharpness are not scaled away, and far fewer
+            // pixels are worked on), before its palette is made.
+            Container::Gif if !vertical && finish.changes() => {
+                lanczos_scaled_to(&filter, unaligned, width, height)
+            }
+            _ => filter,
+        };
+        finished(&sized, &finish)
     };
     if let Some(max) = preset.max_duration_s
         && duration_ms > u64::from(max) * 1000
@@ -306,6 +376,14 @@ pub fn plan_export(
         video_bitrate_bps,
         fps,
         video_filter,
+        look,
+        fade_in_ms: state.fade_in_ms,
+        fade_out_ms: state.fade_out_ms,
+        normalize: state.normalize && !audio.is_empty(),
+        speeds,
+        // Drawn by the page, once the size of the copy is known: given to
+        // the export, never planned.
+        overlay: None,
         audio,
         audio_codec: if container == Container::Webm {
             AudioCodec::Opus
@@ -500,7 +578,10 @@ fn strip_number(stem: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::filters::{FADE_INPUT, gif_filter_at, gif_palette_filter_at};
+    use crate::look::{LOOK_INPUT, LookValues};
     use crate::model::tests::state;
+    use crate::model::{Overlay, OverlayContent, PieceSpeed};
     use crate::presets::builtin_preset;
 
     const MIX: usize = 1;
@@ -1087,6 +1168,276 @@ mod tests {
         let mut no_mix = info();
         no_mix.tracks.retain(|t| t.track != Track::Mix);
         assert!(plan_export(&state, &no_mix, &preset, "x", "edited").is_ok());
+    }
+
+    fn brighter() -> LookValues {
+        LookValues {
+            exposure: 0.5,
+            ..LookValues::default()
+        }
+    }
+
+    fn stamp_overlay() -> Overlay {
+        Overlay {
+            content: OverlayContent::GameDate,
+            x: 0.5,
+            y: 0.9,
+            width: 0.3,
+            opacity: 1.0,
+        }
+    }
+
+    fn speed(start_ms: u64, speed: f64) -> PieceSpeed {
+        PieceSpeed { start_ms, speed }
+    }
+
+    #[test]
+    fn fast_is_not_allowed_with_a_look_a_speed_a_fade_or_overlays() {
+        type Change = fn(&mut EditState);
+        let changes: [(&str, Change); 5] = [
+            ("a look", |s| s.look = brighter()),
+            ("a speed", |s| s.speeds = vec![speed(65_300, 2.0)]),
+            ("a fade in", |s| s.fade_in_ms = 500),
+            ("a fade out", |s| s.fade_out_ms = 250),
+            ("an overlay", |s| s.overlays = vec![stamp_overlay()]),
+        ];
+        for (what, change) in changes {
+            let mut state = cuts(Quality::Fast);
+            change(&mut state);
+            let plan = plan(&state, &info());
+            assert!(!plan.fast_allowed, "{what}");
+            assert_eq!(plan.quality, Quality::Precise, "{what}");
+            assert_eq!(plan.start_extra_ms, 0, "{what}");
+            assert_eq!(plan.segments_us[0], (12_400_000, 48_000_000), "{what}");
+            assert_ne!(plan.video_filter, "", "{what}");
+        }
+        // Normalisation alone keeps the fast export: the sound is always
+        // encoded again.
+        let mut normalized = cuts(Quality::Fast);
+        normalized.normalize = true;
+        let plan1 = plan(&normalized, &info());
+        assert!(plan1.fast_allowed);
+        assert_eq!(plan1.quality, Quality::Fast);
+        assert!(plan1.normalize);
+        assert_eq!(plan1.video_filter, "");
+        assert_eq!(plan1.look, None);
+        assert_eq!((plan1.fade_in_ms, plan1.fade_out_ms), (0, 0));
+        assert_eq!(plan1.speeds, [1.0, 1.0]);
+        assert_eq!(plan1.overlay, None);
+        // What changes nothing of the copy keeps it too: a look named but
+        // neutral, a speed on a removed piece.
+        let mut same = cuts(Quality::Fast);
+        same.look_name = Some("Neutral".into());
+        same.speeds = vec![speed(48_000, 2.0)];
+        let plan2 = plan(&same, &info());
+        assert!(plan2.fast_allowed);
+        assert_eq!(plan2.quality, Quality::Fast);
+        assert_eq!(plan2.duration_ms, 36_000 + 55_000);
+        assert!(!plan2.normalize);
+    }
+
+    #[test]
+    fn speed_changes_the_output_duration() {
+        // 10 s at twice the speed, then 4 s at half of it: 5 s + 8 s.
+        let mut state = state(120_000, 0, 14_000, &[10_000], &[]);
+        state.quality = Quality::Precise;
+        let whole = plan(&state, &info());
+        assert_eq!(whole.segments_us, vec![(0, 14_000_000)]);
+        assert_eq!(whole.speeds, [1.0]);
+        assert_eq!(whole.duration_ms, 14_000);
+        state.speeds = vec![speed(0, 2.0), speed(10_000, 0.5)];
+        let plan1 = plan(&state, &info());
+        assert_eq!(
+            plan1.segments_us,
+            vec![(0, 10_000_000), (10_000_000, 14_000_000)]
+        );
+        assert_eq!(plan1.speeds, [2.0, 0.5]);
+        assert_eq!(plan1.duration_ms, 13_000);
+        // Pieces of one speed that touch are one part; a removed piece
+        // counts for nothing.
+        let mut state = crate::model::tests::state(120_000, 0, 30_000, &[10_000, 20_000], &[]);
+        state.speeds = vec![speed(0, 4.0), speed(10_000, 4.0), speed(20_000, 0.25)];
+        let plan2 = plan(&state, &info());
+        assert_eq!(
+            plan2.segments_us,
+            vec![(0, 20_000_000), (20_000_000, 30_000_000)]
+        );
+        assert_eq!(plan2.speeds, [4.0, 0.25]);
+        assert_eq!(plan2.duration_ms, 5_000 + 40_000);
+        state.removed_ms = vec![20_000];
+        let plan3 = plan(&state, &info());
+        assert_eq!(plan3.speeds, [4.0]);
+        assert_eq!(plan3.duration_ms, 5_000);
+        // The limit of a preset and the fade to black count the copy.
+        state.fade_out_ms = 1000;
+        let plan4 = plan(&state, &info());
+        assert_eq!(
+            plan4.video_filter,
+            format!("{FADE_INPUT},fade=t=out:st=3.983333:d=1,setsar=1,format=nv12")
+        );
+        let short = Preset {
+            name: "Short".into(),
+            max_duration_s: Some(5),
+            ..builtin_preset(FormatKind::Original)
+        };
+        let fits = plan_export(&state, &info(), &short, "x", "edited").unwrap();
+        assert!(fits.warnings.is_empty());
+        // 100 ms at four times the speed is still a copy.
+        let mut tiny = crate::model::tests::state(120_000, 0, 100, &[], &[]);
+        tiny.speeds = vec![speed(0, 4.0)];
+        assert_eq!(plan(&tiny, &info()).duration_ms, 25);
+    }
+
+    #[test]
+    fn the_plan_gives_the_look_and_the_fades_to_the_pictures() {
+        let mut state = cuts(Quality::Precise);
+        state.look = brighter();
+        state.fade_in_ms = 500;
+        state.fade_out_ms = 1000;
+        state.normalize = true;
+        // 35.6 s + 54.7 s kept at 60 pictures per second: the fade to black
+        // ends on the last one, and starts 60 pictures before it.
+        let effects = format!(
+            "{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=in:st=0:d=0.5,fade=t=out:st=89.283333:d=1"
+        );
+        let plan1 = plan(&state, &info());
+        assert_eq!(plan1.look.as_deref(), Some("exposure=exposure=0.5"));
+        assert_eq!((plan1.fade_in_ms, plan1.fade_out_ms), (500, 1000));
+        assert!(plan1.normalize);
+        assert_eq!(plan1.overlay, None);
+        assert_eq!(
+            plan1.video_filter,
+            format!("{effects},setsar=1,format=nv12")
+        );
+        // After the crop, the scale of a WebM, a vertical layout.
+        state.format = Format::Original {
+            crop: Some(Rect {
+                x: 0,
+                y: 0,
+                w: 1720,
+                h: 720,
+            }),
+        };
+        assert_eq!(
+            plan(&state, &info()).video_filter,
+            format!("crop=1720:720:0:0,{effects},setsar=1,format=nv12")
+        );
+        state.container = Container::Webm;
+        assert_eq!(
+            plan(&state, &info()).video_filter,
+            format!("crop=1720:720:0:0,scale=1728:720,{effects},setsar=1,format=nv12")
+        );
+        state.container = Container::Mp4;
+        state.format = Format::VerticalCrop { center_x: 0.5 };
+        assert_eq!(
+            plan(&state, &info()).video_filter,
+            format!("crop=810:1440:1314:0,scale=1080:1920,{effects},setsar=1,format=nv12")
+        );
+        state.format = Format::VerticalBlur;
+        let blur = plan(&state, &info()).video_filter;
+        assert!(
+            blur.ends_with(&format!("[b][f]overlay=0:(H-h)/2,{effects},format=nv12")),
+            "{blur}"
+        );
+        // An invalid look or fade is refused, not exported.
+        state.look.exposure = 3.0;
+        let preset = builtin_preset(FormatKind::VerticalBlur);
+        assert!(matches!(
+            plan_export(&state, &info(), &preset, "x", "edited"),
+            Err(EditError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn a_gif_gets_the_look_before_its_palette() {
+        // 20 s, as `a_gif_is_480p_15_fps_without_sound`.
+        let mut state = in_container(Container::Gif, Quality::Fast);
+        state.start_ms = 28_000;
+        state.end_ms = 48_000;
+        state.splits_ms.clear();
+        state.removed_ms.clear();
+        // Nothing asked: the filter of before.
+        assert_eq!(plan(&state, &info()).video_filter, "setsar=1,format=nv12");
+        state.look = brighter();
+        state.fade_out_ms = 2000;
+        state.normalize = true;
+        let plan1 = plan(&state, &info());
+        assert_eq!((plan1.width, plan1.height), (1146, 480));
+        assert_eq!(plan1.look.as_deref(), Some("exposure=exposure=0.5"));
+        // No sound: nothing to normalise.
+        assert!(plan1.audio.is_empty());
+        assert!(!plan1.normalize);
+        // The look is given to the pictures of the GIF, at its size.
+        let effects =
+            format!("{LOOK_INPUT},exposure=exposure=0.5,{FADE_INPUT},fade=t=out:st=17.933333:d=2");
+        assert_eq!(
+            plan1.video_filter,
+            format!("scale=1146:480:flags=lanczos,{effects},setsar=1,format=nv12")
+        );
+        // Both passes filter the same pictures: the palette is the one of
+        // the pictures with their look, and they are drawn with it.
+        let pictures = format!(
+            "scale=1146:480:flags=lanczos,{effects},setsar=1,fps=15,scale=1146:480:flags=lanczos"
+        );
+        let palette = gif_palette_filter_at(&plan1.video_filter, 1146, 480, plan1.fps);
+        assert_eq!(palette, format!("{pictures},palettegen=stats_mode=full"));
+        let drawn = gif_filter_at(&plan1.video_filter, 1146, 480, plan1.fps);
+        assert_eq!(
+            drawn,
+            format!("[in]{pictures}[gif_v];[gif_v][pal]paletteuse=dither=bayer:bayer_scale=4")
+        );
+        for filter in [&palette, &drawn] {
+            let look = filter.find("exposure=").unwrap();
+            let palette = filter.find("palette").unwrap();
+            assert!(look < palette, "{filter}");
+        }
+        // A vertical GIF is already made at its size.
+        state.format = Format::VerticalCrop { center_x: 0.5 };
+        assert_eq!(
+            plan(&state, &info()).video_filter,
+            format!("crop=810:1440:1314:0,scale=270:480,{effects},setsar=1,format=nv12")
+        );
+        // A small one has no scale to add.
+        state.format = Format::Original {
+            crop: Some(Rect {
+                x: 0,
+                y: 0,
+                w: 640,
+                h: 360,
+            }),
+        };
+        assert_eq!(
+            plan(&state, &info()).video_filter,
+            format!("crop=640:360:0:0,{effects},setsar=1,format=nv12")
+        );
+    }
+
+    #[test]
+    fn an_m4a_ignores_picture_settings() {
+        let mut state = in_container(Container::M4a, Quality::Fast);
+        let plain = plan(&state, &info());
+        state.look = brighter();
+        state.look_name = Some("Brighter".into());
+        state.overlays = vec![stamp_overlay()];
+        state.fade_in_ms = 500;
+        state.fade_out_ms = 2000;
+        state.normalize = true;
+        state.speeds = vec![speed(65_300, 2.0)];
+        let plan1 = plan(&state, &info());
+        // No picture: no look, no overlay, no filter.
+        assert!(!plan1.has_video);
+        assert_eq!((plan1.width, plan1.height), (0, 0));
+        assert_eq!(plan1.video_filter, "");
+        assert_eq!(plan1.look, None);
+        assert_eq!(plan1.overlay, None);
+        // What is heard is kept: the fades, the normalisation, the speeds.
+        assert_eq!((plan1.fade_in_ms, plan1.fade_out_ms), (500, 2000));
+        assert!(plan1.normalize);
+        assert_eq!(plan1.segments_us, plain.segments_us);
+        assert_eq!(plan1.speeds, [1.0, 2.0]);
+        assert_eq!(plan1.duration_ms, 35_600 + 54_700 / 2);
+        assert_eq!(plan1.audio, plain.audio);
+        assert_eq!(plan1.file_stem, plain.file_stem);
     }
 
     #[test]

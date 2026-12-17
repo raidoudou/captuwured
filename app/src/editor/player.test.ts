@@ -18,6 +18,11 @@ describe('syncAction', () => {
     expect(syncAction(10, 10.1, true)).toEqual({ kind: 'rate', rate: 0.97 })
   })
 
+  it('nudges around the speed of the piece played', () => {
+    expect(syncAction(10.1, 10, true, 2)).toEqual({ kind: 'rate', rate: 2.06 })
+    expect(syncAction(10, 10.1, true, 0.5)).toEqual({ kind: 'rate', rate: 0.485 })
+  })
+
   it('jumps when the gap is too large', () => {
     expect(syncAction(10.3, 10, true)).toEqual({ kind: 'seek', to: 10.3 })
     expect(syncAction(10, 10.3, true)).toEqual({ kind: 'seek', to: 10 })

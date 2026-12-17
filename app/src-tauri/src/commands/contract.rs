@@ -20,11 +20,12 @@ use serde::Serialize;
 
 use clipper_core::settings::Track;
 use clipper_edit::{
-    EditState, FormatKind, SourceInfo, SourceStamp, SourceTrack, builtin_preset, builtin_presets,
-    plan_export,
+    EditState, FormatKind, ImageEditState, ImageOutput, ImageScale, ImageStamp, LookValues,
+    Overlay, OverlayContent, Rect, SourceInfo, SourceStamp, SourceTrack, builtin_looks,
+    builtin_preset, builtin_presets, plan_export,
 };
 
-use super::editor::{EditorView, TrackView};
+use super::editor::{EditorView, ImageEditorView, ImageExport, LookView, LooksView, TrackView};
 use super::engine::RunningProgram;
 use super::library::{AssignResult, DeleteResult, GameTile, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
@@ -169,6 +170,61 @@ fn editor_view() -> EditorView {
     }
 }
 
+/// What `image_editor_load` answers for [`screenshot`]: cropped, one zone
+/// blurred, the look Cinema, a text, halved, as a WebP.
+fn image_editor_view() -> ImageEditorView {
+    let shot = screenshot();
+    let stamp = ImageStamp {
+        bytes: shot.bytes,
+        mtime_ms: shot.mtime_ms,
+        width: 2560,
+        height: 1440,
+    };
+    let mut state = ImageEditState::new(stamp);
+    state.crop = Some(Rect {
+        x: 320,
+        y: 0,
+        w: 1920,
+        h: 1080,
+    });
+    state.blurs = vec![Rect {
+        x: 2200,
+        y: 40,
+        w: 300,
+        h: 80,
+    }];
+    let cinema = &builtin_looks()[2];
+    state.look = cinema.values;
+    state.look_name = Some(cinema.name.clone());
+    state.overlays = vec![Overlay {
+        content: OverlayContent::Text {
+            text: "GG".into(),
+            font: "Impact".into(),
+            bold: true,
+            color: "#FFD400".into(),
+            shadow: true,
+        },
+        x: 0.5,
+        y: 0.9,
+        width: 0.2,
+        opacity: 1.0,
+    }];
+    state.scale = ImageScale::Half;
+    state.output = ImageOutput::Webp;
+    ImageEditorView {
+        id: shot.id,
+        name: shot.name,
+        width: stamp.width,
+        height: stamp.height,
+        url: "http://edit.localhost/0123456789abcdef/screenshot.jpg".into(),
+        state,
+        looks: looks_view().looks,
+        game: shot.game,
+        taken_at: shot.taken_at,
+        warning: None,
+    }
+}
+
 /// What `editor_plan` answers for a fast export of [`clip`] in MKV cut from
 /// 12,5 s to 100 s, with a passage of half a second removed (too short for
 /// the fast mode) and another of 17 s.
@@ -188,6 +244,24 @@ fn export_plan() -> super::editor::PlanView {
     )
     .map(super::editor::PlanView::of)
     .unwrap()
+}
+
+/// What `looks_list` answers: the built-in looks (labels in English), then
+/// one of the user's.
+fn looks_view() -> LooksView {
+    let mut looks: Vec<LookView> = builtin_looks().into_iter().map(LookView::of).collect();
+    looks.push(LookView {
+        name: "Moody".into(),
+        label: "Moody".into(),
+        builtin: false,
+        values: LookValues {
+            contrast: 0.3,
+            saturation: -0.2,
+            vignette: 0.25,
+            ..LookValues::default()
+        },
+    });
+    LooksView { looks }
 }
 
 /// A share of [`clip`] to Fireshare, done, the video left private: a line
@@ -484,6 +558,17 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
             "presets",
             json(super::editor::presets_shown(builtin_presets())),
         ),
+        ("looks_view", json(looks_view())),
+        // The screenshot editor.
+        ("image_editor_view", json(image_editor_view())),
+        (
+            "image_export",
+            json(ImageExport::Written(
+                library(r"Bureau\Bureau 2026-12-12 21-10-02 (edited).webp")
+                    .to_string_lossy()
+                    .into_owned(),
+            )),
+        ),
         // The error of a command that tells it by a code (`editor_load`).
         (
             "command_error",
@@ -551,6 +636,37 @@ fn the_fixtures_of_the_front_are_the_rust_types_serialized() {
 }
 
 #[test]
+fn an_edit_state_with_every_new_field_round_trips() {
+    // Written by the tests of `clipper-edit`.
+    let text = std::fs::read_to_string(fixtures_dir().join("edit-state.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for field in [
+        "look",
+        "look_name",
+        "fade_in_ms",
+        "fade_out_ms",
+        "normalize",
+        "speeds",
+        "overlays",
+    ] {
+        assert!(
+            json.get(field).is_some(),
+            "{field} missing from the fixture"
+        );
+    }
+    let state: EditState = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&state).unwrap(), json);
+    assert!(!state.look.is_neutral());
+    assert_eq!(state.look_name.as_deref(), Some("Vivid"));
+    assert_eq!((state.fade_in_ms, state.fade_out_ms), (500, 1000));
+    assert!(state.normalize);
+    assert_eq!(state.speeds.len(), 1);
+    assert_eq!(state.overlays.len(), 3);
+    // As the window sends it back: the same once made consistent.
+    assert_eq!(state.clone().validate().unwrap(), state);
+}
+
+#[test]
 fn the_values_the_front_relies_on() {
     let all: std::collections::HashMap<_, _> = fixtures().into_iter().collect();
     let profile = &all["settings_view"]["config"]["profile"];
@@ -580,7 +696,7 @@ fn the_values_the_front_relies_on() {
             .get("hotsampling_factor")
             .is_none()
     );
-    assert_eq!(all["settings_view"]["config"]["ui"]["theme"], "system");
+    assert_eq!(all["settings_view"]["config"]["ui"]["theme"], "auto");
     assert_eq!(all["settings_view"]["config"]["ui"]["language"], "system");
     assert_eq!(all["media_item"]["kind"], "clip");
     // A tuple of Rust: an array of two in JSON.
@@ -609,6 +725,23 @@ fn the_values_the_front_relies_on() {
     assert_eq!(all["presets"][1]["format"], "vertical_crop");
     assert_eq!(all["presets"][0]["codec"], "same");
     assert_eq!(all["presets"][0]["audio"], "all_tracks");
+
+    let image = &all["image_editor_view"];
+    assert_eq!(
+        (image["width"].as_u64(), image["height"].as_u64()),
+        (Some(2560), Some(1440))
+    );
+    assert_eq!(
+        image["state"]["crop"],
+        serde_json::json!({ "x": 320, "y": 0, "w": 1920, "h": 1080 })
+    );
+    assert_eq!(image["state"]["source"]["width"], 2560);
+    assert_eq!(image["state"]["scale"], "half");
+    assert_eq!(image["state"]["output"], "webp");
+    assert_eq!(image["state"]["look_name"], "Cinema");
+    assert_eq!(image["looks"], all["looks_view"]["looks"]);
+    assert!(image["warning"].is_null());
+    assert!(all["image_export"].is_string());
 
     let plan = &all["export_plan"];
     assert_eq!(plan["quality"], "fast");
@@ -651,6 +784,23 @@ fn the_values_the_front_relies_on() {
         sharing["uploaders"][0]["secrets"],
         serde_json::json!(["Authorization"])
     );
+
+    let looks = all["looks_view"]["looks"].as_array().unwrap();
+    assert_eq!(looks.len(), 7);
+    assert_eq!(
+        looks[5],
+        serde_json::json!({
+            "name": "Black and white",
+            "label": "Black and white",
+            "builtin": true,
+            "values": {
+                "exposure": 0.0, "contrast": 0.2, "saturation": -1.0, "vibrance": 0.0,
+                "temperature": 6500.0, "sharpness": 0.0, "vignette": 0.0, "grain": 0.1
+            }
+        })
+    );
+    assert_eq!(looks[6]["builtin"], false);
+    assert_eq!(super::editor::OVERLAY_SIZE, "overlay_size");
 
     let event = &all["export_event"];
     assert_eq!(event["phase"], "done");

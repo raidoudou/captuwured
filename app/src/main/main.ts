@@ -6,13 +6,14 @@ import { startLanguage } from '../lib/i18n.svelte'
 import { startTheme } from '../lib/theme'
 import Shell from './Shell.svelte'
 
-// The theme is applied before the first render: the one of Windows at
-// once, then the one of `config.toml` (an unreadable file: Windows). The
-// settings page shows the theme picked before it is saved.
-const theme = startTheme('system')
+// The theme is applied before the first render: the one a first launch
+// would choose at once, then the one of `config.toml` (an unreadable file:
+// that same one). The settings page shows the theme picked before it is
+// saved.
+const theme = startTheme('auto')
 const setting = await settingsGet()
-  .then((view) => view.config?.ui.theme ?? 'system')
-  .catch(() => 'system' as const)
+  .then((view) => view.config?.ui.theme ?? 'auto')
+  .catch(() => 'auto' as const)
 theme.set(setting)
 void onConfigChanged((config) => theme.set(config.ui.theme))
 // The texts in the language of the app from the first render, then live.

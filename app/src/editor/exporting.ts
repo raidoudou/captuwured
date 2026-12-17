@@ -213,7 +213,9 @@ export function shareAnswer(result: ShareStartResult | null): string | null {
   return result.url ? t('library.notice.link_copied', { url: result.url }) : t('library.notice.copied_again')
 }
 
-/// A refusal of the core: a sentence of the front, then its detail.
+/// A refusal of the core: a sentence of the front, then its detail (a text,
+/// or the text of a `CommandError`).
 export function refusal(sentence: string, detail: unknown): string {
-  return t('editor.refusal', { sentence, detail: String(detail) })
+  const text = typeof detail === 'object' && detail !== null && 'message' in detail ? detail.message : detail
+  return t('editor.refusal', { sentence, detail: String(text) })
 }

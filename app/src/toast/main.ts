@@ -12,7 +12,7 @@ import Toasts from './Toasts.svelte'
 // while settings are being saved or the engine restarts.
 const app = mount(Toasts, { target: document.getElementById('app')! })
 
-const theme = startTheme('system')
+const theme = startTheme('auto')
 /// Set once `config-changed` came: the answer of `settingsGet`, older, is
 /// dropped.
 let changed = false
@@ -22,7 +22,7 @@ void onConfigChanged((config) => {
 })
 void settingsGet()
   .then((view) => {
-    if (!changed) theme.set(view.config?.ui.theme ?? 'system')
+    if (!changed) theme.set(view.config?.ui.theme ?? 'auto')
   })
   .catch(() => undefined)
 

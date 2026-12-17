@@ -6,15 +6,20 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
+use clipper_core::CoreError;
 use clipper_core::engine::EngineAction;
 use clipper_core::library::{EDITED_WORD, clean_name};
+use clipper_core::screenshot::{decode_png, png_size};
 use clipper_core::settings::{Codec, Track};
 use clipper_edit::{
-    Container, EditError, EditState, ExportPlan, FormatKind, MAX_PRESET_BYTES, Preset, SourceInfo,
-    SourceStamp, analyze, builtin_presets, export, extract_track, filmstrip, import_preset,
-    load_presets, make_proxy, plan_export, waveform,
+    Container, EditError, EditState, ExportPlan, FormatKind, ImageEditState, ImageOutput,
+    ImageStamp, Look, LookError, LookValues, MAX_LOOK_BYTES, MAX_PRESET_BYTES, Overlay,
+    OverlayContent, Preset, SourceInfo, SourceStamp, analyze, builtin_looks, builtin_presets,
+    delete_look, export, export_edited_image, extract_track, filmstrip, import_look, import_preset,
+    load_looks, load_presets, make_proxy, parse_look, plan_export, preview_edited_image, save_look,
+    waveform,
 };
-use clipper_library::{LibraryError, MediaItem, MediaKind};
+use clipper_library::{LibraryError, MediaItem, MediaKind, rename_no_replace};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -22,7 +27,8 @@ use windows::Win32::System::Threading::{THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRI
 
 use super::{CommandError, Events, blocking, send, titled};
 use crate::editor::{
-    self, EDITOR_LOAD, EDITOR_PROXY_PROGRESS, EditFile, EditorLoad, EditorSession, ProxyProgress,
+    self, EDITOR_LOAD, EDITOR_PROXY_PROGRESS, EditFile, EditorLoad, EditorSession, PREVIEW_WIDTH,
+    ProxyProgress, SessionMedia,
 };
 use crate::exports::{self, BufferWatch, ExportEnv, ExportJob, Exporter, Priority};
 use crate::i18n::{self, tr};
@@ -43,6 +49,14 @@ const PROXY_PROGRESS_STEP: f32 = 0.01;
 /// The `code` of the error of an `editor_load` overtaken by « Éditer » on
 /// another clip: the window ignores it.
 pub(crate) const EDITOR_OVERTAKEN: &str = "editor_overtaken";
+
+/// The `code` of the error of an `editor_load` asked for a screenshot: the
+/// window loads it in the screenshot editor (`image_editor_load`).
+pub(crate) const EDITOR_IMAGE: &str = "editor_image";
+
+/// The `code` of the error of a screenshot edit whose copy would be larger
+/// than allowed ([`clipper_edit::MAX_IMAGE_SIDE`]).
+pub(crate) const IMAGE_TOO_LARGE: &str = "image_too_large";
 
 fn not_in_library() -> String {
     tr("error.media_gone", &[])
@@ -199,24 +213,38 @@ fn library_error(e: LibraryError) -> String {
     }
 }
 
+/// The media `id` of the index, clip or screenshot.
+fn media(state: &AppState, id: i64) -> Result<MediaItem, String> {
+    state
+        .with_library(|library| library.get(id))?
+        .map_err(library_error)
+}
+
 /// The clip `id` of the index; a screenshot is refused.
 fn clip(state: &AppState, id: i64) -> Result<MediaItem, String> {
-    let item = state
-        .with_library(|library| library.get(id))?
-        .map_err(library_error)?;
+    let item = media(state, id)?;
     if item.kind != MediaKind::Clip {
         return Err(only_clips());
     }
     Ok(item)
 }
 
-/// `(clip, analysis)` of the session, which must be that of the media `id`.
+/// The screenshot `id` of the index; a clip is refused.
+fn screenshot(state: &AppState, id: i64) -> Result<MediaItem, String> {
+    let item = media(state, id)?;
+    if item.kind != MediaKind::Screenshot {
+        return Err(tr("error.image_editor.only_screenshots", &[]));
+    }
+    Ok(item)
+}
+
+/// `(clip, analysis)` of the session, which must be that of the clip `id`.
 fn session_of(state: &AppState, id: i64) -> Result<(std::path::PathBuf, SourceInfo), String> {
     lock(&state.editor)
         .session
         .as_ref()
         .filter(|session| session.media_id == id)
-        .map(|session| (session.source.clone(), session.info.clone()))
+        .and_then(|session| Some((session.source.clone(), session.clip()?.0.clone())))
         .ok_or_else(not_open)
 }
 
@@ -234,7 +262,7 @@ fn session_stamp(state: &AppState, id: i64) -> Result<SourceStamp, String> {
         .session
         .as_ref()
         .filter(|session| session.media_id == id)
-        .map(|session| session.stamp)
+        .and_then(|session| Some(session.clip()?.1))
         .ok_or_else(not_open)
 }
 
@@ -293,24 +321,32 @@ fn builtin_name_in(file: &Path) -> Option<String> {
 /// Says once per process that the preset file `path` is left out for
 /// `why` (a new reason is said again). `true`: it was said now.
 fn note_rejected_preset(path: &Path, why: &str) -> bool {
+    note_rejected("preset", path, why)
+}
+
+/// Says once per process that the `kind` file (`preset`, `look`) `path` is
+/// left out for `why` (a new reason is said again). `true`: it was said now.
+fn note_rejected(kind: &'static str, path: &Path, why: &str) -> bool {
     use std::collections::HashSet;
     use std::sync::{Mutex, PoisonError};
-    static NOTED: Mutex<Option<HashSet<(std::path::PathBuf, String)>>> = Mutex::new(None);
+    type Noted = HashSet<(&'static str, std::path::PathBuf, String)>;
+    static NOTED: Mutex<Option<Noted>> = Mutex::new(None);
     let first = NOTED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get_or_insert_with(HashSet::new)
-        .insert((path.to_path_buf(), why.to_owned()));
+        .insert((kind, path.to_path_buf(), why.to_owned()));
     if first {
-        tracing::warn!("preset {} left out: {why}", path.display());
+        tracing::warn!("{kind} {} left out: {why}", path.display());
     }
     first
 }
 
-/// « Éditer » on the media `id`: it becomes the clip the editor page is
-/// to show. The caller then opens the window and tells it.
+/// « Éditer » on the media `id`, a clip or a screenshot: it becomes the
+/// media the editor page is to show. The caller then opens the window and
+/// tells it.
 pub(crate) fn editor_open_impl(state: &AppState, id: i64) -> Result<(), String> {
-    clip(state, id)?;
+    media(state, id)?;
     let mut slot = lock(&state.editor);
     slot.pending = Some(id);
     slot.generation += 1;
@@ -338,12 +374,19 @@ pub(crate) fn editor_leave_impl(state: &AppState, id: Option<i64>) {
 /// are extracted and drawn, its filmstrip is made, on a thread below normal
 /// priority. Blocks (a few hundred milliseconds): not for the UI thread.
 /// A load overtaken by « Éditer » on another clip fails with the code
-/// [`EDITOR_OVERTAKEN`].
+/// [`EDITOR_OVERTAKEN`]; a screenshot, with the code [`EDITOR_IMAGE`]
+/// (nothing is closed: the window loads it with `image_editor_load`).
 pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, CommandError> {
     // A load overtaken by « Éditer » on another clip: what the window shows
     // (or is about to load) stays.
     if overtaken(state, id) {
         return Err(overtaken_error());
+    }
+    if media(state, id).is_ok_and(|item| item.kind == MediaKind::Screenshot) {
+        return Err(CommandError::coded(
+            EDITOR_IMAGE,
+            tr("error.editor.is_screenshot", &[]),
+        ));
     }
     // Whatever comes next, the editor no longer shows the previous clip.
     editor::close_session(state);
@@ -373,6 +416,14 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
         }
     };
     view.state = edit_shown(view.state);
+    install(state, id, session)?;
+    Ok(view)
+}
+
+/// `session`, loaded for the media `id`, becomes the session of the editor,
+/// unless the editor was asked meanwhile for another media (overtaken) or
+/// left: then it is closed.
+fn install(state: &AppState, id: i64, session: EditorSession) -> Result<(), CommandError> {
     let replaced = {
         let mut slot = lock(&state.editor);
         // Not a new generation: a window destroyed while this clip loaded
@@ -393,7 +444,7 @@ pub(crate) fn editor_load_impl(state: &AppState, id: i64) -> Result<EditorView, 
             if let Some(previous) = previous {
                 previous.close();
             }
-            Ok(view)
+            Ok(())
         }
         Err((session, why)) => {
             session.close();
@@ -422,11 +473,13 @@ fn build(
         token,
         dir: dir.to_path_buf(),
         source,
-        info,
-        stamp,
+        media: SessionMedia::Clip {
+            info: info.clone(),
+            stamp,
+        },
         proxy_cancel: Default::default(),
     };
-    let (source, info) = (&session.source, &session.info);
+    let (source, info) = (&session.source, &info);
 
     let mut found = info.tracks.clone();
     found.sort_by_key(|track| Track::ALL.iter().position(|known| *known == track.track));
@@ -596,6 +649,11 @@ fn free_stem(dir: &Path, stem: &str, ext: &str) -> String {
 /// ([`exports::enqueue`], before the share copies that wait): it tells
 /// where it is with [`crate::exports::EDITOR_EXPORT`], and goes on when the
 /// editor closes. Refused while another export of the editor runs or waits.
+///
+/// With overlays (and a picture), the layer the window sent
+/// ([`editor_overlay_put_impl`]) is drawn over the pictures: a copy of it,
+/// deleted once the export ended. A layer missing or of another size than
+/// the copy is refused with the code [`OVERLAY_SIZE`].
 pub(crate) fn editor_export_impl(
     env: Arc<dyn ExportEnv>,
     exporter: Arc<dyn Exporter>,
@@ -603,7 +661,7 @@ pub(crate) fn editor_export_impl(
     edit: &EditState,
     preset: &str,
     name: &str,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     let state = env.app_state();
     let mut plan = editor_plan_impl(state, id, edit, preset)?;
     let asked = clean_name(name).ok_or_else(invalid_name)?;
@@ -623,7 +681,21 @@ pub(crate) fn editor_export_impl(
     let created = std::fs::metadata(&item.path)
         .and_then(|meta| meta.created())
         .ok();
-    exports::enqueue(
+    // An M4A has no picture to draw on.
+    let layer = if plan.has_video && !edit.overlays.is_empty() {
+        Some(overlay_copy(state, id, plan.width, plan.height)?)
+    } else {
+        None
+    };
+    plan.overlay = layer.clone();
+    let on_end = layer.clone().map(|copy| -> exports::OnEnd {
+        Box::new(move |_| {
+            if let Err(e) = std::fs::remove_file(&copy) {
+                tracing::warn!("overlay layer {} not deleted: {e}", copy.display());
+            }
+        })
+    });
+    let queued = exports::enqueue(
         Arc::clone(&env),
         exporter,
         ExportJob {
@@ -635,9 +707,16 @@ pub(crate) fn editor_export_impl(
             created,
             priority: Priority::Editor,
             index,
-            on_end: None,
+            on_end,
         },
-    )?;
+    );
+    if let Err(e) = queued {
+        // Refused: its end is never told.
+        if let Some(copy) = layer {
+            let _ = std::fs::remove_file(copy);
+        }
+        return Err(e.into());
+    }
     Ok(stem)
 }
 
@@ -661,6 +740,808 @@ pub(crate) fn editor_import_preset_impl(
             .map_err(|e| titled(&not_imported(), words::preset(&e)))?;
     }
     Ok(presets_shown(presets(state)))
+}
+
+// Looks.
+
+/// The key of the label of the built-in look named `name` (its name in
+/// `clipper_edit`, frozen in English: edits keep it in `look_name`).
+fn builtin_look_key(name: &str) -> Option<&'static str> {
+    match name {
+        "Neutral" => Some("look.neutral"),
+        "Vivid" => Some("look.vivid"),
+        "Cinema" => Some("look.cinema"),
+        "Cold" => Some("look.cold"),
+        "Warm" => Some("look.warm"),
+        "Black and white" => Some("look.black_and_white"),
+        _ => None,
+    }
+}
+
+/// Whether `name` (trimmed, case aside) is that of a built-in look: its own
+/// name, or its label in any language. A user look of such a name would be
+/// taken for the built-in one: it is left out ([`looks_list_impl`]), and
+/// refused when saved or imported.
+fn is_builtin_look_name(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    builtin_looks().iter().any(|look| {
+        look.name.to_lowercase() == name
+            || builtin_look_key(&look.name).is_some_and(|key| {
+                i18n::every_text(key)
+                    .iter()
+                    .any(|label| label.to_lowercase() == name)
+            })
+    })
+}
+
+/// A look as the window gets it: `name` is what an edit keeps
+/// (`EditState::look_name`), `label` what is shown (a built-in look's in the
+/// language in use).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LookView {
+    pub name: String,
+    pub label: String,
+    pub builtin: bool,
+    pub values: LookValues,
+}
+
+impl LookView {
+    pub(crate) fn of(look: Look) -> LookView {
+        let label = builtin_look_key(&look.name)
+            .filter(|_| look.builtin)
+            .map_or_else(|| look.name.clone(), |key| tr(key, &[]));
+        LookView {
+            name: look.name,
+            label,
+            builtin: look.builtin,
+            values: look.values,
+        }
+    }
+}
+
+/// What `looks_list` answers: the built-in looks, then the user's own.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LooksView {
+    pub looks: Vec<LookView>,
+}
+
+/// The user's looks: `%APPDATA%\Captuwured\looks`.
+fn looks_dir(state: &AppState) -> std::path::PathBuf {
+    state.paths.dir.join("looks")
+}
+
+/// The looks to choose from ([`load_looks`]): the files left out are
+/// logged once per file and reason, a user look named as a built-in one in
+/// any language ([`is_builtin_look_name`]) is left out too.
+pub(crate) fn looks_list_impl(state: &AppState) -> LooksView {
+    let dir = looks_dir(state);
+    let (looks, errors) = load_looks(&dir);
+    for (path, why) in errors {
+        note_rejected("look", &path, &why.to_string());
+    }
+    let looks = looks
+        .into_iter()
+        .filter(|look| {
+            let hidden = !look.builtin && is_builtin_look_name(&look.name);
+            if hidden {
+                let why = format!("the name \"{}\" is that of a built-in look", look.name);
+                note_rejected("look", &dir, &why);
+            }
+            !hidden
+        })
+        .map(LookView::of)
+        .collect();
+    LooksView { looks }
+}
+
+/// `error` of a look, under the title of `key` (« The look wasn't saved »…).
+fn look_refused(key: &str, error: &LookError) -> CommandError {
+    titled(&tr(key, &[]), words::look(error)).into()
+}
+
+/// « Save as a look »: the sliders `values` under `name` (trimmed) in the
+/// user's looks. Refused with the reason: a name empty, taken, or a
+/// built-in look's in any language; a slider out of its range.
+pub(crate) fn look_save_impl(
+    state: &AppState,
+    name: &str,
+    values: LookValues,
+) -> Result<LookView, CommandError> {
+    let name = name.trim();
+    let not_saved = |error: &LookError| look_refused("error.look.not_saved", error);
+    if !name.is_empty() && is_builtin_look_name(name) {
+        return Err(not_saved(&LookError::NameBuiltin(name.into())));
+    }
+    save_look(&looks_dir(state), name, &values)
+        .map(LookView::of)
+        .map_err(|e| not_saved(&e))
+}
+
+/// The name of the look file `file` when it is that of a built-in look in
+/// some language ([`is_builtin_look_name`]). A file that cannot be read or
+/// is no look: `None`, `import_look` says why.
+fn builtin_look_name_in(file: &Path) -> Option<String> {
+    // A larger file is not read.
+    if std::fs::metadata(file).map_or(true, |meta| meta.len() > MAX_LOOK_BYTES) {
+        return None;
+    }
+    let text = std::fs::read_to_string(file).ok()?;
+    let look = parse_look(&text).ok()?;
+    is_builtin_look_name(&look.name).then_some(look.name)
+}
+
+/// « Import a look »: the look file `picked` (`None`: the picker was
+/// cancelled) copied into the user's looks without overwriting any
+/// ([`import_look`]); answers the look. An invalid file, or a name taken
+/// (a built-in look's in any language included), is refused with the
+/// reason and not copied.
+pub(crate) fn look_import_impl(
+    state: &AppState,
+    picked: Option<&Path>,
+) -> Result<Option<LookView>, CommandError> {
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let not_imported = |error: &LookError| look_refused("error.look.not_imported", error);
+    if let Some(name) = builtin_look_name_in(file) {
+        return Err(not_imported(&LookError::NameBuiltin(name)));
+    }
+    import_look(&looks_dir(state), file)
+        .map(|look| Some(LookView::of(look)))
+        .map_err(|e| not_imported(&e))
+}
+
+/// Deletes the user look `name` (its file goes to the recycle bin); a
+/// built-in look, under any of its names, is never deleted.
+pub(crate) fn look_delete_impl(state: &AppState, name: &str) -> Result<(), CommandError> {
+    let name = name.trim();
+    let not_deleted = |error: &LookError| look_refused("error.look.not_deleted", error);
+    if is_builtin_look_name(name) {
+        return Err(not_deleted(&LookError::NameBuiltin(name.into())));
+    }
+    delete_look(&looks_dir(state), name).map_err(|e| not_deleted(&e))
+}
+
+// Overlays.
+
+/// The `code` of the error of an `editor_export` whose overlay layer is
+/// missing or not of the size of the copy: the window draws it again at
+/// the size of the plan, sends it, and asks again.
+pub(crate) const OVERLAY_SIZE: &str = "overlay_size";
+
+/// The largest overlay layer the window may send.
+pub(crate) const MAX_OVERLAY_LAYER_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The largest logo image that may be added or read.
+const MAX_OVERLAY_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// An image of the overlays: its file name (what an overlay keeps) and its
+/// content as a `data:` URL, for the window to draw it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OverlayImage {
+    pub file: String,
+    pub data_url: String,
+}
+
+/// The images of the overlays: `%APPDATA%\Captuwured\overlays`.
+fn overlays_dir(state: &AppState) -> std::path::PathBuf {
+    state.paths.dir.join("overlays")
+}
+
+/// Whether `file` may name an image of the overlays: as an overlay of an
+/// edit accepts it ([`Overlay::validate`]), never a path.
+fn is_overlay_image_name(file: &str) -> bool {
+    Overlay {
+        content: OverlayContent::Image { file: file.into() },
+        x: 0.5,
+        y: 0.5,
+        width: 0.5,
+        opacity: 1.0,
+    }
+    .validate()
+    .is_ok()
+}
+
+/// `bytes` in standard base64, with padding.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let n = (byte(0) << 16) | (byte(1) << 8) | byte(2);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn png_data_url(png: &[u8]) -> String {
+    format!("data:image/png;base64,{}", base64(png))
+}
+
+/// The bytes of the image `path`, refused (its size read first) when larger
+/// than [`MAX_OVERLAY_IMAGE_BYTES`].
+fn read_overlay_image(path: &Path) -> Result<Vec<u8>, String> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| words::io(e.kind()))?
+        .len();
+    if size > MAX_OVERLAY_IMAGE_BYTES {
+        let max = MAX_OVERLAY_IMAGE_BYTES / (1024 * 1024);
+        return Err(tr("error.overlay.image_too_large", &[("max", &max)]));
+    }
+    std::fs::read(path).map_err(|e| words::io(e.kind()))
+}
+
+/// The name an image picked as `file` is stored under: its own, `.png`,
+/// made one [`is_overlay_image_name`] accepts (no `..`).
+fn overlay_image_name(file: &Path) -> String {
+    let mut stem = file
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .replace(':', "_");
+    while stem.contains("..") {
+        stem = stem.replace("..", ".");
+    }
+    let stem = stem.trim().trim_end_matches(['.', ' ']);
+    let stem = if stem.is_empty() { "logo" } else { stem };
+    format!("{stem}.png")
+}
+
+/// Writes `bytes` as `asked`, or ` (2)`, ` (3)`… when that name is taken
+/// (never over a file): through a `.part` file, then renamed.
+fn write_free(asked: &Path, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    for _ in 0..100 {
+        let (path, part) = clipper_core::library::reserve_path(asked).map_err(|e| e.to_string())?;
+        match std::fs::write(&part, bytes).and_then(|()| rename_no_replace(&part, &path)) {
+            Ok(()) => return Ok(path),
+            Err(e) => {
+                let _ = std::fs::remove_file(&part);
+                // Taken between the reservation and the rename: the next.
+                if e.kind() != std::io::ErrorKind::AlreadyExists {
+                    return Err(words::io(e.kind()));
+                }
+            }
+        }
+    }
+    Err(words::io(std::io::ErrorKind::AlreadyExists))
+}
+
+/// « Logo »: the PNG `picked` (`None`: the picker was cancelled), at most
+/// [`MAX_OVERLAY_IMAGE_BYTES`], copied into the images of the overlays
+/// under its name (` (2)`… when taken); answers its name and content.
+pub(crate) fn overlay_image_add_impl(
+    state: &AppState,
+    picked: Option<&Path>,
+) -> Result<Option<OverlayImage>, CommandError> {
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let not_added =
+        |why: String| CommandError::from(titled(&tr("error.overlay.image_not_added", &[]), why));
+    let png = read_overlay_image(file).map_err(not_added)?;
+    if let Err(error) = decode_png(&png) {
+        return Err(not_added(match error {
+            CoreError::PngTooLarge { .. } => {
+                let max = clipper_core::screenshot::MAX_PNG_PIXELS / 1_000_000;
+                tr("error.overlay.image_too_many_pixels", &[("max", &max)])
+            }
+            CoreError::OutOfMemory { .. } => tr("error.image.no_memory_to_open", &[]),
+            _ => tr("error.overlay.image_not_png", &[]),
+        }));
+    }
+    let dir = overlays_dir(state);
+    std::fs::create_dir_all(&dir).map_err(|e| not_added(words::io(e.kind())))?;
+    let path = write_free(&dir.join(overlay_image_name(file)), &png).map_err(not_added)?;
+    Ok(Some(OverlayImage {
+        file: path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        data_url: png_data_url(&png),
+    }))
+}
+
+/// The image `file` of the overlays as a `data:` URL. A name that is not
+/// that of a file of the folder (a path, `..`, a drive, a stream) is
+/// refused.
+pub(crate) fn overlay_image_read_impl(
+    state: &AppState,
+    file: &str,
+) -> Result<String, CommandError> {
+    if !is_overlay_image_name(file) {
+        return Err(tr("error.overlay.image_name", &[("name", &file)]).into());
+    }
+    read_overlay_image(&overlays_dir(state).join(file))
+        .map(|png| png_data_url(&png))
+        .map_err(|why| titled(&tr("error.overlay.image_unreadable", &[]), why).into())
+}
+
+/// The overlay layer drawn by the window (a PNG of the size of the copy,
+/// at most [`MAX_OVERLAY_LAYER_BYTES`]), kept in the folder of the session
+/// for the exports to come; an empty `png` removes it.
+pub(crate) fn editor_overlay_put_impl(state: &AppState, png: &[u8]) -> Result<(), CommandError> {
+    let path = lock(&state.editor)
+        .session
+        .as_ref()
+        .map(EditorSession::overlay_layer)
+        .ok_or_else(not_open)?;
+    let not_saved = |e: std::io::Error| {
+        CommandError::from(titled(
+            &tr("error.overlay.layer_not_saved", &[]),
+            words::io(e.kind()),
+        ))
+    };
+    if png.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(not_saved(e)),
+            _ => Ok(()),
+        };
+    }
+    if png.len() as u64 > MAX_OVERLAY_LAYER_BYTES {
+        let max = MAX_OVERLAY_LAYER_BYTES / (1024 * 1024);
+        return Err(tr("error.overlay.layer_too_large", &[("max", &max)]).into());
+    }
+    decode_png(png)
+        .map_err(|e| CommandError::from(titled(&tr("error.overlay.layer_invalid", &[]), e)))?;
+    let part = path.with_extension("png.part");
+    let written = std::fs::write(&part, png).and_then(|()| std::fs::rename(&part, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written.map_err(not_saved)
+}
+
+/// A copy of the overlay layer of the session of the clip `id`, for an
+/// export of `width`×`height`: in the editor folder beside the sessions,
+/// so that an export that goes on once the editor is closed still finds
+/// it; the caller deletes it once the export ended. A layer missing or of
+/// another size (drawn before the crop, the format or the preset changed):
+/// [`OVERLAY_SIZE`], never a stretched layer.
+fn overlay_copy(
+    state: &AppState,
+    id: i64,
+    width: u32,
+    height: u32,
+) -> Result<std::path::PathBuf, CommandError> {
+    let layer = lock(&state.editor)
+        .session
+        .as_ref()
+        .filter(|session| session.media_id == id)
+        .map(EditorSession::overlay_layer)
+        .ok_or_else(not_open)?;
+    let stale = || CommandError::coded(OVERLAY_SIZE, tr("error.overlay.size", &[]));
+    let failed = |e: std::io::Error| titled(&tr("error.export.failed", &[]), words::io(e.kind()));
+    let png = match std::fs::read(&layer) {
+        Ok(png) => png,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(stale()),
+        Err(e) => return Err(failed(e).into()),
+    };
+    if png_size(&png) != Some((width, height)) {
+        return Err(stale());
+    }
+    let asked = state
+        .editor_dir
+        .join(format!("overlay-{}.png", editor::new_token()));
+    // Through a `.part` file, then renamed: never a half-written layer.
+    write_free(&asked, &png)
+        .map_err(|why| CommandError::from(titled(&tr("error.export.failed", &[]), why)))
+}
+
+// The screenshot editor.
+
+/// What `image_editor_load` answers: the screenshot, its picture and its
+/// edit settings.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ImageEditorView {
+    pub id: i64,
+    /// Its file name.
+    pub name: String,
+    /// Its size in pixels: what the crop and the blur zones are in.
+    pub width: u32,
+    pub height: u32,
+    /// The whole screenshot, unedited, as a JPEG at most
+    /// [`PREVIEW_WIDTH`] wide: what the crop and the zones are drawn on.
+    pub url: String,
+    /// The settings saved for the screenshot, else the raw screenshot.
+    pub state: ImageEditState,
+    /// The looks to choose: the built-in ones, then the user's.
+    pub looks: Vec<LookView>,
+    /// The game and the local time of the capture (`YYYY-MM-DD HH:MM:SS`),
+    /// for the overlay « game and date ».
+    pub game: String,
+    pub taken_at: String,
+    /// What the user is told when the saved settings had to be reset.
+    pub warning: Option<String>,
+}
+
+/// What `image_editor_export` answers: the PNG copy as the library indexed
+/// it, or the path of a copy the library does not index (a JPEG, a WebP, a
+/// PNG out of the library folder).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ImageExport {
+    Indexed(MediaItem),
+    Written(String),
+}
+
+fn image_not_open() -> String {
+    tr("error.image_editor.not_open", &[])
+}
+
+fn image_open_failed(e: impl std::fmt::Display) -> String {
+    titled(&tr("error.image_editor.open_failed", &[]), e)
+}
+
+/// `(screenshot, stamp)` of the session, which must be that of the
+/// screenshot `id`.
+fn image_session(state: &AppState, id: i64) -> Result<(std::path::PathBuf, ImageStamp), String> {
+    lock(&state.editor)
+        .session
+        .as_ref()
+        .filter(|session| session.media_id == id)
+        .and_then(|session| Some((session.source.clone(), session.screenshot()?)))
+        .ok_or_else(image_not_open)
+}
+
+/// What identifies the screenshot at `path` now: its length, its date, and
+/// its size read in the header of the PNG (nothing decoded).
+fn image_stamp(path: &Path) -> Result<ImageStamp, String> {
+    use std::io::Read;
+    let meta = std::fs::metadata(path).map_err(|e| words::io(e.kind()))?;
+    let mut header = Vec::with_capacity(64);
+    std::fs::File::open(path)
+        .and_then(|file| file.take(64).read_to_end(&mut header))
+        .map_err(|e| words::io(e.kind()))?;
+    let (width, height) = png_size(&header).ok_or_else(|| tr("error.image.not_png", &[]))?;
+    Ok(ImageStamp {
+        bytes: meta.len(),
+        mtime_ms: editor::mtime_ms(&meta),
+        width,
+        height,
+    })
+}
+
+/// Why a screenshot cannot be edited as asked, in words: the kinds the user
+/// can act on translated, the others (technical, English) as they are.
+fn image_words(error: &EditError) -> String {
+    match error {
+        EditError::Core(CoreError::PngTooLarge { .. }) => tr("error.image.too_large_to_open", &[]),
+        EditError::Core(CoreError::OutOfMemory { .. }) => tr("error.image.no_memory_to_open", &[]),
+        EditError::Core(CoreError::Screenshot(_)) => tr("error.image.not_png", &[]),
+        other => words::edit(other),
+    }
+}
+
+/// `error` of a preview or an export of a screenshot, for the page: a stale
+/// or missing overlay layer with the code [`OVERLAY_SIZE`] (the page draws
+/// it again), a copy too large with [`IMAGE_TOO_LARGE`], the others under
+/// the title of `title_key`.
+fn image_error(title_key: &str, error: EditError) -> CommandError {
+    match error {
+        EditError::OverlaySize { .. } | EditError::OverlayMissing { .. } => {
+            CommandError::coded(OVERLAY_SIZE, words::edit(&error))
+        }
+        EditError::TooLarge { .. } => CommandError::coded(IMAGE_TOO_LARGE, words::edit(&error)),
+        other => titled(&tr(title_key, &[]), image_words(&other)).into(),
+    }
+}
+
+/// Loads the screenshot `id` in the editor: the session shown before is
+/// closed, then the whole screenshot is made a JPEG the page draws on, on a
+/// thread below normal priority. Saved settings made on a screenshot of
+/// another size, or that are no longer valid, are reset (and the user
+/// told). Blocks: not for the UI thread. A load overtaken by « Éditer » on
+/// another media fails with the code [`EDITOR_OVERTAKEN`].
+pub(crate) fn image_editor_load_impl(
+    state: &AppState,
+    id: i64,
+) -> Result<ImageEditorView, CommandError> {
+    if overtaken(state, id) {
+        return Err(overtaken_error());
+    }
+    editor::close_session(state);
+    let item = screenshot(state, id)?;
+    let saved = state
+        .with_library(|library| library.edit(id))?
+        .map_err(library_error)?;
+    let looks = looks_list_impl(state).looks;
+    let token = editor::new_token();
+    let dir = state.editor_dir.join(&token);
+    let built = std::fs::create_dir_all(&dir)
+        .map_err(image_open_failed)
+        .and_then(|()| {
+            editor::in_background(
+                "clipper-app-image-load",
+                THREAD_PRIORITY_BELOW_NORMAL,
+                || build_image(item, saved.as_deref(), looks, token, &dir),
+            )
+            .map_err(image_open_failed)?
+        });
+    let (session, view) = match built {
+        Ok(built) => built,
+        Err(message) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(message.into());
+        }
+    };
+    install(state, id, session)?;
+    Ok(view)
+}
+
+/// The session of the screenshot `item` in the (empty) folder `dir`, and
+/// what the window is told of it.
+fn build_image(
+    item: MediaItem,
+    saved: Option<&str>,
+    looks: Vec<LookView>,
+    token: String,
+    dir: &Path,
+) -> Result<(EditorSession, ImageEditorView), String> {
+    let stamp = image_stamp(&item.path).map_err(image_open_failed)?;
+    let session = EditorSession {
+        media_id: item.id,
+        token,
+        dir: dir.to_path_buf(),
+        source: item.path.clone(),
+        media: SessionMedia::Screenshot { stamp, previews: 0 },
+        proxy_cancel: Default::default(),
+    };
+    let whole = ImageEditState::new(stamp);
+    preview_edited_image(
+        &item.path,
+        &whole,
+        PREVIEW_WIDTH,
+        &session.path(EditFile::Screenshot),
+    )
+    .map_err(|e| image_open_failed(image_words(&e)))?;
+
+    let reset = || Some(tr("error.image_editor.settings_reset", &[]));
+    let (state, warning) = match saved.map(serde_json::from_str::<ImageEditState>) {
+        None => (whole, None),
+        Some(Ok(mut saved)) => {
+            // The crop and the zones are in pixels: kept while the size is.
+            let same_size =
+                (saved.source.width, saved.source.height) == (stamp.width, stamp.height);
+            saved.source = stamp;
+            match saved.validate() {
+                Ok(()) if same_size => (saved, None),
+                Ok(()) => {
+                    tracing::warn!(
+                        "edit settings of screenshot {} reset: its size changed",
+                        item.id
+                    );
+                    (whole, reset())
+                }
+                Err(e) => {
+                    tracing::warn!("edit settings of screenshot {} reset: {e}", item.id);
+                    (whole, reset())
+                }
+            }
+        }
+        Some(Err(e)) => {
+            tracing::warn!("edit settings of screenshot {} unreadable: {e}", item.id);
+            (whole, reset())
+        }
+    };
+
+    let view = ImageEditorView {
+        id: item.id,
+        name: item.name,
+        width: stamp.width,
+        height: stamp.height,
+        url: session.url(EditFile::Screenshot),
+        state,
+        looks,
+        game: item.game,
+        taken_at: item.taken_at,
+        warning,
+    };
+    Ok((session, view))
+}
+
+/// Saves the edit settings of the screenshot `id`, loaded in the editor
+/// (in the same table as a clip's); settings that cannot be carried out
+/// are refused with the reason.
+pub(crate) fn image_editor_save_impl(
+    state: &AppState,
+    id: i64,
+    mut edit: ImageEditState,
+) -> Result<(), CommandError> {
+    let (_, stamp) = image_session(state, id)?;
+    edit.source = stamp;
+    screenshot(state, id)?;
+    edit.validate().map_err(|e| words::edit(&e))?;
+    let json = serde_json::to_string(&edit)
+        .map_err(|e| titled(&tr("error.settings.not_saved", &[]), e))?;
+    state
+        .with_library(|library| library.set_edit(id, Some(&json)))?
+        .map_err(library_error)?;
+    Ok(())
+}
+
+/// « Reset all »: the saved settings of the screenshot `id`, loaded in the
+/// editor, are cleared; answers the raw screenshot.
+pub(crate) fn image_editor_reset_impl(
+    state: &AppState,
+    id: i64,
+) -> Result<ImageEditState, CommandError> {
+    let (_, stamp) = image_session(state, id)?;
+    state
+        .with_library(|library| library.set_edit(id, None))?
+        .map_err(library_error)?;
+    Ok(ImageEditState::new(stamp))
+}
+
+/// A preview of the screenshot `id` asked for: its number, given when it is
+/// asked (before waiting for the work lock, so the numbers follow the
+/// order of the questions), and where it goes.
+struct PreviewSlot {
+    n: u32,
+    token: String,
+    source: std::path::PathBuf,
+    stamp: ImageStamp,
+    path: std::path::PathBuf,
+    url: String,
+    dir: std::path::PathBuf,
+}
+
+/// Numbers the next preview of the screenshot `id`, loaded in the editor.
+fn reserve_preview(state: &AppState, id: i64) -> Result<PreviewSlot, CommandError> {
+    let mut slot = lock(&state.editor);
+    let session = slot
+        .session
+        .as_mut()
+        .filter(|session| session.media_id == id)
+        .ok_or_else(image_not_open)?;
+    let SessionMedia::Screenshot { stamp, previews } = &mut session.media else {
+        return Err(image_not_open().into());
+    };
+    let (n, stamp) = (*previews, *stamp);
+    *previews += 1;
+    let file = EditFile::Preview(n);
+    Ok(PreviewSlot {
+        n,
+        token: session.token.clone(),
+        source: session.source.clone(),
+        stamp,
+        path: session.path(file),
+        url: session.url(file),
+        dir: session.dir.clone(),
+    })
+}
+
+/// Makes the preview `slot` of `edit`, one at a time; the previews
+/// numbered before it are deleted, never one after it (a later question
+/// may have been answered first).
+fn make_preview(
+    state: &AppState,
+    slot: PreviewSlot,
+    mut edit: ImageEditState,
+) -> Result<String, CommandError> {
+    edit.source = slot.stamp;
+    // One at a time; the session does not delete its folder meanwhile.
+    let _working = editor::proxy_work();
+    let open = lock(&state.editor)
+        .session
+        .as_ref()
+        .is_some_and(|session| session.token == slot.token);
+    if !open {
+        return Err(image_not_open().into());
+    }
+    let failed = "error.image_editor.preview_failed";
+    let (source, path) = (&slot.source, &slot.path);
+    editor::in_background(
+        "clipper-app-image-preview",
+        THREAD_PRIORITY_BELOW_NORMAL,
+        || preview_edited_image(source, &edit, PREVIEW_WIDTH, path),
+    )
+    .map_err(|e| titled(&tr(failed, &[]), e))?
+    .map_err(|e| image_error(failed, e))?;
+    if let Ok(entries) = std::fs::read_dir(&slot.dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if let Some(EditFile::Preview(older)) = name.to_str().and_then(EditFile::parse)
+                && older < slot.n
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    Ok(slot.url)
+}
+
+/// The exact preview of `edit` of the screenshot `id`, loaded in the
+/// editor: a JPEG of the copy at most [`PREVIEW_WIDTH`] wide, without its
+/// overlays (the page draws them), made on a thread below normal priority.
+/// Answers its URL, a new one at each call (`preview-<n>.jpg`, numbered as
+/// asked); the previews asked before it are deleted. Blocks: not for the UI
+/// thread.
+pub(crate) fn image_editor_preview_impl(
+    state: &AppState,
+    id: i64,
+    edit: ImageEditState,
+) -> Result<String, CommandError> {
+    let slot = reserve_preview(state, id)?;
+    make_preview(state, slot, edit)
+}
+/// Writes the copy of the screenshot `id`, loaded in the editor, edited as
+/// `edit` says, beside it ([`export_edited_image`]: `<name> (edited).png`,
+/// ` (2)`… when taken), on a thread below normal priority. A PNG copy is
+/// dated as the screenshot and indexed (answered as a media); a JPEG or a
+/// WebP is not (its path is answered). With overlays, the layer the window
+/// sent ([`editor_overlay_put_impl`], at most [`MAX_OVERLAY_LAYER_BYTES`])
+/// is drawn over it: a layer missing or of another size than the copy is
+/// refused with the code [`OVERLAY_SIZE`]; a copy too large with
+/// [`IMAGE_TOO_LARGE`]. A screenshot changed since it was loaded is
+/// refused. Blocks: not for the UI thread.
+pub(crate) fn image_editor_export_impl(
+    env: &dyn ExportEnv,
+    id: i64,
+    mut edit: ImageEditState,
+) -> Result<ImageExport, CommandError> {
+    let state = env.app_state();
+    let (_, stamp) = image_session(state, id)?;
+    edit.source = stamp;
+    // Where it is now: it may have been renamed since it was loaded.
+    let item = screenshot(state, id)?;
+    if image_stamp(&item.path).ok() != Some(stamp) {
+        return Err(tr("error.image_editor.source_changed", &[]).into());
+    }
+    // The session does not delete its folder (the layer) meanwhile.
+    let _working = editor::proxy_work();
+    let layer = lock(&state.editor)
+        .session
+        .as_ref()
+        .filter(|session| session.media_id == id && session.screenshot().is_some())
+        .map(EditorSession::overlay_layer)
+        .ok_or_else(image_not_open)?;
+    let layer = if edit.overlays.is_empty() {
+        None
+    } else {
+        match std::fs::metadata(&layer) {
+            Ok(meta) if meta.len() > MAX_OVERLAY_LAYER_BYTES => {
+                let max = MAX_OVERLAY_LAYER_BYTES / (1024 * 1024);
+                return Err(tr("error.overlay.layer_too_large", &[("max", &max)]).into());
+            }
+            Ok(_) => Some(layer),
+            // Not sent yet: the export says so (`overlay_size`).
+            Err(_) => None,
+        }
+    };
+    let created = std::fs::metadata(&item.path)
+        .and_then(|meta| meta.created())
+        .ok();
+    let edited = edited_word();
+    let failed = "error.image.export";
+    let written = editor::in_background(
+        "clipper-app-image-export",
+        THREAD_PRIORITY_BELOW_NORMAL,
+        || export_edited_image(&item.path, &edit, layer.as_deref(), &edited),
+    )
+    .map_err(|e| titled(&tr(failed, &[]), e))?
+    .map_err(|e| {
+        tracing::warn!("export of screenshot {} failed: {e}", item.path.display());
+        image_error(failed, e)
+    })?;
+    tracing::info!(
+        "screenshot {} exported as {}",
+        item.path.display(),
+        written.display()
+    );
+    if edit.output == ImageOutput::Png
+        && let Some(copy) = exports::index(env, &written, created)
+        && let Ok(Ok(copy)) = state.with_library(|library| library.get(copy))
+    {
+        return Ok(ImageExport::Indexed(copy));
+    }
+    Ok(ImageExport::Written(written.to_string_lossy().into_owned()))
 }
 
 /// Makes a preview proxy ([`make_proxy`], or a fake in the tests).
@@ -687,14 +1568,14 @@ pub(crate) fn editor_proxy_impl(
         .session
         .as_ref()
         .filter(|session| session.media_id == id)
-        .map(|session| {
-            (
+        .and_then(|session| {
+            Some((
                 session.source.clone(),
-                session.info.clone(),
+                session.clip()?.0.clone(),
                 session.path(EditFile::Proxy),
                 session.url(EditFile::Proxy),
                 session.proxy_cancel.clone(),
-            )
+            ))
         })
         .ok_or_else(not_open)?;
     // One proxy at a time; the session does not delete its folder
@@ -843,6 +1724,114 @@ pub async fn editor_import_preset(app: AppHandle) -> Result<Vec<Preset>, String>
     .await
 }
 
+/// The file picker of Windows over the main window, one file of the
+/// extensions `extensions`; `None` when cancelled.
+fn pick_file(
+    app: &AppHandle,
+    title: String,
+    filter: String,
+    extensions: &[&str],
+) -> Result<Option<std::path::PathBuf>, String> {
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter(filter, extensions);
+    if let Some(window) = app.get_webview_window(MAIN.label) {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog
+        .blocking_pick_file()
+        .map(|file| file.into_path().map_err(|e| e.to_string()))
+        .transpose()
+}
+
+#[tauri::command]
+pub async fn looks_list(app: AppHandle) -> Result<LooksView, String> {
+    blocking(app, |app| Ok(looks_list_impl(&app.state::<AppState>()))).await
+}
+
+#[tauri::command]
+pub async fn look_save(
+    app: AppHandle,
+    name: String,
+    values: LookValues,
+) -> Result<LookView, CommandError> {
+    blocking(app, move |app| {
+        look_save_impl(&app.state::<AppState>(), &name, values)
+    })
+    .await
+}
+
+/// The file picker of Windows (`.toml`), then [`look_import_impl`];
+/// cancelled: `None`.
+#[tauri::command]
+pub async fn look_import(app: AppHandle) -> Result<Option<LookView>, CommandError> {
+    blocking(app, |app| {
+        let picked = pick_file(
+            app,
+            tr("look.import.title", &[]),
+            tr("look.import.filter", &[]),
+            &["toml"],
+        )
+        .map_err(|e| CommandError::from(titled(&tr("error.look.not_imported", &[]), e)))?;
+        look_import_impl(&app.state::<AppState>(), picked.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn look_delete(app: AppHandle, name: String) -> Result<(), CommandError> {
+    blocking(app, move |app| {
+        look_delete_impl(&app.state::<AppState>(), &name)
+    })
+    .await
+}
+
+/// The file picker of Windows (`.png`), then [`overlay_image_add_impl`];
+/// cancelled: `None`.
+#[tauri::command]
+pub async fn overlay_image_add(app: AppHandle) -> Result<Option<OverlayImage>, CommandError> {
+    blocking(app, |app| {
+        let picked = pick_file(
+            app,
+            tr("overlay.image.title", &[]),
+            tr("overlay.image.filter", &[]),
+            &["png"],
+        )
+        .map_err(|e| CommandError::from(titled(&tr("error.overlay.image_not_added", &[]), e)))?;
+        overlay_image_add_impl(&app.state::<AppState>(), picked.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn overlay_image_read(app: AppHandle, file: String) -> Result<String, CommandError> {
+    blocking(app, move |app| {
+        overlay_image_read_impl(&app.state::<AppState>(), &file)
+    })
+    .await
+}
+
+/// The overlay layer as the raw body of the request (a `Uint8Array` on the
+/// page side), then [`editor_overlay_put_impl`].
+#[tauri::command]
+pub async fn editor_overlay_put(
+    app: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), CommandError> {
+    let png: Vec<u8> = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+        // A body sent as JSON: an array of bytes.
+        tauri::ipc::InvokeBody::Json(value) => serde_json::from_value(value.clone())
+            .map_err(|e| CommandError::from(titled(&tr("error.overlay.layer_invalid", &[]), e)))?,
+    };
+    blocking(app, move |app| {
+        editor_overlay_put_impl(&app.state::<AppState>(), &png)
+    })
+    .await
+}
+
 /// Answers once the proxy is made (it may take longer than the clip
 /// lasts), on Tauri's blocking pool; the progress comes as events.
 #[tauri::command]
@@ -864,7 +1853,7 @@ pub async fn editor_export(
     state: EditState,
     preset: String,
     name: String,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     blocking(app, move |app| {
         let env: Arc<dyn ExportEnv> = Arc::new(app.clone());
         editor_export_impl(env, Arc::new(export), id, &state, &preset, &name)
@@ -892,6 +1881,56 @@ pub async fn editor_pause_buffer(app: AppHandle) -> Result<(), String> {
     .await
 }
 
+#[tauri::command]
+pub async fn image_editor_load(app: AppHandle, id: i64) -> Result<ImageEditorView, CommandError> {
+    blocking(app, move |app| {
+        image_editor_load_impl(&app.state::<AppState>(), id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn image_editor_save(
+    app: AppHandle,
+    id: i64,
+    state: ImageEditState,
+) -> Result<(), CommandError> {
+    blocking(app, move |app| {
+        image_editor_save_impl(&app.state::<AppState>(), id, state)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn image_editor_reset(app: AppHandle, id: i64) -> Result<ImageEditState, CommandError> {
+    blocking(app, move |app| {
+        image_editor_reset_impl(&app.state::<AppState>(), id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn image_editor_preview(
+    app: AppHandle,
+    id: i64,
+    state: ImageEditState,
+) -> Result<String, CommandError> {
+    blocking(app, move |app| {
+        image_editor_preview_impl(&app.state::<AppState>(), id, state)
+    })
+    .await
+}
+
+/// Answers once the copy is written (a screenshot takes a second at most).
+#[tauri::command]
+pub async fn image_editor_export(
+    app: AppHandle,
+    id: i64,
+    state: ImageEditState,
+) -> Result<ImageExport, CommandError> {
+    blocking(app, move |app| image_editor_export_impl(app, id, state)).await
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::path::PathBuf;
@@ -899,7 +1938,7 @@ pub(crate) mod tests {
     use std::sync::OnceLock;
     use std::time::Duration;
 
-    use clipper_edit::{AudioMode, Format, Quality, builtin_presets};
+    use clipper_edit::{AudioMode, Format, ImageScale, Quality, builtin_presets};
     use tauri::http::StatusCode;
 
     use super::*;
@@ -1145,23 +2184,71 @@ pub(crate) mod tests {
         assert_eq!(left, 0);
     }
 
+    /// « Éditer » on the screenshot `id`, then its load, as the window does.
+    fn load_image(state: &AppState, id: i64) -> Result<ImageEditorView, CommandError> {
+        let _ = editor_open_impl(state, id);
+        image_editor_load_impl(state, id)
+    }
+
     #[test]
-    fn loading_a_screenshot_is_refused() {
+    fn editor_open_accepts_a_screenshot_now() {
         let temp = tempfile::tempdir().unwrap();
         let (state, clips, shot) = library(temp.path(), &["a.mp4"]);
-        assert_eq!(
-            load(&state, shot.id).unwrap_err(),
-            "Only clips can be edited"
-        );
-        assert!(lock(&state.editor).session.is_none());
-        assert!(!state.editor_dir.exists() || state.editor_dir.read_dir().unwrap().count() == 0);
+        load(&state, clips[0].id).unwrap();
+        let clip_dir = session_dir(&state);
 
-        // « Éditer » itself refuses it, and leaves what is pending.
-        editor_open_impl(&state, clips[0].id).unwrap();
-        assert_eq!(editor_pending_impl(&state), Some(clips[0].id));
+        // « Éditer » takes it, the page is told to load it.
+        editor_open_impl(&state, shot.id).unwrap();
+        assert_eq!(editor_pending_impl(&state), Some(shot.id));
+        // The clip editor sends it to the screenshot editor, by a code,
+        // without closing anything.
+        let error = editor_load_impl(&state, shot.id).unwrap_err();
+        assert_eq!(error.code, Some(EDITOR_IMAGE));
+        assert!(clip_dir.is_dir());
+
+        let view = image_editor_load_impl(&state, shot.id).unwrap();
+        assert!(!clip_dir.exists(), "the session of the clip is closed");
+        assert_eq!((view.id, view.name.as_str()), (shot.id, "shot.png"));
+        assert_eq!((view.width, view.height), (64, 36));
         assert_eq!(
-            editor_open_impl(&state, shot.id).unwrap_err(),
-            "Only clips can be edited"
+            (view.game.as_str(), view.taken_at.as_str()),
+            (shot.game.as_str(), shot.taken_at.as_str())
+        );
+        assert_eq!(view.warning, None);
+        assert_eq!(view.looks, looks_list_impl(&state).looks);
+        let stamp = ImageStamp {
+            bytes: shot.bytes,
+            mtime_ms: shot.mtime_ms,
+            width: 64,
+            height: 36,
+        };
+        assert_eq!(view.state, ImageEditState::new(stamp));
+        // The whole screenshot, as a JPEG the page can draw on.
+        let token = session_dir(&state)
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            view.url,
+            format!("http://edit.localhost/{token}/screenshot.jpg")
+        );
+        let served = edit_response(&state, path_of(&view.url), None);
+        assert_eq!(served.status(), StatusCode::OK);
+        assert_eq!(served.headers()["content-type"], "image/jpeg");
+        assert_eq!(&served.body()[..2], [0xFF, 0xD8], "a JPEG");
+        // Its source is the PNG itself.
+        let source = edit_response(&state, &format!("/{token}/source"), None);
+        assert_eq!(source.status(), StatusCode::OK);
+        assert_eq!(source.headers()["content-type"], "image/png");
+
+        // The commands of the clip editor refuse the screenshot, and the
+        // other way round.
+        assert_eq!(editor_reset_impl(&state, shot.id).unwrap_err(), not_open());
+        assert_eq!(
+            load_image(&state, clips[0].id).unwrap_err().message,
+            "Only screenshots open in the screenshot editor"
         );
         assert_eq!(
             editor_open_impl(&state, 999).unwrap_err(),
@@ -1169,10 +2256,218 @@ pub(crate) mod tests {
         );
         crate::i18n::set_language("fr");
         assert_eq!(
-            editor_open_impl(&state, shot.id).unwrap_err(),
-            "Seuls les clips s'éditent"
+            editor_open_impl(&state, 999).unwrap_err(),
+            "Ce média n'est plus dans la bibliothèque"
         );
-        assert_eq!(editor_pending_impl(&state), Some(clips[0].id));
+        crate::i18n::set_language("en");
+    }
+
+    #[test]
+    fn an_image_state_saved_reads_back() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, _, shot) = library(temp.path(), &[]);
+        let view = load_image(&state, shot.id).unwrap();
+        let mut edit = view.state.clone();
+        edit.crop = Some(clipper_edit::Rect {
+            x: 4,
+            y: 2,
+            w: 40,
+            h: 30,
+        });
+        edit.blurs = vec![clipper_edit::Rect {
+            x: 10,
+            y: 10,
+            w: 12,
+            h: 8,
+        }];
+        edit.look = builtin_looks()[2].values;
+        edit.look_name = Some("Cinema".into());
+        edit.scale = ImageScale::Half;
+        edit.output = ImageOutput::Webp;
+        // The source the window sends is not trusted.
+        let mut sent = edit.clone();
+        sent.source.bytes = 1;
+        image_editor_save_impl(&state, shot.id, sent).unwrap();
+        assert_eq!(load_image(&state, shot.id).unwrap().state, edit);
+
+        // Refused with the reason, nothing saved.
+        let mut wrong = edit.clone();
+        wrong.blurs = vec![wrong.blurs[0]; 17];
+        let refused = image_editor_save_impl(&state, shot.id, wrong).unwrap_err();
+        assert!(refused.message.contains("17 blur zones"), "{refused}");
+        assert_eq!(load_image(&state, shot.id).unwrap().state, edit);
+
+        // The exact preview: a JPEG of the copy, each one a new URL, the
+        // older ones deleted.
+        let first = image_editor_preview_impl(&state, shot.id, edit.clone()).unwrap();
+        let second = image_editor_preview_impl(&state, shot.id, edit.clone()).unwrap();
+        assert_ne!(first, second);
+        assert!(second.ends_with("/preview-1.jpg"), "{second}");
+        let served = edit_response(&state, path_of(&second), None);
+        assert_eq!(served.status(), StatusCode::OK);
+        let size = clipper_edit::image_output_size(&edit).unwrap();
+        assert_eq!(size, (20, 15));
+        assert_eq!(&served.body()[..2], [0xFF, 0xD8], "a JPEG");
+        assert_eq!(
+            edit_response(&state, path_of(&first), None).status(),
+            StatusCode::NOT_FOUND
+        );
+        // Another screenshot's state: refused like a clip's.
+        assert_eq!(
+            image_editor_preview_impl(&state, 999, edit.clone())
+                .unwrap_err()
+                .message,
+            "This screenshot isn't open in the Editor"
+        );
+
+        // « Reset all »: the raw screenshot, the saved settings cleared.
+        let raw = image_editor_reset_impl(&state, shot.id).unwrap();
+        assert_eq!(raw, view.state);
+        assert_eq!(load_image(&state, shot.id).unwrap().state, view.state);
+
+        // Saved again, then the screenshot changes size: the settings are
+        // reset, and the user told.
+        image_editor_save_impl(&state, shot.id, edit.clone()).unwrap();
+        let bigger = clipper_core::screenshot::BgraImage {
+            width: 80,
+            height: 40,
+            data: vec![90; 80 * 40 * 4],
+        };
+        std::fs::write(
+            &shot.path,
+            clipper_core::screenshot::encode_png(&bigger).unwrap(),
+        )
+        .unwrap();
+        let again = load_image(&state, shot.id).unwrap();
+        assert_eq!((again.width, again.height), (80, 40));
+        assert_eq!(again.state.crop, None);
+        assert_eq!(again.state.source.width, 80);
+        assert_eq!(
+            again.warning.as_deref(),
+            Some("The saved settings no longer fit this screenshot: they were reset.")
+        );
+    }
+
+    #[test]
+    fn an_older_preview_finishing_last_keeps_the_newer_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, _, shot) = library(temp.path(), &[]);
+        let view = load_image(&state, shot.id).unwrap();
+        // Asked in this order, made in the other.
+        let older = reserve_preview(&state, shot.id).unwrap();
+        let newer = reserve_preview(&state, shot.id).unwrap();
+        assert_eq!((older.n, newer.n), (0, 1));
+        let newer_url = make_preview(&state, newer, view.state.clone()).unwrap();
+        let older_url = make_preview(&state, older, view.state.clone()).unwrap();
+        assert!(newer_url.ends_with("/preview-1.jpg"), "{newer_url}");
+        assert_eq!(
+            edit_response(&state, path_of(&newer_url), None).status(),
+            StatusCode::OK,
+            "the newer preview is still there"
+        );
+        // The next one cleans both.
+        let next = image_editor_preview_impl(&state, shot.id, view.state.clone()).unwrap();
+        assert!(next.ends_with("/preview-2.jpg"), "{next}");
+        for gone in [&older_url, &newer_url] {
+            assert_eq!(
+                edit_response(&state, path_of(gone), None).status(),
+                StatusCode::NOT_FOUND
+            );
+        }
+        // A session closed meanwhile: refused, nothing written.
+        let late = reserve_preview(&state, shot.id).unwrap();
+        crate::editor::close_session(&state);
+        assert_eq!(
+            make_preview(&state, late, view.state).unwrap_err().message,
+            "This screenshot isn't open in the Editor"
+        );
+    }
+
+    #[test]
+    fn an_image_export_is_indexed_when_png() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, _, shot) = library(temp.path(), &[]);
+        let view = load_image(&state, shot.id).unwrap();
+        let env = QuietEnv {
+            state,
+            events: Recorder::default(),
+        };
+        let mut edit = view.state.clone();
+        edit.blurs = vec![clipper_edit::Rect {
+            x: 0,
+            y: 0,
+            w: 20,
+            h: 20,
+        }];
+
+        // A PNG: indexed, told to the library, answered as a media.
+        let ImageExport::Indexed(copy) =
+            image_editor_export_impl(&env, shot.id, edit.clone()).unwrap()
+        else {
+            panic!("a PNG copy is indexed");
+        };
+        assert_eq!(copy.name, "shot (edited).png");
+        assert_eq!(copy.kind, MediaKind::Screenshot);
+        assert_eq!(copy.path, shot.path.with_file_name("shot (edited).png"));
+        assert!(
+            crate::commands::testing::indexed(&env.state)
+                .iter()
+                .any(|item| item.id == copy.id)
+        );
+        assert_eq!(env.events.payloads(crate::state::LIBRARY_CHANGED).len(), 1);
+        assert_eq!(
+            serde_json::to_value(ImageExport::Indexed(copy.clone())).unwrap()["name"],
+            "shot (edited).png"
+        );
+
+        // A JPEG: written beside it, its path answered, not indexed.
+        edit.output = ImageOutput::Jpeg;
+        let written = image_editor_export_impl(&env, shot.id, edit.clone()).unwrap();
+        let path = shot.path.with_file_name("shot (edited).jpg");
+        assert_eq!(
+            written,
+            ImageExport::Written(path.to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            serde_json::to_value(&written).unwrap(),
+            serde_json::json!(path.to_string_lossy())
+        );
+        assert!(path.is_file());
+        assert_eq!(env.events.payloads(crate::state::LIBRARY_CHANGED).len(), 1);
+
+        // With overlays: the layer the window drew, exactly the size of the
+        // copy (64×36 halved), else `overlay_size`.
+        edit.output = ImageOutput::Png;
+        edit.scale = ImageScale::Half;
+        edit.overlays = vec![Overlay {
+            content: OverlayContent::GameDate,
+            x: 0.5,
+            y: 0.9,
+            width: 0.3,
+            opacity: 1.0,
+        }];
+        let stale = |result: Result<ImageExport, CommandError>| {
+            assert_eq!(result.unwrap_err().code, Some(OVERLAY_SIZE));
+        };
+        stale(image_editor_export_impl(&env, shot.id, edit.clone()));
+        editor_overlay_put_impl(&env.state, &layer(64, 36)).unwrap();
+        stale(image_editor_export_impl(&env, shot.id, edit.clone()));
+        editor_overlay_put_impl(&env.state, &layer(32, 18)).unwrap();
+        let ImageExport::Indexed(layered) =
+            image_editor_export_impl(&env, shot.id, edit.clone()).unwrap()
+        else {
+            panic!("a PNG copy is indexed");
+        };
+        assert_eq!(layered.name, "shot (edited) (2).png");
+        assert_eq!((layered.width, layered.height), (Some(32), Some(18)));
+
+        // The screenshot changed since it was loaded: refused.
+        std::fs::write(&shot.path, layer(64, 36)).unwrap();
+        let changed = image_editor_export_impl(&env, shot.id, edit.clone()).unwrap_err();
+        assert_eq!(
+            changed.message,
+            "The screenshot changed since it was opened: open it again"
+        );
     }
 
     #[test]
@@ -1949,6 +3244,405 @@ pub(crate) mod tests {
         fn buffer(&self) -> &dyn BufferWatch {
             &NO_BUFFER
         }
+    }
+
+    /// A state with an empty library, for the commands that need no clip.
+    fn bare_state(temp: &Path) -> AppState {
+        clipper_core::init().unwrap();
+        let root = temp.join("lib");
+        std::fs::create_dir_all(&root).unwrap();
+        state_with_library(temp, &root)
+    }
+
+    #[test]
+    fn looks_list_has_the_builtins_translated_then_user_looks() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = bare_state(temp.path());
+        // No folder yet: the built-in looks alone.
+        assert_eq!(looks_list_impl(&state).looks.len(), 6);
+        let dir = state.paths.dir.join("looks");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("moody.toml"), "name = \"Moody\"\ncontrast = 0.3\n").unwrap();
+        // Named as a built-in look in French: left out.
+        std::fs::write(dir.join("froid.toml"), "name = \"Froid\"\n").unwrap();
+        std::fs::write(dir.join("nb.toml"), "name = \"NOIR ET BLANC\"\n").unwrap();
+        // Not a look: left out.
+        std::fs::write(dir.join("bad.toml"), "name = \"Bad\"\ngrain = 3\n").unwrap();
+
+        let view = looks_list_impl(&state);
+        let shown: Vec<(&str, &str, bool)> = view
+            .looks
+            .iter()
+            .map(|look| (look.name.as_str(), look.label.as_str(), look.builtin))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Neutral", "Neutral", true),
+                ("Vivid", "Vivid", true),
+                ("Cinema", "Cinema", true),
+                ("Cold", "Cold", true),
+                ("Warm", "Warm", true),
+                ("Black and white", "Black and white", true),
+                ("Moody", "Moody", false),
+            ]
+        );
+        assert_eq!(view.looks[1].values, builtin_looks()[1].values);
+        assert_eq!(view.looks[6].values.contrast, 0.3);
+
+        // In French: the labels change, the names stay those of the edits.
+        crate::i18n::set_language("fr");
+        let french = looks_list_impl(&state);
+        let labels: Vec<&str> = french.looks.iter().map(|l| l.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Neutre",
+                "Vif",
+                "Cinéma",
+                "Froid",
+                "Chaud",
+                "Noir et blanc",
+                "Moody"
+            ]
+        );
+        assert_eq!(french.looks[2].name, "Cinema");
+        crate::i18n::set_language("en");
+
+        assert_eq!(
+            serde_json::to_value(&view.looks[6]).unwrap()["label"],
+            "Moody"
+        );
+    }
+
+    #[test]
+    fn a_look_named_like_a_builtin_in_french_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = bare_state(temp.path());
+        let dir = state.paths.dir.join("looks");
+        let values = LookValues {
+            contrast: 0.2,
+            ..LookValues::default()
+        };
+        let files = || std::fs::read_dir(&dir).map_or(0, |entries| entries.count());
+
+        assert_eq!(
+            look_save_impl(&state, "Noir et blanc", values)
+                .unwrap_err()
+                .message,
+            "The look wasn't saved: the name “Noir et blanc” is that of a built-in look"
+        );
+        assert_eq!(
+            look_save_impl(&state, "  cinéma ", values)
+                .unwrap_err()
+                .message,
+            "The look wasn't saved: the name “cinéma” is that of a built-in look"
+        );
+        assert_eq!(
+            look_save_impl(&state, "VIVID", values).unwrap_err().message,
+            "The look wasn't saved: the name “VIVID” is that of a built-in look"
+        );
+        let picked = temp.path().join("picked.toml");
+        std::fs::write(&picked, "name = \"Chaud\"\nvibrance = 0.5\n").unwrap();
+        assert_eq!(
+            look_import_impl(&state, Some(&picked)).unwrap_err().message,
+            "The look wasn't imported: the name “Chaud” is that of a built-in look"
+        );
+        assert_eq!(
+            look_delete_impl(&state, "Neutre").unwrap_err().message,
+            "The look wasn't deleted: the name “Neutre” is that of a built-in look"
+        );
+        crate::i18n::set_language("fr");
+        assert_eq!(
+            look_save_impl(&state, "Warm", values).unwrap_err().message,
+            "Le look n'a pas été enregistré : le nom « Warm » est celui d'un look intégré"
+        );
+        crate::i18n::set_language("en");
+        assert_eq!(files(), 0, "nothing written");
+
+        // A free name is saved, listed, and taken from then on.
+        let saved = look_save_impl(&state, "Moody", values).unwrap();
+        assert_eq!(
+            saved,
+            LookView {
+                name: "Moody".into(),
+                label: "Moody".into(),
+                builtin: false,
+                values,
+            }
+        );
+        assert_eq!(looks_list_impl(&state).looks.last(), Some(&saved));
+        assert_eq!(
+            look_save_impl(&state, "moody", values).unwrap_err().message,
+            "The look wasn't saved: the name “moody” is already taken"
+        );
+        let wild = LookValues {
+            grain: 2.0,
+            ..values
+        };
+        assert_eq!(
+            look_save_impl(&state, "Wild", wild).unwrap_err().message,
+            "The look wasn't saved: grain: between 0 and 1"
+        );
+        assert_eq!(
+            look_save_impl(&state, " ", values).unwrap_err().message,
+            "The look wasn't saved: the name is empty"
+        );
+
+        // Imported under another name: copied and answered.
+        std::fs::write(&picked, "name = \"Night\"\nexposure = -0.5\n").unwrap();
+        let night = look_import_impl(&state, Some(&picked)).unwrap().unwrap();
+        assert_eq!((night.name.as_str(), night.builtin), ("Night", false));
+        assert_eq!(night.values.exposure, -0.5);
+        assert_eq!(files(), 2);
+        // The picker cancelled.
+        assert_eq!(look_import_impl(&state, None).unwrap(), None);
+        assert_eq!(
+            look_delete_impl(&state, "Nothing").unwrap_err().message,
+            "The look wasn't deleted: no look is named “Nothing”"
+        );
+    }
+
+    #[test]
+    fn an_overlay_image_name_with_a_path_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = bare_state(temp.path());
+        let dir = state.paths.dir.join("overlays");
+        write_png(&dir.join("logo.png"));
+        write_png(&state.paths.dir.join("secret.png"));
+        for bad in [
+            "",
+            "..",
+            "../secret.png",
+            "..\\secret.png",
+            "a/logo.png",
+            "C:secret.png",
+            "logo.png:stream",
+            "x\\..\\logo.png",
+        ] {
+            assert_eq!(
+                overlay_image_read_impl(&state, bad).unwrap_err(),
+                CommandError {
+                    code: None,
+                    message: format!("“{bad}” isn't the name of an overlay image"),
+                },
+                "{bad}"
+            );
+        }
+        let logo = std::fs::read(dir.join("logo.png")).unwrap();
+        assert_eq!(
+            overlay_image_read_impl(&state, "logo.png").unwrap(),
+            format!("data:image/png;base64,{}", base64(&logo))
+        );
+        let missing = overlay_image_read_impl(&state, "gone.png").unwrap_err();
+        assert_eq!(missing.code, None);
+        assert!(
+            missing.message.starts_with("The image can't be read: "),
+            "{missing}"
+        );
+
+        // Added: copied beside the others under a free name.
+        let picked = temp.path().join("picked");
+        write_png(&picked.join("logo.png"));
+        let added = overlay_image_add_impl(&state, Some(&picked.join("logo.png")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(added.file, "logo (2).png");
+        assert_eq!(
+            added.data_url,
+            overlay_image_read_impl(&state, "logo (2).png").unwrap()
+        );
+        // A name that would be refused once stored is made one.
+        write_png(&picked.join("my..logo.PNG"));
+        let dotted = overlay_image_add_impl(&state, Some(&picked.join("my..logo.PNG")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(dotted.file, "my.logo.png");
+        // Not a PNG: refused, nothing copied.
+        std::fs::write(picked.join("fake.png"), b"not a png").unwrap();
+        assert_eq!(
+            overlay_image_add_impl(&state, Some(&picked.join("fake.png"))).unwrap_err(),
+            CommandError {
+                code: None,
+                message: "The image wasn't added: only PNG images can be used".into(),
+            }
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        // A PNG of too many pixels: refused for its size, not as no PNG.
+        let mut huge = std::fs::read(picked.join("logo.png")).unwrap();
+        huge[16..20].copy_from_slice(&100_000u32.to_be_bytes());
+        huge[20..24].copy_from_slice(&100_000u32.to_be_bytes());
+        std::fs::write(picked.join("huge.png"), &huge).unwrap();
+        assert_eq!(
+            overlay_image_add_impl(&state, Some(&picked.join("huge.png")))
+                .unwrap_err()
+                .message,
+            "The image wasn't added: image too large: 268 million pixels at most"
+        );
+        crate::i18n::set_language("fr");
+        assert_eq!(
+            overlay_image_add_impl(&state, Some(&picked.join("huge.png")))
+                .unwrap_err()
+                .message,
+            "L'image n'a pas été ajoutée : image trop grande : 268 millions de pixels au plus"
+        );
+        crate::i18n::set_language("en");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        assert_eq!(overlay_image_add_impl(&state, None).unwrap(), None);
+    }
+
+    #[test]
+    fn base64_is_the_standard_one() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"M"), "TQ==");
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"Man"), "TWFu");
+        assert_eq!(base64(&[0xFB, 0xFF, 0xBF]), "+/+/");
+    }
+
+    /// A PNG of `width`×`height`.
+    fn layer(width: u32, height: u32) -> Vec<u8> {
+        clipper_core::screenshot::encode_png(&clipper_core::screenshot::BgraImage {
+            width,
+            height,
+            data: vec![200; (width * height * 4) as usize],
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn an_overlay_layer_of_the_wrong_size_is_refused_at_export() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let id = clips[0].id;
+        let view = load(&state, id).unwrap();
+        let session = session_dir(&state);
+        let editor_dir = state.editor_dir.clone();
+        let mut edit = view.state.clone();
+        edit.quality = Quality::Precise;
+        edit.overlays = vec![Overlay {
+            content: OverlayContent::GameDate,
+            x: 0.5,
+            y: 0.9,
+            width: 0.3,
+            opacity: 1.0,
+        }];
+        // The plan tells the window the size to draw the layer at.
+        let plan = editor_plan_impl(&state, id, &edit, "Original").unwrap();
+        assert_eq!((plan.width, plan.height), (320, 180));
+        let planned = serde_json::to_value(PlanView::of(plan)).unwrap();
+        assert_eq!(
+            (planned["width"].as_u64(), planned["height"].as_u64()),
+            (Some(320), Some(180))
+        );
+
+        let env = Arc::new(QuietEnv {
+            state,
+            events: Recorder::default(),
+        });
+        // What the export was given as its layer.
+        let given: Arc<std::sync::Mutex<Vec<Option<Vec<u8>>>>> = Arc::default();
+        let seen = Arc::clone(&given);
+        let copy = move |source: &Path,
+                         _: &SourceInfo,
+                         plan: &ExportPlan,
+                         out_dir: &Path,
+                         _: &AtomicBool,
+                         _: &mut dyn FnMut(f32)|
+              -> Result<std::path::PathBuf, EditError> {
+            let layer = plan
+                .overlay
+                .as_ref()
+                .map(|path| std::fs::read(path).unwrap());
+            seen.lock().unwrap().push(layer);
+            let path = out_dir.join(format!("{}.mp4", plan.file_stem));
+            std::fs::copy(source, &path)?;
+            Ok(path)
+        };
+        let exporter: Arc<dyn Exporter> = Arc::new(copy);
+        let export = |edit: &EditState, name: &str| {
+            let env_dyn: Arc<dyn ExportEnv> = Arc::clone(&env) as Arc<dyn ExportEnv>;
+            let started =
+                editor_export_impl(env_dyn, Arc::clone(&exporter), id, edit, "Original", name);
+            env.state.exports.join();
+            started
+        };
+        let stale = |result: Result<String, CommandError>| {
+            let error = result.unwrap_err();
+            assert_eq!(error.code, Some(OVERLAY_SIZE), "{error:?}");
+            assert_eq!(
+                error.message,
+                "The overlay layer doesn't fit the size of the copy any more"
+            );
+        };
+
+        // No layer sent yet.
+        stale(export(&edit, "none"));
+        // A layer drawn for another size (before the format changed).
+        editor_overlay_put_impl(&env.state, &layer(64, 36)).unwrap();
+        assert!(session.join("overlay.png").is_file());
+        stale(export(&edit, "small"));
+        assert!(given.lock().unwrap().is_empty(), "nothing exported");
+
+        // The layer of the right size: given to the export, on a copy that
+        // is gone once it ended.
+        let right = layer(320, 180);
+        editor_overlay_put_impl(&env.state, &right).unwrap();
+        export(&edit, "right").unwrap();
+        assert_eq!(given.lock().unwrap().pop(), Some(Some(right.clone())));
+        let left: Vec<_> = std::fs::read_dir(&editor_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left.len(), 1, "the session folder alone: {left:?}");
+
+        // The crop changes after the layer was drawn: refused.
+        let mut cropped = edit.clone();
+        cropped.format = Format::Original {
+            crop: Some(clipper_edit::Rect {
+                x: 0,
+                y: 0,
+                w: 160,
+                h: 90,
+            }),
+        };
+        stale(export(&cropped, "cropped"));
+        editor_overlay_put_impl(&env.state, &layer(160, 90)).unwrap();
+        export(&cropped, "cropped").unwrap();
+
+        // An M4A has no picture: no layer needed.
+        editor_overlay_put_impl(&env.state, &[]).unwrap();
+        assert!(
+            !session.join("overlay.png").exists(),
+            "an empty body removes it"
+        );
+        let mut sound = edit.clone();
+        sound.container = Container::M4a;
+        export(&sound, "sound").unwrap();
+        assert_eq!(given.lock().unwrap().pop(), Some(None));
+        // No overlay: no layer either.
+        let mut plain = edit.clone();
+        plain.overlays.clear();
+        export(&plain, "plain").unwrap();
+        assert_eq!(given.lock().unwrap().pop(), Some(None));
+
+        // What is not a PNG, or is too large, is refused.
+        let error = editor_overlay_put_impl(&env.state, b"not a png").unwrap_err();
+        assert!(
+            error
+                .message
+                .starts_with("The overlay layer isn't a valid PNG"),
+            "{error}"
+        );
+        let huge = vec![0u8; (MAX_OVERLAY_LAYER_BYTES + 1) as usize];
+        assert_eq!(
+            editor_overlay_put_impl(&env.state, &huge).unwrap_err(),
+            CommandError {
+                code: None,
+                message: "The overlay layer is too large (64 MiB at most)".into(),
+            }
+        );
+        assert!(!session.join("overlay.png").exists());
     }
 
     #[test]

@@ -27,7 +27,8 @@
     /// The box, in CSS pixels.
     width: number
     height: number
-    video: HTMLVideoElement
+    /// The video (the blurred background); none for a screenshot.
+    video?: HTMLVideoElement | null
     format: EditFormat
     /// The size of the clip, in its pixels.
     source: { width: number; height: number }
@@ -157,7 +158,7 @@
 </script>
 
 <div class="ov" style:width="{width}px" style:height="{height}px">
-  {#if format.kind === 'vertical_blur'}
+  {#if format.kind === 'vertical_blur' && video}
     <!-- As strong as the export's (`avgblur` 10 twice at 270 px wide): about 3 % of the width. -->
     <canvas
       class="blur"

@@ -8,12 +8,35 @@
 use serde::{Deserialize, Serialize};
 
 use crate::EditError;
+use crate::look::LookValues;
 
 /// Current version of the JSON of [`EditState`].
 pub const EDIT_STATE_VERSION: u32 = 1;
 
 /// The fewest milliseconds an edit must keep.
 pub const MIN_KEPT_MS: u64 = 100;
+
+/// The lengths a fade may have, in ms; 0: no fade.
+pub const FADES_MS: [u32; 5] = [0, 250, 500, 1000, 2000];
+
+/// The speeds a piece may be played at.
+pub const SPEEDS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0];
+
+/// The most overlays an edit may have.
+pub const MAX_OVERLAYS: usize = 8;
+
+/// The most characters the text of an overlay may have.
+pub const MAX_OVERLAY_TEXT: usize = 200;
+
+/// The fonts of a text overlay: all shipped with Windows.
+pub const OVERLAY_FONTS: [&str; 6] = [
+    "Segoe UI",
+    "Segoe UI Black",
+    "Bahnschrift",
+    "Consolas",
+    "Georgia",
+    "Impact",
+];
 
 /// Everything the user set on one clip.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,6 +59,115 @@ pub struct EditState {
     /// Container of the copy; MP4 for an edit saved before it could be chosen.
     #[serde(default)]
     pub container: Container,
+    /// The sliders of the look; neutral for an edit saved before the looks.
+    #[serde(default)]
+    pub look: LookValues,
+    /// Name of the look chosen, for the page: `look` is what counts.
+    #[serde(default)]
+    pub look_name: Option<String>,
+    /// Fade from black (and from silence) at the start, in ms: one of
+    /// [`FADES_MS`].
+    #[serde(default)]
+    pub fade_in_ms: u32,
+    /// Fade to black (and to silence) at the end, in ms: one of [`FADES_MS`].
+    #[serde(default)]
+    pub fade_out_ms: u32,
+    /// Whether the loudness of the copy is normalised.
+    #[serde(default)]
+    pub normalize: bool,
+    /// The pieces played at another speed than 1, each named by its start
+    /// (as in `removed_ms`), sorted.
+    #[serde(default)]
+    pub speeds: Vec<PieceSpeed>,
+    /// Texts and images drawn over the pictures, at most [`MAX_OVERLAYS`].
+    #[serde(default)]
+    pub overlays: Vec<Overlay>,
+}
+
+/// The speed of one piece: `start_ms` is the start of the piece (`start_ms`
+/// of the edit or a point of `splits_ms`), `speed` one of [`SPEEDS`] but 1.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PieceSpeed {
+    pub start_ms: u64,
+    pub speed: f64,
+}
+
+/// What an overlay shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OverlayContent {
+    /// A text: `font` is one of [`OVERLAY_FONTS`], `color` a `#RRGGBB`.
+    Text {
+        text: String,
+        font: String,
+        bold: bool,
+        color: String,
+        shadow: bool,
+    },
+    /// An image of the overlays folder, by its file name.
+    Image { file: String },
+    /// The name of the game and the date of the clip.
+    GameDate,
+}
+
+/// Something drawn over the pictures of the copy. `x` and `y` (0 to 1) are
+/// its centre in the output frame, `width` (0.02 to 1) its width as a share
+/// of the frame's, `opacity` goes from 0 to 1.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Overlay {
+    pub content: OverlayContent,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub opacity: f64,
+}
+
+impl Overlay {
+    /// `Ok` when the overlay can be drawn: its place, size and opacity in
+    /// range (a NaN is in none), a text of at most [`MAX_OVERLAY_TEXT`]
+    /// characters in a known font and a `#RRGGBB` colour, an image named
+    /// without a folder, a drive or a stream.
+    pub fn validate(&self) -> Result<(), EditError> {
+        let refused = |what: String| Err(EditError::Invalid(format!("overlay: {what}")));
+        for (name, value, min) in [
+            ("x", self.x, 0.0),
+            ("y", self.y, 0.0),
+            ("width", self.width, 0.02),
+            ("opacity", self.opacity, 0.0),
+        ] {
+            if !(min..=1.0).contains(&value) {
+                return refused(format!("{name} {value} is not in {min}..1"));
+            }
+        }
+        match &self.content {
+            OverlayContent::Text {
+                text, font, color, ..
+            } => {
+                let length = text.chars().count();
+                if length > MAX_OVERLAY_TEXT {
+                    return refused(format!(
+                        "a text of {length} characters, at most {MAX_OVERLAY_TEXT}"
+                    ));
+                }
+                if !OVERLAY_FONTS.contains(&font.as_str()) {
+                    return refused(format!("unknown font {font:?}"));
+                }
+                let hex = color.strip_prefix('#').unwrap_or("");
+                if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return refused(format!("{color:?} is not a #RRGGBB colour"));
+                }
+            }
+            OverlayContent::Image { file } => {
+                // No folder, no drive (`C:logo.png` is a file of the current
+                // folder of the drive C), no stream of a file (`a.png:b`).
+                if file.is_empty() || file.contains(['/', '\\', ':']) || file.contains("..") {
+                    return refused(format!("{file:?} is not the name of an image"));
+                }
+            }
+            OverlayContent::GameDate => {}
+        }
+        Ok(())
+    }
 }
 
 /// What identifies the version of the file an edit was made on.
@@ -222,6 +354,13 @@ impl EditState {
             quality: Quality::Fast,
             preset: None,
             container: Container::Mp4,
+            look: LookValues::default(),
+            look_name: None,
+            fade_in_ms: 0,
+            fade_out_ms: 0,
+            normalize: false,
+            speeds: Vec::new(),
+            overlays: Vec::new(),
         }
     }
 
@@ -251,6 +390,61 @@ impl EditState {
         self.kept_ranges().iter().map(|(from, to)| to - from).sum()
     }
 
+    /// The kept parts with their speed, `(from, to, speed)` in ms, sorted:
+    /// [`EditState::kept_ranges`], but touching pieces are one part only
+    /// when they have the same speed.
+    pub fn kept_parts(&self) -> Vec<(u64, u64, f64)> {
+        let mut bounds = self.points();
+        bounds.insert(0, self.start_ms);
+        bounds.push(self.end_ms);
+        let mut kept: Vec<(u64, u64, f64)> = Vec::new();
+        for piece in bounds.windows(2) {
+            let (from, to) = (piece[0], piece[1]);
+            if from >= to || self.removed_ms.contains(&from) {
+                continue;
+            }
+            let speed = self.speed_of(from);
+            match kept.last_mut() {
+                Some(last) if last.1 == from && last.2 == speed => last.1 = to,
+                _ => kept.push((from, to, speed)),
+            }
+        }
+        kept
+    }
+
+    /// The speed of the piece that starts at `piece_ms`: 1 unless `speeds`
+    /// says another.
+    pub fn speed_of(&self, piece_ms: u64) -> f64 {
+        self.speeds
+            .iter()
+            .find(|piece| piece.start_ms == piece_ms)
+            .map_or(1.0, |piece| piece.speed)
+    }
+
+    /// The starts of the pieces: `start_ms`, then the cut points.
+    fn piece_starts(&self) -> Vec<u64> {
+        let mut starts = self.points();
+        starts.insert(0, self.start_ms);
+        starts
+    }
+
+    /// Keeps the speeds of the pieces that still exist: one whose start is
+    /// no longer `start_ms` or a cut point is dropped (never given to
+    /// another piece), and so is a speed of 1 or a second speed for the
+    /// same piece.
+    fn tidy_speeds(&mut self) {
+        let starts = self.piece_starts();
+        let mut seen = Vec::new();
+        self.speeds.retain(|piece| {
+            let kept = piece.speed != 1.0
+                && starts.contains(&piece.start_ms)
+                && !seen.contains(&piece.start_ms);
+            seen.push(piece.start_ms);
+            kept
+        });
+        self.speeds.sort_by_key(|piece| piece.start_ms);
+    }
+
     /// The cut points inside `(start_ms, end_ms)`, sorted, without duplicates.
     fn points(&self) -> Vec<u64> {
         let mut points: Vec<u64> = self
@@ -278,7 +472,9 @@ impl EditState {
 
     /// The state made consistent (points inside the clip, gains and frame
     /// position in range), or an error if it cannot be (bounds, less than
-    /// [`MIN_KEPT_MS`] kept). The crop is only checked for an empty size
+    /// [`MIN_KEPT_MS`] kept, a look, a fade, a speed or an overlay that is
+    /// not one the editor offers, a speed for a piece that does not exist).
+    /// The crop is only checked for an empty size
     /// here: the image size is known to the export plan, which brings the
     /// crop inside the image.
     pub fn validate(mut self) -> Result<EditState, EditError> {
@@ -323,6 +519,45 @@ impl EditState {
         if self.kept_ms() < MIN_KEPT_MS {
             return Err(EditError::TooShort);
         }
+        self.look
+            .validate()
+            .map_err(|e| EditError::Invalid(format!("look: {e}")))?;
+        for fade in [self.fade_in_ms, self.fade_out_ms] {
+            if !FADES_MS.contains(&fade) {
+                return Err(EditError::Invalid(format!(
+                    "a fade of {fade} ms is not one of {FADES_MS:?}"
+                )));
+            }
+        }
+        let starts = self.piece_starts();
+        for (index, piece) in self.speeds.iter().enumerate() {
+            if !SPEEDS.contains(&piece.speed) {
+                return Err(EditError::Invalid(format!(
+                    "a speed of {} is not one of {SPEEDS:?}",
+                    piece.speed
+                )));
+            }
+            let again = self.speeds[..index]
+                .iter()
+                .any(|other| other.start_ms == piece.start_ms);
+            if again || !starts.contains(&piece.start_ms) {
+                return Err(EditError::Invalid(format!(
+                    "a speed for {} ms, which is not the start of one piece",
+                    piece.start_ms
+                )));
+            }
+        }
+        // A speed of 1 is never stored.
+        self.tidy_speeds();
+        if self.overlays.len() > MAX_OVERLAYS {
+            return Err(EditError::Invalid(format!(
+                "{} overlays, at most {MAX_OVERLAYS}",
+                self.overlays.len()
+            )));
+        }
+        for overlay in &self.overlays {
+            overlay.validate()?;
+        }
         Ok(self)
     }
 
@@ -341,6 +576,7 @@ impl EditState {
             self.end_ms = duration;
         }
         self.tidy_cuts();
+        self.tidy_speeds();
         let moved = (
             self.start_ms,
             self.end_ms,
@@ -506,6 +742,59 @@ pub(crate) mod tests {
 
     /// The complete state of `edit-state.json`.
     fn fixture_state() -> EditState {
+        let mut state = old_fixture_state();
+        state.look = LookValues {
+            contrast: 0.15,
+            saturation: 0.2,
+            vibrance: 0.3,
+            sharpness: 0.3,
+            ..LookValues::default()
+        };
+        state.look_name = Some("Vivid".into());
+        state.fade_in_ms = 500;
+        state.fade_out_ms = 1000;
+        state.normalize = true;
+        state.speeds = vec![PieceSpeed {
+            start_ms: 65_000,
+            speed: 2.0,
+        }];
+        state.overlays = vec![
+            Overlay {
+                content: OverlayContent::Text {
+                    text: "GG".into(),
+                    font: "Impact".into(),
+                    bold: true,
+                    color: "#FFD400".into(),
+                    shadow: true,
+                },
+                x: 0.5,
+                y: 0.1,
+                width: 0.4,
+                opacity: 1.0,
+            },
+            Overlay {
+                content: OverlayContent::Image {
+                    file: "logo.png".into(),
+                },
+                x: 0.9,
+                y: 0.9,
+                width: 0.12,
+                opacity: 0.8,
+            },
+            Overlay {
+                content: OverlayContent::GameDate,
+                x: 0.2,
+                y: 0.95,
+                width: 0.3,
+                opacity: 0.6,
+            },
+        ];
+        state
+    }
+
+    /// The state of `edit-state.json` as it was before the looks, the
+    /// fades, the speeds and the overlays.
+    fn old_fixture_state() -> EditState {
         let mut state = maquette();
         state.format = Format::VerticalCrop { center_x: 0.625 };
         state.audio = AudioEdit {
@@ -586,6 +875,42 @@ pub(crate) mod tests {
         assert_eq!(json["audio"]["voice"]["muted"], true);
         assert_eq!(json["quality"], "fast");
         assert_eq!(json["preset"], "Vertical · rognage");
+        assert_eq!(json["look"]["contrast"], 0.15);
+        assert_eq!(json["look"]["temperature"], 6500.0);
+        assert_eq!(json["look_name"], "Vivid");
+        assert_eq!(json["fade_in_ms"], 500);
+        assert_eq!(json["fade_out_ms"], 1000);
+        assert_eq!(json["normalize"], true);
+        assert_eq!(
+            json["speeds"],
+            serde_json::json!([{ "start_ms": 65_000, "speed": 2.0 }])
+        );
+        assert_eq!(
+            json["overlays"][0],
+            serde_json::json!({
+                "content": {
+                    "kind": "text",
+                    "text": "GG",
+                    "font": "Impact",
+                    "bold": true,
+                    "color": "#FFD400",
+                    "shadow": true
+                },
+                "x": 0.5,
+                "y": 0.1,
+                "width": 0.4,
+                "opacity": 1.0
+            })
+        );
+        assert_eq!(
+            json["overlays"][1]["content"],
+            serde_json::json!({ "kind": "image", "file": "logo.png" })
+        );
+        assert_eq!(
+            json["overlays"][2]["content"],
+            serde_json::json!({ "kind": "game_date" })
+        );
+        assert_eq!(fixture_state().validate().unwrap(), fixture_state());
         let back: EditState = serde_json::from_value(json).unwrap();
         assert_eq!(back, state);
         for (format, kind) in [
@@ -648,6 +973,346 @@ pub(crate) mod tests {
         }
     }
 
+    /// `edit-state.json` as it was written before the looks, the fades, the
+    /// speeds and the overlays: an edit saved then.
+    const OLD_EDIT_STATE: &str = r#"{
+        "audio": {
+            "game": { "gain": 1.5, "muted": false },
+            "mic": { "gain": 1.0, "muted": false },
+            "mix": { "gain": 1.0, "muted": false },
+            "mode": "separate",
+            "voice": { "gain": 0.5, "muted": true }
+        },
+        "container": "mp4",
+        "end_ms": 120000,
+        "format": { "center_x": 0.625, "kind": "vertical_crop" },
+        "preset": "Vertical · rognage",
+        "quality": "fast",
+        "removed_ms": [48000],
+        "source": { "bytes": 742000000, "duration_ms": 120000, "mtime_ms": 1765569873000 },
+        "splits_ms": [48000, 65000],
+        "start_ms": 12000,
+        "version": 1
+    }"#;
+
+    #[test]
+    fn an_edit_without_the_new_fields_reads_as_before() {
+        let read: EditState = serde_json::from_str(OLD_EDIT_STATE).unwrap();
+        assert_eq!(read, old_fixture_state());
+        assert_eq!(read.version, EDIT_STATE_VERSION);
+        assert!(read.look.is_neutral());
+        assert_eq!(read.look_name, None);
+        assert_eq!((read.fade_in_ms, read.fade_out_ms), (0, 0));
+        assert!(!read.normalize);
+        assert!(read.speeds.is_empty());
+        assert!(read.overlays.is_empty());
+        // Nothing of it changes what the edit keeps, and it is still valid.
+        assert_eq!(read.clone().validate().unwrap(), read);
+        assert_eq!(
+            read.kept_parts(),
+            vec![(12_000, 48_000, 1.0), (65_000, 120_000, 1.0)]
+        );
+    }
+
+    fn speed(start_ms: u64, speed: f64) -> PieceSpeed {
+        PieceSpeed { start_ms, speed }
+    }
+
+    #[test]
+    fn a_speed_outside_the_list_or_on_no_piece_is_refused() {
+        let with = |speeds: &[PieceSpeed]| {
+            let mut state = maquette();
+            state.speeds = speeds.to_vec();
+            state.validate()
+        };
+        // Every speed of the list, on the first piece and on a cut point.
+        for value in SPEEDS {
+            let state = with(&[speed(12_000, value), speed(65_000, value)]).unwrap();
+            if value == 1.0 {
+                // A speed of 1 is never stored.
+                assert!(state.speeds.is_empty());
+            } else {
+                assert_eq!(state.speeds, [speed(12_000, value), speed(65_000, value)]);
+            }
+        }
+        // Sorted by piece.
+        let state = with(&[speed(65_000, 2.0), speed(12_000, 0.5)]).unwrap();
+        assert_eq!(state.speeds, [speed(12_000, 0.5), speed(65_000, 2.0)]);
+        // A removed piece keeps its speed: it may come back.
+        assert_eq!(
+            with(&[speed(48_000, 4.0)]).unwrap().speeds,
+            [speed(48_000, 4.0)]
+        );
+        for bad in [0.0, 0.3, 1.25, 5.0, -2.0, f64::NAN, f64::INFINITY] {
+            let refused = with(&[speed(12_000, bad)]);
+            assert!(matches!(refused, Err(EditError::Invalid(_))), "{bad}");
+        }
+        // Not the start of a piece: before the start, inside a piece, the
+        // end, a point that is not one, the start of the clip.
+        for start_ms in [0, 11_999, 30_000, 120_000, 48_001] {
+            let refused = with(&[speed(start_ms, 2.0)]);
+            assert!(matches!(refused, Err(EditError::Invalid(_))), "{start_ms}");
+        }
+        // Two speeds for one piece.
+        let refused = with(&[speed(65_000, 2.0), speed(65_000, 0.5)]);
+        assert!(matches!(refused, Err(EditError::Invalid(_))));
+    }
+
+    #[test]
+    fn fit_drops_speeds_whose_piece_is_gone() {
+        let mut state = state(120_000, 12_000, 120_000, &[48_000, 65_000, 95_000], &[]);
+        state.speeds = vec![
+            speed(12_000, 0.5),
+            speed(48_000, 2.0),
+            speed(65_000, 1.0),
+            speed(95_000, 4.0),
+            speed(95_000, 3.0),
+        ];
+        // The clip got shorter: the point at 95 s is gone, and its speed
+        // with it. The others stay on their pieces.
+        let (fitted, moved) = state.clone().fit(stamp(90_000));
+        assert!(moved);
+        assert_eq!(fitted.splits_ms, vec![48_000, 65_000]);
+        assert_eq!(fitted.speeds, [speed(12_000, 0.5), speed(48_000, 2.0)]);
+        assert_eq!(
+            fitted.kept_parts(),
+            vec![
+                (12_000, 48_000, 0.5),
+                (48_000, 65_000, 2.0),
+                (65_000, 90_000, 1.0)
+            ]
+        );
+        assert!(fitted.validate().is_ok());
+
+        // A split moved by the page (48 s to 50 s) before the file changed:
+        // the speed of the piece that started at 48 s is given to no other.
+        let mut moved_split = state.clone();
+        moved_split.splits_ms = vec![50_000, 65_000, 95_000];
+        let (fitted, _) = moved_split.fit(stamp(120_000));
+        assert_eq!(fitted.speeds, [speed(12_000, 0.5), speed(95_000, 4.0)]);
+        assert_eq!(fitted.speed_of(50_000), 1.0);
+
+        // The start went back to 0: the first piece is another one.
+        let (fitted, moved) = state.fit(stamp(10_000));
+        assert!(moved);
+        assert_eq!((fitted.start_ms, fitted.end_ms), (0, 10_000));
+        assert!(fitted.speeds.is_empty());
+    }
+
+    #[test]
+    fn kept_parts_split_where_the_speed_changes() {
+        let mut state = state(
+            60_000,
+            0,
+            60_000,
+            &[10_000, 20_000, 30_000, 40_000],
+            &[20_000],
+        );
+        // No speed: the kept ranges.
+        assert_eq!(
+            state.kept_parts(),
+            vec![(0, 20_000, 1.0), (30_000, 60_000, 1.0)]
+        );
+        state.speeds = vec![speed(10_000, 2.0), speed(30_000, 0.5), speed(40_000, 0.5)];
+        assert_eq!(
+            state.kept_parts(),
+            vec![
+                (0, 10_000, 1.0),
+                (10_000, 20_000, 2.0),
+                (30_000, 60_000, 0.5)
+            ]
+        );
+        // The kept ranges do not know of the speeds.
+        assert_eq!(state.kept_ranges(), vec![(0, 20_000), (30_000, 60_000)]);
+        assert_eq!(state.speed_of(10_000), 2.0);
+        assert_eq!(state.speed_of(0), 1.0);
+    }
+
+    #[test]
+    fn looks_and_fades_are_checked() {
+        let with = |change: fn(&mut EditState)| {
+            let mut state = maquette();
+            change(&mut state);
+            state.validate()
+        };
+        for fade in FADES_MS {
+            let mut state = maquette();
+            (state.fade_in_ms, state.fade_out_ms) = (fade, fade);
+            assert!(state.validate().is_ok(), "{fade}");
+        }
+        assert!(matches!(
+            with(|s| s.fade_in_ms = 300),
+            Err(EditError::Invalid(_))
+        ));
+        assert!(matches!(
+            with(|s| s.fade_out_ms = 4000),
+            Err(EditError::Invalid(_))
+        ));
+        assert!(with(|s| s.look.exposure = 2.0).is_ok());
+        assert!(matches!(
+            with(|s| s.look.exposure = 2.5),
+            Err(EditError::Invalid(_))
+        ));
+        assert!(matches!(
+            with(|s| s.look.temperature = f64::NAN),
+            Err(EditError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn overlays_are_checked() {
+        let text = |text: &str, font: &str, color: &str| Overlay {
+            content: OverlayContent::Text {
+                text: text.into(),
+                font: font.into(),
+                bold: false,
+                color: color.into(),
+                shadow: false,
+            },
+            x: 0.5,
+            y: 0.5,
+            width: 0.5,
+            opacity: 1.0,
+        };
+        let image = |file: &str| Overlay {
+            content: OverlayContent::Image { file: file.into() },
+            ..text("", "Segoe UI", "#FFFFFF")
+        };
+        let good = text("GG", "Segoe UI", "#FFFFFF");
+        assert!(good.validate().is_ok());
+        for font in OVERLAY_FONTS {
+            assert!(text("GG", font, "#000000").validate().is_ok(), "{font}");
+        }
+        // The swatches, and any accent of a theme.
+        for color in [
+            "#FFFFFF", "#000000", "#FFD400", "#E81123", "#16C60C", "#00B7C3", "#E3008C", "#3a7bd5",
+        ] {
+            assert!(text("GG", "Impact", color).validate().is_ok(), "{color}");
+        }
+        assert!(
+            text(&"é".repeat(200), "Impact", "#FFFFFF")
+                .validate()
+                .is_ok()
+        );
+        assert!(image("logo.png").validate().is_ok());
+        assert!(image("my logo (2).png").validate().is_ok());
+        let game_date = Overlay {
+            content: OverlayContent::GameDate,
+            ..good.clone()
+        };
+        assert!(game_date.validate().is_ok());
+
+        let refused = |overlay: Overlay| {
+            let result = overlay.validate();
+            assert!(matches!(result, Err(EditError::Invalid(_))), "{overlay:?}");
+        };
+        refused(text(&"é".repeat(201), "Impact", "#FFFFFF"));
+        refused(text("GG", "Comic Sans MS", "#FFFFFF"));
+        refused(text("GG", "impact", "#FFFFFF"));
+        for color in ["FFFFFF", "#FFF", "#GGGGGG", "#FFFFFF00", "red", "", "#éééé"] {
+            refused(text("GG", "Impact", color));
+        }
+        for file in [
+            "",
+            "..",
+            "../logo.png",
+            "a/logo.png",
+            r"a\logo.png",
+            r"C:\logo.png",
+            "C:logo.png",
+            "a.png:b",
+            "logo.png::$DATA",
+            ":",
+            "logo..png",
+        ] {
+            refused(image(file));
+        }
+        // Place, size and opacity: their bounds are in, nothing else.
+        type Field = fn(&mut Overlay) -> &mut f64;
+        let fields: [(Field, f64); 4] = [
+            (|o| &mut o.x, 0.0),
+            (|o| &mut o.y, 0.0),
+            (|o| &mut o.width, 0.02),
+            (|o| &mut o.opacity, 0.0),
+        ];
+        for (field, min) in fields {
+            for inside in [min, 1.0] {
+                let mut overlay = good.clone();
+                *field(&mut overlay) = inside;
+                assert!(overlay.validate().is_ok(), "{overlay:?}");
+            }
+            for outside in [min - 0.001, 1.001, f64::NAN, f64::INFINITY] {
+                let mut overlay = good.clone();
+                *field(&mut overlay) = outside;
+                refused(overlay);
+            }
+        }
+
+        // In an edit: every overlay is checked, and there are at most 8.
+        let mut state = maquette();
+        state.overlays = vec![good.clone(); MAX_OVERLAYS];
+        assert!(state.clone().validate().is_ok());
+        state.overlays.push(good.clone());
+        assert!(matches!(state.validate(), Err(EditError::Invalid(_))));
+        let mut state = maquette();
+        state.overlays = vec![good, image("../x.png")];
+        assert!(matches!(state.validate(), Err(EditError::Invalid(_))));
+    }
+
+    /// The cases of the plan, one by one (`overlays_are_checked` has the
+    /// bounds themselves).
+    #[test]
+    fn an_overlay_outside_its_ranges_is_refused() {
+        let good = Overlay {
+            content: OverlayContent::Text {
+                text: "GG".into(),
+                font: "Segoe UI".into(),
+                bold: true,
+                color: "#FFD400".into(),
+                shadow: true,
+            },
+            x: 0.5,
+            y: 0.5,
+            width: 0.3,
+            opacity: 1.0,
+        };
+        assert!(good.validate().is_ok());
+        let refused = |overlay: Overlay| {
+            assert!(
+                matches!(overlay.validate(), Err(EditError::Invalid(_))),
+                "{overlay:?}"
+            );
+        };
+        refused(Overlay {
+            x: 1.2,
+            ..good.clone()
+        });
+        refused(Overlay {
+            width: 0.0,
+            ..good.clone()
+        });
+        refused(Overlay {
+            opacity: 2.0,
+            ..good.clone()
+        });
+        let text = |text: String, font: &str| Overlay {
+            content: OverlayContent::Text {
+                text,
+                font: font.into(),
+                bold: false,
+                color: "#FFFFFF".into(),
+                shadow: false,
+            },
+            ..good.clone()
+        };
+        refused(text("GG".into(), "Papyrus"));
+        refused(text("a".repeat(201), "Impact"));
+        assert!(text("a".repeat(200), "Impact").validate().is_ok());
+        let mut state = maquette();
+        state.overlays = vec![good; 9];
+        assert!(matches!(state.validate(), Err(EditError::Invalid(_))));
+    }
+
     #[test]
     fn new_state_follows_the_tracks() {
         let with_mix = EditState::new(stamp(60_000), true);
@@ -658,6 +1323,10 @@ pub(crate) mod tests {
         assert_eq!(with_mix.quality, Quality::Fast);
         assert_eq!(with_mix.preset, None);
         assert_eq!(with_mix.container, Container::Mp4);
+        assert!(with_mix.look.is_neutral() && with_mix.look_name.is_none());
+        assert_eq!((with_mix.fade_in_ms, with_mix.fade_out_ms), (0, 0));
+        assert!(!with_mix.normalize);
+        assert!(with_mix.speeds.is_empty() && with_mix.overlays.is_empty());
         assert_eq!(
             EditState::new(stamp(60_000), false).audio.mode,
             AudioMode::Separate

@@ -142,6 +142,12 @@ pub fn share_plan(
         video_bitrate_bps,
         fps,
         video_filter: format!("scale={width}:{height},setsar=1,format=nv12"),
+        look: None,
+        fade_in_ms: 0,
+        fade_out_ms: 0,
+        normalize: false,
+        speeds: vec![1.0],
+        overlay: None,
         audio: source
             .map(|index| OutTrack {
                 title: Track::Mix.title().into(),

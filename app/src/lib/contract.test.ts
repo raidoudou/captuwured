@@ -17,6 +17,8 @@ import exportPlan from './fixtures/export_plan.json'
 import gameTiles from './fixtures/game_tiles.json'
 import engineStatus from './fixtures/engine_status.json'
 import gameCount from './fixtures/game_count.json'
+import imageEditorView from './fixtures/image_editor_view.json'
+import imageExport from './fixtures/image_export.json'
 import languageView from './fixtures/language_view.json'
 import libraryChange from './fixtures/library_change.json'
 import mediaItem from './fixtures/media_item.json'
@@ -26,6 +28,7 @@ import presets from './fixtures/presets.json'
 import runningPrograms from './fixtures/running_programs.json'
 import profilesView from './fixtures/profiles_view.json'
 import libraryRescan from './fixtures/library_rescan.json'
+import looksView from './fixtures/looks_view.json'
 import settingsView from './fixtures/settings_view.json'
 import shareEvent from './fixtures/share_event.json'
 import shareItem from './fixtures/share_item.json'
@@ -50,11 +53,14 @@ import type {
   ExportPlan,
   FormatKind,
   HotkeyConfig,
+  ImageEditorView,
+  ImageEditState,
   GameCount,
   LanguageChoice,
   LanguageView,
   GameTile,
   LibraryChange,
+  LooksView,
   MediaItem,
   MediaKind,
   MoveProgress,
@@ -105,12 +111,15 @@ const fixtures = {
   exportPlan: exportPlan satisfies Loose<ExportPlan>,
   engineStatus: engineStatus satisfies Loose<EngineStatus>,
   gameCount: gameCount satisfies Loose<GameCount[]>,
+  imageEditorView: imageEditorView satisfies Loose<ImageEditorView>,
+  imageExport: imageExport satisfies string,
   languageView: languageView satisfies Loose<LanguageView>,
   libraryChange: libraryChange satisfies Loose<LibraryChange>,
   mediaItem: mediaItem satisfies Loose<MediaItem>,
   moveProgress: moveProgress satisfies Loose<MoveProgress>,
   moveReport: moveReport satisfies Loose<MoveReport>,
   presets: presets satisfies Loose<Preset[]>,
+  looksView: looksView satisfies Loose<LooksView>,
   profilesView: profilesView satisfies Loose<ProfilesView>,
   runningPrograms: runningPrograms satisfies Loose<RunningProgram[]>,
   libraryRescan: libraryRescan satisfies Loose<LibraryRescan>,
@@ -134,7 +143,7 @@ const UPLOAD_STATUSES: UploadStatus[] = ['none', 'queued', 'uploading', 'done', 
 const CODECS: Codec[] = ['hevc', 'h264', 'av1']
 const TRACKS: Track[] = ['mix', 'game', 'voice', 'mic', 'gvm']
 const RESOLUTIONS: Resolution[] = ['native', '720p', '900p', '1080p', '1440p', '2160p']
-const THEMES: Theme[] = ['system', 'light', 'dark']
+const THEMES: Theme[] = ['auto', 'system-light', 'system-dark', 'captuwured-light', 'captuwured-dark']
 const FORMAT_KINDS: FormatKind[] = ['original', 'vertical_crop', 'vertical_blur']
 const AUDIO_MODES: AudioMode[] = ['original', 'separate']
 const QUALITIES: Quality[] = ['fast', 'precise']
@@ -192,7 +201,29 @@ function expectEditState(state: Loose<EditState>): void {
     quality: true,
     preset: true,
     container: true,
+    look: true,
+    look_name: true,
+    fade_in_ms: true,
+    fade_out_ms: true,
+    normalize: true,
+    speeds: true,
+    overlays: true,
   })
+  expectKeys<EditState['look']>(state.look, {
+    exposure: true,
+    contrast: true,
+    saturation: true,
+    vibrance: true,
+    temperature: true,
+    sharpness: true,
+    vignette: true,
+    grain: true,
+  })
+  for (const piece of state.speeds) expectKeys<EditState['speeds'][number]>(piece, { start_ms: true, speed: true })
+  for (const overlay of state.overlays) {
+    expectKeys<EditState['overlays'][number]>(overlay, { content: true, x: true, y: true, width: true, opacity: true })
+    expect(['text', 'image', 'game_date']).toContain(overlay.content.kind)
+  }
   expect(state.version).toBe(1)
   expect(CONTAINERS).toContain(state.container)
   expectKeys<EditState['source']>(state.source, { bytes: true, mtime_ms: true, duration_ms: true })
@@ -267,7 +298,7 @@ describe('fixtures of the core', () => {
     expect(profile.resolution).toBe('native')
     expect(profile.bitrate_mbps).toBe('auto')
     expect(profile.tracks).toEqual(['mix', 'game', 'voice', 'mic', 'gvm'])
-    expect(view.config.ui.theme).toBe('system')
+    expect(view.config.ui.theme).toBe('auto')
     expect(view.config.ui.language).toBe('system')
     expect(view.config.library_dir).toBeNull()
     expect(view.error).toBeNull()
@@ -459,6 +490,25 @@ describe('fixtures of the editor', () => {
     expect(fixtures.editorView.state.preset).toBeNull()
   })
 
+  it('the looks', () => {
+    const looks = fixtures.looksView.looks
+    for (const look of looks) {
+      expectKeys<LooksView['looks'][number]>(look, { name: true, label: true, builtin: true, values: true })
+      expectKeys<EditState['look']>(look.values, {
+        exposure: true,
+        contrast: true,
+        saturation: true,
+        vibrance: true,
+        temperature: true,
+        sharpness: true,
+        vignette: true,
+        grain: true,
+      })
+    }
+    expect(looks.map((l) => l.name)).toEqual(['Neutral', 'Vivid', 'Cinema', 'Cold', 'Warm', 'Black and white', 'Moody'])
+    expect(looks.map((l) => l.builtin)).toEqual([true, true, true, true, true, true, false])
+  })
+
   it('a clip loaded in the editor', () => {
     const view = fixtures.editorView
     expectKeys<EditorView>(view, {
@@ -491,6 +541,45 @@ describe('fixtures of the editor', () => {
     expect(view.state.end_ms).toBe(view.duration_ms)
     expect(view.warning).toBeNull()
     expect(view.presets).toEqual(fixtures.presets)
+  })
+
+  it('a screenshot loaded in the screenshot editor', () => {
+    const view = fixtures.imageEditorView
+    expectKeys<ImageEditorView>(view, {
+      id: true,
+      name: true,
+      width: true,
+      height: true,
+      url: true,
+      state: true,
+      looks: true,
+      game: true,
+      taken_at: true,
+      warning: true,
+    })
+    expectKeys<ImageEditState>(view.state, {
+      version: true,
+      source: true,
+      crop: true,
+      blurs: true,
+      look: true,
+      look_name: true,
+      overlays: true,
+      scale: true,
+      output: true,
+    })
+    expectKeys<ImageEditState['source']>(view.state.source, { bytes: true, mtime_ms: true, width: true, height: true })
+    expect(view.state.version).toBe(1)
+    expect(view.url).toMatch(/^http:\/\/edit\.localhost\/[0-9a-f]{16}\/screenshot\.jpg$/)
+    expect([view.width, view.height]).toEqual([view.state.source.width, view.state.source.height])
+    expect(['original', 'half', 'third', 'quarter', 'double']).toContain(view.state.scale)
+    expect(['png', 'jpeg', 'webp']).toContain(view.state.output)
+    expect(view.state.crop).toEqual({ x: 320, y: 0, w: 1920, h: 1080 })
+    expect(view.state.blurs).toHaveLength(1)
+    expect(view.looks).toEqual(fixtures.looksView.looks)
+    expect(view.warning).toBeNull()
+    // A JPEG or a WebP copy: its path.
+    expect(fixtures.imageExport).toMatch(/\(edited\)\.webp$/)
   })
 
   it('the built-in presets, one per format', () => {
@@ -580,7 +669,9 @@ describe('outside Tauri, the fake backend answers', () => {
     const items = await api.libraryList()
     const clip = items.find((i) => i.kind === 'clip')!
     const shot = items.find((i) => i.kind === 'screenshot')!
-    await expect(api.editorLoad(shot.id)).rejects.toEqual({ code: null, message: 'Only clips can be edited' })
+    // A screenshot goes to the screenshot editor, by a code.
+    const toImage = await api.editorLoad(shot.id).catch((e: unknown) => e)
+    expect(api.errorCode(toImage)).toBe(api.EDITOR_IMAGE)
     await expect(api.editorLoad(-1)).rejects.toEqual({
       code: null,
       message: 'This media is no longer in the library',
@@ -605,6 +696,94 @@ describe('outside Tauri, the fake backend answers', () => {
     unlisten()
     expect(seen[0]).toBe(0)
     expect(seen.at(-1)).toBe(1)
+  })
+
+  it('with a screenshot for the screenshot editor', async () => {
+    const items = await api.libraryList()
+    const clip = items.find((i) => i.kind === 'clip')!
+    const shot = items.find((i) => i.kind === 'screenshot')!
+    const refused = await api.imageEditorLoad(clip.id).catch((e: unknown) => e)
+    expect(api.errorText(refused)).toBe('Only screenshots open in the screenshot editor')
+
+    const view = await api.imageEditorLoad(shot.id)
+    expect([view.width, view.height]).toEqual([shot.width, shot.height])
+    expect(view.state.crop).toBeNull()
+    const edit: ImageEditState = {
+      ...view.state,
+      crop: { x: 0, y: 0, w: 1280, h: 720 },
+      blurs: [{ x: 10, y: 10, w: 200, h: 60 }],
+      scale: 'half',
+    }
+    await api.imageEditorSave(shot.id, edit)
+    expect((await api.imageEditorLoad(shot.id)).state).toEqual(edit)
+    expect(await api.imageEditorPreview(shot.id, edit)).toMatch(/^data:image\/svg\+xml,/)
+    expect(await api.imageEditorReset(shot.id)).toEqual(view.state)
+
+    // A PNG joins the library; a WebP is only written.
+    const copy = await api.imageEditorExport(shot.id, edit)
+    expect(typeof copy === 'object' && copy.name).toMatch(/\(edited\)\.png$/)
+    expect(typeof copy === 'object' && [copy.width, copy.height]).toEqual([640, 360])
+    const webp = await api.imageEditorExport(shot.id, { ...edit, output: 'webp' })
+    expect(webp).toMatch(/\(edited\)\.webp$/)
+    const huge = await api.imageEditorExport(shot.id, { ...edit, crop: null, scale: 'double', source: { ...edit.source, width: 9000 } }).catch((e: unknown) => e)
+    expect(api.errorCode(huge)).toBe(api.IMAGE_TOO_LARGE)
+  })
+
+  it('with looks, overlay images and the overlay layer', async () => {
+    const listed = await api.looksList()
+    expect(listed).toEqual(fixtures.looksView)
+    const values = listed.looks[0].values
+    const saved = await api.lookSave(' Punchy ', { ...values, contrast: 0.4 })
+    expect(saved).toEqual({ name: 'Punchy', label: 'Punchy', builtin: false, values: { ...values, contrast: 0.4 } })
+    await expect(api.lookSave('Noir et blanc', values)).rejects.toEqual({
+      code: null,
+      message: 'The look wasn\'t saved: the name “Noir et blanc” is that of a built-in look',
+    })
+    await expect(api.lookDelete('Vivid')).rejects.toEqual({
+      code: null,
+      message: 'The look wasn\'t deleted: the name “Vivid” is that of a built-in look',
+    })
+    expect((await api.lookImport())?.name).toBe('Night')
+    await api.lookDelete('Punchy')
+    expect((await api.looksList()).looks.map((l) => l.name)).not.toContain('Punchy')
+
+    const image = (await api.overlayImageAdd())!
+    expect(image.data_url).toMatch(/^data:image\/png;base64,/)
+    expect(await api.overlayImageRead(image.file)).toBe(image.data_url)
+    // Refused as a `CommandError` without a code.
+    const refused = await api.overlayImageRead('../secret.png').catch((e: unknown) => e)
+    expect(refused).toEqual({ code: null, message: "“../secret.png” isn't the name of an overlay image" })
+    expect(api.errorCode(refused)).toBeNull()
+    expect(api.errorText(refused)).toBe("“../secret.png” isn't the name of an overlay image")
+
+    // A layer of another size than the copy: `overlay_size`, then the right one.
+    const items = await api.libraryList()
+    const clip = items.find((i) => i.kind === 'clip')!
+    const view = await api.editorLoad(clip.id)
+    const edit: EditState = {
+      ...view.state,
+      quality: 'precise',
+      overlays: [{ content: { kind: 'game_date' }, x: 0.5, y: 0.9, width: 0.3, opacity: 1 }],
+    }
+    const plan = await api.editorPlan(clip.id, edit, 'Original')
+    const png = (width: number, height: number) => {
+      const bytes = new Uint8Array(33)
+      bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+      new DataView(bytes.buffer).setUint32(16, width)
+      new DataView(bytes.buffer).setUint32(20, height)
+      return bytes
+    }
+    await api.editorOverlayPut(png(64, 36))
+    const stale = await api.editorExport(clip.id, edit, 'Original', 'with overlay').catch((e: unknown) => e)
+    expect(api.errorCode(stale)).toBe(api.OVERLAY_SIZE)
+    await api.editorOverlayPut(png(plan.width, plan.height))
+    expect(await api.editorExport(clip.id, edit, 'Original', 'with overlay')).toBe('with overlay')
+    await api.editorExportCancel()
+    await api.editorOverlayPut(null)
+    await expect(api.editorOverlayPut(new Uint8Array([1, 2, 3]))).rejects.toEqual({
+      code: null,
+      message: "The overlay layer isn't a valid PNG",
+    })
   })
 
   it('to every share command', async () => {

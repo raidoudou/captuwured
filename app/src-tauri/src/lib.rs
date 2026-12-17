@@ -129,7 +129,10 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         i18n::apply(clipper_core::config::LANGUAGE_SYSTEM);
         titled(&i18n::tr("fatal.settings_folder", &[]), e)
     })?;
-    let config = load_config(&paths).map_err(|e| e.to_string());
+    // A theme not chosen yet (first launch) is chosen now, once.
+    let config = load_config(&paths)
+        .map(|config| commands::settings::first_theme(&paths, config))
+        .map_err(|e| e.to_string());
     // Before anything is shown: the language packs, then the language of
     // the settings (that of Windows when they cannot be read).
     i18n::init(&paths.dir.join(i18n::PACKS_DIR));
@@ -365,6 +368,18 @@ pub fn run() {
             commands::editor::editor_export,
             commands::editor::editor_export_cancel,
             commands::editor::editor_pause_buffer,
+            commands::editor::editor_overlay_put,
+            commands::editor::looks_list,
+            commands::editor::look_save,
+            commands::editor::look_import,
+            commands::editor::look_delete,
+            commands::editor::overlay_image_add,
+            commands::editor::overlay_image_read,
+            commands::editor::image_editor_load,
+            commands::editor::image_editor_save,
+            commands::editor::image_editor_reset,
+            commands::editor::image_editor_preview,
+            commands::editor::image_editor_export,
             commands::library::library_show,
             commands::library::library_pending_select,
             commands::share::share_start,

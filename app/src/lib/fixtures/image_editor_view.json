@@ -1,0 +1,169 @@
+{
+  "game": "Bureau",
+  "height": 1440,
+  "id": 43,
+  "looks": [
+    {
+      "builtin": true,
+      "label": "Neutral",
+      "name": "Neutral",
+      "values": {
+        "contrast": 0.0,
+        "exposure": 0.0,
+        "grain": 0.0,
+        "saturation": 0.0,
+        "sharpness": 0.0,
+        "temperature": 6500.0,
+        "vibrance": 0.0,
+        "vignette": 0.0
+      }
+    },
+    {
+      "builtin": true,
+      "label": "Vivid",
+      "name": "Vivid",
+      "values": {
+        "contrast": 0.15,
+        "exposure": 0.0,
+        "grain": 0.0,
+        "saturation": 0.2,
+        "sharpness": 0.3,
+        "temperature": 6500.0,
+        "vibrance": 0.3,
+        "vignette": 0.0
+      }
+    },
+    {
+      "builtin": true,
+      "label": "Cinema",
+      "name": "Cinema",
+      "values": {
+        "contrast": 0.2,
+        "exposure": 0.0,
+        "grain": 0.15,
+        "saturation": -0.1,
+        "sharpness": 0.0,
+        "temperature": 6500.0,
+        "vibrance": 0.0,
+        "vignette": 0.35
+      }
+    },
+    {
+      "builtin": true,
+      "label": "Cold",
+      "name": "Cold",
+      "values": {
+        "contrast": 0.0,
+        "exposure": 0.0,
+        "grain": 0.0,
+        "saturation": -0.05,
+        "sharpness": 0.0,
+        "temperature": 8500.0,
+        "vibrance": 0.0,
+        "vignette": 0.0
+      }
+    },
+    {
+      "builtin": true,
+      "label": "Warm",
+      "name": "Warm",
+      "values": {
+        "contrast": 0.0,
+        "exposure": 0.0,
+        "grain": 0.0,
+        "saturation": 0.0,
+        "sharpness": 0.0,
+        "temperature": 4800.0,
+        "vibrance": 0.15,
+        "vignette": 0.0
+      }
+    },
+    {
+      "builtin": true,
+      "label": "Black and white",
+      "name": "Black and white",
+      "values": {
+        "contrast": 0.2,
+        "exposure": 0.0,
+        "grain": 0.1,
+        "saturation": -1.0,
+        "sharpness": 0.0,
+        "temperature": 6500.0,
+        "vibrance": 0.0,
+        "vignette": 0.0
+      }
+    },
+    {
+      "builtin": false,
+      "label": "Moody",
+      "name": "Moody",
+      "values": {
+        "contrast": 0.3,
+        "exposure": 0.0,
+        "grain": 0.0,
+        "saturation": -0.2,
+        "sharpness": 0.0,
+        "temperature": 6500.0,
+        "vibrance": 0.0,
+        "vignette": 0.25
+      }
+    }
+  ],
+  "name": "Bureau 2026-12-12 21-10-02.png",
+  "state": {
+    "blurs": [
+      {
+        "h": 80,
+        "w": 300,
+        "x": 2200,
+        "y": 40
+      }
+    ],
+    "crop": {
+      "h": 1080,
+      "w": 1920,
+      "x": 320,
+      "y": 0
+    },
+    "look": {
+      "contrast": 0.2,
+      "exposure": 0.0,
+      "grain": 0.15,
+      "saturation": -0.1,
+      "sharpness": 0.0,
+      "temperature": 6500.0,
+      "vibrance": 0.0,
+      "vignette": 0.35
+    },
+    "look_name": "Cinema",
+    "output": "webp",
+    "overlays": [
+      {
+        "content": {
+          "bold": true,
+          "color": "#FFD400",
+          "font": "Impact",
+          "kind": "text",
+          "shadow": true,
+          "text": "GG"
+        },
+        "opacity": 1.0,
+        "width": 0.2,
+        "x": 0.5,
+        "y": 0.9
+      }
+    ],
+    "scale": "half",
+    "source": {
+      "bytes": 3400000,
+      "height": 1440,
+      "mtime_ms": 1765570202000,
+      "width": 2560
+    },
+    "version": 1
+  },
+  "taken_at": "2026-12-12 21:10:02",
+  "url": "http://edit.localhost/0123456789abcdef/screenshot.jpg",
+  "warning": null,
+  "width": 2560
+}
