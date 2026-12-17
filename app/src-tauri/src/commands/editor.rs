@@ -17,7 +17,7 @@ use clipper_edit::{
     OverlayContent, Preset, SourceInfo, SourceStamp, analyze, builtin_looks, builtin_presets,
     delete_look, export, export_edited_image, extract_track, filmstrip, import_look, import_preset,
     load_looks, load_presets, make_proxy, parse_look, plan_export, preview_edited_image, save_look,
-    waveform,
+    tidy_saved, waveform,
 };
 use clipper_library::{LibraryError, MediaItem, MediaKind, rename_no_replace};
 use serde::Serialize;
@@ -508,7 +508,8 @@ fn build(
     let fresh = || EditState::new(stamp, has_mix(info));
     let (state, warning) = match saved.map(serde_json::from_str::<EditState>) {
         None => (fresh(), None),
-        Some(Ok(saved)) => {
+        Some(Ok(mut saved)) => {
+            tidy_saved(&mut saved.overlays, &mut saved.look_name);
             let (fitted, moved) = saved.fit(stamp);
             let warning = moved.then(|| tr("error.editor.source_changed", &[]));
             // `fit` may leave less than the least an edit keeps.
@@ -994,10 +995,14 @@ fn overlay_image_name(file: &Path) -> String {
 }
 
 /// Writes `bytes` as `asked`, or ` (2)`, ` (3)`… when that name is taken
-/// (never over a file): through a `.part` file, then renamed.
+/// (never over a file): through a `.part` file, then renamed. `Err`: why,
+/// in the language of the app.
 fn write_free(asked: &Path, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
     for _ in 0..100 {
-        let (path, part) = clipper_core::library::reserve_path(asked).map_err(|e| e.to_string())?;
+        let (path, part) = clipper_core::library::reserve_path(asked).map_err(|e| match e {
+            CoreError::Io(e) => words::io(e.kind()),
+            other => other.to_string(),
+        })?;
         match std::fs::write(&part, bytes).and_then(|()| rename_no_replace(&part, &path)) {
             Ok(()) => return Ok(path),
             Err(e) => {
@@ -1063,6 +1068,13 @@ pub(crate) fn overlay_image_read_impl(
         .map_err(|why| titled(&tr("error.overlay.image_unreadable", &[]), why).into())
 }
 
+/// Whether the PNG `png` is RGBA (colour type 6 in its `IHDR`), as the
+/// canvas of the window draws the overlay layer.
+fn is_rgba_png(png: &[u8]) -> bool {
+    const RGBA: u8 = 6;
+    png_size(png).is_some() && png.get(25) == Some(&RGBA)
+}
+
 /// The overlay layer drawn by the window (a PNG of the size of the copy,
 /// at most [`MAX_OVERLAY_LAYER_BYTES`]), kept in the folder of the session
 /// for the exports to come; an empty `png` removes it.
@@ -1088,8 +1100,24 @@ pub(crate) fn editor_overlay_put_impl(state: &AppState, png: &[u8]) -> Result<()
         let max = MAX_OVERLAY_LAYER_BYTES / (1024 * 1024);
         return Err(tr("error.overlay.layer_too_large", &[("max", &max)]).into());
     }
-    decode_png(png)
-        .map_err(|e| CommandError::from(titled(&tr("error.overlay.layer_invalid", &[]), e)))?;
+    let invalid = tr("error.overlay.layer_invalid", &[]);
+    if let Err(error) = decode_png(png) {
+        tracing::warn!("overlay layer refused: {error}");
+        return Err(match error {
+            CoreError::PngTooLarge { .. } => {
+                titled(&invalid, tr("error.image.too_large_to_open", &[]))
+            }
+            CoreError::OutOfMemory { .. } => {
+                titled(&invalid, tr("error.image.no_memory_to_open", &[]))
+            }
+            _ => invalid,
+        }
+        .into());
+    }
+    // Laid over the pictures by its alpha: an RGB layer would hide them.
+    if !is_rgba_png(png) {
+        return Err(titled(&invalid, tr("error.overlay.layer_not_rgba", &[])).into());
+    }
     let part = path.with_extension("png.part");
     let written = std::fs::write(&part, png).and_then(|()| std::fs::rename(&part, &path));
     if written.is_err() {
@@ -1123,7 +1151,7 @@ fn overlay_copy(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(stale()),
         Err(e) => return Err(failed(e).into()),
     };
-    if png_size(&png) != Some((width, height)) {
+    if png_size(&png) != Some((width, height)) || !is_rgba_png(&png) {
         return Err(stale());
     }
     let asked = state
@@ -1310,6 +1338,7 @@ fn build_image(
             let same_size =
                 (saved.source.width, saved.source.height) == (stamp.width, stamp.height);
             saved.source = stamp;
+            tidy_saved(&mut saved.overlays, &mut saved.look_name);
             match saved.validate() {
                 Ok(()) if same_size => (saved, None),
                 Ok(()) => {
@@ -1471,6 +1500,7 @@ pub(crate) fn image_editor_preview_impl(
     let slot = reserve_preview(state, id)?;
     make_preview(state, slot, edit)
 }
+
 /// Writes the copy of the screenshot `id`, loaded in the editor, edited as
 /// `edit` says, beside it ([`export_edited_image`]: `<name> (edited).png`,
 /// ` (2)`… when taken), on a thread below normal priority. A PNG copy is
@@ -1823,8 +1853,12 @@ pub async fn editor_overlay_put(
     let png: Vec<u8> = match request.body() {
         tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
         // A body sent as JSON: an array of bytes.
-        tauri::ipc::InvokeBody::Json(value) => serde_json::from_value(value.clone())
-            .map_err(|e| CommandError::from(titled(&tr("error.overlay.layer_invalid", &[]), e)))?,
+        tauri::ipc::InvokeBody::Json(value) => {
+            serde_json::from_value(value.clone()).map_err(|e| {
+                tracing::warn!("overlay layer refused: {e}");
+                CommandError::from(tr("error.overlay.layer_invalid", &[]))
+            })?
+        }
     };
     blocking(app, move |app| {
         editor_overlay_put_impl(&app.state::<AppState>(), &png)
@@ -3500,14 +3534,24 @@ pub(crate) mod tests {
         assert_eq!(base64(&[0xFB, 0xFF, 0xBF]), "+/+/");
     }
 
-    /// A PNG of `width`×`height`.
+    /// A PNG of `width`×`height` in `color`, 8 bits a channel.
+    fn png_of(width: u32, height: u32, color: png::ColorType) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Eight);
+        let channels = color.samples() as u32;
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&vec![200; (width * height * channels) as usize])
+            .unwrap();
+        writer.finish().unwrap();
+        out
+    }
+
+    /// An overlay layer, RGBA as the canvas of the window draws it.
     fn layer(width: u32, height: u32) -> Vec<u8> {
-        clipper_core::screenshot::encode_png(&clipper_core::screenshot::BgraImage {
-            width,
-            height,
-            data: vec![200; (width * height * 4) as usize],
-        })
-        .unwrap()
+        png_of(width, height, png::ColorType::Rgba)
     }
 
     #[test]
@@ -3626,14 +3670,26 @@ pub(crate) mod tests {
         export(&plain, "plain").unwrap();
         assert_eq!(given.lock().unwrap().pop(), Some(None));
 
-        // What is not a PNG, or is too large, is refused.
-        let error = editor_overlay_put_impl(&env.state, b"not a png").unwrap_err();
-        assert!(
-            error
-                .message
-                .starts_with("The overlay layer isn't a valid PNG"),
-            "{error}"
+        // What is not a PNG, has no alpha, or is too large, is refused, in
+        // words.
+        assert_eq!(
+            editor_overlay_put_impl(&env.state, b"not a png").unwrap_err(),
+            CommandError {
+                code: None,
+                message: "The overlay layer isn't a valid PNG".into(),
+            }
         );
+        for color in [png::ColorType::Rgb, png::ColorType::GrayscaleAlpha] {
+            let flat = png_of(320, 180, color);
+            assert_eq!(
+                editor_overlay_put_impl(&env.state, &flat).unwrap_err(),
+                CommandError {
+                    code: None,
+                    message: "The overlay layer isn't a valid PNG: it isn't RGBA".into(),
+                },
+                "{color:?}"
+            );
+        }
         let huge = vec![0u8; (MAX_OVERLAY_LAYER_BYTES + 1) as usize];
         assert_eq!(
             editor_overlay_put_impl(&env.state, &huge).unwrap_err(),

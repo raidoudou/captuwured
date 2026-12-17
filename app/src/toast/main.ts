@@ -3,7 +3,7 @@ import { mount } from 'svelte'
 import '../lib/theme.css'
 import { onConfigChanged, settingsGet } from '../lib/api'
 import { startLanguage } from '../lib/i18n.svelte'
-import { startTheme } from '../lib/theme'
+import { rememberedTheme, startTheme } from '../lib/theme'
 import Toasts from './Toasts.svelte'
 
 // The notification window. The cards first: the core waits for them
@@ -12,17 +12,17 @@ import Toasts from './Toasts.svelte'
 // while settings are being saved or the engine restarts.
 const app = mount(Toasts, { target: document.getElementById('app')! })
 
-const theme = startTheme('auto')
+const theme = startTheme(rememberedTheme())
 /// Set once `config-changed` came: the answer of `settingsGet`, older, is
 /// dropped.
 let changed = false
 void onConfigChanged((config) => {
   changed = true
-  theme.set(config.ui.theme)
+  theme.set(config.ui.theme, { remember: true })
 })
 void settingsGet()
   .then((view) => {
-    if (!changed) theme.set(view.config?.ui.theme ?? 'auto')
+    if (!changed) theme.set(view.config?.ui.theme ?? 'auto', { remember: true })
   })
   .catch(() => undefined)
 

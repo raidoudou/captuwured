@@ -6,7 +6,7 @@
 // picture (`overlay` of FFmpeg). Both use `drawOverlay`: what is seen is
 // what is exported. No font is shipped: the six are those of Windows.
 
-import { errorCode, OVERLAY_SIZE } from '../lib/api'
+import { errorCode, errorText, OVERLAY_SIZE } from '../lib/api'
 import { intl, t } from '../lib/i18n.svelte'
 import type { EditFormat, Overlay, OverlayContent } from '../lib/types'
 import { fitCrop, verticalFrame } from './frame'
@@ -227,7 +227,14 @@ export async function imagedLayer(
   const files = [...new Set(overlays.flatMap((o) => (o.content.kind === 'image' ? [o.content.file] : [])))]
   const loaded = await Promise.allSettled(files.map((file) => load(file)))
   const failed = loaded.findIndex((r) => r.status === 'rejected' || !(r.value.naturalWidth > 0 && r.value.naturalHeight > 0))
-  if (failed >= 0) throw { code: OVERLAY_IMAGE, message: t('editor.overlay.error.read', { file: files[failed] }) }
+  if (failed >= 0) {
+    const sentence = t('editor.overlay.error.read', { file: files[failed] })
+    const result = loaded[failed]
+    // A read refused says why; an image read but not decoded has no reason.
+    const message =
+      result.status === 'rejected' ? t('editor.refusal', { sentence, detail: errorText(result.reason) }) : sentence
+    throw { code: OVERLAY_IMAGE, message }
+  }
   return drawLayer(overlays, width, height, env())
 }
 
@@ -287,6 +294,14 @@ export function keyed(overlay: Overlay, key: string, shift: boolean, what: 'move
 
 // New overlays: a text in the middle, a logo at the top right, the game and
 // date at the bottom left.
+
+/// The text typed in the field of a text overlay as the core takes it: one
+/// line, its control characters (a pasted tab) removed; `null` when nothing
+/// is left (the core refuses an empty text: the overlay keeps its last one).
+export function overlayText(typed: string): string | null {
+  const text = typed.replace(/\p{Cc}/gu, '')
+  return text === '' ? null : text
+}
 
 export function newText(): Overlay {
   return {

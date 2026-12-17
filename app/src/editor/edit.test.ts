@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import keptRangesCases from '../lib/fixtures/kept-ranges.json'
 import { speak } from '../lib/testLanguage'
+import { withoutLookName } from './look'
 import type { EditState } from '../lib/types'
 import {
   History,
@@ -27,6 +28,7 @@ import {
   setSpeed,
   setStart,
   speedOf,
+  speedPieceAt,
   speedSpans,
   splitAt,
   toggleRemoved,
@@ -192,6 +194,16 @@ describe('speed', () => {
   /// The raw clip split at 60 s.
   const halves = () => splitAt(raw(), 60_000)
 
+  it('speedPieceAt offers the speed of a kept piece only', () => {
+    // 12 s to 48 s kept, 48 s to 65 s removed, 65 s to 120 s kept.
+    const s = mockup()
+    expect(speedPieceAt(s, 20_000)).toBe(12_000)
+    expect(speedPieceAt(s, 50_000)).toBeNull()
+    expect(speedPieceAt(s, 70_000)).toBe(65_000)
+    expect(speedPieceAt(s, s.end_ms)).toBe(65_000)
+    expect(speedPieceAt(s, 5_000)).toBeNull()
+  })
+
   it('setSpeed stores a piece start and drops speed 1', () => {
     const s = setSpeed(halves(), 60_000, 2)
     expect(s.speeds).toEqual([{ start_ms: 60_000, speed: 2 }])
@@ -334,6 +346,26 @@ describe('format names', () => {
 })
 
 describe('History', () => {
+  it('rewrites every state without a step: a deleted look name is gone from the past too', () => {
+    type S = { look_name: string | null; n: number } | null
+    const h = new History<S>(null)
+    h.push({ look_name: 'Mine', n: 1 })
+    h.push({ look_name: 'Mine', n: 2 })
+    h.push({ look_name: 'Vivid', n: 3 })
+    h.undo()
+    h.rewrite((s) => (s ? withoutLookName(s, 'Mine') : s))
+    expect(h.present).toEqual({ look_name: null, n: 2 })
+    expect([h.canUndo, h.canRedo]).toEqual([true, true])
+    expect(h.undo()).toEqual({ look_name: null, n: 1 })
+    expect(h.undo()).toBeNull()
+    h.redo()
+    h.redo()
+    expect(h.redo()).toEqual({ look_name: 'Vivid', n: 3 })
+    // A state that keeps its name is the same object.
+    const kept = { look_name: 'Vivid', n: 4 }
+    expect(withoutLookName(kept, 'Mine')).toBe(kept)
+  })
+
   it('undoes and redoes', () => {
     const h = new History(0)
     h.push(1)

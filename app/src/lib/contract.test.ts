@@ -698,6 +698,38 @@ describe('outside Tauri, the fake backend answers', () => {
     expect(seen.at(-1)).toBe(1)
   })
 
+  it('with the fast export refused as the core does', async () => {
+    const clip = (await api.libraryList()).find((i) => i.kind === 'clip')!
+    const view = await api.editorLoad(clip.id)
+    // Cut at 10 s, the second piece removed: a speed there changes nothing.
+    const base: EditState = {
+      ...view.state,
+      container: 'mp4',
+      quality: 'fast',
+      splits_ms: [10_000, 20_000],
+      removed_ms: [10_000],
+    }
+    const fastOf = async (s: EditState) => {
+      const plan = await api.editorPlan(clip.id, s, 'Original')
+      return [plan.fast_allowed, plan.quality]
+    }
+    expect(await fastOf(base)).toEqual([true, 'fast'])
+    const refused: [string, EditState][] = [
+      ['a look', { ...base, look: { ...base.look, exposure: 0.5 } }],
+      ['a fade in', { ...base, fade_in_ms: 500 }],
+      ['a fade out', { ...base, fade_out_ms: 500 }],
+      ['a speed', { ...base, speeds: [{ start_ms: 0, speed: 2 }] }],
+    ]
+    for (const [what, s] of refused) expect([what, await fastOf(s)]).toEqual([what, [false, 'precise']])
+    // Normalisation, a neutral look named, a speed on a removed piece: kept.
+    const kept: [string, EditState][] = [
+      ['normalisation', { ...base, normalize: true }],
+      ['a neutral look', { ...base, look_name: 'Neutral' }],
+      ['a removed speed', { ...base, speeds: [{ start_ms: 10_000, speed: 2 }] }],
+    ]
+    for (const [what, s] of kept) expect([what, await fastOf(s)]).toEqual([what, [true, 'fast']])
+  })
+
   it('with a screenshot for the screenshot editor', async () => {
     const items = await api.libraryList()
     const clip = items.find((i) => i.kind === 'clip')!

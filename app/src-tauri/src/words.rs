@@ -296,6 +296,7 @@ pub(crate) fn look(error: &LookError) -> String {
             &[("field", field), ("min", min), ("max", max)],
         ),
         LookError::EmptyName => tr("error.look.empty_name", &[]),
+        LookError::NameTooLong { max } => tr("error.look.name_too_long", &[("max", max)]),
         LookError::NameTaken(name) => tr("error.look.name_taken", &[("name", name)]),
         LookError::NameBuiltin(name) => tr("error.look.name_builtin", &[("name", name)]),
         LookError::NotFound(name) => tr("error.look.not_found", &[("name", name)]),

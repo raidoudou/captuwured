@@ -275,7 +275,8 @@ describe('the exact preview', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(most).toBe(1)
     expect(shown.at(-1)).toBe('quarter.jpg')
-    // Back to the state of the one running while it runs: nothing more.
+    // Back to the state shown (quarter) while another (half) runs: asked
+    // again once that one ends, the preview shown being half's by then.
     queue.change(setScale(raw(), 'half'))
     await vi.advanceTimersByTimeAsync(PREVIEW_DELAY_MS)
     queue.change(setScale(raw(), 'quarter'))

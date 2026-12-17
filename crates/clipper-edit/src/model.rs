@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::EditError;
-use crate::look::LookValues;
+use crate::look::{LookValues, MAX_LOOK_NAME};
 
 /// Current version of the JSON of [`EditState`].
 pub const EDIT_STATE_VERSION: u32 = 1;
@@ -124,9 +124,10 @@ pub struct Overlay {
 
 impl Overlay {
     /// `Ok` when the overlay can be drawn: its place, size and opacity in
-    /// range (a NaN is in none), a text of at most [`MAX_OVERLAY_TEXT`]
-    /// characters in a known font and a `#RRGGBB` colour, an image named
-    /// without a folder, a drive or a stream.
+    /// range (a NaN is in none), a text of 1 to [`MAX_OVERLAY_TEXT`]
+    /// characters, none a control character (one line), in a known font and
+    /// a `#RRGGBB` colour, an image named without a folder, a drive or a
+    /// stream.
     pub fn validate(&self) -> Result<(), EditError> {
         let refused = |what: String| Err(EditError::Invalid(format!("overlay: {what}")));
         for (name, value, min) in [
@@ -143,6 +144,12 @@ impl Overlay {
             OverlayContent::Text {
                 text, font, color, ..
             } => {
+                if text.is_empty() {
+                    return refused("an empty text".into());
+                }
+                if text.chars().any(char::is_control) {
+                    return refused(format!("{text:?} has a control character"));
+                }
                 let length = text.chars().count();
                 if length > MAX_OVERLAY_TEXT {
                     return refused(format!(
@@ -167,6 +174,34 @@ impl Overlay {
             OverlayContent::GameDate => {}
         }
         Ok(())
+    }
+}
+
+/// Refuses a `look_name` longer than [`MAX_LOOK_NAME`] characters.
+pub(crate) fn check_look_name(name: Option<&str>) -> Result<(), EditError> {
+    match name {
+        Some(name) if name.chars().count() > MAX_LOOK_NAME => Err(EditError::Invalid(format!(
+            "a look name of {} characters, at most {MAX_LOOK_NAME}",
+            name.chars().count()
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// What an edit saved by an older version may hold that `validate` now
+/// refuses, made right so that the edit still opens: the control characters
+/// of a text removed, a text left empty dropped, a look name too long
+/// forgotten (the values of the look stay).
+pub fn tidy_saved(overlays: &mut Vec<Overlay>, look_name: &mut Option<String>) {
+    for overlay in overlays.iter_mut() {
+        if let OverlayContent::Text { text, .. } = &mut overlay.content {
+            text.retain(|c| !c.is_control());
+        }
+    }
+    overlays
+        .retain(|o| !matches!(&o.content, OverlayContent::Text { text, .. } if text.is_empty()));
+    if check_look_name(look_name.as_deref()).is_err() {
+        *look_name = None;
     }
 }
 
@@ -522,6 +557,7 @@ impl EditState {
         self.look
             .validate()
             .map_err(|e| EditError::Invalid(format!("look: {e}")))?;
+        check_look_name(self.look_name.as_deref())?;
         for fade in [self.fade_in_ms, self.fade_out_ms] {
             if !FADES_MS.contains(&fade) {
                 return Err(EditError::Invalid(format!(
@@ -1308,9 +1344,53 @@ pub(crate) mod tests {
         refused(text("GG".into(), "Papyrus"));
         refused(text("a".repeat(201), "Impact"));
         assert!(text("a".repeat(200), "Impact").validate().is_ok());
+        // One line of at least one character: no control character.
+        refused(text(String::new(), "Impact"));
+        for bad in ["GG\n", "G\tG", "\r", "GG\u{7}", "GG\u{85}"] {
+            refused(text(bad.into(), "Impact"));
+        }
+        assert!(text(" ".into(), "Impact").validate().is_ok());
         let mut state = maquette();
         state.overlays = vec![good; 9];
         assert!(matches!(state.validate(), Err(EditError::Invalid(_))));
+    }
+
+    #[test]
+    fn a_look_name_has_at_most_64_characters() {
+        let mut state = maquette();
+        state.look_name = Some("é".repeat(MAX_LOOK_NAME));
+        assert!(state.clone().validate().is_ok());
+        state.look_name = Some("é".repeat(MAX_LOOK_NAME + 1));
+        assert!(matches!(state.validate(), Err(EditError::Invalid(_))));
+    }
+
+    #[test]
+    fn an_edit_saved_before_the_rules_still_opens() {
+        let text = |text: &str| Overlay {
+            content: OverlayContent::Text {
+                text: text.into(),
+                font: "Impact".into(),
+                bold: false,
+                color: "#FFFFFF".into(),
+                shadow: false,
+            },
+            x: 0.5,
+            y: 0.5,
+            width: 0.4,
+            opacity: 1.0,
+        };
+        let mut state = maquette();
+        state.overlays = vec![text(""), text("G\tG"), text("\n"), text("GG")];
+        state.look_name = Some("a".repeat(MAX_LOOK_NAME + 1));
+        tidy_saved(&mut state.overlays, &mut state.look_name);
+        assert_eq!(state.overlays, [text("GG"), text("GG")]);
+        assert_eq!(state.look_name, None);
+        assert!(state.clone().validate().is_ok());
+        // What is valid stays as it is.
+        let mut named = Some("Vivid".to_string());
+        let mut kept = vec![text("GG")];
+        tidy_saved(&mut kept, &mut named);
+        assert_eq!((kept, named.as_deref()), (vec![text("GG")], Some("Vivid")));
     }
 
     #[test]

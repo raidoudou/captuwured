@@ -15,6 +15,7 @@
     newGameDate,
     newText,
     type Overlaid,
+    overlayText,
     removeOverlay,
     swatches,
     updateOverlay,
@@ -146,7 +147,15 @@
           maxlength={MAX_TEXT}
           autocomplete="off"
           spellcheck="false"
-          oninput={(e) => text(index, content, { text: e.currentTarget.value }, `overlay-text-${index}`)}
+          oninput={(e) => {
+            // An emptied field changes nothing (the core refuses an empty
+            // text); left empty, it shows the text kept again.
+            const typed = overlayText(e.currentTarget.value)
+            if (typed !== null) text(index, content, { text: typed }, `overlay-text-${index}`)
+          }}
+          onchange={(e) => {
+            if (overlayText(e.currentTarget.value) !== e.currentTarget.value) e.currentTarget.value = content.text
+          }}
         />
         <span class="name" id="{uid}-font">{t('editor.overlay.font')}</span>
         <Select

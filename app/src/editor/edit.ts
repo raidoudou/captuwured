@@ -9,6 +9,7 @@
 // compare with `===` to know nothing changed.
 
 import { formatNumber, t } from '../lib/i18n.svelte'
+import { sameValues } from './look'
 import type {
   AudioEdit,
   AudioMode,
@@ -225,6 +226,15 @@ export function setSpeed(s: EditState, from: number, speed: number): EditState {
   return tidy({ ...s, speeds: withSpeed(s.speeds ?? [], from, speed) })
 }
 
+/// The start of the kept piece at `ms`, whose speed the play bar offers;
+/// `null` on a removed piece (it is not in the copy) or outside the clip.
+export function speedPieceAt(s: EditState, ms: number): number | null {
+  const i = pieceAt(s, ms)
+  if (i === null) return null
+  const piece = pieces(s)[i]
+  return piece.removed ? null : piece.from
+}
+
 /// The pieces played at another speed than 1, in source ms.
 export function speedSpans(s: EditState): SpeedSpan[] {
   return pieces(s).flatMap(({ from, to }) => {
@@ -241,7 +251,7 @@ export function outputLength(s: EditState): number {
 /// The look: its sliders, and the name of the look they come from (`null`:
 /// none). The same values and name give the same state.
 export function setLook(s: EditState, look: LookValues, look_name: string | null): EditState {
-  if (s.look_name === look_name && JSON.stringify(s.look) === JSON.stringify(look)) return s
+  if (s.look_name === look_name && sameValues(s.look, look)) return s
   return { ...s, look: { ...look }, look_name }
 }
 
@@ -349,6 +359,13 @@ export class History<T> {
   replace(state: T): void {
     this.#states = this.#states.slice(0, this.#at + 1)
     this.#states[this.#at] = state
+  }
+
+  /// Every state changed by `change`, as if it had always been so (a look
+  /// deleted: its name gone from the past too). No step is added; Undo and
+  /// Redo stay where they were.
+  rewrite(change: (state: T) => T): void {
+    this.#states = this.#states.map(change)
   }
 
   undo(): T {

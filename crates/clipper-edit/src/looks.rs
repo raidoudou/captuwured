@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use clipper_core::library::reserve_path;
 use serde::{Deserialize, Serialize};
 
-use crate::look::{Look, LookError, LookValues, NEUTRAL_TEMPERATURE, builtin_looks};
+use crate::look::{Look, LookError, LookValues, MAX_LOOK_NAME, NEUTRAL_TEMPERATURE, builtin_looks};
 use crate::mux::rename_to_free_name;
 
 /// Largest look file read: a look is a few hundred bytes; anything larger
@@ -72,7 +72,9 @@ impl LookFile {
     }
 }
 
-/// The look of the TOML `text`, or why it is refused.
+/// The look of the TOML `text`, or why it is refused. A name longer than
+/// [`MAX_LOOK_NAME`] is read (a file written before the limit stays
+/// listed); only a new look's is refused ([`check_new_name`]).
 pub fn parse_look(text: &str) -> Result<Look, LookError> {
     let file: LookFile = toml::from_str(text).map_err(|e| LookError::Toml(e.to_string()))?;
     let name = file.name.trim().to_string();
@@ -86,6 +88,17 @@ pub fn parse_look(text: &str) -> Result<Look, LookError> {
         values,
         builtin: false,
     })
+}
+
+/// Refuses an empty name, or one longer than [`MAX_LOOK_NAME`] characters.
+fn check_name_length(name: &str) -> Result<(), LookError> {
+    if name.is_empty() {
+        return Err(LookError::EmptyName);
+    }
+    if name.chars().count() > MAX_LOOK_NAME {
+        return Err(LookError::NameTooLong { max: MAX_LOOK_NAME });
+    }
+    Ok(())
 }
 
 fn same_name(a: &str, b: &str) -> bool {
@@ -174,9 +187,7 @@ pub fn load_looks(dir: &Path) -> (Vec<Look>, Vec<(PathBuf, LookError)>) {
 /// Refuses `name` for a new user look of `dir`: empty, a built-in look's,
 /// or another user look's (case aside).
 fn check_new_name(dir: &Path, name: &str) -> Result<(), LookError> {
-    if name.is_empty() {
-        return Err(LookError::EmptyName);
-    }
+    check_name_length(name)?;
     if is_builtin_name(name) {
         return Err(LookError::NameBuiltin(name.into()));
     }
@@ -341,6 +352,9 @@ mod tests {
             Err(LookError::Toml(_))
         ));
         assert_eq!(parse_look("name = \"  \""), Err(LookError::EmptyName));
+        // A long name is read: only a new look's is refused.
+        let long = format!("name = \"{}\"", "a".repeat(MAX_LOOK_NAME + 1));
+        assert_eq!(parse_look(&long).unwrap().name.len(), MAX_LOOK_NAME + 1);
         assert_eq!(
             parse_look("name = \"A\"\ngrain = 2"),
             Err(LookError::OutOfRange {
@@ -366,6 +380,23 @@ mod tests {
         assert!(looks[..6].iter().all(|look| look.builtin));
         assert!(looks[6..].iter().all(|look| !look.builtin));
         assert!(errors.is_empty(), "{errors:?}");
+
+        // A file whose name is longer than a new look's may be stays listed.
+        let long = "L".repeat(MAX_LOOK_NAME + 1);
+        write(
+            &dir,
+            "long.toml",
+            &format!("name = \"{long}\"\nexposure = 0.5"),
+        );
+        let (looks, errors) = load_looks(&dir);
+        assert!(looks.iter().any(|look| look.name == long));
+        assert!(errors.is_empty(), "{errors:?}");
+        // Imported, it is a new look: refused.
+        let other = temp.path().join("other");
+        assert_eq!(
+            import_look(&other, &dir.join("long.toml")),
+            Err(LookError::NameTooLong { max: MAX_LOOK_NAME })
+        );
 
         // No folder: the built-in looks alone.
         let (looks, errors) = load_looks(&temp.path().join("none"));
@@ -498,6 +529,12 @@ mod tests {
             })
         ));
         assert_eq!(save_look(&dir, " ", &values), Err(LookError::EmptyName));
+        // At most 64 characters (not bytes).
+        assert_eq!(
+            save_look(&dir, &"é".repeat(MAX_LOOK_NAME + 1), &values),
+            Err(LookError::NameTooLong { max: MAX_LOOK_NAME })
+        );
+        assert!(save_look(&dir, &"é".repeat(MAX_LOOK_NAME), &values).is_ok());
 
         // Another name whose file name is the same: written beside it.
         let other = save_look(&dir, "Night? <raid>", &LookValues::default()).unwrap();

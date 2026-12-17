@@ -37,10 +37,40 @@ function setTitleBar(setting: ThemeSetting): void {
     .catch((e) => console.warn('title bar theme not set:', e))
 }
 
+/// Where the last theme setting is kept for the next start: `theme-boot.js`
+/// reads it before the first paint (the `config.toml` answer comes later).
+/// Kept in step with `theme-boot.js`.
+export const THEME_STORAGE_KEY = 'captuwured.theme'
+
+const SETTINGS: readonly ThemeSetting[] = ['auto', 'system-light', 'system-dark', 'captuwured-light', 'captuwured-dark']
+
+/// The setting kept by the last start; `auto` when none or unreadable.
+export function rememberedTheme(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): ThemeSetting {
+  try {
+    const value = storage?.getItem(THEME_STORAGE_KEY)
+    return SETTINGS.find((s) => s === value) ?? 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+
+function rememberTheme(setting: ThemeSetting, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage) {
+  try {
+    storage?.setItem(THEME_STORAGE_KEY, setting)
+  } catch {
+    // Storage refused: the next start may show one frame of another theme.
+  }
+}
+
 /// Applies `initial` now (call it before mounting the page). Only `auto`
 /// follows the light / dark mode of Windows (WebView2 gives it as
-/// `prefers-color-scheme`); a chosen theme stays. `set` on `config-changed`.
-export function startTheme(initial: ThemeSetting): { set(setting: ThemeSetting): void; stop(): void } {
+/// `prefers-color-scheme`); a chosen theme stays. `set` on `config-changed`
+/// with `remember` (the saved setting, kept for the next start:
+/// `rememberedTheme`); without it (a theme tried in Settings), only shown.
+export function startTheme(initial: ThemeSetting): {
+  set(setting: ThemeSetting, options?: { remember?: boolean }): void
+  stop(): void
+} {
   const system = matchMedia('(prefers-color-scheme: dark)')
   let setting = initial
   const apply = () => document.documentElement.setAttribute('data-theme', resolveTheme(setting, system.matches))
@@ -51,10 +81,11 @@ export function startTheme(initial: ThemeSetting): { set(setting: ThemeSetting):
   apply()
   setTitleBar(setting)
   return {
-    set(next: ThemeSetting) {
+    set(next: ThemeSetting, options?: { remember?: boolean }) {
       setting = next
       apply()
       setTitleBar(next)
+      if (options?.remember) rememberTheme(next)
     },
     stop() {
       system.removeEventListener('change', onSystemChange)

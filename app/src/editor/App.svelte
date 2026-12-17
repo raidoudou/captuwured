@@ -71,6 +71,7 @@
     setSpeed,
     setStart,
     speedOf,
+    speedPieceAt,
     SPEEDS,
     speedSpans,
     speedText,
@@ -86,7 +87,7 @@
   import { editorKey } from './keys'
   import FadeSelect from './FadeSelect.svelte'
   import Lanes from './Lanes.svelte'
-  import { cssPreview, isNeutral } from './look'
+  import { cssPreview, isNeutral, lookGone, sameValues, withoutLookName } from './look'
   import LookPanel from './LookPanel.svelte'
   import { leaving } from './leaving'
   import OverlayLayer from './OverlayLayer.svelte'
@@ -136,6 +137,9 @@
   /// before another media or page).
   let shot = $state<number | null>(null)
   let shotName = $state<string | null>(null)
+  /// Counts the screenshots loaded: « Éditer » again on the one shown mounts
+  /// its editor again (the file may have changed on disk).
+  let shotLoads = $state(0)
   let imageEditor = $state<ImageEditor>()
 
   const history = new History<EditState | null>(null)
@@ -222,11 +226,9 @@
   let shownLook = $derived(liveLook ?? edit?.look ?? null)
   let lookCss = $derived(shownLook ? cssPreview(shownLook) : undefined)
   let looked = $derived(!!shownLook && !isNeutral(shownLook))
-  /// The piece under the playhead (its speed is set in the play bar).
-  let headFrom = $derived.by(() => {
-    const i = edit ? pieceAt(edit, position) : null
-    return edit && i !== null ? pieces(edit)[i].from : null
-  })
+  /// The kept piece under the playhead (its speed is set in the play bar;
+  /// none on a removed piece).
+  let headFrom = $derived(edit ? speedPieceAt(edit, position) : null)
   let speeds = $derived(SPEEDS.map((value) => ({ value, label: speedText(value) })))
   let selected = $derived.by(() => {
     const i = edit && selectedFrom !== null ? pieces(edit).findIndex((p) => p.from === selectedFrom) : -1
@@ -480,6 +482,15 @@
   async function readLooks(): Promise<void> {
     try {
       looks = (await looksList()).looks
+      // A look of the user deleted: the edit keeps its values, not its name,
+      // in its past too (no step: Undo never brings the name back).
+      const list = looks
+      history.rewrite((s) => (s?.look_name && lookGone(s.look_name, list) ? withoutLookName(s, s.look_name) : s))
+      const present = history.present
+      if (edit && present && present !== edit) {
+        edit = present
+        save(present)
+      }
     } catch (e) {
       actionError = refusal(t('editor.look.error.list'), e)
     }
@@ -492,7 +503,7 @@
     const values = edit.look
     const saved = await lookSave(name, values)
     await readLooks()
-    if (edit && JSON.stringify(edit.look) === JSON.stringify(values)) commit(setLook(edit, values, saved.name))
+    if (edit && sameValues(edit.look, values)) commit(setLook(edit, values, saved.name))
   }
 
   /// « Importer… »: a `.toml` look added to the list (cancelled: nothing).
@@ -791,6 +802,7 @@
         exportOpen = false
         shotName = null
         shot = id
+        shotLoads++
         return
       }
       error = errorText(e)
@@ -855,7 +867,7 @@
   </header>
 
   {#if shot !== null}
-    {#key shot}
+    {#key shotLoads}
       <ImageEditor bind:this={imageEditor} id={shot} onname={(name) => (shotName = name)} onclose={close} />
     {/key}
   {:else if view && edit && player}
