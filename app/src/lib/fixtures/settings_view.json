@@ -47,6 +47,7 @@
     },
     "ui": {
       "language": "system",
+      "style": "windows11",
       "theme": "auto"
     }
   },

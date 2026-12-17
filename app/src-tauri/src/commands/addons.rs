@@ -19,11 +19,11 @@ use std::path::{Path, PathBuf};
 
 use clipper_addons::{
     AddonError, AddonType, Availability, Catalogue, CatalogueEntry, InstalledAddon, Manifest, Mode,
-    Origin, Package, RELEASE_PUBLIC_KEY, Version, availability, read_package, sha256_hex,
-    verify_catalogue,
+    Origin, Package, RELEASE_PUBLIC_KEY, STYLE_CONTRACT, ThemeSpec, Version, availability,
+    read_package, rewrite_style_css, sha256_hex, verify_catalogue,
 };
 use clipper_core::config::edit::save_config;
-use clipper_core::config::{Config, Theme, settle_addon_theme};
+use clipper_core::config::{Config, Style, Theme, settle_addon_style, settle_addon_theme};
 use clipper_upload::DownloadError;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -261,6 +261,33 @@ pub struct ThemeChoice {
     pub modes: ThemeModes,
 }
 
+/// A style add-on installed, for the style grid of Settings › Appearance
+/// (Windows 11, built in, is drawn by the page).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StyleChoice {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    /// Made for the contract of this app ([`STYLE_CONTRACT`]): else it is
+    /// shown, but cannot be chosen.
+    pub contract_ok: bool,
+    /// `http://thumb.localhost/addon/…`, when it has a preview.
+    pub preview: Option<String>,
+    /// It ships a matching theme (listed with the themes, same id).
+    pub has_theme: bool,
+    pub origin: Origin,
+}
+
+/// The CSS of a style add-on, ready for the page: its files pointed to
+/// `http://thumb.localhost/style/<id>@<version>/`, all of it in
+/// `@layer style`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StyleCssView {
+    pub id: String,
+    pub version: String,
+    pub css: String,
+}
+
 // Words.
 
 fn unreachable_error(why: DownloadError) -> CommandError {
@@ -387,13 +414,22 @@ fn installed_item(
     catalogue: Option<&Catalogue>,
 ) -> InstalledItem {
     let manifest = &addon.manifest;
-    let theme = lock(&state.config)
+    let ui = lock(&state.config)
         .as_ref()
         .ok()
-        .map(|config| config.ui.theme.clone());
+        .map(|config| config.ui.clone());
+    let theme_in_use = matches!(
+        ui.as_ref().map(|ui| &ui.theme),
+        Some(Theme::Addon { id, .. }) if *id == manifest.id
+    );
     let (in_use, note) = match manifest.r#type {
-        AddonType::Theme => (
-            matches!(theme, Some(Theme::Addon { ref id, .. }) if *id == manifest.id),
+        AddonType::Theme => (theme_in_use, None),
+        AddonType::Style => (
+            theme_in_use
+                || matches!(
+                    ui.as_ref().map(|ui| &ui.style),
+                    Some(Style::Addon { id }) if *id == manifest.id
+                ),
             None,
         ),
         AddonType::Language => {
@@ -623,17 +659,18 @@ pub(crate) fn addons_update_all_impl(
     Ok(done)
 }
 
-/// Removes the add-on `id`. Its theme in use: the theme of a first launch
-/// (Captuwured, light or dark as Windows: `windows_dark`), saved. Its
-/// language in use: English. Its uploader: its warning and secrets
-/// forgotten.
+/// Removes the add-on `id`. Its theme in use (a theme add-on's, or the
+/// matching theme of a style): the theme of a first launch (Captuwured,
+/// light or dark as Windows: `windows_dark`), saved. Its style in use:
+/// Windows 11, saved, and its name returned for the notice. Its language
+/// in use: English. Its uploader: its warning and secrets forgotten.
 pub(crate) fn addon_remove_impl(
     state: &AppState,
     events: &dyn Events,
     secrets: &dyn SecretStore,
     id: &str,
     windows_dark: bool,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let not_removed = |e: &dyn std::fmt::Display| titled(&tr("addons.error.not_removed", &[]), e);
     let addon = state
         .addons
@@ -650,38 +687,101 @@ pub(crate) fn addon_remove_impl(
     }
     state.addons.remove(id).map_err(|e| not_removed(&e))?;
     tracing::info!("add-on {id} removed");
-    if addon.manifest.r#type == AddonType::Theme {
-        settle_theme(state, events, windows_dark);
-    }
+    let dropped = match addon.manifest.r#type {
+        AddonType::Theme | AddonType::Style => {
+            let (_, style) = settle_looks(state, events, windows_dark);
+            style.map(|_| name_of(&addon.manifest))
+        }
+        _ => None,
+    };
     after_change(state, events, addon.manifest.r#type);
     changed(state, events);
-    Ok(())
+    Ok(dropped)
 }
 
-/// The theme of the settings still installed: else the theme of a first
-/// launch, saved and sent. Whether it fell back.
-pub(crate) fn settle_theme(state: &AppState, events: &dyn Events, windows_dark: bool) -> bool {
+/// The theme and the style of the settings still installed and usable:
+/// else the theme of a first launch and Windows 11, saved, and the settings
+/// sent once. Whether the theme fell back, and the id of the style dropped.
+pub(crate) fn settle_looks(
+    state: &AppState,
+    events: &dyn Events,
+    windows_dark: bool,
+) -> (bool, Option<String>) {
     let _saving = lock(&state.saving);
     let Ok(config) = lock(&state.config).clone() else {
-        return false;
+        return (false, None);
     };
     let theme = config.ui.theme.clone();
     let installed = |id: &str| theme_installed(state, &theme, id);
-    match settle_addon_theme(&state.paths, config, &installed, windows_dark) {
-        Ok((settled, true)) => {
-            *lock(&state.config) = Ok(settled.clone());
-            send(events, CONFIG_CHANGED, &settled);
-            true
-        }
-        Ok((_, false)) => false,
+    let (config, fell) = match settle_addon_theme(&state.paths, config.clone(), &installed, windows_dark)
+    {
+        Ok(done) => done,
         Err(e) => {
             tracing::warn!("theme not put back: {e}");
-            false
+            (config, false)
         }
+    };
+    let contract_of = |id: &str| style_contract(state, id);
+    let (config, dropped) =
+        match settle_addon_style(&state.paths, config.clone(), &contract_of, STYLE_CONTRACT) {
+            Ok(done) => done,
+            Err(e) => {
+                tracing::warn!("style not put back: {e}");
+                (config, None)
+            }
+        };
+    if fell || dropped.is_some() {
+        *lock(&state.config) = Ok(config.clone());
+        send(events, CONFIG_CHANGED, &config);
+    }
+    (fell, dropped)
+}
+
+/// [`settle_looks`], for the theme: whether it fell back.
+#[cfg(test)]
+pub(crate) fn settle_theme(state: &AppState, events: &dyn Events, windows_dark: bool) -> bool {
+    settle_looks(state, events, windows_dark).0
+}
+
+/// [`settle_looks`], for the style: the id dropped.
+#[cfg(test)]
+pub(crate) fn settle_style(state: &AppState, events: &dyn Events) -> Option<String> {
+    settle_looks(state, events, false).1
+}
+
+/// The style back to Windows 11 (the way out of the tray menu), saved and
+/// sent as a settings change. Whether it changed.
+pub(crate) fn style_reset_impl(state: &AppState, events: &dyn Events) -> bool {
+    let _saving = lock(&state.saving);
+    let Ok(mut config) = lock(&state.config).clone() else {
+        return false;
+    };
+    if config.ui.style == Style::Windows11 {
+        return false;
+    }
+    config.ui.style = Style::Windows11;
+    if let Err(e) = save_config(&state.paths, &config) {
+        tracing::warn!("style not put back to Windows 11: {e}");
+        return false;
+    }
+    tracing::info!("style put back to Windows 11 (tray)");
+    *lock(&state.config) = Ok(config.clone());
+    send(events, CONFIG_CHANGED, &config);
+    true
+}
+
+/// The colours of `manifest`: a theme add-on's, or the matching theme of a
+/// style add-on.
+fn theme_spec_of(manifest: &Manifest) -> Option<&ThemeSpec> {
+    match manifest.r#type {
+        AddonType::Theme => manifest.theme.as_ref(),
+        AddonType::Style => manifest.style.as_ref()?.theme.as_ref(),
+        _ => None,
     }
 }
 
-/// Whether the theme add-on `id` is installed with the mode `theme` asks.
+/// Whether the add-on `id` is installed with a theme in the mode `theme`
+/// asks.
 fn theme_installed(state: &AppState, theme: &Theme, id: &str) -> bool {
     let Some(addon) = state.addons.get(id) else {
         return false;
@@ -690,12 +790,15 @@ fn theme_installed(state: &AppState, theme: &Theme, id: &str) -> bool {
         Theme::Addon { dark: true, .. } => Mode::Dark,
         _ => Mode::Light,
     };
-    addon.manifest.r#type == AddonType::Theme
-        && addon
-            .manifest
-            .theme
-            .as_ref()
-            .is_some_and(|spec| spec.modes.contains_key(&mode))
+    theme_spec_of(&addon.manifest).is_some_and(|spec| spec.modes.contains_key(&mode))
+}
+
+/// The contract the style add-on `id` is made for, when it is installed.
+fn style_contract(state: &AppState, id: &str) -> Option<u32> {
+    let addon = state.addons.get(id)?;
+    (addon.manifest.r#type == AddonType::Style)
+        .then(|| addon.manifest.style.as_ref().map(|spec| spec.contract))
+        .flatten()
 }
 
 /// Why `manifest` cannot be installed beside the add-ons installed: its
@@ -781,7 +884,7 @@ pub(crate) fn addon_install_file_impl(
 // Themes.
 
 fn tokens_view(manifest: &Manifest, mode: Mode) -> Option<ThemeTokensView> {
-    let tokens = manifest.theme.as_ref()?.modes.get(&mode)?.clone();
+    let tokens = theme_spec_of(manifest)?.modes.get(&mode)?.clone();
     Some(ThemeTokensView {
         base: match mode {
             Mode::Light => "system-light",
@@ -801,18 +904,18 @@ pub(crate) fn addon_theme_tokens_impl(
     state
         .addons
         .get(id)
-        .filter(|addon| addon.manifest.r#type == AddonType::Theme)
         .and_then(|addon| tokens_view(&addon.manifest, mode))
         .ok_or_else(|| tr("addons.error.no_theme", &[("id", &id)]))
 }
 
-/// The theme add-ons installed, by name.
+/// The theme add-ons installed, and the matching themes of the style
+/// add-ons, by name.
 pub(crate) fn addons_themes_impl(state: &AppState) -> Vec<ThemeChoice> {
     state
         .addons
         .list()
         .iter()
-        .filter(|addon| addon.manifest.r#type == AddonType::Theme)
+        .filter(|addon| theme_spec_of(&addon.manifest).is_some())
         .map(|addon| ThemeChoice {
             id: addon.manifest.id.clone(),
             name: name_of(&addon.manifest),
@@ -822,6 +925,74 @@ pub(crate) fn addons_themes_impl(state: &AppState) -> Vec<ThemeChoice> {
             },
         })
         .collect()
+}
+
+// Styles.
+
+/// The style add-ons installed, in the order of the add-ons.
+pub(crate) fn addons_styles_impl(state: &AppState) -> Vec<StyleChoice> {
+    state
+        .addons
+        .list()
+        .iter()
+        .filter_map(|addon| {
+            let spec = addon.manifest.style.as_ref()?;
+            (addon.manifest.r#type == AddonType::Style).then(|| StyleChoice {
+                id: addon.manifest.id.clone(),
+                name: name_of(&addon.manifest),
+                version: addon.manifest.version.to_string(),
+                contract_ok: spec.contract == STYLE_CONTRACT,
+                preview: preview_url(addon),
+                has_theme: spec.theme.is_some(),
+                origin: addon.origin,
+            })
+        })
+        .collect()
+}
+
+/// The CSS of the style add-on `id`, rewritten for the page. Refused when
+/// it is not installed, not a style, or made for another contract.
+pub(crate) fn addon_style_css_impl(state: &AppState, id: &str) -> Result<StyleCssView, String> {
+    let no_style = || tr("addons.error.no_style", &[("id", &id)]);
+    let addon = state.addons.get(id).ok_or_else(no_style)?;
+    let spec = addon
+        .manifest
+        .style
+        .as_ref()
+        .filter(|_| addon.manifest.r#type == AddonType::Style)
+        .ok_or_else(no_style)?;
+    if spec.contract != STYLE_CONTRACT {
+        return Err(no_style());
+    }
+    let text = std::fs::read_to_string(addon.dir.join(&spec.css)).map_err(|e| {
+        tracing::warn!("style {id}: CSS not read: {e}");
+        no_style()
+    })?;
+    let version = addon.manifest.version.to_string();
+    let base = format!(
+        "http://{}.localhost/style/{id}@{version}",
+        crate::protocol::SCHEME
+    );
+    Ok(StyleCssView {
+        id: id.to_owned(),
+        version,
+        css: rewrite_style_css(&text, &base),
+    })
+}
+
+/// A file of the style add-on installed `id` at `version`
+/// (`/style/<id>@<version>/<file>`): only one its manifest names.
+pub(crate) fn style_file(state: &AppState, key: &str, file: &str) -> Option<Vec<u8>> {
+    let (id, version) = parse_preview_key(key)?;
+    let addon = state.addons.get(id)?;
+    let spec = addon.manifest.style.as_ref()?;
+    if addon.manifest.r#type != AddonType::Style
+        || addon.manifest.version.to_string() != version
+        || !spec.files.iter().any(|named| named == file)
+    {
+        return None;
+    }
+    std::fs::read(addon.dir.join(file)).ok()
 }
 
 // The update check.
@@ -941,9 +1112,40 @@ pub async fn addon_remove(app: AppHandle, id: String) -> Result<(), String> {
         let dark = crate::icons::apps_are_dark();
         let done = addon_remove_impl(&state, app, &CredentialManager, &id, dark);
         refresh_shell(app);
-        done
+        let name = done?;
+        if let Some(name) = name {
+            crate::host::notify(
+                app,
+                crate::status::Toast::info(tr("addons.style_fallback", &[("name", &name)])),
+            );
+        }
+        Ok(())
     })
     .await
+}
+
+#[tauri::command]
+pub async fn addons_styles(app: AppHandle) -> Result<Vec<StyleChoice>, String> {
+    blocking(app, |app| Ok(addons_styles_impl(&app.state::<AppState>()))).await
+}
+
+#[tauri::command]
+pub async fn addon_style_css(app: AppHandle, id: String) -> Result<StyleCssView, String> {
+    blocking(app, move |app| {
+        addon_style_css_impl(&app.state::<AppState>(), &id)
+    })
+    .await
+}
+
+/// The way out of the tray menu: the style back to Windows 11, every window
+/// told, the menu following. On a thread of its own.
+pub(crate) fn style_reset(app: &AppHandle) {
+    let app = app.clone();
+    crate::spawn("clipper-app-style-reset", move || {
+        if style_reset_impl(&app.state::<AppState>(), &app) {
+            app.state::<AppState>().host.republish(&app);
+        }
+    });
 }
 
 #[tauri::command]

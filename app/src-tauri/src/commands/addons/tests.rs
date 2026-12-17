@@ -72,6 +72,42 @@ fn discord_package() -> Vec<u8> {
     .unwrap()
 }
 
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really";
+
+/// A style add-on: `style.css` drawing `a.png`, with `a.png` and
+/// `f.woff2`, made for `contract`, with a matching theme (both modes) when
+/// `theme`.
+fn style_package(id: &str, version: &str, contract: u32, theme: bool) -> Vec<u8> {
+    let mut style = serde_json::json!({
+        "contract": contract, "css": "style.css", "files": ["a.png", "f.woff2"]
+    });
+    if theme {
+        let modes = serde_json::from_str::<serde_json::Value>(&theme_manifest(
+            id,
+            version,
+            "0.1.0",
+            &["light", "dark"],
+        ))
+        .unwrap()["theme"]
+            .clone();
+        style["theme"] = modes;
+    }
+    let manifest = serde_json::json!({
+        "id": id, "name": format!("Style {id}"), "type": "style", "version": version,
+        "min_app": "0.1.0", "author": "raid", "description": "A style", "style": style
+    });
+    let css = "[data-part=\"nav\"] { background: url(\"a.png\"); }";
+    write_package(
+        &manifest.to_string(),
+        &[
+            ("style.css", css.as_bytes()),
+            ("a.png", PNG),
+            ("f.woff2", b"wOF2 font"),
+        ],
+    )
+    .unwrap()
+}
+
 /// A store in `dir`: each package written, the catalogue signed.
 struct Store {
     dir: PathBuf,
@@ -506,10 +542,10 @@ fn file_install_of_reserved_type_is_refused() {
     let temp = tempfile::tempdir().unwrap();
     let state = state_in(temp.path());
     let manifest = serde_json::json!({
-        "id": "style-retro", "name": "Rétro", "type": "style", "version": "1.0.0",
-        "min_app": "0.1.0", "author": "raid", "description": "A style"
+        "id": "tool-crop", "name": "Crop", "type": "tool", "version": "1.0.0",
+        "min_app": "0.1.0", "author": "raid", "description": "A tool"
     });
-    let file = temp.path().join("style.cwaddon");
+    let file = temp.path().join("tool.cwaddon");
     std::fs::write(&file, write_package(&manifest.to_string(), &[]).unwrap()).unwrap();
     assert!(addon_inspect_file_impl(&state, &file).is_err());
     assert!(addon_install_file_impl(&state, &Recorder::default(), &file).is_err());
@@ -678,6 +714,255 @@ fn theme_tokens_and_choices() {
     assert_eq!(choices[0].id, "theme-nuit");
     assert!(choices[0].modes.light.is_none());
     assert!(choices[0].modes.dark.is_some());
+}
+
+#[test]
+fn styles_list_marks_wrong_contract() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    install_from(
+        &state,
+        &style_package("style-new", "1.0.0", STYLE_CONTRACT, true),
+        Origin::Store,
+    );
+    install_from(
+        &state,
+        &style_package("style-old", "1.0.0", STYLE_CONTRACT + 1, false),
+        Origin::File,
+    );
+    install_from(
+        &state,
+        &theme_package("theme-sauge", "1.0.0"),
+        Origin::Store,
+    );
+    let styles = addons_styles_impl(&state);
+    let ids: Vec<(&str, bool, bool)> = styles
+        .iter()
+        .map(|s| (s.id.as_str(), s.contract_ok, s.has_theme))
+        .collect();
+    assert_eq!(
+        ids,
+        [("style-new", true, true), ("style-old", false, false)]
+    );
+    assert_eq!(styles[1].origin, Origin::File);
+    assert_eq!(styles[0].version, "1.0.0");
+    assert_eq!(styles[0].name, "Style style-new");
+    // Made for another contract: no CSS.
+    assert!(addon_style_css_impl(&state, "style-old").is_err());
+    assert!(addon_style_css_impl(&state, "theme-sauge").is_err());
+    assert!(addon_style_css_impl(&state, "style-gone").is_err());
+}
+
+#[test]
+fn style_css_is_rewritten() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    install_from(
+        &state,
+        &style_package("style-x", "1.0.0", STYLE_CONTRACT, false),
+        Origin::Store,
+    );
+    let view = addon_style_css_impl(&state, "style-x").unwrap();
+    assert_eq!(
+        (view.id.as_str(), view.version.as_str()),
+        ("style-x", "1.0.0")
+    );
+    assert!(view.css.contains("@layer style {"), "{}", view.css);
+    assert!(
+        view.css
+            .contains("http://thumb.localhost/style/style-x@1.0.0/a.png"),
+        "{}",
+        view.css
+    );
+}
+
+#[test]
+fn style_file_served_only_if_named() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    install_from(
+        &state,
+        &style_package("style-x", "1.0.0", STYLE_CONTRACT, false),
+        Origin::Store,
+    );
+    let response = crate::protocol::style_file_response(&state, "/style/style-x@1.0.0/f.woff2");
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "font/woff2");
+    assert_eq!(response.body(), b"wOF2 font");
+    let png = crate::protocol::style_file_response(&state, "/style/style-x@1.0.0/a%2Epng");
+    assert_eq!(png.headers()["content-type"], "image/png");
+    assert_eq!(response.headers()["access-control-allow-origin"], "*");
+    for missing in [
+        "/style/style-x@1.0.0/style.css",
+        "/style/style-x@1.0.0/addon.json",
+        "/style/style-x@1.0.1/a.png",
+        "/style/style-x@1.0.0/../addon.json",
+        "/style/style-x@1.0.0/",
+        "/style/style-y@1.0.0/a.png",
+        "/style/style-x/a.png",
+        "/style/style-x@1.0.0/a%2",
+        "/style/style-x@1.0.0/%2e%2e%2faddon.json",
+    ] {
+        assert_eq!(
+            crate::protocol::style_file_response(&state, missing).status(),
+            404,
+            "{missing}"
+        );
+    }
+}
+
+#[test]
+fn matching_theme_listed_with_style() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    install_from(
+        &state,
+        &style_package("style-retro95", "1.0.0", STYLE_CONTRACT, true),
+        Origin::Store,
+    );
+    install_from(
+        &state,
+        &style_package("style-plain", "1.0.0", STYLE_CONTRACT, false),
+        Origin::Store,
+    );
+    let themes = addons_themes_impl(&state);
+    assert_eq!(themes.len(), 1);
+    assert_eq!(themes[0].id, "style-retro95");
+    assert!(themes[0].modes.light.is_some() && themes[0].modes.dark.is_some());
+    let view = addon_theme_tokens_impl(&state, "style-retro95", true).unwrap();
+    assert_eq!(view.tokens["--acc"], "#336699");
+    assert!(addon_theme_tokens_impl(&state, "style-plain", true).is_err());
+    // In use, it stays.
+    lock(&state.config).as_mut().unwrap().ui.theme = Theme::Addon {
+        id: "style-retro95".into(),
+        dark: false,
+    };
+    assert!(!settle_theme(&state, &Recorder::default(), false));
+}
+
+#[test]
+fn remove_style_in_use_resets_style_and_theme() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    install_from(
+        &state,
+        &style_package("style-retro95", "1.0.0", STYLE_CONTRACT, true),
+        Origin::Store,
+    );
+    let mut config = Config::default();
+    config.ui.style = Style::Addon {
+        id: "style-retro95".into(),
+    };
+    config.ui.theme = Theme::Addon {
+        id: "style-retro95".into(),
+        dark: true,
+    };
+    save_config(&state.paths, &config).unwrap();
+    *lock(&state.config) = Ok(config);
+    assert!(addons_installed_impl(&state).addons[0].in_use);
+
+    let events = Recorder::default();
+    let dropped = addon_remove_impl(
+        &state,
+        &events,
+        &FakeSecrets::default(),
+        "style-retro95",
+        false,
+    )
+    .unwrap();
+    assert_eq!(dropped.as_deref(), Some("Style style-retro95"));
+    let ui = lock(&state.config).as_ref().unwrap().ui.clone();
+    assert_eq!(
+        (ui.style, ui.theme),
+        (Style::Windows11, Theme::CaptuwuredLight)
+    );
+    let saved = clipper_core::config::load_config(&state.paths).unwrap().ui;
+    assert_eq!(
+        (saved.style, saved.theme),
+        (Style::Windows11, Theme::CaptuwuredLight)
+    );
+    assert_eq!(events.names(), [CONFIG_CHANGED, ADDONS_CHANGED]);
+
+    // A style not in use: nothing said.
+    install_from(
+        &state,
+        &style_package("style-plain", "1.0.0", STYLE_CONTRACT, false),
+        Origin::Store,
+    );
+    let events = Recorder::default();
+    let dropped = addon_remove_impl(
+        &state,
+        &events,
+        &FakeSecrets::default(),
+        "style-plain",
+        false,
+    )
+    .unwrap();
+    assert_eq!(dropped, None);
+    assert_eq!(events.names(), [ADDONS_CHANGED]);
+}
+
+#[test]
+fn style_reset_goes_back_to_windows11() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    let mut config = Config::default();
+    config.ui.style = Style::Addon {
+        id: "style-retro95".into(),
+    };
+    save_config(&state.paths, &config).unwrap();
+    *lock(&state.config) = Ok(config);
+    let events = Recorder::default();
+    assert!(style_reset_impl(&state, &events));
+    assert_eq!(
+        lock(&state.config).as_ref().unwrap().ui.style,
+        Style::Windows11
+    );
+    assert_eq!(
+        clipper_core::config::load_config(&state.paths)
+            .unwrap()
+            .ui
+            .style,
+        Style::Windows11
+    );
+    assert_eq!(events.names(), [CONFIG_CHANGED]);
+    // Already there: nothing.
+    let events = Recorder::default();
+    assert!(!style_reset_impl(&state, &events));
+    assert!(events.names().is_empty());
+}
+
+#[test]
+fn settle_style_at_start_drops_a_missing_style() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = state_in(temp.path());
+    install_from(
+        &state,
+        &style_package("style-old", "1.0.0", STYLE_CONTRACT + 1, false),
+        Origin::Store,
+    );
+    for (id, dropped) in [("style-old", true), ("style-gone", true)] {
+        lock(&state.config).as_mut().unwrap().ui.style = Style::Addon { id: id.into() };
+        let events = Recorder::default();
+        assert_eq!(
+            settle_style(&state, &events).as_deref(),
+            dropped.then_some(id)
+        );
+        assert_eq!(
+            lock(&state.config).as_ref().unwrap().ui.style,
+            Style::Windows11
+        );
+        assert_eq!(events.names(), [CONFIG_CHANGED]);
+    }
+    install_from(
+        &state,
+        &style_package("style-new", "1.0.0", STYLE_CONTRACT, false),
+        Origin::Store,
+    );
+    lock(&state.config).as_mut().unwrap().ui.style = Style::Addon {
+        id: "style-new".into(),
+    };
+    assert_eq!(settle_style(&state, &Recorder::default()), None);
 }
 
 #[test]

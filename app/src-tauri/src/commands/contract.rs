@@ -29,7 +29,7 @@ use clipper_addons::{AddonType, Origin};
 
 use super::addons::{
     FileInstallPreview, InstalledItem, InstalledView, Replaced, StoreAvailability, StoreItem,
-    StoreView, ThemeChoice, ThemeModes, ThemeTokensView,
+    StoreView, StyleChoice, StyleCssView, ThemeChoice, ThemeModes, ThemeTokensView,
 };
 use super::editor::{EditorView, ImageEditorView, ImageExport, LookView, LooksView, TrackView};
 use super::engine::RunningProgram;
@@ -622,6 +622,8 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
         ("addons_store", json(store_view())),
         ("addon_file_preview", json(file_preview())),
         ("addons_themes", json(theme_choices())),
+        ("addons_styles", json(style_choices())),
+        ("addon_style_css", json(style_css())),
     ]
 }
 
@@ -778,6 +780,43 @@ fn theme_choices() -> Vec<ThemeChoice> {
             },
         },
     ]
+}
+
+/// The style add-ons of Appearance: one from the store with its matching
+/// theme, one by hand made for another contract.
+fn style_choices() -> Vec<StyleChoice> {
+    vec![
+        StyleChoice {
+            id: "style-retro95".into(),
+            name: "Rétro 95".into(),
+            version: "1.0.0".into(),
+            contract_ok: true,
+            preview: Some("http://thumb.localhost/addon/style-retro95@1.0.0".into()),
+            has_theme: true,
+            origin: Origin::Store,
+        },
+        StyleChoice {
+            id: "style-old".into(),
+            name: "Old".into(),
+            version: "0.3.0".into(),
+            contract_ok: false,
+            preview: None,
+            has_theme: false,
+            origin: Origin::File,
+        },
+    ]
+}
+
+/// ddon_style_css of a style with a font.
+fn style_css() -> StyleCssView {
+    StyleCssView {
+        id: "style-retro95".into(),
+        version: "1.0.0".into(),
+        css: clipper_addons::rewrite_style_css(
+            "@font-face { font-family: W95; src: url(\"w95.woff2\"); }",
+            "http://thumb.localhost/style/style-retro95@1.0.0",
+        ),
+    }
 }
 
 fn fixtures_dir() -> PathBuf {

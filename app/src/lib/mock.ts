@@ -32,6 +32,8 @@ import type {
   InstalledAddon,
   InstalledView,
   StoreView,
+  StyleChoice,
+  StyleCssView,
   ThemeChoice,
   ThemeTokensView,
   Container,
@@ -1337,6 +1339,11 @@ const commands: Record<string, (args: Args) => unknown> = {
     return clone(mode)
   },
   addons_themes: (): ThemeChoice[] => clone(themeChoices.filter((t) => addons.some((a) => a.id === t.id))),
+  addons_styles: (): StyleChoice[] => [clone(sampleStyle)],
+  addon_style_css: (args): StyleCssView => {
+    if (args.id !== sampleStyle.id) throw `The style ${String(args.id)} isn't installed`
+    return { id: sampleStyle.id, version: sampleStyle.version, css: '@layer style {}' }
+  },
   share_accept_public: (args) => {
     const name = String(args.name)
     if (name !== 'catbox.moe' && !shareSettings.uploaders.some((u) => u.name === name)) {
@@ -1353,6 +1360,16 @@ const commands: Record<string, (args: Args) => unknown> = {
 let addons: InstalledAddon[] = clone((addonsInstalledFixture as InstalledView).addons)
 const store = clone(addonsStoreFixture as StoreView)
 const themeChoices = clone(addonsThemesFixture as ThemeChoice[])
+/// The one style add-on of the mock: made for this app, no CSS of its own.
+const sampleStyle: StyleChoice = {
+  id: 'style-sample',
+  name: 'Sample',
+  version: '1.0.0',
+  contract_ok: true,
+  preview: null,
+  has_theme: false,
+  origin: 'store',
+}
 const storeCase = params.get('store')
 
 /// The store read: its errors as the app sends them.

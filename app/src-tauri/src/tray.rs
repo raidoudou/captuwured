@@ -2,7 +2,7 @@
 //! its menu opens the windows and asks the engine for a clip, a screenshot
 //! or the buffer. A left click shows the window as it was.
 
-use clipper_core::config::HotkeyConfig;
+use clipper_core::config::{HotkeyConfig, Style};
 use clipper_core::engine::EngineAction;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -21,6 +21,7 @@ const ID_CLIP: &str = "clip";
 const ID_SCREENSHOT: &str = "screenshot";
 const ID_TOGGLE: &str = "toggle";
 const ID_RESTART: &str = "restart";
+const ID_STYLE_RESET: &str = "style-reset";
 const ID_SETTINGS: &str = "settings";
 const ID_QUIT: &str = "quit";
 
@@ -34,6 +35,9 @@ struct TrayItems {
     toggle: MenuItem<tauri::Wry>,
     /// In the menu only while the engine is stopped on an error.
     restart: MenuItem<tauri::Wry>,
+    /// Back to the Windows 11 style: enabled only while a style add-on is
+    /// in use (the way out of a style that hides the settings).
+    style_reset: MenuItem<tauri::Wry>,
     settings: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
 }
@@ -46,6 +50,19 @@ const RESTART_POSITION: usize = 5;
 /// error (hotkey taken, invalid settings, engine that died twice).
 fn offers_restart(status: &EngineStatus) -> bool {
     !status.running && status.error.is_some()
+}
+
+/// Whether the menu offers to go back to the Windows 11 style.
+fn offers_style_reset(style: &Style) -> bool {
+    *style != Style::Windows11
+}
+
+/// The style of the settings, when it can be read without waiting (the
+/// config lock may be held by a save that waits for the UI thread).
+fn current_style(app: &AppHandle) -> Option<Style> {
+    let state = app.try_state::<AppState>()?;
+    let config = state.config.try_lock().ok()?;
+    config.as_ref().ok().map(|config| config.ui.style.clone())
 }
 
 /// Puts the restart entry in the menu, or takes it out. On the UI thread.
@@ -67,6 +84,7 @@ struct Labels {
     screenshot: String,
     toggle: String,
     restart: String,
+    style_reset: String,
     settings: String,
     quit: String,
 }
@@ -83,6 +101,7 @@ fn labels(status: &EngineStatus, hotkeys: &HotkeyConfig) -> Labels {
         screenshot: tr("tray.screenshot", &[("hotkey", &hotkeys.screenshot)]),
         toggle,
         restart: tr("tray.restart_engine", &[]),
+        style_reset: tr("tray.style_reset", &[]),
         settings: tr("tray.settings", &[]),
         quit: tr("tray.quit", &[]),
     }
@@ -99,6 +118,8 @@ pub fn create(app: &AppHandle, status: &EngineStatus, hotkeys: &HotkeyConfig) ->
     let screenshot = item(ID_SCREENSHOT, &texts.screenshot, status.running)?;
     let toggle = item(ID_TOGGLE, &texts.toggle, status.running)?;
     let restart = item(ID_RESTART, &texts.restart, true)?;
+    let style_on = current_style(app).is_some_and(|style| offers_style_reset(&style));
+    let style_reset = item(ID_STYLE_RESET, &texts.style_reset, style_on)?;
     let settings = item(ID_SETTINGS, &texts.settings, true)?;
     let quit = item(ID_QUIT, &texts.quit, true)?;
     let menu = Menu::with_items(
@@ -110,6 +131,7 @@ pub fn create(app: &AppHandle, status: &EngineStatus, hotkeys: &HotkeyConfig) ->
             &screenshot,
             &toggle,
             &PredefinedMenuItem::separator(app)?,
+            &style_reset,
             &settings,
             &quit,
         ],
@@ -129,6 +151,7 @@ pub fn create(app: &AppHandle, status: &EngineStatus, hotkeys: &HotkeyConfig) ->
         screenshot,
         toggle,
         restart,
+        style_reset,
         settings,
         quit,
     };
@@ -146,6 +169,7 @@ pub fn refresh(app: &AppHandle, status: &EngineStatus, hotkeys: &HotkeyConfig) {
     let texts = labels(status, hotkeys);
     let running = status.running;
     let restart = offers_restart(status);
+    let style_on = current_style(app).map(|style| offers_style_reset(&style));
     let handle = app.clone();
     let queued = app.run_on_main_thread(move || {
         let Some(items) = handle.try_state::<TrayItems>() else {
@@ -168,10 +192,14 @@ pub fn refresh(app: &AppHandle, status: &EngineStatus, hotkeys: &HotkeyConfig) {
             for (item, text) in [
                 (&items.library, &texts.library),
                 (&items.restart, &texts.restart),
+                (&items.style_reset, &texts.style_reset),
                 (&items.settings, &texts.settings),
                 (&items.quit, &texts.quit),
             ] {
                 item.set_text(text)?;
+            }
+            if let Some(on) = style_on {
+                items.style_reset.set_enabled(on)?;
             }
             show_restart(&items, restart)?;
             tauri::Result::Ok(())
@@ -192,6 +220,7 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
         ID_SETTINGS => return windows::open_later(app, Page::Settings),
         ID_QUIT => return crate::quit(app),
         ID_RESTART => return crate::restart_engine(app),
+        ID_STYLE_RESET => return crate::commands::addons::style_reset(app),
         ID_CLIP => EngineAction::SaveClip,
         ID_SCREENSHOT => EngineAction::Screenshot,
         ID_TOGGLE => EngineAction::ToggleBuffer,
@@ -240,6 +269,7 @@ mod tests {
                 screenshot: "Screenshot (Alt+F1)".into(),
                 toggle: "Start buffer (Alt+F9)".into(),
                 restart: "Restart engine".into(),
+                style_reset: "Back to the Windows 11 style".into(),
                 settings: "Settings…".into(),
                 quit: "Quit".into(),
             }
@@ -273,6 +303,18 @@ mod tests {
             ..EngineStatus::default()
         };
         assert!(!offers_restart(&running));
+    }
+
+    #[test]
+    fn the_menu_offers_style_reset_only_with_an_addon_style() {
+        assert!(!offers_style_reset(&Style::Windows11));
+        assert!(offers_style_reset(&Style::Addon {
+            id: "style-retro95".into()
+        }));
+        crate::i18n::set_language("fr");
+        let texts = labels(&EngineStatus::default(), &HotkeyConfig::default());
+        assert_eq!(texts.style_reset, "Revenir au style Windows 11");
+        crate::i18n::set_language("en");
     }
 
     #[test]

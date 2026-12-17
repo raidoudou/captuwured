@@ -54,7 +54,7 @@ describe('toForm / fromForm', () => {
     expect(form.language).toBe('fr')
     expect(fromForm(form, config)).toEqual(config)
     form.language = 'en'
-    expect(fromForm(form, config).ui).toEqual({ theme: 'auto', language: 'en' })
+    expect(fromForm(form, config).ui).toEqual({ theme: 'auto', style: 'windows11', language: 'en' })
   })
 
   it('carry the update check of the add-ons and an add-on theme', () => {
