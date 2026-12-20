@@ -1,5 +1,10 @@
 # Styles: the contract
 
+> **Paused at the first release.** No style is in the store and Settings ›
+> Appearance hides the style grid; the contract below still holds and the
+> app still reads a style installed by hand. The styles made so far are
+> under the git tag `archive/themes-styles-2026-12-20`.
+
 A **style** changes how Captuwured looks, not what it shows: shapes,
 borders, reliefs, shadows, fonts, sizes, spacing, backgrounds, animations,
 and where the blocks sit (navigation on top, window buttons on the left…).

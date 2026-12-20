@@ -1,8 +1,9 @@
 # Captuwured add-ons
 
 > **En bref (français).** Ce dossier contient les add-ons de la boutique de
-> Captuwured : des thèmes (couleurs), des destinations de partage et, plus
-> tard, des langues et des styles. Un add-on est un dossier avec un
+> Captuwured. À la première version, la boutique ne propose que le webhook
+> Discord (une destination de partage) ; les thèmes et les styles sont en
+> pause, leur format reste décrit ici. Un add-on est un dossier avec un
 > `addon.json` ; `clipper-cli addon check <dossier>` dit s'il est bon.
 > Pour essayer le vôtre, empaquetez-le (`clipper-cli addon pack`) puis
 > installez le fichier `.cwaddon` dans Captuwured › Add-ons › Installés ›
@@ -16,14 +17,21 @@ store is free, and nothing built into Captuwured is ever moved out to an
 add-on. The store is a signed catalogue: Captuwured only installs from it
 what the catalogue's signature and each file's SHA-256 vouch for.
 
+**At the first release the store holds the Discord webhook only.** Theme
+and style add-ons are paused: none is published, the store has no Themes
+or Styles tab and Settings › Appearance no style grid (`SHOW_STYLES` in
+`app/src/settings/Appearance.svelte`). Captuwured still reads both types
+(a hand install works), and the add-ons made so far are kept under the
+git tag `archive/themes-styles-2026-12-20`.
+
 ## Layout
 
 ```
 addons/
-  themes/<id>/       addon.json, preview.png
   sharing/<id>/      addon.json, the .sxcu file it names, preview.png (optional)
+  themes/<id>/       addon.json, preview.png (none at the moment)
   languages/<id>/    addon.json, <code>.json, preview.png (optional)
-  styles/<id>/       addon.json, style.css, its fonts and pictures, preview.png
+  styles/<id>/       addon.json, style.css, its fonts and pictures, preview.png (none at the moment)
   fixtures/          test add-ons: never published
   catalogue-dev/     made by `addon publish`, not in git
 ```
@@ -102,7 +110,7 @@ Manager.
 built in: a language add-on cannot be `en` or `fr`.
 
 ### Styles (`"type": "style"`)
- style changes how the app looks, never its colours (those are the's): `"style": { "contract": 1, "css": "style.css", "files": […] }`, an optional matching theme. What the CSS may hold, the layers, the tokens and the parts a style may target: [STYLES.md](STYLES.md).
+A style changes how the app looks, never its colours (those are the theme's): `"style": { "contract": 1, "css": "style.css", "files": […] }`, an optional matching theme. What the CSS may hold, the layers, the tokens and the parts a style may target: [STYLES.md](STYLES.md).
 
 ### The preview
 
