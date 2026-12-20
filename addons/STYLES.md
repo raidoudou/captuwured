@@ -480,6 +480,8 @@ page has its own header part (`library-header`, `settings-header`,
 | `settings-status` | settings/App (`button`, `span`) | — |
 | `settings-success` | settings/Sharing (`div`) | — |
 | `settings-title` | settings/App (`h1`) | — |
+| `settings-update-check` | settings/General (`button`) | `aria-busy`, `disabled` |
+| `settings-update-install` | settings/General (`button`) | — |
 | `settings-warning` | settings/Recording, settings/Sharing (`div`) | — |
 | `share-action` | library/SharesPanel (`button`) | — |
 | `share-actions` | library/SharesPanel (`span`) | — |
@@ -587,6 +589,14 @@ page has its own header part (`library-header`, `settings-header`,
 | `tracks` | settings/Recording (`div`) | — |
 | `tracks-header` | settings/Recording (`div`) | — |
 | `tracks-item` | settings/Recording (`div`) | — |
+| `update-bar` | main/UpdateBar (`div`) | — |
+| `update-close` | main/UpdateBar (`button`) | — |
+| `update-error` | main/UpdateBar (`p`) | — |
+| `update-install` | main/UpdateBar (`button`) | — |
+| `update-notes` | main/UpdateBar (`pre`) | — |
+| `update-notes-toggle` | main/UpdateBar (`button`) | `aria-expanded` |
+| `update-progress` | main/UpdateBar (`div`) | — |
+| `update-text` | main/UpdateBar (`p`) | — |
 | `uploader` | settings/Sharing (`div`) | — |
 | `uploader-secret` | settings/Sharing (`div`) | — |
 | `uploader-secrets` | settings/Sharing (`div`) | — |

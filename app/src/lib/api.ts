@@ -16,6 +16,7 @@ import { t } from './i18n.svelte'
 
 import type {
   AppNavigate,
+  AppUpdate,
   AssignResult,
   FileInstallPreview,
   InstalledAddon,
@@ -75,6 +76,7 @@ import type {
   ShownToast,
   SxcuPreview,
   UploaderView,
+  UpdateProgress,
 } from './types'
 
 /// The arguments of a command: named, or a raw body (ditor_overlay_put).
@@ -297,6 +299,13 @@ export const hotkeysSuspend = (suspended: boolean) => call<void>('hotkeys_suspen
 
 export const engineRequest = (action: EngineRequest) => call<void>('engine_request', { action })
 export const engineStatus = () => call<EngineStatus>('engine_status')
+/// The newer version found at start or by the last check, if any.
+export const appUpdateGet = () => call<AppUpdate | null>('app_update_get')
+/// Reads the latest release now; the newer version, if any.
+export const appUpdateCheck = () => call<AppUpdate | null>('app_update_check')
+/// Downloads the update found and installs it: the app closes, and the
+/// installer starts the new version.
+export const appUpdateInstall = () => call<void>('app_update_install')
 /// The programs that have a window, the detected game first (« Jeux en
 /// cours » of the exclusions).
 export const runningPrograms = () => call<RunningProgram[]>('running_programs')
@@ -542,6 +551,11 @@ export const onLibraryChanged = (callback: (change: LibraryChange) => void) =>
   on<LibraryChange>('library-changed', callback)
 export const onConfigChanged = (callback: (config: Config) => void) =>
   on<Config>('config-changed', callback)
+/// A newer version of the app was found (at start, or by `appUpdateCheck`).
+export const onAppUpdate = (callback: (update: AppUpdate) => void) => on<AppUpdate>('app-update', callback)
+/// The download of the update (`appUpdateInstall`).
+export const onAppUpdateProgress = (callback: (progress: UpdateProgress) => void) =>
+  on<UpdateProgress>('app-update-progress', callback)
 /// The language of the app changed (Settings, `config.toml` read again):
 /// its catalog. Followed by `startLanguage` of `i18n.svelte.ts`.
 export const onLanguageChanged = (callback: (view: LanguageView) => void) =>

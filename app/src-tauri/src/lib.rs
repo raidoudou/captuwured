@@ -232,6 +232,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     }
     let config = state::lock(&state.config).clone();
     commands::addons::start(app);
+    commands::update::start(app);
     let config_ok = config.is_ok();
     match config {
         Ok(config) => state.host.start(app, config, paths),
@@ -356,9 +357,14 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(commands::update::PendingUpdate::default())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .register_asynchronous_uri_scheme_protocol(edit_protocol::SCHEME, edit_protocol::handle)
         .invoke_handler(tauri::generate_handler![
+            commands::update::app_update_get,
+            commands::update::app_update_check,
+            commands::update::app_update_install,
             commands::library::library_list,
             commands::library::library_games,
             commands::library::library_rename,

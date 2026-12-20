@@ -8,7 +8,7 @@ Licence : GPL-3.0-or-later (voir `LICENSE`). FFmpeg est utilisé en build LGPL p
 
 ## Installer
 
-Lancer `Captuwured_0.1.1_x64-setup.exe` (voir « Compiler l'installeur » pour le produire). L'installation se fait
+Lancer `Captuwured_0.1.2_x64-setup.exe` (voir « Compiler l'installeur » pour le produire). L'installation se fait
 pour l'utilisateur courant, sans droits d'administrateur, dans `%LOCALAPPDATA%\Captuwured\`, avec un raccourci
 dans le menu Démarrer. Si WebView2 manque (Windows 11 l'a toujours), l'installeur télécharge son programme
 d'installation depuis Microsoft. Configuration : Windows 10 22H2 x64 ou Windows 11 x64, GPU AMD (encodeurs AMF).
@@ -145,18 +145,26 @@ est décrite en tête de `app/src-tauri/src/i18n.rs`. Un test échoue si une cha
 ## Compiler l'installeur
 
 ```powershell
-.\scripts\setup-ffmpeg.ps1
-. .\scripts\dev-env.ps1
 cd app
 npm ci
-npm run tauri build
+cd ..
+.\scripts\release.ps1
 ```
+
+`release.ps1` lance `setup-ffmpeg.ps1` et `dev-env.ps1`, demande le mot de passe de la clé de mise à jour
+(`C:\Users\raid\captuwured-keys\updater.key`, jamais dans le dépôt), puis `npm run tauri build`. L'installeur est
+signé avec cette clé pour le module de mise à jour (`bundle > createUpdaterArtifacts`) : sans la clé, la compilation
+s'arrête. Il écrit tout ce qu'il faut joindre à la release GitHub, taguée `v<version>`, dans `target\release-files\` :
+l'installeur, son `.sig` et `latest.json` (version, notes tirées de « What's new » de `docs/release/notes.md`, URL et
+signature de l'installeur). Les apps installées lisent le `latest.json` de la dernière release (`plugins > updater` de
+`tauri.conf.json`) et refusent un installeur dont la signature ne correspond pas à la clé publique qui s'y trouve.
+Perdre la clé ou son mot de passe, c'est ne plus pouvoir mettre à jour les apps installées par elles-mêmes.
 
 `setup-ffmpeg.ps1` vient d'abord : il vérifie que `third_party\ffmpeg\` est bien le build épinglé (fichier `PIN`) et
 s'arrête sinon (`-Force` le remplace). La compilation le signale aussi par un avertissement cargo (« FFmpeg in … »)
 quand `PIN` manque ou ne correspond à aucun build épinglé : n'en livrer aucun installeur.
 
-Résultat : `target\release\bundle\nsis\Captuwured_0.1.1_x64-setup.exe` (installeur NSIS, anglais et français).
+Résultat : `target\release\bundle\nsis\Captuwured_0.1.2_x64-setup.exe` (installeur NSIS, anglais et français).
 Au premier build, le CLI Tauri télécharge NSIS et ses greffons depuis les dépôts officiels de Tauri
 (`github.com/tauri-apps/binary-releases`) dans `%LOCALAPPDATA%\tauri\NSIS`. L'installeur embarque l'exe, les DLL de
 `third_party\ffmpeg\bin` (à côté de l'exe) et `app\src-tauri\licenses\` (dans `licenses\`) ; la configuration est

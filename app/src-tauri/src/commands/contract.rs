@@ -35,6 +35,7 @@ use super::editor::{EditorView, ImageEditorView, ImageExport, LookView, LooksVie
 use super::engine::RunningProgram;
 use super::library::{AssignResult, DeleteResult, GameTile, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
+use super::update::{AppUpdate, UpdateProgress};
 use super::share::{
     ShareManyResult, ShareSettingsView, ShareStartResult, SxcuPreview, UploaderView,
 };
@@ -652,6 +653,18 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
         ("addons_themes", json(theme_choices())),
         ("addons_styles", json(style_choices())),
         ("addon_style_css", json(style_css())),
+        (
+            "app_update",
+            json(AppUpdate {
+                version: "0.1.3".into(),
+                current: "0.1.2".into(),
+                notes: Some("- Faster thumbnails.\n- The library opens on the last game.".into()),
+            }),
+        ),
+        (
+            "app_update_progress",
+            json(UpdateProgress { downloaded: 6_291_456, total: Some(18_874_368) }),
+        ),
     ]
 }
 

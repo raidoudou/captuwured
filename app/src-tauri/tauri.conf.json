@@ -14,9 +14,17 @@
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' http://thumb.localhost http://edit.localhost; media-src 'self' http://edit.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' http://thumb.localhost"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM0QUIwM0FGQzU3QkMwNUMKUldSY3dIdkZyd09yeER0UHo2c1IxbUV5UktXWiszQUVXbFBPYXd1NVl2NElsVitvNnBPczBEQlkK",
+      "endpoints": ["https://github.com/raidoudou/captuwured/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
     "publisher": "Raidtech",
     "license": "GPL-3.0-or-later",
     "shortDescription": "Replay buffer for Windows games",

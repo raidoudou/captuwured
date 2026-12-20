@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { getContext } from 'svelte'
+  import { getContext, onMount } from 'svelte'
 
   import Icon from '../lib/Icon.svelte'
+  import { appUpdate, checkAppUpdate, followAppUpdate, installAppUpdate } from '../main/appUpdate.svelte'
   import { ONBOARDING_CONTEXT, type OnboardingControl } from '../main/onboarding'
   import { pickFolder } from '../lib/api'
   import { languageOptions, t } from '../lib/i18n.svelte'
@@ -11,7 +12,8 @@
   import Toggle from './Toggle.svelte'
 
   // General: language, library folder (and whether its files follow),
-  // start with Windows, sound, clipboard, the update check of the add-ons.
+  // start with Windows, sound, clipboard, the updates of the app (check
+  // now, install) and the update check at start (app and add-ons).
   // The theme is in Appearance.
   let {
     form = $bindable(),
@@ -59,6 +61,17 @@
 
   /// The welcome screens of the window (none outside it).
   const welcome = getContext<OnboardingControl | undefined>(ONBOARDING_CONTEXT)
+
+  // The version of the app: what the last check found.
+  onMount(followAppUpdate)
+  let updateText = $derived.by(() => {
+    const found = appUpdate.found
+    if (appUpdate.installing) return t('update.downloading')
+    if (found) return t('settings.general.app_update.found', { version: found.version, current: found.current })
+    if (appUpdate.check === 'checking') return t('settings.general.app_update.checking')
+    if (appUpdate.check === 'latest') return t('settings.general.app_update.latest')
+    return t('settings.general.app_update.description')
+  })
 </script>
 
 <Row
@@ -115,6 +128,28 @@
   description={t('settings.general.clipboard.description')}
 >
   <Toggle id="clipboard" bind:checked={form.clipboard} />
+</Row>
+
+<Row
+  id="app-update" icon="retry"
+  title={t('settings.general.app_update.title')}
+  description={updateText}
+  error={appUpdate.error}
+>
+  {#if appUpdate.found && !appUpdate.installing}
+    <button id="app-update" class="btn pri" data-part="settings-update-install" onclick={() => void installAppUpdate()}
+      >{t('update.install')}</button
+    >
+  {:else}
+    <button
+      id="app-update"
+      class="btn"
+      data-part="settings-update-check"
+      disabled={appUpdate.check === 'checking' || appUpdate.installing}
+      aria-busy={appUpdate.check === 'checking'}
+      onclick={() => void checkAppUpdate()}>{t('settings.general.app_update.check')}</button
+    >
+  {/if}
 </Row>
 
 <Row

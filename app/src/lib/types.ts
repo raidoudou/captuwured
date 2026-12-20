@@ -147,6 +147,23 @@ export interface GameTile {
   icon: ExeIcon | null
 }
 
+/// `AppUpdate` of `app_update_get` / `app_update_check` and of the event
+/// `app-update`: a newer version of the app, announced by its latest release.
+export interface AppUpdate {
+  version: string
+  /// The version running.
+  current: string
+  /// The notes of the release (Markdown), when it has some.
+  notes: string | null
+}
+
+/// `UpdateProgress` of the event `app-update-progress`: the download of the
+/// update, `downloaded` bytes of `total` when known.
+export interface UpdateProgress {
+  downloaded: number
+  total: number | null
+}
+
 /// `RunningProgram` of `running_programs`: a program with a window. The
 /// game the engine follows comes first, `current`.
 export interface RunningProgram {

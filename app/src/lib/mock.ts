@@ -15,6 +15,7 @@ import addonFilePreviewFixture from './fixtures/addon_file_preview.json'
 import addonsInstalledFixture from './fixtures/addons_installed.json'
 import addonsStoreFixture from './fixtures/addons_store.json'
 import addonsThemesFixture from './fixtures/addons_themes.json'
+import appUpdateJson from './fixtures/app_update.json'
 import editorViewFixture from './fixtures/editor_view.json'
 import engineStatusFixture from './fixtures/engine_status.json'
 import exportPlanFixture from './fixtures/export_plan.json'
@@ -26,6 +27,7 @@ import shareEventFixture from './fixtures/share_event.json'
 import shareItemFixture from './fixtures/share_item.json'
 import shareSettingsFixture from './fixtures/share_settings.json'
 import type {
+  AppUpdate,
   AssignResult,
   Config,
   FileInstallPreview,
@@ -260,6 +262,8 @@ function profileOfGame(game: string): GameProfile | undefined {
   )
 }
 const listeners = new Map<string, Set<(payload: unknown) => void>>()
+const appUpdateFixture = appUpdateJson as AppUpdate
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function emit(event: string, payload: unknown): void {
   listeners.get(event)?.forEach((callback) => callback(clone(payload)))
@@ -830,6 +834,21 @@ const commands: Record<string, (args: Args) => unknown> = {
   hotkeys_suspend: () => undefined,
   engine_request: () => undefined,
   engine_status: () => status,
+  // `?update=1`: a newer version is out (found at start).
+  app_update_get: (): AppUpdate | null => (params.get('update') ? appUpdateFixture : null),
+  app_update_check: async (): Promise<AppUpdate | null> => {
+    await sleep(600)
+    if (!params.get('update')) return null
+    emit('app-update', appUpdateFixture)
+    return appUpdateFixture
+  },
+  app_update_install: async (): Promise<void> => {
+    const total = 18_000_000
+    for (let downloaded = 0; downloaded <= total; downloaded += 1_500_000) {
+      emit('app-update-progress', { downloaded, total })
+      await sleep(120)
+    }
+  },
   running_programs: (): RunningProgram[] => {
     const programs = [
       { exe: 'StarCitizen.exe', title: 'Star Citizen' },

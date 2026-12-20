@@ -11,6 +11,8 @@ import addonFilePreview from './fixtures/addon_file_preview.json'
 import addonsInstalled from './fixtures/addons_installed.json'
 import addonsStore from './fixtures/addons_store.json'
 import addonsThemes from './fixtures/addons_themes.json'
+import appUpdate from './fixtures/app_update.json'
+import appUpdateProgress from './fixtures/app_update_progress.json'
 import assignResult from './fixtures/assign_result.json'
 import commandError from './fixtures/command_error.json'
 import config from './fixtures/config.json'
@@ -45,6 +47,7 @@ import { MOCK_MEDIA_COUNT } from './mock'
 import type {
   AddonOrigin,
   AddonType,
+  AppUpdate,
   AssignResult,
   FileInstallPreview,
   InstalledAddon,
@@ -100,6 +103,7 @@ import type {
   Theme,
   Track,
   SxcuPreview,
+  UpdateProgress,
   UploaderView,
   UploadStatus,
 } from './types'
@@ -122,6 +126,8 @@ const fixtures = {
   addonsInstalled: addonsInstalled satisfies Loose<InstalledView>,
   addonsStore: addonsStore satisfies Loose<StoreView>,
   addonsThemes: addonsThemes satisfies Loose<ThemeChoice[]>,
+  appUpdate: appUpdate satisfies Loose<AppUpdate>,
+  appUpdateProgress: appUpdateProgress satisfies Loose<UpdateProgress>,
   assignResult: assignResult satisfies Loose<AssignResult>,
   commandError: commandError satisfies Loose<CommandError>,
   config: config satisfies Loose<Config>,

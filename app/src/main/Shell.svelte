@@ -32,6 +32,8 @@
   import LeaveSettings from './LeaveSettings.svelte'
   import { exportNote, navEntries, type GameTab, type Route } from './nav'
   import Onboarding from './Onboarding.svelte'
+  import UpdateBar from './UpdateBar.svelte'
+  import { followAppUpdate } from './appUpdate.svelte'
   import { ONBOARDING_CONTEXT, shouldShow, type OnboardingControl } from './onboarding'
 
   // The one window of the app: the column, the bar, and the page shown.
@@ -56,6 +58,8 @@
   }
   setContext<OnboardingControl>(ONBOARDING_CONTEXT, { open: () => openWelcome(true) })
   onMount(() => openWelcome(false))
+  // A newer version of the app: the bar above every page (UpdateBar).
+  onMount(followAppUpdate)
 
   let route = $state<Route>({ page: 'library', kind: null })
   /// The Type filter of the library (`null`: all), the field of the bar.
@@ -314,6 +318,7 @@
   {/snippet}
 
   {#if navError}<p class="nav-error" role="alert" data-part="page-error">{navError}</p>{/if}
+  <UpdateBar />
   <LibraryPage
     bind:this={library}
     active={libraryShown}
