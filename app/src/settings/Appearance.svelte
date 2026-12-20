@@ -19,6 +19,9 @@
   // no trial.
   let { form = $bindable(), style }: { form: SettingsForm; style: StyleControl } = $props()
 
+  /// Styles are left out of this release; true brings the grid back.
+  const SHOW_STYLES = false
+
   let addons = $state.raw<ThemeChoice[]>([])
   let styles = $state.raw<StyleChoice[]>([])
   /// The style add-on on trial, and the one before it.
@@ -85,16 +88,19 @@
 <h2 class="label" data-part="settings-group-title">{t('settings.appearance.theme')}</h2>
 <ThemeGrid {list} bind:value={form.theme} />
 
-<h2 class="label" data-part="settings-group-title">{t('settings.appearance.style')}</h2>
-<StyleGrid choices={styles} value={shownStyle} tokens={shown ?? null} onpick={pick} />
-{#if matching}
-  <button class="btn matching" data-part="style-theme" onclick={applyTheme}>{t('settings.appearance.style_theme')}</button>
-{/if}
-{#if trial}
-  {#key trial.key}
-    {@const tried = trial}
-    <StyleTrial previous={tried.previous} next={tried.next} apply={(s) => void style.set(s)} onend={(k) => ended(tried.next, k)} />
-  {/key}
+<!-- The style grid is hidden for this release (no style add-on yet). -->
+{#if SHOW_STYLES}
+  <h2 class="label" data-part="settings-group-title">{t('settings.appearance.style')}</h2>
+  <StyleGrid choices={styles} value={shownStyle} tokens={shown ?? null} onpick={pick} />
+  {#if matching}
+    <button class="btn matching" data-part="style-theme" onclick={applyTheme}>{t('settings.appearance.style_theme')}</button>
+  {/if}
+  {#if trial}
+    {#key trial.key}
+      {@const tried = trial}
+      <StyleTrial previous={tried.previous} next={tried.next} apply={(s) => void style.set(s)} onend={(k) => ended(tried.next, k)} />
+    {/key}
+  {/if}
 {/if}
 
 <style>

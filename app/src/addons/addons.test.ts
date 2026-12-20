@@ -51,8 +51,8 @@ describe('Add-ons › Installed', () => {
 })
 
 describe('Add-ons › Store', () => {
-  it('has its tabs in order, Styles and Tools to come', () => {
-    expect(STORE_TABS).toEqual(['theme', 'style', 'sharing', 'tool', 'language'])
+  it('has its tabs in order, no Themes or Styles for now, Tools to come', () => {
+    expect(STORE_TABS).toEqual(['sharing', 'tool', 'language'])
     expect(storeTabContent(store, 'theme')).toEqual({
       items: [item('theme-sauge'), item('theme-nuit')],
       empty: null,

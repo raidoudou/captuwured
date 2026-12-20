@@ -17,7 +17,7 @@
   let failure = $state<string | null>(null)
   /// Why an install failed (the store still shown).
   let error = $state<string | null>(null)
-  let tab = $state<AddonType>('theme')
+  let tab = $state<AddonType>(STORE_TABS[0])
   let busy = $state<string | null>(null)
   let content = $derived(view ? storeTabContent(view, tab) : null)
 

@@ -16,8 +16,9 @@ import type {
 /// The tabs of Add-ons.
 export type AddonsTab = 'installed' | 'store'
 
-/// The tabs of the store, in order.
-export const STORE_TABS: readonly AddonType[] = ['theme', 'style', 'sharing', 'tool', 'language']
+/// The tabs of the store, in order. Themes and styles are left out for
+/// this release (no add-on of either is published yet).
+export const STORE_TABS: readonly AddonType[] = ['sharing', 'tool', 'language']
 
 /// The types of add-on the app cannot install yet: their tab says so.
 const COMING: readonly AddonType[] = ['style', 'tool']
