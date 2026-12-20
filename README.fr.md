@@ -21,69 +21,114 @@
   <a href="README.md">English</a> · Français
 </p>
 
----
+Captuwured garde en mémoire les deux dernières minutes de ta partie. Quand il se passe quelque chose qui mérite d'être
+gardé, appuie sur `Alt+F10` et ces deux minutes deviennent un MP4 dans ton dossier Vidéos. Tu n'as pas à penser à
+lancer l'enregistrement, et tu ne te retrouves pas avec un fichier d'une heure à parcourir.
 
-Captuwured garde en mémoire les derniers instants de ta partie. Il vient de se passer un truc énorme ? Appuie sur
-**`Alt+F10`** et c'est un clip. Pas d'enregistrement à lancer avant, pas de fichiers géants à trier après.
+Il repère tout seul le lancement d'un jeu et commence à enregistrer en mémoire. L'encodage passe par l'encodeur vidéo
+matériel de ta carte AMD, ce qui ménage tes FPS. Captuwured lit la fenêtre du jeu par l'API de capture de Windows et
+n'injecte rien dans le jeu.
 
-Il démarre tout seul quand un jeu se lance, confie l'encodage à l'encodeur vidéo de ta carte AMD (léger pour tes FPS)
-et ne touche jamais au jeu : il capture la fenêtre par Windows, rien n'est injecté.
+## Ce que tu as
 
-## ✨ Ce qu'il fait
+### Des clips
 
-🎬 **Des clips à la demande.** Un replay buffer qui suit tes jeux : HEVC, H.264 ou AV1, avec le jeu, la voix et le
-micro sur des pistes séparées.
+Deux minutes à 60 images par seconde par défaut, dans la définition native du jeu, en HEVC (H.264 et AV1 sont aussi
+là). La durée, la définition, les images par seconde, le débit et le codec se règlent, et chaque jeu peut avoir ses
+propres réglages. Quand tu quittes un jeu, tu as encore 60 secondes pour garder les derniers instants.
 
-📸 **Des screenshots.** En PNG sans perte avec `Alt+F1`, et agrandis ×2, ×3, ×4 pour les plans dignes d'un fond
-d'écran.
+### Un son que tu peux démonter
 
-🗂️ **Une bibliothèque rangée.** Tout est classé par jeu, avec une page par jeu, ses clips, ses screenshots et ses
-propres réglages.
+Chaque clip porte jusqu'à cinq pistes audio : tout ce que tu entendais plus ton micro, le jeu seul, Discord seul, ton
+micro seul, et jeu + Discord + micro sans ta musique ni tes notifications. Un lecteur classique joue la première ;
+l'éditeur te laisse mélanger les autres.
 
-✂️ **Un vrai éditeur.** Couper, retirer des morceaux, recadrer, format vertical avec fond flouté, son piste par piste,
-looks, fondus, vitesse, texte et logo. Export en MP4, MKV, WebM, GIF ou son seul.
+### Des screenshots
 
-🖼️ **Un éditeur de screenshots.** Recadrer, flouter les pseudos et le chat, ajouter un look ou un texte,
-redimensionner, exporter en PNG, JPEG ou WebP.
+`Alt+F1` enregistre un PNG sans perte de la fenêtre du jeu, sans le curseur. `Alt+F2`, `Alt+F3` et `Alt+F5` prennent
+des images deux, trois ou quatre fois plus grandes que ton écran (pour les jeux en fenêtré ou sans bordure), de quoi
+faire des fonds d'écran très nets.
 
-🚀 **Partager en un clic.** Copier pour Discord (un fichier sous la limite de taille, il suffit de `Ctrl+V`), ton
-serveur Fireshare, catbox.moe ou n'importe quel uploader ShareX. Même automatiquement, après chaque partie.
+### Une bibliothèque rangée par jeu
 
-🧩 **Des add-ons.** Une petite boutique gratuite et signée. Le premier arrivé : une destination webhook Discord.
+Chaque jeu a son dossier et sa page, avec ses clips, ses screenshots et ses réglages. Tu peux lui choisir une image,
+déplacer des médias d'un jeu à l'autre, filtrer et chercher.
 
-🌍 **En anglais et en français**, thèmes clair et sombre.
+### Un éditeur qui ne touche pas à l'original
 
-## ⬇️ L'installer
+Couper, découper et retirer des morceaux, recadrer, passer en vertical (recadré, ou sur un fond flouté) pour les
+formats téléphone, régler le volume de chaque piste, égaliser le volume, ajouter des fondus, accélérer ou ralentir un
+morceau, afficher un texte, un logo ou le jeu et la date. Export en MP4, MKV, WebM (AV1), GIF animé ou son seul. Tes
+retouches sont gardées avec le clip, et le fichier d'origine n'est jamais modifié.
 
-1. Télécharge **`Captuwured_x.y.z_x64-setup.exe`** dans la [dernière release](https://github.com/raidoudou/captuwured/releases/latest).
-2. Lance-le. Il s'installe pour ton utilisateur, sans droits administrateur.
-3. Lance un jeu et joue. Captuwured attend dans la zone de notification.
+### Un éditeur de screenshots
 
-> **Windows SmartScreen** peut afficher « Windows a protégé votre ordinateur » : l'installateur n'est pas encore
-> signé. Clique sur **Informations complémentaires**, puis **Exécuter quand même**. Chaque release donne l'empreinte
-> SHA-256 de ses fichiers si tu veux vérifier ton téléchargement.
+Recadrer, flouter jusqu'à 16 zones pour cacher des pseudos ou le chat, ajouter un look ou un texte, ramener une image
+×2 à la taille de l'écran, exporter en PNG, JPEG ou WebP.
 
-**Il te faut** Windows 10 22H2 ou Windows 11 (64 bits) et une **carte graphique AMD**. NVIDIA et Intel ne sont pas
-encore pris en charge.
+### Le partage
 
-## ⌨️ Raccourcis
+« Copier pour Discord » fait une copie qui tient dans la limite d'envoi de Discord (20 Mio, ou plus si tu as Nitro) et
+la met dans le presse-papiers, prête pour `Ctrl+V`. Tu peux aussi envoyer vers ton propre serveur Fireshare, vers
+catbox.moe ou vers n'importe quel uploader personnalisé de ShareX. L'envoi peut se faire tout seul après chaque clip :
+tout de suite, à débit limité pendant que tu joues, ou une fois le jeu fermé. Tes jetons et mots de passe restent dans
+le Gestionnaire d'identification de Windows.
 
-| | |
+### Des add-ons
+
+Une petite boutique gratuite et signée, dans l'app. Pour l'instant elle contient un seul add-on, une destination
+webhook Discord.
+
+### Langues et thèmes
+
+Anglais ou français, selon la langue de ton Windows, avec des thèmes clairs et sombres.
+
+## Installation
+
+1. Télécharge `Captuwured_x.y.z_x64-setup.exe` dans la [dernière release](https://github.com/raidoudou/captuwured/releases/latest).
+2. Lance-le. Il s'installe pour ton utilisateur Windows seulement et ne demande pas de droits administrateur.
+3. Lance un jeu. Captuwured attend dans la zone de notification et commence à enregistrer quand il voit le jeu.
+
+L'installateur n'est pas encore signé, donc Windows SmartScreen peut afficher « Windows a protégé votre ordinateur ».
+Clique sur « Informations complémentaires », puis « Exécuter quand même ». Chaque release donne l'empreinte SHA-256 de
+ses fichiers si tu veux vérifier ton téléchargement avant.
+
+Il te faut Windows 10 22H2 ou Windows 11, en 64 bits, et une carte graphique AMD. Les cartes NVIDIA et Intel ne sont
+pas encore prises en charge.
+
+L'app ne se met pas encore à jour toute seule : les nouvelles versions arrivent sur la [page des releases](https://github.com/raidoudou/captuwured/releases).
+
+## Raccourcis
+
+| Touches | Effet |
 |---|---|
 | `Alt+F10` | Enregistrer un clip |
-| `Alt+F9` | Démarrer ou arrêter le buffer (hors jeu : enregistre l'écran sous la souris) |
+| `Alt+F9` | Démarrer ou arrêter le buffer (hors jeu, il enregistre l'écran sous la souris) |
 | `Alt+F1` | Screenshot |
-| `Alt+F2` · `Alt+F3` · `Alt+F5` | Screenshot agrandi ×2 · ×3 · ×4 |
+| `Alt+F2` · `Alt+F3` · `Alt+F5` | Screenshot ×2 · ×3 · ×4 |
 
-Tous se changent dans Réglages › Raccourcis.
+Ils se changent dans Réglages › Raccourcis. `Alt+F4` est sauté exprès, puisqu'il ferme les fenêtres.
 
-## 📚 Pour aller plus loin
+## Bon à savoir
 
-- [Le guide complet](docs/guide.fr.md) : tous les réglages, l'éditeur, le partage, où sont rangés tes fichiers.
+- Tes clips et screenshots vont dans ton dossier Vidéos, sous `Captuwured\<nom du jeu>\`. Tu peux choisir un autre
+  dossier dans les Réglages.
+- Un jeu est reconnu grâce à une liste intégrée, aux profils que tu crées, ou parce qu'il remplit l'écran et utilise le
+  GPU. Les navigateurs, Discord et les lecteurs vidéo ne comptent jamais. Si un programme est pris pour un jeu par
+  erreur, exclus-le dans Réglages › Détection.
+- Un petit son te dit qu'un clip ou un screenshot est enregistré, ou que ça a échoué. Tu peux le couper.
+- La désinstallation ne supprime jamais tes clips ni tes screenshots. Cocher la case du désinstalleur efface les
+  données de l'app (réglages, profils, index de la bibliothèque, miniatures et journaux), rien d'autre.
+
+## Pour aller plus loin
+
+- [Le guide complet](docs/guide.fr.md) détaille chaque réglage, l'éditeur, le partage et l'emplacement de chaque
+  fichier.
 - [Compiler depuis les sources](docs/guide.fr.md#compiler) et [construire l'installateur](docs/guide.fr.md#compiler-linstalleur).
 - [Créer un add-on](addons/README.md) (en anglais, avec un résumé en français).
 
-## 📄 Licence
+## Licence
 
 Captuwured est un logiciel libre sous [GPL-3.0-or-later](LICENSE). Il utilise une version réduite de
-[FFmpeg](https://ffmpeg.org) sous LGPL ; ses sources sont jointes à chaque release. Fait par Raidtech.
+[FFmpeg](https://ffmpeg.org) sous LGPL ; chaque release contient les sources complètes de cette version. Fait par
+Raidtech.

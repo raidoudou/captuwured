@@ -21,65 +21,109 @@
   English · <a href="README.fr.md">Français</a>
 </p>
 
----
+Captuwured keeps the last two minutes of your game in memory. When something worth keeping happens, press `Alt+F10`
+and those two minutes become an MP4 in your Videos folder. You don't have to remember to hit record, and you don't end
+up with an hour-long file to scrub through.
 
-Captuwured keeps the last moments of your game in memory. Something great just happened? Press **`Alt+F10`** and it's
-a clip. No recording to start beforehand, no giant files to sort through afterwards.
+It notices when a game starts and begins buffering on its own. Encoding runs on the hardware video encoder of your AMD
+card, which goes easy on your frame rate. Captuwured reads the game window through Windows' own capture API and
+injects nothing into the game.
 
-It starts on its own when a game launches, lets your AMD graphics card's video encoder do the work (light on your
-frame rate), and never touches the game itself: it captures the window through Windows, nothing is injected.
+## What you get
 
-## ✨ What it does
+### Clips
 
-🎬 **Clips on demand.** A replay buffer that follows your games: HEVC, H.264 or AV1, with game, voice and mic on
-separate tracks.
+Two minutes at 60 fps by default, at the game's native resolution, in HEVC (H.264 and AV1 are there too). You
+can change the length, resolution, frame rate, bitrate and codec, and give each game its own settings. When you quit a
+game you still have 60 seconds to save the last moments.
 
-📸 **Screenshots.** Lossless PNG with `Alt+F1`, and enlarged screenshots ×2, ×3, ×4 for those wallpaper-worthy shots.
+### Sound you can take apart
 
-🗂️ **A tidy library.** Everything sorted by game, with a page per game, its clips, its screenshots and its own settings.
+Each clip carries up to five audio tracks: everything you heard plus your mic, the game
+alone, Discord alone, your mic alone, and game + Discord + mic without your music or notifications. A normal player
+plays the first one; the editor lets you mix the others.
 
-✂️ **A real editor.** Trim, cut, crop, vertical format with a blurred background, sound track by track, looks, fades,
-speed, text and logo. Export to MP4, MKV, WebM, GIF or audio only.
+### Screenshots
 
-🖼️ **A screenshot editor.** Crop, blur names and chat, add a look or a caption, resize, export to PNG, JPEG or WebP.
+`Alt+F1` saves a lossless PNG of the game window, without the cursor. `Alt+F2`, `Alt+F3` and `Alt+F5`
+take shots two, three or four times larger than your screen (for windowed or borderless games), which makes for very
+sharp wallpapers.
 
-🚀 **Share in one click.** Copy for Discord (a file that fits under the size limit, just `Ctrl+V`), your Fireshare
-server, catbox.moe or any ShareX uploader. Even automatically, after each game.
+### A library sorted by game
 
-🧩 **Add-ons.** A small, free and signed store. First one in: a Discord webhook destination.
+Each game gets its own folder and its own page with its clips, screenshots and settings.
+You can pick a cover image for it, move media from one game to another, filter and search.
 
-🌍 **English and French**, light and dark themes.
+### An editor that leaves your original alone
 
-## ⬇️ Get it
+Trim, split and drop sections, crop, go vertical (cropped, or on a
+blurred background) for phone-format videos, set each audio track's volume, normalise the loudness, add fades, speed up
+or slow down a section, put text, a logo or the game and date on screen. Export to MP4, MKV, WebM (AV1), an animated GIF
+or audio only. Your edits are kept with the clip, and the original file is never touched.
 
-1. Download **`Captuwured_x.y.z_x64-setup.exe`** from the [latest release](https://github.com/raidoudou/captuwured/releases/latest).
-2. Run it. It installs for your user, no admin rights needed.
-3. Launch a game and play. Captuwured waits in the notification area.
+### A screenshot editor
 
-> **Windows SmartScreen** may say "Windows protected your PC": the installer is not code-signed yet. Click
-> **More info**, then **Run anyway**. Each release lists the SHA-256 of its files if you want to check your download.
+Crop, blur up to 16 zones to hide names or chat, add a look or text, shrink a ×2 shot back to
+screen size, export to PNG, JPEG or WebP.
 
-**You'll need** Windows 10 22H2 or Windows 11 (64-bit) and an **AMD graphics card**. NVIDIA and Intel are not
-supported yet.
+### Sharing
 
-## ⌨️ Shortcuts
+"Copy for Discord" makes a copy that fits Discord's upload limit (20 MiB, or more if you have Nitro) and
+puts it on the clipboard, ready for `Ctrl+V`. You can also send to your own Fireshare server, to
+catbox.moe, or to any ShareX custom uploader. Uploads can run on their own after each clip, either right away,
+at a capped rate while you play, or once the game is closed. Your tokens and passwords stay in the Windows Credential
+Manager.
 
-| | |
+### Add-ons
+
+A small store, free and signed, inside the app. For now it holds one add-on, a Discord webhook
+destination.
+
+### Languages and themes
+
+English or French, following your Windows language, with light and dark themes.
+
+## Install
+
+1. Download `Captuwured_x.y.z_x64-setup.exe` from the [latest release](https://github.com/raidoudou/captuwured/releases/latest).
+2. Run it. It installs for your Windows user only and doesn't ask for admin rights.
+3. Start a game. Captuwured sits in the notification area and starts buffering when it sees the game.
+
+The installer isn't code-signed yet, so Windows SmartScreen may show "Windows protected your PC". Click "More info",
+then "Run anyway". Each release lists the SHA-256 of its files if you'd like to check your download first.
+
+You need Windows 10 22H2 or Windows 11, 64-bit, and an AMD graphics card. NVIDIA and Intel cards aren't supported yet.
+
+The app doesn't update itself yet: new versions show up on the [releases page](https://github.com/raidoudou/captuwured/releases).
+
+## Shortcuts
+
+| Keys | What they do |
 |---|---|
 | `Alt+F10` | Save a clip |
-| `Alt+F9` | Start or stop the buffer (outside a game: records the screen under the mouse) |
+| `Alt+F9` | Start or stop the buffer (outside a game, it records the screen under the mouse) |
 | `Alt+F1` | Screenshot |
-| `Alt+F2` · `Alt+F3` · `Alt+F5` | Enlarged screenshot ×2 · ×3 · ×4 |
+| `Alt+F2` · `Alt+F3` · `Alt+F5` | Screenshot ×2 · ×3 · ×4 |
 
-All of them can be changed in Settings › Shortcuts.
+You can change them in Settings › Shortcuts. `Alt+F4` is skipped on purpose, since it closes windows.
 
-## 📚 Learn more
+## Good to know
 
-- [The full guide](docs/guide.md): every setting, the editor, sharing, where your files live.
+- Your clips and screenshots go to `Videos\Captuwured\<game name>\`. You can pick another folder in Settings.
+- A game is recognised from a built-in list, from the profiles you create, or because it fills the screen and uses
+  the GPU. Browsers, Discord and video players never count. If a program is taken for a game by mistake, exclude it in
+  Settings › Detection.
+- A short sound tells you a clip or a screenshot was saved, or that it failed. You can turn it off.
+- Uninstalling never deletes your clips or screenshots. Ticking the box in the uninstaller removes the app's own data
+  (settings, profiles, library index, thumbnails and logs), nothing else.
+
+## More
+
+- [The full guide](docs/guide.md) covers every setting, the editor in detail, sharing, and where each file lives.
 - [Build from source](docs/guide.md#build) and [build the installer](docs/guide.md#build-the-installer).
 - [Make an add-on](addons/README.md).
 
-## 📄 Licence
+## Licence
 
 Captuwured is free software under the [GPL-3.0-or-later](LICENSE). It uses a reduced build of [FFmpeg](https://ffmpeg.org)
-under the LGPL; its sources are attached to every release. Made by Raidtech.
+under the LGPL; each release includes that build's full sources. Made by Raidtech.
