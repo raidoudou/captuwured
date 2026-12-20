@@ -44,6 +44,14 @@ pub enum AddonCommand {
         #[arg(long)]
         key: PathBuf,
     },
+    /// Make the release key of the store (Ed25519, protected by a password
+    /// asked on the console): <OUT>/captuwured-release.key, the secret half
+    /// (keep it out of the repository), and <OUT>/captuwured-release.pub.
+    /// Refuses to overwrite either.
+    Keygen {
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Write theme add-ons (themes/<id>/) from palettes of the logo
     /// (docs/design/palettes.json).
     ThemeFromPalette {
@@ -71,6 +79,11 @@ pub fn run(command: AddonCommand) -> Result<(), String> {
                 catalogue.addons.len(),
                 out.display()
             );
+        }
+        AddonCommand::Keygen { out } => {
+            let (secret, public) = keygen(&out, None)?;
+            println!("secret key: {}", secret.display());
+            println!("public key: {}", public.display());
         }
         AddonCommand::ThemeFromPalette {
             palettes,
@@ -223,6 +236,33 @@ fn sign(json: &[u8], key: &str) -> Result<String, String> {
     )
     .map_err(error)?;
     Ok(signature.into_string())
+}
+
+/// Writes a new Ed25519 key pair (the algorithm the app verifies) into
+/// `out`: the secret half encrypted with `password`, asked on the console
+/// when `None`. Never overwrites a key.
+pub fn keygen(out: &Path, password: Option<String>) -> Result<(PathBuf, PathBuf), String> {
+    let secret = out.join("captuwured-release.key");
+    let public = out.join("captuwured-release.pub");
+    for path in [&secret, &public] {
+        if path.exists() {
+            return Err(format!("{} exists: not overwritten", path.display()));
+        }
+    }
+    fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let pair =
+        minisign::KeyPair::generate_encrypted_keypair(minisign::KeyAlgorithm::Ed25519, password)
+            .map_err(|e| format!("the key: {e}"))?;
+    let error = |e: minisign::PError| format!("the key: {e}");
+    let public_box = pair.pk.to_box().map_err(error)?.to_string();
+    let secret_box = pair
+        .sk
+        .to_box(Some("captuwured release key"))
+        .map_err(error)?
+        .to_string();
+    fs::write(&secret, secret_box).map_err(|e| format!("{}: {e}", secret.display()))?;
+    fs::write(&public, public_box).map_err(|e| format!("{}: {e}", public.display()))?;
+    Ok((secret, public))
 }
 
 /// The manifest `made` of a theme, to write where the manifest `there` is
