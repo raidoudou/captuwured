@@ -21,6 +21,10 @@
   <a href="README.md">English</a> · Français
 </p>
 
+<p align="center">
+  <img src="docs/assets/screenshots/library.png" alt="La bibliothèque de Captuwured, clips et screenshots rangés par jeu" width="900">
+</p>
+
 Captuwured garde en mémoire les 30 dernières secondes de ta partie. Quand il se passe quelque chose qui mérite d'être
 gardé, appuie sur `Alt+F10` et ces 30 secondes deviennent un MP4 dans ton dossier Vidéos. Tu n'as pas à penser à
 lancer l'enregistrement, et tu ne te retrouves pas avec un fichier d'une heure à parcourir.
@@ -29,6 +33,43 @@ Il repère tout seul le lancement d'un jeu et commence à enregistrer en mémoir
 matériel de ta carte AMD, ce qui ménage tes FPS. Captuwured lit la fenêtre du jeu par l'API de capture de Windows et
 n'injecte rien dans le jeu.
 
+<p align="center">
+  <a href="https://github.com/raidoudou/captuwured/releases/latest"><b>Télécharger la dernière version</b></a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#raccourcis">Raccourcis</a> ·
+  <a href="docs/guide.fr.md">Guide complet</a>
+</p>
+
+<p align="center"><sub>Les captures montrent l'app en anglais ; elle passe en français toute seule si ton Windows l'est.</sub></p>
+
+## Premier lancement
+
+Cinq écrans et c'est prêt : ta langue, les trois raccourcis, l'endroit où vont les clips et leur durée, puis un thème.
+Tu peux revoir la visite quand tu veux dans Réglages › Général.
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/assets/screenshots/onboarding-1-welcome.png" alt="Écran d'accueil"></td>
+    <td width="33%"><img src="docs/assets/screenshots/onboarding-2-shortcuts.png" alt="Les trois raccourcis"></td>
+    <td width="33%"><img src="docs/assets/screenshots/onboarding-3-library.png" alt="Dossier de la bibliothèque et durée des clips"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>1 · Bienvenue et langue</sub></td>
+    <td align="center"><sub>2 · Trois raccourcis à retenir</sub></td>
+    <td align="center"><sub>3 · Où vont tes clips</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/screenshots/onboarding-4-theme.png" alt="Démarrage, son et thème"></td>
+    <td><img src="docs/assets/screenshots/onboarding-5-done.png" alt="Tout est prêt"></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>4 · Fais comme chez toi</sub></td>
+    <td align="center"><sub>5 · Tout est prêt</sub></td>
+    <td></td>
+  </tr>
+</table>
+
 ## Ce que tu as
 
 ### Des clips
@@ -36,6 +77,10 @@ n'injecte rien dans le jeu.
 Trente secondes à 60 images par seconde par défaut, dans la définition native du jeu, en HEVC (H.264 et AV1 sont aussi
 là). La durée, la définition, les images par seconde, le débit et le codec se règlent, et chaque jeu peut avoir ses
 propres réglages. Quand tu quittes un jeu, tu as encore 60 secondes pour garder les derniers instants.
+
+<p align="center">
+  <img src="docs/assets/screenshots/settings-recording.png" alt="Réglages d'enregistrement : durée du buffer, définition, images par seconde, débit, codec et pistes audio" width="760">
+</p>
 
 ### Un son que tu peux démonter
 
@@ -49,10 +94,32 @@ l'éditeur te laisse mélanger les autres.
 des images deux, trois ou quatre fois plus grandes que ton écran (pour les jeux en fenêtré ou sans bordure), de quoi
 faire des fonds d'écran très nets.
 
+<p align="center">
+  <img src="docs/assets/screenshots/screenshots.png" alt="Les screenshots dans la bibliothèque" width="900">
+</p>
+
 ### Une bibliothèque rangée par jeu
 
 Chaque jeu a son dossier et sa page, avec ses clips, ses screenshots et ses réglages. Tu peux lui choisir une image,
 déplacer des médias d'un jeu à l'autre, filtrer et chercher.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/games.png" alt="Tous les jeux avec leur image"></td>
+    <td width="50%"><img src="docs/assets/screenshots/game-page.png" alt="La page d'un jeu avec ses clips"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Tous tes jeux, avec leur image</sub></td>
+    <td align="center"><sub>La page d'un jeu</sub></td>
+  </tr>
+</table>
+
+Chaque jeu peut aussi changer le profil par défaut : durée du buffer, définition, images par seconde, codec, pistes
+audio, envoi automatique.
+
+<p align="center">
+  <img src="docs/assets/screenshots/game-profile.png" alt="Le profil d'un jeu, qui hérite des réglages par défaut" width="760">
+</p>
 
 ### Un éditeur qui ne touche pas à l'original
 
@@ -61,10 +128,31 @@ formats téléphone, régler le volume de chaque piste, égaliser le volume, ajo
 morceau, afficher un texte, un logo ou le jeu et la date. Export en MP4, MKV, WebM (AV1), GIF animé ou son seul. Tes
 retouches sont gardées avec le clip, et le fichier d'origine n'est jamais modifié.
 
+<p align="center">
+  <img src="docs/assets/screenshots/editor.png" alt="L'éditeur de clips et sa timeline" width="900">
+</p>
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/assets/screenshots/editor-vertical.png" alt="Format vertical sur fond flouté"></td>
+    <td width="33%"><img src="docs/assets/screenshots/editor-look.png" alt="Looks : préréglage Cinéma, contraste, vignettage, grain"></td>
+    <td width="33%"><img src="docs/assets/screenshots/editor-export.png" alt="Exporter une copie"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Vertical, sur fond flouté</sub></td>
+    <td align="center"><sub>Looks et couleurs</sub></td>
+    <td align="center"><sub>Exporter une copie</sub></td>
+  </tr>
+</table>
+
 ### Un éditeur de screenshots
 
 Recadrer, flouter jusqu'à 16 zones pour cacher des pseudos ou le chat, ajouter un look ou un texte, ramener une image
 ×2 à la taille de l'écran, exporter en PNG, JPEG ou WebP.
+
+<p align="center">
+  <img src="docs/assets/screenshots/image-editor.png" alt="L'éditeur de screenshots sur une image ×2" width="900">
+</p>
 
 ### Le partage
 
@@ -76,10 +164,18 @@ seul après chaque clip :
 tout de suite, à débit limité pendant que tu joues, ou une fois le jeu fermé. Tes jetons et mots de passe restent dans
 le Gestionnaire d'identification de Windows.
 
+<p align="center">
+  <img src="docs/assets/screenshots/share-menu.png" alt="Le menu Partager vers : Fireshare, Copier pour Discord, catbox.moe" width="900">
+</p>
+
 ### Des add-ons
 
 Une petite boutique gratuite et signée, dans l'app. Pour l'instant elle contient un seul add-on, une destination
 webhook Discord.
+
+<p align="center">
+  <img src="docs/assets/screenshots/store.png" alt="La boutique d'add-ons" width="760">
+</p>
 
 ### Langues et thèmes
 
@@ -98,7 +194,8 @@ ses fichiers si tu veux vérifier ton téléchargement avant.
 Il te faut Windows 10 22H2 ou Windows 11, en 64 bits, et une carte graphique AMD. Les cartes NVIDIA et Intel ne sont
 pas encore prises en charge.
 
-L'app ne se met pas encore à jour toute seule : les nouvelles versions arrivent sur la [page des releases](https://github.com/raidoudou/captuwured/releases).
+Depuis la 0.1.2, Captuwured cherche une nouvelle version au démarrage et te la propose ; rien n'est téléchargé avant
+que tu cliques sur Installer. Tu peux couper cette vérification dans Réglages › Général.
 
 ## Raccourcis
 
@@ -109,7 +206,7 @@ L'app ne se met pas encore à jour toute seule : les nouvelles versions arrivent
 | `Alt+F1` | Screenshot |
 | `Alt+F2` · `Alt+F3` · `Alt+F5` | Screenshot ×2 · ×3 · ×4 |
 
-Ils se changent dans Réglages › Raccourcis. `Alt+F4` est sauté exprès, puisqu'il ferme les fenêtres.
+Ils se changent dans Réglages › Raccourcis (les captures ci-dessus en montrent des personnalisés). `Alt+F4` est sauté exprès, puisqu'il ferme les fenêtres.
 
 ## Bon à savoir
 
