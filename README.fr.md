@@ -70,7 +70,9 @@ Recadrer, flouter jusqu'à 16 zones pour cacher des pseudos ou le chat, ajouter 
 
 « Copier pour Discord » fait une copie qui tient dans la limite d'envoi de Discord (20 Mio, ou plus si tu as Nitro) et
 la met dans le presse-papiers, prête pour `Ctrl+V`. Tu peux aussi envoyer vers ton propre serveur Fireshare, vers
-catbox.moe ou vers n'importe quel uploader personnalisé de ShareX. L'envoi peut se faire tout seul après chaque clip :
+catbox.moe ou vers n'importe quel uploader personnalisé de ShareX. Sélectionne plusieurs clips et partage-les d'un
+coup : les liens arrivent ensemble dans le presse-papiers, les fichiers Discord dix par dix. L'envoi peut se faire tout
+seul après chaque clip :
 tout de suite, à débit limité pendant que tu joues, ou une fois le jeu fermé. Tes jetons et mots de passe restent dans
 le Gestionnaire d'identification de Windows.
 

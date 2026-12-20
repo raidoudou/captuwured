@@ -2,8 +2,17 @@
 // vers… » menu, the badge of a card and the lines of the « Partages » panel.
 
 import type { IconName } from '../lib/Icon.svelte'
-import { formatNumber, intl, t } from '../lib/i18n.svelte'
-import type { Config, MediaItem, ShareDestination, ShareItem, ShareStage, ShareStartResult } from '../lib/types'
+import { formatNumber, intl, t, tn } from '../lib/i18n.svelte'
+import type {
+  Config,
+  MediaItem,
+  ShareBatch,
+  ShareDestination,
+  ShareItem,
+  ShareManyResult,
+  ShareStage,
+  ShareStartResult,
+} from '../lib/types'
 
 type Media = Pick<MediaItem, 'id' | 'kind'>
 
@@ -18,15 +27,89 @@ export const isOpen = (stage: ShareStage) => OPEN_STAGES.includes(stage)
 /// The built-in ShareX uploader, always offered.
 const CATBOX = 'sxcu:catbox.moe'
 
-/// `P` (Shift or not, no other modifier): the media selected alone, clip
-/// or screenshot, to share; else `null`. A key held shares once.
+/// `P` (Shift or not, no other modifier): the media selected, clips or
+/// screenshots, to share (several: together); else `null`. A key held
+/// shares once.
 export function shareShortcut(
   event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey' | 'repeat'>,
   selection: readonly Media[],
-): number | null {
+): number[] | null {
   if (event.repeat) return null
   if (event.key.toLowerCase() !== 'p' || event.ctrlKey || event.altKey || event.metaKey) return null
-  return selection.length === 1 ? selection[0].id : null
+  return selection.length ? selection.map((m) => m.id) : null
+}
+
+/// What « Partager (n) » needs: the core (`shareStartMany`,
+/// `shareAcceptPublic`) and the « fichier public » dialog.
+export interface ShareManyDeps {
+  start: (ids: number[], destination: string | null, publicVideo: boolean | null) => Promise<ShareManyResult>
+  acceptPublic: (name: string) => Promise<void>
+  confirmPublic: (name: string) => Promise<boolean>
+}
+
+/// « Partager (n) »: the media `ids` together, as `requestShare` does for
+/// one (the « fichier public » warning asked once for them all). `null`:
+/// the user declined.
+export async function requestShareMany(
+  ids: number[],
+  destination: string | null,
+  deps: ShareManyDeps,
+  publicVideo: boolean | null = null,
+): Promise<ShareManyResult | null> {
+  const first = await deps.start(ids, destination, publicVideo)
+  if (first.kind !== 'needs_public_ok' || first.name === null) return first
+  if (!(await deps.confirmPublic(first.name))) return null
+  await deps.acceptPublic(first.name)
+  return deps.start(ids, destination, publicVideo)
+}
+
+/// Files of a Discord message (`DISCORD_PER_MESSAGE` of
+/// `src-tauri/src/shares/batch.rs`).
+export const DISCORD_PER_MESSAGE = 10
+
+/// What the library says once a batch is over: its text, and what its
+/// button does (`next`: the next Discord files, `album`: a catbox.moe
+/// album of its links; `null`: no button).
+export function batchNotice(batch: ShareBatch): { text: string; action: 'next' | 'album' | null; label: string | null } {
+  const parts: string[] = []
+  if (!batch.done) {
+    parts.push(t('library.notice.batch_none'))
+  } else if (batch.album_url) {
+    parts.push(t('library.notice.album_copied', { url: batch.album_url }))
+  } else if (batch.links.length) {
+    parts.push(tn('library.notice.batch_links', batch.links.length))
+  } else if (batch.files_copied) {
+    parts.push(
+      batch.files > DISCORD_PER_MESSAGE
+        ? t('library.notice.batch_files_part', {
+            from: formatNumber(Math.max(1, batch.files_copied - DISCORD_PER_MESSAGE + 1)),
+            to: formatNumber(batch.files_copied),
+            total: formatNumber(batch.files),
+          })
+        : tn('library.notice.batch_files', batch.files),
+    )
+  }
+  if (batch.done && batch.failed) parts.push(tn('library.notice.batch_failed', batch.failed))
+  const text = parts.join(' · ')
+  if (batch.files && batch.files_copied < batch.files) {
+    const from = batch.files_copied + 1
+    const to = Math.min(batch.files_copied + DISCORD_PER_MESSAGE, batch.files)
+    return {
+      text,
+      action: 'next',
+      // A single message holds them all: no range to tell.
+      label:
+        batch.files <= DISCORD_PER_MESSAGE
+          ? t('library.notice.batch_copy_files')
+          : t('library.notice.batch_next', {
+              from: formatNumber(from),
+              to: formatNumber(to),
+              total: formatNumber(batch.files),
+            }),
+    }
+  }
+  if (batch.album && !batch.album_url) return { text, action: 'album', label: t('library.notice.album') }
+  return { text, action: null, label: null }
 }
 
 /// The icon of a destination.

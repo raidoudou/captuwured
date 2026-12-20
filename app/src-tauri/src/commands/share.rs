@@ -30,6 +30,7 @@ use tauri::{AppHandle, Manager};
 use super::settings::{config_stale, config_unreadable};
 use super::{CONFIG_CHANGED, Events, blocking, send, titled};
 use crate::i18n::tr;
+use crate::shares::batch::{BatchView, ManyRequest};
 use crate::shares::{
     self, Destination, FIRESHARE_PASSWORD, FIRESHARE_TOKEN, ShareEnv, ShareItem, ShareRequest,
 };
@@ -140,6 +141,42 @@ impl From<ShareRequest> for ShareStartResult {
                 url: None,
                 name: Some(name),
             },
+        }
+    }
+}
+
+/// Answer of `share_start_many`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShareManyResult {
+    /// `queued`: the batch is asked; else what `share_start` would say
+    /// (`needs_public_ok`, `needs_setup`) and nothing is asked.
+    pub kind: StartKind,
+    /// The batch, whose end `share-batch-done` tells.
+    pub batch: Option<u64>,
+    /// How many shares it has.
+    pub count: u32,
+    /// As in [`ShareStartResult`].
+    pub name: Option<String>,
+}
+
+impl From<ManyRequest> for ShareManyResult {
+    fn from(request: ManyRequest) -> ShareManyResult {
+        match request {
+            ManyRequest::Started { batch, count } => ShareManyResult {
+                kind: StartKind::Queued,
+                batch: Some(batch),
+                count,
+                name: None,
+            },
+            ManyRequest::Answer(answer) => {
+                let answer = ShareStartResult::from(answer);
+                ShareManyResult {
+                    kind: answer.kind,
+                    batch: None,
+                    count: 0,
+                    name: answer.name,
+                }
+            }
         }
     }
 }
@@ -490,6 +527,20 @@ pub(crate) fn share_start_impl(
         .shares
         .request(env, id, destination, true, false, public)
         .map(ShareStartResult::from)
+}
+
+/// « Partager (n) » of the library: the media `ids` to `destination`
+/// (`None`: that of the profile of each), by hand, as one batch.
+pub(crate) fn share_start_many_impl(
+    env: &dyn ShareEnv,
+    ids: &[i64],
+    destination: Option<&str>,
+    public: Option<bool>,
+) -> Result<ShareManyResult, String> {
+    env.app_state()
+        .shares
+        .request_many(env, ids, destination, public)
+        .map(ShareManyResult::from)
 }
 
 /// « Partager » of the editor: its export `copy_id`, as it is when it
@@ -1122,6 +1173,35 @@ pub async fn share_start(
 ) -> Result<ShareStartResult, String> {
     blocking(app, move |app| {
         share_start_impl(app, id, destination.as_deref(), public)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn share_start_many(
+    app: AppHandle,
+    ids: Vec<i64>,
+    destination: Option<String>,
+    public: Option<bool>,
+) -> Result<ShareManyResult, String> {
+    blocking(app, move |app| {
+        share_start_many_impl(app, &ids, destination.as_deref(), public)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn share_batch_copy_next(app: AppHandle, batch: u64) -> Result<BatchView, String> {
+    blocking(app, move |app| {
+        app.state::<AppState>().shares.batch_copy_next(app, batch)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn share_batch_album(app: AppHandle, batch: u64) -> Result<String, String> {
+    blocking(app, move |app| {
+        app.state::<AppState>().shares.batch_album(app, batch)
     })
     .await
 }

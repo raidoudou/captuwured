@@ -59,6 +59,8 @@ struct FakeTransport {
     metas: Mutex<Vec<UploadMeta>>,
     /// The token and the password every request was given.
     secrets: Mutex<Vec<String>>,
+    /// Where the uploaders put their files (default: `https://files.example`).
+    sxcu_base: Mutex<Option<String>>,
 }
 
 impl FakeTransport {
@@ -175,8 +177,19 @@ impl Transport for FakeTransport {
         self.body(file, ctl)?;
         match lock(&self.uploads).pop_front() {
             Some(Err(error)) => Err(error),
-            _ => Ok(format!("https://files.example/{}", file_name(file))),
+            _ => Ok(format!(
+                "{}/{}",
+                lock(&self.sxcu_base)
+                    .as_deref()
+                    .unwrap_or("https://files.example"),
+                file_name(file)
+            )),
         }
+    }
+
+    fn catbox_album(&self, files: &[String], title: &str) -> Result<String, UploadError> {
+        self.note(format!("album {} {title}", files.join(" ")));
+        Ok("https://catbox.moe/c/album1".into())
     }
 }
 
@@ -2554,4 +2567,188 @@ fn a_png_is_decoded_for_the_clipboard_and_made_a_jpeg() {
         png_to_jpeg(&png, &jpeg).unwrap_err(),
         "This image is too large."
     );
+}
+
+// Shares asked together.
+
+/// The ids of the media `names`.
+fn ids(app: &TestEnv, names: &[&str]) -> Vec<i64> {
+    names.iter().map(|name| app.media(name).id).collect()
+}
+
+/// Waits for the end of a batch and returns what it told.
+fn batch_done(app: &TestEnv) -> Value {
+    wait_until("the batch ends", || {
+        !app.events.payloads(batch::BATCH_DONE).is_empty()
+    });
+    wait_until("the queue settles", || app.queue().idle());
+    app.events.payloads(batch::BATCH_DONE).remove(0)
+}
+
+#[test]
+fn shares_asked_together_copy_their_links_together() {
+    let app = app();
+    *lock(&app.transport.sxcu_base) = Some("https://files.catbox.moe".into());
+    start(&app);
+    let media = ids(&app, &["a.mp4", "b.mp4", "shot.png", "a.mp4"]);
+    let asked = app
+        .queue()
+        .request_many(&**app, &media, Some("sxcu:catbox.moe"), None)
+        .unwrap();
+    let batch::ManyRequest::Started { batch, count } = asked else {
+        panic!("not started: {asked:?}");
+    };
+    assert_eq!(count, 3, "each media once");
+    let done = batch_done(&app);
+    assert_eq!(done["batch"], batch);
+    assert_eq!(done["done"], 3);
+    assert_eq!(done["failed"], 0);
+    assert_eq!(done["album"], true);
+    let links = [
+        "https://files.catbox.moe/a.mp4",
+        "https://files.catbox.moe/b.mp4",
+        "https://files.catbox.moe/shot.png",
+    ];
+    assert_eq!(done["links"], serde_json::json!(links));
+    // Once, all together, in the order of the selection.
+    assert_eq!(app.clipboard(), [Clip::Text(links.join("\r\n"))]);
+    let toasts = app.toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert_eq!(toasts[0].body, "3 links copied, one per line");
+
+    // The album, once: asked again, the same link.
+    let album = app.queue().batch_album(&**app, batch).unwrap();
+    assert_eq!(album, "https://catbox.moe/c/album1");
+    assert_eq!(app.queue().batch_album(&**app, batch).unwrap(), album);
+    assert_eq!(app.count("album a.mp4 b.mp4 shot.png"), 1);
+    assert_eq!(app.clipboard().last(), Some(&Clip::Text(album)));
+
+    // Asked again: done already, told together again, nothing sent.
+    let again = app
+        .queue()
+        .request_many(&**app, &media, Some("sxcu:catbox.moe"), None)
+        .unwrap();
+    assert!(matches!(
+        again,
+        batch::ManyRequest::Started { count: 3, .. }
+    ));
+    wait_until("the second batch ends", || {
+        app.events.payloads(batch::BATCH_DONE).len() == 2
+    });
+    assert_eq!(app.count("sxcu"), 3);
+    assert_eq!(
+        app.clipboard().last(),
+        Some(&Clip::Text(links.join("\r\n")))
+    );
+}
+
+#[test]
+fn a_batch_to_a_host_not_accepted_asks_nothing() {
+    let app = app();
+    lock(&app.config).share.public_ok.clear();
+    start(&app);
+    let media = ids(&app, &["a.mp4", "b.mp4"]);
+    let asked = app
+        .queue()
+        .request_many(&**app, &media, Some("sxcu:catbox.moe"), None)
+        .unwrap();
+    assert_eq!(
+        asked,
+        batch::ManyRequest::Answer(ShareRequest::NeedsPublicOk("catbox.moe".into()))
+    );
+    let shares = app
+        .state
+        .with_library(|library| library.recent_shares(10))
+        .unwrap()
+        .unwrap();
+    assert!(shares.is_empty(), "{shares:?}");
+}
+
+#[test]
+fn a_failure_in_a_batch_is_told_with_the_others() {
+    let app = app();
+    start(&app);
+    lock(&app.transport.uploads).push_back(Err(permanent("nope")));
+    let media = ids(&app, &["a.mp4", "b.mp4"]);
+    app.queue()
+        .request_many(&**app, &media, Some("sxcu:catbox.moe"), None)
+        .unwrap();
+    let done = batch_done(&app);
+    assert_eq!(done["done"], 1);
+    assert_eq!(done["failed"], 1);
+    assert_eq!(done["album"], false, "one link only");
+    let toasts = app.toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert_eq!(
+        toasts[0].body,
+        "1 link copied · 1 share failed (see Shares)"
+    );
+}
+
+#[test]
+fn a_batch_for_discord_copies_its_files_together() {
+    let app = app();
+    start(&app);
+    let media = ids(&app, &["a.mp4", "shot.png", "b.mp4"]);
+    app.queue()
+        .request_many(&**app, &media, Some("discord"), None)
+        .unwrap();
+    let done = batch_done(&app);
+    assert_eq!(done["files"], 3);
+    assert_eq!(done["files_copied"], 3);
+    assert_eq!(done["links"], serde_json::json!([]));
+    let clipboard = app.clipboard();
+    assert_eq!(clipboard.len(), 1, "{clipboard:?}");
+    let Clip::Files(files) = &clipboard[0] else {
+        panic!("not files: {clipboard:?}");
+    };
+    let names: Vec<String> = files.iter().map(|f| file_name(f)).collect();
+    assert_eq!(names.len(), 3);
+    assert!(
+        names[0].starts_with('a') && names[0].ends_with(".mp4"),
+        "{names:?}"
+    );
+    assert_eq!(names[1], "shot.png", "a screenshot that fits: itself");
+    let toasts = app.toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert_eq!(
+        toasts[0].body,
+        "3 files copied — paste them in Discord (Ctrl+V)"
+    );
+
+    // « Copier les suivants » after the last: the first ones again.
+    let batch = done["batch"].as_u64().unwrap();
+    let view = app.queue().batch_copy_next(&**app, batch).unwrap();
+    assert_eq!(view.files_copied, 3);
+    assert_eq!(app.clipboard().len(), 2);
+    assert!(app.queue().batch_album(&**app, batch).is_err());
+}
+
+#[test]
+fn discord_files_go_ten_at_a_time() {
+    let app = app();
+    let temp = tempfile::tempdir().unwrap();
+    let files: Vec<PathBuf> = (0..23)
+        .map(|n| {
+            let file = temp.path().join(format!("{n}.png"));
+            std::fs::write(&file, b"x").unwrap();
+            file
+        })
+        .collect();
+    assert_eq!(batch::copy_files(&**app, &files, 0), Ok(10));
+    assert_eq!(batch::copy_files(&**app, &files, 10), Ok(10));
+    std::fs::remove_file(&files[21]).unwrap();
+    assert_eq!(
+        batch::copy_files(&**app, &files, 20),
+        Ok(3),
+        "a file gone still counts"
+    );
+    let clipboard = app.clipboard();
+    assert_eq!(clipboard[0], Clip::Files(files[..10].to_vec()));
+    assert_eq!(clipboard[1], Clip::Files(files[10..20].to_vec()));
+    assert_eq!(
+        clipboard[2],
+        Clip::Files(vec![files[20].clone(), files[22].clone()])
+    );
+    assert!(batch::copy_files(&**app, &files[21..22], 0).is_err());
 }

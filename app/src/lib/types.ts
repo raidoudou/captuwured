@@ -786,6 +786,33 @@ export interface ShareStartResult {
   name: string | null
 }
 
+/// `ShareManyResult`: what « Partager (n) » did. `queued`: one share per
+/// media, as the batch `batch`, whose end comes as `onShareBatchDone`;
+/// `needs_public_ok` and `needs_setup`: nothing asked, as for one media.
+export interface ShareManyResult {
+  kind: 'queued' | 'needs_public_ok' | 'needs_setup'
+  batch: number | null
+  /// How many shares it has.
+  count: number
+  name: string | null
+}
+
+/// `BatchView`: a batch of shares over (`share-batch-done`).
+export interface ShareBatch {
+  batch: number
+  done: number
+  /// Failed, cancelled or not asked.
+  failed: number
+  /// In the order of the selection; on the clipboard, one per line.
+  links: string[]
+  /// Files ready for Discord, and how many were copied so far (10 at a time).
+  files: number
+  files_copied: number
+  /// Every link is a catbox.moe file: they can make an album.
+  album: boolean
+  album_url: string | null
+}
+
 /// `DestinationView`: a destination of the share menu.
 export interface ShareDestination {
   /// `fireshare`, `discord` or `sxcu:<name>`.

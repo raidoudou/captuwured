@@ -688,6 +688,24 @@ part est une copie, ou le fichier lu tel quel.
   « Partagé ». Un média déjà partagé vers une destination n'est jamais renvoyé : le lien est recopié (pour Discord, la
   copie est remise dans le presse-papier). Un partage échoué ou annulé se relance.
 
+### Partager plusieurs médias d'un coup
+
+Sélectionnez plusieurs clips ou screenshots (Ctrl+clic, Maj+clic, Ctrl+A), puis « Partager (n) » ou « Partager
+vers… » dans le menu, ou `P`. Chaque média a son propre partage dans la file, comme s'il était partagé seul, mais vous
+n'êtes prévenu qu'une fois, quand le dernier est terminé :
+
+- les liens sont copiés ensemble, un par ligne, dans l'ordre de la sélection ;
+- pour Discord, les fichiers sont mis ensemble dans le presse-papier, 10 au plus (ce que prend un message Discord) :
+  collez-les dans un seul message. Au-delà de 10, la bibliothèque propose « Copier les fichiers 11 à 20 sur n » pour
+  les suivants ;
+- une seule notification dit combien sont passés et combien ont échoué (le détail est dans le panneau « Partages »).
+
+L'avertissement « fichier public » d'un hébergeur ShareX n'est demandé qu'une fois pour toute la sélection.
+
+Quand tous les liens sont des liens catbox.moe, la bibliothèque propose « Créer un album catbox.moe » : un seul lien
+pour tous les fichiers. L'album est anonyme : personne, pas même vous, ne pourra le modifier ni le supprimer ensuite ;
+l'app demande avant de le créer.
+
 La copie envoyée (Fireshare, `.sxcu`) est un MP4 H.264 faststart : 1080 de haut au plus (format d'image gardé), 60 fps
 au plus, environ 12 Mbit/s en 1080p60 (4 Mbit/s au moins), une piste AAC. Le son est le Mix ; sans Mix, la piste
 « Jeu + Voix + Micro », sinon la piste Jeu, sinon pas de son. Elle est fabriquée dans la file des exports, en

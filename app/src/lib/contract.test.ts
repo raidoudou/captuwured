@@ -38,6 +38,8 @@ import shareEvent from './fixtures/share_event.json'
 import shareItem from './fixtures/share_item.json'
 import shareSettings from './fixtures/share_settings.json'
 import shareStartFixture from './fixtures/share_start.json'
+import shareStartManyFixture from './fixtures/share_start_many.json'
+import shareBatchFixture from './fixtures/share_batch.json'
 import sxcuPreviewFixture from './fixtures/sxcu_preview.json'
 import { MOCK_MEDIA_COUNT } from './mock'
 import type {
@@ -88,8 +90,10 @@ import type {
   LibraryRescan,
   RunningProgram,
   SettingsView,
+  ShareBatch,
   ShareConfig,
   ShareItem,
+  ShareManyResult,
   ShareSettingsView,
   ShareStartResult,
   ShareStage,
@@ -146,6 +150,8 @@ const fixtures = {
   shareEvent: shareEvent satisfies Loose<ShareItem>,
   shareSettings: shareSettings satisfies Loose<ShareSettingsView>,
   shareStart: shareStartFixture satisfies Loose<ShareStartResult>,
+  shareStartMany: shareStartManyFixture satisfies Loose<ShareManyResult>,
+  shareBatch: shareBatchFixture satisfies Loose<ShareBatch>,
   sxcuPreview: sxcuPreviewFixture satisfies Loose<SxcuPreview>,
 }
 
@@ -456,6 +462,23 @@ describe('fixtures of the shares', () => {
   it('« Partager » refused until the public warning of a ShareX host is accepted', () => {
     expectKeys<ShareStartResult>(fixtures.shareStart, { kind: true, share_id: true, url: true, name: true })
     expect(fixtures.shareStart).toEqual({ kind: 'needs_public_ok', share_id: null, url: null, name: 'catbox.moe' })
+  })
+
+  it('« Partager (n) »: a batch, and its end', () => {
+    expectKeys<ShareManyResult>(fixtures.shareStartMany, { kind: true, batch: true, count: true, name: true })
+    expect(fixtures.shareStartMany).toEqual({ kind: 'queued', batch: 4, count: 3, name: null })
+    expectKeys<ShareBatch>(fixtures.shareBatch, {
+      batch: true,
+      done: true,
+      failed: true,
+      links: true,
+      files: true,
+      files_copied: true,
+      album: true,
+      album_url: true,
+    })
+    expect(fixtures.shareBatch.batch).toBe(fixtures.shareStartMany.batch)
+    expect(fixtures.shareBatch.links.every((l) => l.startsWith('https://files.catbox.moe/'))).toBe(true)
   })
 
   it('the « Partage » section of the settings, without a secret value', () => {
@@ -938,6 +961,23 @@ describe('outside Tauri, the fake backend answers', () => {
     expect(await api.sharesClear('history')).toEqual([])
     unlistenCleared()
     expect(cleared.map((ids) => [...ids].sort())).toEqual([dead.sort(), removed].filter((ids) => ids.length))
+  })
+
+  it('to « Partager (n) »', async () => {
+    const items = await api.libraryList()
+    // « Partager (n) »: one batch, its end told once its shares are over.
+    const pair = items.filter((i) => i.upload_status === 'none' && i.kind === 'clip').slice(0, 2)
+    const ended = new Promise<ShareBatch>((resolve) => void api.onShareBatchDone(resolve))
+    const many = await api.shareStartMany(
+      pair.map((i) => i.id),
+      'sxcu:catbox.moe',
+    )
+    expect(many).toMatchObject({ kind: 'queued', count: 2 })
+    const ending = await ended
+    expect(ending).toMatchObject({ batch: many.batch, done: 2, failed: 0, album: true })
+    expect(await api.shareBatchAlbum(ending.batch)).toMatch(/^https:\/\/catbox\.moe\/c\//)
+    await expect(api.shareBatchCopyNext(ending.batch)).rejects.toBe('This group of shares has no files for Discord')
+    await expect(api.shareBatchAlbum(-1)).rejects.toBe('This group of shares is no longer known: share it again')
   })
 
   it('with the errors of the core', async () => {

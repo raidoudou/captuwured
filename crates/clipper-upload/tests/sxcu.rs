@@ -15,8 +15,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use clipper_upload::sxcu::{
-    LinkRule, SxcuBody, SxcuError, Uploader, catbox, extract_link, fill_secrets, parse_sxcu,
-    split_secrets, to_sxcu, upload,
+    LinkRule, SxcuBody, SxcuError, Uploader, catbox, catbox_album, catbox_file, extract_link,
+    fill_secrets, parse_sxcu, split_secrets, to_sxcu, upload,
 };
 use clipper_upload::{Control, Http, Problem, Throttle, UploadError};
 use multipart::{field, fields, text};
@@ -422,6 +422,43 @@ fn a_file_over_the_known_limit_is_refused_before_sending() {
     let link = with_ctl(|ctl| upload(&u, &http(), &path, ctl)).unwrap();
     assert_eq!(link, "https://x.example/f");
     assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn catbox_links_give_their_file_names() {
+    assert_eq!(
+        catbox_file("https://files.catbox.moe/ab12cd.mp4"),
+        Some("ab12cd.mp4")
+    );
+    assert_eq!(catbox_file("https://files.catbox.moe/"), None);
+    assert_eq!(catbox_file("https://files.catbox.moe/a b.mp4"), None);
+    assert_eq!(catbox_file("https://files.catbox.moe/a/b.mp4"), None);
+    assert_eq!(catbox_file("https://files.catbox.moe/.."), None);
+    assert_eq!(catbox_file("https://litter.catbox.moe/ab12cd.mp4"), None);
+    assert_eq!(catbox_file("https://example.com/ab12cd.mp4"), None);
+}
+
+#[test]
+fn a_catbox_album_is_made_of_file_names() {
+    let server = Server::start(vec![Reply::new(200).body("https://catbox.moe/c/xyz789\n")]);
+    let url = format!("{}/user/api.php", server.url());
+    let files = ["a1.mp4".to_owned(), "b2.png".to_owned()];
+    let link = with_ctl(|ctl| catbox_album(&http(), &url, &files, "My clips", ctl)).unwrap();
+    assert_eq!(link, "https://catbox.moe/c/xyz789");
+    let request = &server.requests()[0];
+    assert_eq!(request.method, "POST");
+    let f = fields(request);
+    assert_eq!(text(&f, "reqtype").as_deref(), Some("createalbum"));
+    assert_eq!(text(&f, "userhash").as_deref(), Some(""));
+    assert_eq!(text(&f, "title").as_deref(), Some("My clips"));
+    assert_eq!(text(&f, "files").as_deref(), Some("a1.mp4 b2.png"));
+
+    // An answer that is no link is an error that shows it.
+    let server = Server::start(vec![Reply::new(200).body("No files given.")]);
+    let url = format!("{}/user/api.php", server.url());
+    let error = with_ctl(|ctl| catbox_album(&http(), &url, &files, "x", ctl)).unwrap_err();
+    assert!(!error.is_transient());
+    assert!(error.to_string().contains("No files given."), "{error}");
 }
 
 #[test]

@@ -69,6 +69,8 @@ import type {
   ShareDestination,
   ShareItem,
   ShareSettingsView,
+  ShareBatch,
+  ShareManyResult,
   ShareStartResult,
   ShownToast,
   SxcuPreview,
@@ -432,6 +434,16 @@ export const onToastPassive = (callback: (passive: boolean) => void) => on<boole
 /// `onShareChanged`.
 export const shareStart = (id: number, destination: string | null = null, publicVideo: boolean | null = null) =>
   call<ShareStartResult>('share_start', { id, destination, public: publicVideo })
+/// « Partager (n) »: the media `ids` to `destination` (`null`: that of the
+/// profile of each), by hand, as one batch: its end comes as
+/// `onShareBatchDone`, its links (or its Discord files) on the clipboard.
+export const shareStartMany = (ids: number[], destination: string | null = null, publicVideo: boolean | null = null) =>
+  call<ShareManyResult>('share_start_many', { ids, destination, public: publicVideo })
+/// « Copier les suivants »: the next 10 Discord files of the batch `batch`.
+export const shareBatchCopyNext = (batch: number) => call<ShareBatch>('share_batch_copy_next', { batch })
+/// « Créer un album »: an anonymous catbox.moe album of the links of the
+/// batch `batch`, put on the clipboard and returned.
+export const shareBatchAlbum = (batch: number) => call<string>('share_batch_album', { batch })
 /// « Partager » of the editor: its export `copyId` (`ExportEvent.copy_id`),
 /// as it is when it fits, to the destination of its profile.
 export const editorShare = (copyId: number) => call<ShareStartResult>('editor_share', { copyId })
@@ -515,6 +527,8 @@ export const onLibrarySelect = (callback: (select: LibrarySelect) => void) =>
   on<LibrarySelect>('library-select', callback)
 /// A share changed (asked, progress, stage, done…).
 export const onShareChanged = (callback: (item: ShareItem) => void) => on<ShareItem>('share-changed', callback)
+/// A batch of shares is over (« Partager (n) »).
+export const onShareBatchDone = (callback: (batch: ShareBatch) => void) => on<ShareBatch>('share-batch-done', callback)
 /// The add-ons installed or their updates changed (the badge).
 export const onAddonsChanged = (callback: (view: InstalledView) => void) =>
   on<InstalledView>('addons-changed', callback)

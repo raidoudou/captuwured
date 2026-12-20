@@ -14,11 +14,12 @@ export function editTarget(selection: readonly Media[]): number | null {
 }
 
 /// The actions of the selection, in the order of the menu: one media is
-/// opened, edited, shared, renamed and exported in another picture format
-/// (a screenshot only); any are given to a game, revealed and deleted.
+/// opened, edited, renamed and exported in another picture format (a
+/// screenshot only); any are shared (together), given to a game, revealed
+/// and deleted.
 export function actionsFor(selection: readonly Media[]): Action[] {
   if (!selection.length) return []
-  if (selection.length > 1) return ['assign', 'reveal', 'delete']
+  if (selection.length > 1) return ['share', 'assign', 'reveal', 'delete']
   const edit: Action[] = editTarget(selection) !== null ? ['edit'] : []
   const exportAs: Action[] = selection[0].kind === 'screenshot' ? ['export'] : []
   return ['open', ...edit, 'share', 'rename', 'assign', 'reveal', ...exportAs, 'delete']

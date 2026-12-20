@@ -166,6 +166,61 @@ pub fn catbox() -> Uploader {
     }
 }
 
+/// Most files of a catbox.moe album: "Max 500 files per album" (catbox.moe
+/// tools page, `createalbum`).
+pub const CATBOX_ALBUM_MAX: usize = 500;
+
+/// The catbox.moe file name of `link` (`https://files.catbox.moe/ab12cd.mp4`
+/// gives `ab12cd.mp4`), when it is a link of catbox.moe.
+pub fn catbox_file(link: &str) -> Option<&str> {
+    let name = link.strip_prefix("https://files.catbox.moe/")?;
+    let valid = !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-');
+    valid.then_some(name)
+}
+
+/// Makes an anonymous catbox.moe album of `files` (catbox.moe file names,
+/// [`catbox_file`]) titled `title`, with the API at `url` (that of
+/// [`catbox`]), and returns its link. Anonymous: it can never be changed
+/// nor deleted afterwards.
+pub fn catbox_album(
+    http: &Http,
+    url: &str,
+    files: &[String],
+    title: &str,
+    ctl: &mut Control,
+) -> Result<String, UploadError> {
+    let catbox = catbox();
+    let text = |name: &str, value: String| Part {
+        name: name.to_owned(),
+        value: PartValue::Text(value),
+    };
+    let parts = [
+        text("reqtype", "createalbum".to_owned()),
+        text("userhash", String::new()),
+        text("title", title.to_owned()),
+        text("desc", String::new()),
+        text("files", files.join(" ")),
+    ];
+    let response = http.multipart(&catbox.method, url, &[], &parts, ctl)?;
+    if let Some(error) = classify(
+        response.status,
+        response.header("retry-after"),
+        &response.body,
+    ) {
+        return Err(error);
+    }
+    extract_link(&LinkRule::Body, &response.body).ok_or_else(|| {
+        UploadError::Permanent(Problem::NoLink {
+            uploader: catbox.name.clone(),
+            status: http_status(response.status, &response.body),
+        })
+    })
+}
+
 /// Why a `.sxcu` is refused, or an uploader cannot be filled; the app
 /// tells the user. The keys, values and names it carries are shown as
 /// they are (never a secret: a value is never named, only its key).

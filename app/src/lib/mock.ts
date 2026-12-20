@@ -71,8 +71,10 @@ import type {
   RunningProgram,
   SettingsView,
   ShareConfig,
+  ShareBatch,
   ShareDestination,
   ShareItem,
+  ShareManyResult,
   ShareSettingsView,
   ShareStage,
   ShareStartResult,
@@ -1120,6 +1122,43 @@ const commands: Record<string, (args: Args) => unknown> = {
   share_start: (args): ShareStartResult =>
     startShare(mediaById(args.id), (args.destination as string | null) ?? null, (args.public as boolean | null) ?? null),
   editor_share: (args): ShareStartResult => startShare(mediaById(args.copyId), null, null),
+  share_start_many: (args): ShareManyResult => {
+    const ids = [...new Set(args.ids as number[])]
+    const destination = (args.destination as string | null) ?? null
+    const publicVideo = (args.public as boolean | null) ?? null
+    const items = ids.map(mediaById)
+    const shareIds: number[] = []
+    for (const item of items) {
+      const started = startShare(item, destination, publicVideo)
+      // As the app: checked before anything is asked (here the first one
+      // tells, the others would say the same).
+      if (started.kind === 'needs_public_ok' || started.kind === 'needs_setup') {
+        return { kind: started.kind, batch: null, count: 0, name: started.name }
+      }
+      const id =
+        started.share_id ??
+        shares.find((s) => s.media_id === item.id && s.stage === 'done' && (destination === null || s.destination === destination))?.id
+      if (id !== undefined) shareIds.push(id)
+    }
+    const batch = ++lastBatch
+    watchBatch(batch, shareIds)
+    return { kind: 'queued', batch, count: shareIds.length, name: null }
+  },
+  share_batch_copy_next: (args): ShareBatch => {
+    const batch = batches.get(args.batch as number)
+    if (!batch) throw 'This group of shares is no longer known: share it again'
+    if (!batch.files) throw 'This group of shares has no files for Discord'
+    const from = batch.files_copied >= batch.files ? 0 : batch.files_copied
+    batch.files_copied = Math.min(from + 10, batch.files)
+    return { ...batch }
+  },
+  share_batch_album: (args): string => {
+    const batch = batches.get(args.batch as number)
+    if (!batch) throw 'This group of shares is no longer known: share it again'
+    if (!batch.album) throw "These links can't make a catbox.moe album"
+    batch.album_url ??= `https://catbox.moe/c/mock${batch.batch}`
+    return batch.album_url
+  },
   share_cancel: (args) => {
     const share = shares.find((s) => s.id === args.shareId)
     if (!share || !OPEN_STAGES.includes(share.stage)) return
@@ -1480,6 +1519,34 @@ const uploaderSecrets = new Set(
 )
 /// The last run of each share started.
 const runs = new Map<number, number>()
+/// The batches over (« Partager (n) »), by id.
+const batches = new Map<number, ShareBatch>()
+let lastBatch = 0
+
+/// Tells the end of the batch `batch` (`share-batch-done`) once its shares
+/// `ids` are all over, as the app does.
+function watchBatch(batch: number, ids: number[]): void {
+  const timer = setInterval(() => {
+    const list = ids.flatMap((id) => shares.find((s) => s.id === id) ?? [])
+    if (list.some((s) => OPEN_STAGES.includes(s.stage))) return
+    clearInterval(timer)
+    const done = list.filter((s) => s.stage === 'done')
+    const links = done.flatMap((s) => (s.destination === 'discord' || !s.url ? [] : [s.url]))
+    const files = links.length ? 0 : done.filter((s) => s.destination === 'discord').length
+    const view: ShareBatch = {
+      batch,
+      done: done.length,
+      failed: ids.length - done.length,
+      links,
+      files: done.filter((s) => s.destination === 'discord').length,
+      files_copied: Math.min(files, 10),
+      album: links.length >= 2 && links.every((l) => l.startsWith('https://files.catbox.moe/')),
+      album_url: null,
+    }
+    batches.set(batch, view)
+    emit('share-batch-done', view)
+  }, 100)
+}
 
 function mediaById(id: unknown): MediaItem {
   const item = media.find((m) => m.id === id)
@@ -1552,7 +1619,12 @@ function runShare(share: ShareItem): void {
         updateShare(share, { stage, progress: step / count })
       }
     }
-    const url = share.destination === 'discord' ? null : `https://clips.example.com/w/${share.media_id}`
+    const url =
+      share.destination === 'discord'
+        ? null
+        : share.destination === 'sxcu:catbox.moe'
+          ? `https://files.catbox.moe/mock${share.media_id}.${share.media_name.split('.').pop()}`
+          : `https://clips.example.com/w/${share.media_id}`
     updateShare(share, { stage: 'done', progress: 1, url })
     const item = media.find((m) => m.id === share.media_id)
     if (item && url) {

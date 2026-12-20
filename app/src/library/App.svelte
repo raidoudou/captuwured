@@ -23,16 +23,20 @@
     onLibrarySelect,
     onMoveDone,
     onMoveProgress,
+    onShareBatchDone,
     onShareChanged,
     onSharesCleared,
     openPage,
     settingsGet,
     shareAcceptPublic,
+    shareBatchAlbum,
+    shareBatchCopyNext,
     shareCancel,
     shareCopyLink,
     shareDestinations,
     shareRetry,
     shareStart,
+    shareStartMany,
     sharesClear,
     sharesList,
     type Unlisten,
@@ -62,6 +66,7 @@
     MediaItem,
     MediaKind,
     MoveProgress,
+    ShareBatch,
     ShareItem,
   } from '../lib/types'
   import { actionsFor, editShortcut, editTarget, type Action } from './actions'
@@ -70,6 +75,7 @@
   import SharesPanel from './SharesPanel.svelte'
   import {
     badgeFor,
+    batchNotice,
     clearShares,
     defaultDestination,
     destinationIcon,
@@ -78,6 +84,7 @@
     mergeShare,
     removeShares,
     requestShare,
+    requestShareMany,
     setupNotice,
     shareShortcut,
   } from './share'
@@ -196,7 +203,16 @@
   let shares = $state.raw<ShareItem[]>([])
   let panelOpen = $state(false)
   let openShares = $derived(shares.filter((s) => isOpen(s.stage)).length)
-  let confirming = $state<{ name: string; answer: (yes: boolean) => void } | null>(null)
+  let confirming = $state<{
+    name: string
+    /// For several files, or the album: its own title, button and note.
+    title?: string
+    confirmLabel?: string
+    note?: string
+    answer: (yes: boolean) => void
+  } | null>(null)
+  /// The last batch of shares over (« Partager (n) »): its notice.
+  let batch = $state<ShareBatch | null>(null)
   /// Computed when shown, so it follows a change of language.
   let shareInfo = $state<(() => string) | null>(null)
   /// The last copy « Exporter en… » wrote (not indexed: « Ouvrir le
@@ -415,6 +431,7 @@
       onMoveProgress((progress) => (moving = progress)),
       onMoveDone(() => (moving = null)),
       onShareChanged((item) => (shares = mergeShare(shares, item, SHARES_SHOWN))),
+      onShareBatchDone((view) => (batch = view)),
       onSharesCleared((ids) => (shares = removeShares(shares, ids))),
     ]
     // « Afficher dans la bibliothèque »: listened to before asking what was
@@ -603,11 +620,16 @@
 
   // Sharing.
 
-  /// The « fichier public » dialog: answered once (`true`: share).
-  function confirmPublic(name: string): Promise<boolean> {
+  /// The « fichier public » dialog: answered once (`true`: share). `extra`:
+  /// its own title, button and note (several files, the album).
+  function confirmPublic(
+    name: string,
+    extra: { title?: string; confirmLabel?: string; note?: string } = {},
+  ): Promise<boolean> {
     return new Promise((resolve) => {
       confirming = {
         name,
+        ...extra,
         answer: (yes) => {
           if (!confirming) return
           confirming = null
@@ -648,6 +670,53 @@
     })
   }
 
+  /// « Partager (n) »: the media `ids` together, to `destination` (`null`:
+  /// that of the profile of each). Their end comes as `onShareBatchDone`.
+  async function startShareMany(ids: number[], destination: string | null, publicVideo: boolean | null = null) {
+    if (ids.length === 1) return startShare(ids[0], destination, publicVideo)
+    shareInfo = null
+    batch = null
+    await attempt(async () => {
+      const result = await requestShareMany(
+        ids,
+        destination,
+        {
+          start: shareStartMany,
+          acceptPublic: shareAcceptPublic,
+          confirmPublic: (name) =>
+            confirmPublic(name, { title: tn('library.public.title_many', ids.length, { name }) }),
+        },
+        publicVideo,
+      )
+      if (result?.kind === 'queued') {
+        panelOpen = true
+      } else if (result?.kind === 'needs_setup') {
+        const name = result.name
+        shareInfo = () => setupNotice(name)
+        await goToSettings()
+      }
+    })
+  }
+
+  /// The button of the notice of the last batch: its next Discord files,
+  /// or its catbox.moe album (asked first: it can never be deleted).
+  async function batchAction(view: ShareBatch, action: 'next' | 'album') {
+    await attempt(async () => {
+      if (action === 'next') {
+        batch = await shareBatchCopyNext(view.batch)
+        return
+      }
+      const yes = await confirmPublic('catbox.moe', {
+        title: t('library.album.title', { count: formatNumber(view.links.length) }),
+        confirmLabel: t('library.album.confirm'),
+        note: t('library.album.note'),
+      })
+      if (!yes) return
+      const url = await shareBatchAlbum(view.batch)
+      batch = { ...view, album_url: url }
+    })
+  }
+
   async function copyLink(id: number) {
     shareInfo = null
     await attempt(async () => {
@@ -662,10 +731,11 @@
   const hasLink = (item: MediaItem) =>
     Boolean(item.share_url) || shares.some((s) => s.media_id === item.id && s.stage === 'done' && s.url)
 
-  /// The entries of « Partager vers… » once the destinations are read.
-  async function fillShareMenu(item: MediaItem, entry: NonNullable<MenuEntry>) {
+  /// The entries of « Partager vers… » once the destinations are read, for
+  /// the media `ids` (one: checked where it is shared already).
+  async function fillShareMenu(ids: number[], entry: NonNullable<MenuEntry>) {
     try {
-      const list = await shareDestinations(item.id)
+      const list = await shareDestinations(ids.length === 1 ? ids[0] : null)
       entry.submenu = [
         ...menuFor(list, defaultDestination(config), config?.profile.fireshare_public ?? false).map(
           (d): MenuEntry => ({
@@ -673,7 +743,7 @@
             icon: destinationIcon(d.id),
             hint: d.hint ?? undefined,
             checked: d.done,
-            run: () => void startShare(item.id, d.id, d.public),
+            run: () => void startShareMany(ids, d.id, d.public),
           }),
         ),
         null,
@@ -692,13 +762,26 @@
     const entry: Record<Action, MenuEntry[]> = {
       open: [{ label: t('library.action.open'), icon: 'open', shortcut: t('common.key.enter'), run: () => open(item) }],
       edit: [{ label: t('library.action.edit'), icon: 'scissors', shortcut: 'E', run: () => edit(item.id) }],
-      share: [
-        null,
-        { label: t('library.action.share'), icon: 'share', shortcut: 'P', run: () => shareDefault(item) },
-        shareTo,
-        ...(hasLink(item) ? [{ label: t('library.action.copy_link'), icon: 'link', run: () => void copyLink(item.id) } as const] : []),
-        null,
-      ],
+      share:
+        targets.length > 1
+          ? [
+              null,
+              {
+                label: tn('library.action.share_many', targets.length),
+                icon: 'share',
+                shortcut: 'P',
+                run: () => void startShareMany(targets, null),
+              },
+              shareTo,
+              null,
+            ]
+          : [
+              null,
+              { label: t('library.action.share'), icon: 'share', shortcut: 'P', run: () => shareDefault(item) },
+              shareTo,
+              ...(hasLink(item) ? [{ label: t('library.action.copy_link'), icon: 'link', run: () => void copyLink(item.id) } as const] : []),
+              null,
+            ],
       rename: [{ label: t('library.action.rename'), icon: 'rename', shortcut: 'F2', run: () => (renaming = item) }],
       assign: [{ label: t('library.action.assign'), icon: 'game', run: () => (assigning = targets) }],
       reveal: [{ label: t('library.action.reveal'), icon: 'folder', run: () => reveal(item) }],
@@ -722,7 +805,7 @@
     menu = { x, y, entries: actions.flatMap((action) => entry[action]) }
     // Through the state of the menu, so that the submenu shows once read.
     const proxied = menu.entries.find((e) => e?.submenu === null)
-    if (proxied) void fillShareMenu(item, proxied)
+    if (proxied) void fillShareMenu(targets, proxied)
   }
 
   async function closeMenu() {
@@ -762,8 +845,8 @@
       void edit(toEdit)
     } else if (toShare !== null) {
       event.preventDefault()
-      focused = toShare
-      shareDefault(selection[0])
+      if (toShare.length === 1) focused = toShare[0]
+      void startShareMany(toShare, null)
     } else if (event.key === 'Escape' && panelOpen) {
       panelOpen = false
     } else if (event.key === 'F2' && selection.length === 1) {
@@ -814,6 +897,20 @@
         dismiss: () => (kept = []),
       })
     if (shareInfo) list.push({ key: 'share', tone: 'info', text: shareInfo(), dismiss: () => (shareInfo = null) })
+    if (batch) {
+      const view = batch
+      const notice = batchNotice(view)
+      list.push({
+        key: 'batch',
+        tone: view.done ? 'info' : 'danger',
+        text: notice.text,
+        action:
+          notice.action && notice.label
+            ? { label: notice.label, run: () => void batchAction(view, notice.action!) }
+            : undefined,
+        dismiss: () => (batch = null),
+      })
+    }
     if (exported) {
       const path = exported
       list.push({
@@ -1005,9 +1102,12 @@
   />
 {/if}
 {#if confirming}
-  {@const { name, answer } = confirming}
+  {@const { name, title, confirmLabel, note, answer } = confirming}
   <ConfirmPublic
     {name}
+    {title}
+    {confirmLabel}
+    {note}
     onconfirm={() => answer(true)}
     onclose={() => {
       answer(false)

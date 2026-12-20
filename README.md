@@ -70,7 +70,8 @@ screen size, export to PNG, JPEG or WebP.
 
 "Copy for Discord" makes a copy that fits Discord's upload limit (20 MiB, or more if you have Nitro) and
 puts it on the clipboard, ready for `Ctrl+V`. You can also send to your own Fireshare server, to
-catbox.moe, or to any ShareX custom uploader. Uploads can run on their own after each clip, either right away,
+catbox.moe, or to any ShareX custom uploader. Select several clips and share them in one go: the links land on
+the clipboard together, Discord files ten at a time. Uploads can run on their own after each clip, either right away,
 at a capped rate while you play, or once the game is closed. Your tokens and passwords stay in the Windows Credential
 Manager.
 

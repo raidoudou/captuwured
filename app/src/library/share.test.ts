@@ -1,9 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { spaces, speak } from '../lib/testLanguage'
-import type { Config, ShareDestination, ShareItem, ShareStage, ShareStartResult } from '../lib/types'
+import type {
+  Config,
+  ShareBatch,
+  ShareDestination,
+  ShareItem,
+  ShareManyResult,
+  ShareStage,
+  ShareStartResult,
+} from '../lib/types'
 import {
   badgeFor,
+  batchNotice,
   clearable,
   clearShares,
   defaultDestination,
@@ -12,6 +21,7 @@ import {
   mergeShare,
   removeShares,
   requestShare,
+  requestShareMany,
   setupNotice,
   shareShortcut,
   type ShareDeps,
@@ -70,17 +80,20 @@ const hhmm = (ms: number, code = 'en') => new Intl.DateTimeFormat(code, { timeSt
 afterEach(() => speak('en'))
 
 describe('P', () => {
-  it('shares the media selected alone, a clip or a screenshot', () => {
-    expect(shareShortcut(key('p'), [clip(4)])).toBe(4)
-    expect(shareShortcut(key('P', { shiftKey: true }), [shot(5)])).toBe(5)
+  it('shares the media selected, a clip or a screenshot', () => {
+    expect(shareShortcut(key('p'), [clip(4)])).toEqual([4])
+    expect(shareShortcut(key('P', { shiftKey: true }), [shot(5)])).toEqual([5])
+  })
+
+  it('shares several media together, in the order of the selection', () => {
+    expect(shareShortcut(key('p'), [clip(4), shot(2), clip(5)])).toEqual([4, 2, 5])
   })
 
   it('held down, shares once: its repeats do nothing', () => {
     expect(shareShortcut(key('p', { repeat: true }), [clip(4)])).toBeNull()
   })
 
-  it('does nothing on two media or with nothing selected', () => {
-    expect(shareShortcut(key('p'), [clip(4), clip(5)])).toBeNull()
+  it('does nothing with nothing selected', () => {
     expect(shareShortcut(key('p'), [])).toBeNull()
   })
 
@@ -491,5 +504,96 @@ describe('after a clear of the panel', () => {
   it('falls back on the panel heading when no button is left to take it', () => {
     expect(focusAfterClear([button('unavailable', true), button('history', true)], heading)).toBe(heading)
     expect(focusAfterClear([button('history', false, false), undefined], heading)).toBe(heading)
+  })
+})
+
+describe('« Partager (n) »', () => {
+  const started: ShareManyResult = { kind: 'queued', batch: 3, count: 2, name: null }
+
+  it('asks the core once for them all', async () => {
+    const calls: unknown[] = []
+    const result = await requestShareMany([4, 5], 'discord', {
+      start: async (...args) => (calls.push(args), started),
+      acceptPublic: async () => {},
+      confirmPublic: async () => true,
+    })
+    expect(result).toEqual(started)
+    expect(calls).toEqual([[[4, 5], 'discord', null]])
+  })
+
+  it('asks the « fichier public » warning once, then asks again', async () => {
+    const answers: ShareManyResult[] = [{ kind: 'needs_public_ok', batch: null, count: 0, name: 'catbox.moe' }, started]
+    const accepted: string[] = []
+    const result = await requestShareMany([4, 5], 'sxcu:catbox.moe', {
+      start: async () => answers.shift()!,
+      acceptPublic: async (name) => void accepted.push(name),
+      confirmPublic: async () => true,
+    })
+    expect(result).toEqual(started)
+    expect(accepted).toEqual(['catbox.moe'])
+  })
+
+  it('declined: nothing asked again', async () => {
+    let starts = 0
+    const result = await requestShareMany([4, 5], 'sxcu:catbox.moe', {
+      start: async () => (starts++, { kind: 'needs_public_ok', batch: null, count: 0, name: 'catbox.moe' }),
+      acceptPublic: async () => {},
+      confirmPublic: async () => false,
+    })
+    expect(result).toBeNull()
+    expect(starts).toBe(1)
+  })
+})
+
+describe('the notice of a batch over', () => {
+  const batch = (change: Partial<ShareBatch> = {}): ShareBatch => ({
+    batch: 1,
+    done: 2,
+    failed: 0,
+    links: ['https://clips.example.com/w/1', 'https://clips.example.com/w/2'],
+    files: 0,
+    files_copied: 0,
+    album: false,
+    album_url: null,
+    ...change,
+  })
+
+  it('says the links copied, and the failures', () => {
+    expect(batchNotice(batch())).toEqual({ text: '2 links copied, one per line', action: null, label: null })
+    expect(batchNotice(batch({ failed: 1 })).text).toBe('2 links copied, one per line · 1 failed (see Shares)')
+    expect(batchNotice(batch({ done: 0, failed: 2, links: [] })).text).toBe('None of the shares went through (see Shares)')
+  })
+
+  it('offers a catbox.moe album, then gives its link', () => {
+    expect(batchNotice(batch({ album: true }))).toMatchObject({ action: 'album', label: 'Create a catbox.moe album' })
+    const made = batchNotice(batch({ album: true, album_url: 'https://catbox.moe/c/x1' }))
+    expect(made).toEqual({ text: 'Album link copied: https://catbox.moe/c/x1', action: null, label: null })
+  })
+
+  it('copies the Discord files ten at a time', () => {
+    const three = batchNotice(batch({ links: [], done: 3, files: 3, files_copied: 3 }))
+    expect(three).toEqual({ text: '3 files copied: paste them in one Discord message', action: null, label: null })
+    const first = batchNotice(batch({ links: [], done: 23, files: 23, files_copied: 10 }))
+    expect(first).toEqual({
+      text: 'Files 1–10 of 23 copied: paste them in one Discord message',
+      action: 'next',
+      label: 'Copy files 11–20 of 23',
+    })
+    const last = batchNotice(batch({ links: [], done: 23, files: 23, files_copied: 23 }))
+    expect(last).toMatchObject({ text: 'Files 14–23 of 23 copied: paste them in one Discord message', action: null })
+  })
+
+  it('links and files together: the links copied, the files on demand', () => {
+    const mixed = batchNotice(batch({ done: 3, files: 1, files_copied: 0 }))
+    expect(mixed).toEqual({ text: '2 links copied, one per line', action: 'next', label: 'Copy the files for Discord' })
+  })
+
+  it('is said in French when the app is', () => {
+    speak('fr')
+    expect(batchNotice(batch({ failed: 1, album: true }))).toEqual({
+      text: '2 liens copiés, un par ligne · 1 échec (voir Partages)',
+      action: 'album',
+      label: 'Créer un album catbox.moe',
+    })
   })
 })

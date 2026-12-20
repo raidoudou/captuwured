@@ -1,0 +1,13 @@
+{
+  "album": true,
+  "album_url": null,
+  "batch": 4,
+  "done": 2,
+  "failed": 1,
+  "files": 0,
+  "files_copied": 0,
+  "links": [
+    "https://files.catbox.moe/ab12cd.mp4",
+    "https://files.catbox.moe/ef34gh.png"
+  ]
+}

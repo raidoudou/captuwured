@@ -682,6 +682,22 @@ leaves is a copy, or the file read as it is.
   "Shared". A media item already shared to a destination is never sent again: the link is copied again (for Discord,
   the copy is put back on the clipboard). A failed or canceled share can be started again.
 
+### Share several at once
+
+Select several clips or screenshots (Ctrl+click, Shift+click, Ctrl+A), then "Share (n)" or "Share to…" in the menu,
+or `P`. Each media gets its own share in the queue, as if shared alone, but you hear about them once, when the last
+one is over:
+
+- the links are copied together, one per line, in the order of the selection;
+- for Discord, the files are put on the clipboard together, 10 at most (what a Discord message takes): paste them in
+  one message. With more than 10, the library offers "Copy files 11–20 of n" for the next ones;
+- a single notification says how many went through and how many failed (details in the "Shares" panel).
+
+The "fichier public" warning of a ShareX host is asked once for the whole selection.
+
+When every link is a catbox.moe link, the library offers "Create a catbox.moe album": one link for all the files. The
+album is anonymous, so nobody (you included) can change or delete it afterwards; the app asks before making it.
+
 The copy sent (Fireshare, `.sxcu`) is an H.264 faststart MP4: 1080 high at most (aspect ratio kept), 60 fps at most,
 about 12 Mbit/s at 1080p60 (4 Mbit/s at least), one AAC track. The sound is the Mix; without a Mix, the
 "Game + Voice + Mic" track, otherwise the Game track, otherwise no sound. It is made in the export queue, at the lowest

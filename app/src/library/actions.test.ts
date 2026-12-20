@@ -19,9 +19,9 @@ describe('actions of the selection', () => {
     expect(actionsFor([shot(1), shot(2)])).not.toContain('export')
   })
 
-  it('two media, clips or not, are only given to a game, revealed or deleted (shared one by one)', () => {
-    expect(actionsFor([clip(1), clip(3)])).toEqual(['assign', 'reveal', 'delete'])
-    expect(actionsFor([clip(1), shot(2)])).toEqual(['assign', 'reveal', 'delete'])
+  it('two media, clips or not, are shared together, given to a game, revealed or deleted', () => {
+    expect(actionsFor([clip(1), clip(3)])).toEqual(['share', 'assign', 'reveal', 'delete'])
+    expect(actionsFor([clip(1), shot(2)])).toEqual(['share', 'assign', 'reveal', 'delete'])
   })
 
   it('nothing selected: nothing to do', () => {

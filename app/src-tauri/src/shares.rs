@@ -415,6 +415,10 @@ pub(crate) trait Transport: Send + Sync {
         file: &Path,
         ctl: &mut Control,
     ) -> Result<String, UploadError>;
+
+    /// [`sxcu::catbox_album`]: an anonymous album of the catbox.moe files
+    /// `files`, its link.
+    fn catbox_album(&self, files: &[String], title: &str) -> Result<String, UploadError>;
 }
 
 /// The real requests.
@@ -482,6 +486,19 @@ impl Transport for HttpTransport {
         ctl: &mut Control,
     ) -> Result<String, UploadError> {
         sxcu::upload(uploader, &Http::new(CONNECT_TIMEOUT), file, ctl)
+    }
+
+    fn catbox_album(&self, files: &[String], title: &str) -> Result<String, UploadError> {
+        let cancel = AtomicBool::new(false);
+        let throttle = Throttle::new();
+        let mut progress = |_: u64, _: u64| {};
+        let mut ctl = Control {
+            cancel: &cancel,
+            throttle: &throttle,
+            progress: &mut progress,
+        };
+        let url = sxcu::catbox().url;
+        sxcu::catbox_album(&Http::new(CONNECT_TIMEOUT), &url, files, title, &mut ctl)
     }
 }
 
@@ -767,6 +784,23 @@ enum ForDiscord {
     Image(PathBuf),
 }
 
+/// What [`ShareQueue::ask`] found.
+enum Asked {
+    /// The share can be recorded.
+    Ready(Box<Ready>),
+    /// Nothing to record: the answer of the request.
+    Answer(ShareRequest),
+}
+
+/// A share checked, to record ([`ShareQueue::add`]).
+struct Ready {
+    item: MediaItem,
+    destination: String,
+    kind: Destination,
+    prefs: SharePrefs,
+    config: Config,
+}
+
 /// The copy of a share in the queue of the exports.
 struct CopyJob {
     job: JobId,
@@ -815,6 +849,9 @@ pub struct ShareQueue {
     /// The Fireshare server refused an image (it has no image folder): the
     /// screenshots are no longer sent there on their own.
     images_refused: AtomicBool,
+    /// The shares asked together ([`batch`]). Held for a few statements,
+    /// never with the state of the queue nor the library.
+    batches: Mutex<batch::Batches>,
 }
 
 impl ShareQueue {
@@ -827,6 +864,7 @@ impl ShareQueue {
             state: Mutex::default(),
             wake: Condvar::new(),
             images_refused: AtomicBool::new(false),
+            batches: Mutex::default(),
         }
     }
 
@@ -870,6 +908,24 @@ impl ShareQueue {
         as_is: bool,
         public: Option<bool>,
     ) -> Result<ShareRequest, String> {
+        match self.ask(env, media_id, destination, manual, as_is, public)? {
+            Asked::Answer(answer) => Ok(answer),
+            Asked::Ready(ready) => self.add(env, ready, manual, false).map(|(asked, _)| asked),
+        }
+    }
+
+    /// What [`ShareQueue::request`] would do, nothing written: the share is
+    /// ready to be recorded, or the answer is known already (a warning to
+    /// accept, a destination to configure).
+    fn ask(
+        &self,
+        env: &dyn ShareEnv,
+        media_id: i64,
+        destination: Option<&str>,
+        manual: bool,
+        as_is: bool,
+        public: Option<bool>,
+    ) -> Result<Asked, String> {
         let app = env.app_state();
         let config = env.config()?;
         let item = app
@@ -888,7 +944,7 @@ impl ShareQueue {
                 &[("destination", &destination)],
             )
         })?;
-        let setup = || ShareRequest::NeedsSetup(destination_label(&destination));
+        let setup = || Asked::Answer(ShareRequest::NeedsSetup(destination_label(&destination)));
         match &kind {
             Destination::Fireshare => {
                 if let Err(failure) = fireshare_access(env, &config) {
@@ -906,7 +962,7 @@ impl ShareQueue {
                 // Its files are public: asked once, before the first share
                 // by hand (an automatic one needs it to be chosen already).
                 if manual && !config.share.public_ok.contains(name) {
-                    return Ok(ShareRequest::NeedsPublicOk(name.clone()));
+                    return Ok(Asked::Answer(ShareRequest::NeedsPublicOk(name.clone())));
                 }
             }
             Destination::Discord => {}
@@ -920,8 +976,37 @@ impl ShareQueue {
             exe,
             as_is,
         };
+        Ok(Asked::Ready(Box::new(Ready {
+            item,
+            destination,
+            kind,
+            prefs,
+            config,
+        })))
+    }
+
+    /// Records the share `ready` ([`ShareQueue::ask`]); with it, the id of
+    /// the share it is about (recorded, in progress or done already).
+    /// `quiet`: one of several asked together, nothing goes to the
+    /// clipboard here ([`ShareQueue::request_many`]).
+    fn add(
+        &self,
+        env: &dyn ShareEnv,
+        ready: Box<Ready>,
+        manual: bool,
+        quiet: bool,
+    ) -> Result<(ShareRequest, i64), String> {
+        let Ready {
+            item,
+            destination,
+            kind,
+            prefs,
+            config,
+        } = *ready;
+        let media_id = item.id;
         let settings = serde_json::to_string(&prefs).map_err(|e| e.to_string())?;
-        let added = app
+        let added = env
+            .app_state()
             .with_library(|library| library.add_share(media_id, &destination, &settings, manual))?;
         match added {
             Ok(share) => {
@@ -931,28 +1016,32 @@ impl ShareQueue {
                 }
                 send(env.events(), SHARE_CHANGED, &self.item(&share, &item));
                 self.wake();
-                Ok(ShareRequest::Queued(share.id))
+                Ok((ShareRequest::Queued(share.id), share.id))
             }
             Err(LibraryError::ShareExists(existing)) if existing.stage.is_open() => {
-                Ok(ShareRequest::InProgress(existing.id))
+                Ok((ShareRequest::InProgress(existing.id), existing.id))
             }
-            Err(LibraryError::ShareExists(existing)) => self.again(env, &existing, &item, &config),
+            Err(LibraryError::ShareExists(existing)) => self
+                .again(env, &existing, &item, &config, quiet)
+                .map(|asked| (asked, existing.id)),
             Err(e) => Err(request_error(&e)),
         }
     }
 
     /// The share `existing` is done: its result goes to the clipboard
-    /// again. A Discord copy that is gone, or over the limit of the
-    /// settings as they are now, is made again.
+    /// again (`quiet`: not here, its batch does it). A Discord copy that
+    /// is gone, or over the limit of the settings as they are now, is made
+    /// again.
     fn again(
         &self,
         env: &dyn ShareEnv,
         existing: &Share,
         item: &MediaItem,
         config: &Config,
+        quiet: bool,
     ) -> Result<ShareRequest, String> {
         if existing.destination != "discord" {
-            if let Some(url) = &existing.url {
+            if let Some(url) = existing.url.as_ref().filter(|_| !quiet) {
                 env.clipboard_text(url).map_err(|e| e.message())?;
             }
             return Ok(ShareRequest::AlreadyDone {
@@ -972,7 +1061,9 @@ impl ShareQueue {
             None => None,
         };
         if let Some(what) = what {
-            put_for_discord(env, &what).map_err(|e| e.message())?;
+            if !quiet {
+                put_for_discord(env, &what).map_err(|e| e.message())?;
+            }
             return Ok(ShareRequest::AlreadyDone { url: None });
         }
         // Its result is gone: the share is failed, then opened again the
@@ -1056,6 +1147,7 @@ impl ShareQueue {
             self.settle_media(&*env, share.media_id, UploadStatus::None);
         }
         send(env.events(), SHARE_CHANGED, &self.item(&share, &item));
+        self.batch_check(&*env);
         self.wake();
     }
 
@@ -1397,6 +1489,11 @@ impl ShareQueue {
         }
         if share.destination != "discord" {
             self.settle_media(env, share.media_id, UploadStatus::Failed);
+        }
+        // One of a batch: told with the others, once they are all over.
+        if self.in_batch(&share) {
+            self.batch_check(env);
+            return;
         }
         env.toast(Toast::error(tr(
             "toast.share_failed",
@@ -1958,7 +2055,12 @@ impl ShareQueue {
     /// A share to Discord is ready: `what` goes to the clipboard, the
     /// share is done (`copy`: the file made for it, kept).
     fn discord_done(&self, env: &dyn ShareEnv, id: i64, what: ForDiscord, copy: Option<PathBuf>) {
-        if let Err(e) = put_for_discord(env, &what) {
+        // One of a batch: its files go to the clipboard together, once all
+        // are ready.
+        let quiet = self
+            .load(env, id)
+            .is_some_and(|(share, _)| self.in_batch(&share));
+        if !quiet && let Err(e) = put_for_discord(env, &what) {
             self.fail(env, id, &clipboard_failed(), e.detail.as_deref());
             return;
         }
@@ -1971,7 +2073,11 @@ impl ShareQueue {
         });
         if done.is_some() {
             tracing::info!("share {id}: ready for Discord");
-            env.toast(Toast::info(discord_ready()));
+            if quiet {
+                self.batch_check(env);
+            } else {
+                env.toast(Toast::info(discord_ready()));
+            }
         }
     }
 
@@ -2316,6 +2422,11 @@ impl ShareQueue {
         let url = share.url.clone().unwrap_or_default();
         tracing::info!("share {id} of {} done", item.name);
         self.mark_media(env, share.media_id, UploadStatus::Done, Some(&url));
+        // One of a batch: its link goes to the clipboard with the others.
+        if self.in_batch(&share) {
+            self.batch_check(env);
+            return false;
+        }
         let told = match env.clipboard_text(&url) {
             Ok(()) => tr("toast.link_copied", &[("url", &url)]),
             // Why is in the log ([`ClipboardRefused::logged`]).
@@ -2621,6 +2732,8 @@ fn new_chunk_key() -> String {
         }
     }
 }
+
+pub(crate) mod batch;
 
 #[cfg(test)]
 mod tests;

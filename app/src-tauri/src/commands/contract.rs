@@ -35,11 +35,14 @@ use super::editor::{EditorView, ImageEditorView, ImageExport, LookView, LooksVie
 use super::engine::RunningProgram;
 use super::library::{AssignResult, DeleteResult, GameTile, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
-use super::share::{ShareSettingsView, ShareStartResult, SxcuPreview, UploaderView};
+use super::share::{
+    ShareManyResult, ShareSettingsView, ShareStartResult, SxcuPreview, UploaderView,
+};
 use crate::covers::Cover;
 use crate::exe_icons::ExeIcon;
 use crate::exports::{ExportEvent, ExportPhase};
 use crate::i18n::{LanguageChoice, LanguageView};
+use crate::shares::batch::{BatchView, ManyRequest};
 use crate::shares::{ShareItem, ShareRequest};
 use crate::state::LibraryChange;
 use crate::status::{BufferStatus, EngineStatus};
@@ -604,6 +607,31 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
             json(ShareStartResult::from(ShareRequest::NeedsPublicOk(
                 "catbox.moe".into(),
             ))),
+        ),
+        // « Partager (3) » to catbox.moe.
+        (
+            "share_start_many",
+            json(ShareManyResult::from(ManyRequest::Started {
+                batch: 4,
+                count: 3,
+            })),
+        ),
+        // Its end: two links, one failure, an album possible.
+        (
+            "share_batch",
+            json(BatchView {
+                batch: 4,
+                done: 2,
+                failed: 1,
+                links: vec![
+                    "https://files.catbox.moe/ab12cd.mp4".into(),
+                    "https://files.catbox.moe/ef34gh.png".into(),
+                ],
+                files: 0,
+                files_copied: 0,
+                album: true,
+                album_url: None,
+            }),
         ),
         (
             "export_event",
