@@ -51,7 +51,7 @@ may replace). This release attaches that build (`…-slim.zip`) and its complete
 
 | File | SHA-256 |
 |---|---|
-| `Captuwured_0.1.0_x64-setup.exe` | *(filled in when the installer is built)* |
+| `Captuwured_0.1.0_x64-setup.exe` | `a7ccfaa27d49321566bd3637d39f0315f39d0a8ffd98fd8a91719d4326888651` |
 | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim.zip` | `bb314eca28fe4e504e17a48e1ca719d2ce9d834f91feea39c6686c1b380421da` |
 
 ---
