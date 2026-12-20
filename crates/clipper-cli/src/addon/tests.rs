@@ -63,6 +63,42 @@ fn pack_then_check() {
 }
 
 #[test]
+fn keygen_makes_a_key_the_app_verifies() {
+    let keys = tempfile::tempdir().unwrap();
+    let (secret, public) = keygen(keys.path(), Some("pass".into())).unwrap();
+    // Never over an existing key.
+    assert!(
+        keygen(keys.path(), Some("other".into()))
+            .unwrap_err()
+            .contains("not overwritten")
+    );
+
+    // A catalogue signed with it checks against its public half.
+    let root = tempfile::tempdir().unwrap();
+    let sharing = root.path().join("sharing/discord-webhook");
+    fs::create_dir_all(&sharing).unwrap();
+    for entry in fs::read_dir(discord()).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), sharing.join(entry.file_name())).unwrap();
+    }
+    let out = root.path().join("out");
+    publish(root.path(), &out, DEV_SECRET_KEY).unwrap();
+    let json = fs::read(out.join("catalogue.json")).unwrap();
+    let sk = minisign::SecretKeyBox::from_string(&fs::read_to_string(&secret).unwrap())
+        .unwrap()
+        .into_secret_key(Some("pass".into()))
+        .unwrap();
+    let sig = minisign::sign(None, &sk, std::io::Cursor::new(&json), None, None)
+        .unwrap()
+        .into_string();
+    let pk = fs::read_to_string(&public).unwrap();
+    let read = verify_catalogue(&json, &sig, &pk).unwrap();
+    assert_eq!(read.addons.len(), 1);
+    // The development key does not vouch for it.
+    assert!(verify_catalogue(&json, &sig, DEV_PUBLIC_KEY).is_err());
+}
+
+#[test]
 fn publish_writes_signed_catalogue() {
     let root = tempfile::tempdir().unwrap();
     let theme = &themes_from_palettes(&[rec()], "0.1.0".parse().unwrap()).0[0];

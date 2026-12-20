@@ -6,3 +6,4 @@ scripts/ffmpeg/Dockerfile text eol=lf
 addons/** text=auto eol=lf
 # Minisign key fixtures: read byte for byte by include_str!.
 crates/clipper-addons/tests/fixtures/* -text
+crates/clipper-addons/release.pub -text
