@@ -12,12 +12,11 @@ pub const MAX_CATALOGUE_BYTES: u64 = 1024 * 1024;
 /// secret half (`tests/fixtures/dev.key`, committed, never for a release).
 pub const DEV_PUBLIC_KEY: &str = include_str!("../tests/fixtures/dev.pub");
 
-/// The key the store online is trusted with: none until the release key is
-/// made (`minisign -G`, with a password; see `addons/README.md`). Until
-/// then the store online is refused as not signed, whatever it serves; the
-/// development key is only ever trusted for a local store
-/// (`[addons] catalogue`).
-pub const RELEASE_PUBLIC_KEY: Option<&str> = None;
+/// The key the store online is trusted with: the public half of the
+/// release key (`clipper-cli addon keygen`; its secret half never enters the
+/// repository, see `addons/README.md`). The development key is only ever
+/// trusted for a local store (`[addons] catalogue`).
+pub const RELEASE_PUBLIC_KEY: Option<&str> = Some(include_str!("../release.pub"));
 
 /// `catalogue.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +157,13 @@ pub fn availability(
 pub(crate) mod tests {
     use super::*;
     use crate::{AddonError, Origin, Version};
+
+    #[test]
+    fn the_release_key_is_a_key_of_its_own() {
+        let release = RELEASE_PUBLIC_KEY.expect("the release key");
+        assert!(minisign_verify::PublicKey::decode(release).is_ok());
+        assert_ne!(release.trim(), DEV_PUBLIC_KEY.trim());
+    }
 
     pub(crate) const DEV_SECRET_KEY: &str = include_str!("../tests/fixtures/dev.key");
 
