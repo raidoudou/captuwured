@@ -35,7 +35,7 @@ export function trackTitle(id: Track): string {
 export const DEFAULT_PROFILE = {
   auto_buffer: true,
   bitrate_mbps: 'auto',
-  buffer_seconds: 120,
+  buffer_seconds: 30,
   codec: 'hevc',
   fps: 60,
   mic: true,

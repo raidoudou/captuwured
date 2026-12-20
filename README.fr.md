@@ -21,8 +21,8 @@
   <a href="README.md">English</a> · Français
 </p>
 
-Captuwured garde en mémoire les deux dernières minutes de ta partie. Quand il se passe quelque chose qui mérite d'être
-gardé, appuie sur `Alt+F10` et ces deux minutes deviennent un MP4 dans ton dossier Vidéos. Tu n'as pas à penser à
+Captuwured garde en mémoire les 30 dernières secondes de ta partie. Quand il se passe quelque chose qui mérite d'être
+gardé, appuie sur `Alt+F10` et ces 30 secondes deviennent un MP4 dans ton dossier Vidéos. Tu n'as pas à penser à
 lancer l'enregistrement, et tu ne te retrouves pas avec un fichier d'une heure à parcourir.
 
 Il repère tout seul le lancement d'un jeu et commence à enregistrer en mémoire. L'encodage passe par l'encodeur vidéo
@@ -33,7 +33,7 @@ n'injecte rien dans le jeu.
 
 ### Des clips
 
-Deux minutes à 60 images par seconde par défaut, dans la définition native du jeu, en HEVC (H.264 et AV1 sont aussi
+Trente secondes à 60 images par seconde par défaut, dans la définition native du jeu, en HEVC (H.264 et AV1 sont aussi
 là). La durée, la définition, les images par seconde, le débit et le codec se règlent, et chaque jeu peut avoir ses
 propres réglages. Quand tu quittes un jeu, tu as encore 60 secondes pour garder les derniers instants.
 

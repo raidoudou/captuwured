@@ -347,7 +347,7 @@ impl Profile {
     pub fn builtin() -> Profile {
         Profile {
             auto_buffer: true,
-            buffer_seconds: 120,
+            buffer_seconds: 30,
             resolution: Resolution::Native,
             fps: 60,
             bitrate_mbps: Bitrate::Auto,
@@ -841,7 +841,7 @@ mod tests {
             Profile::builtin(),
             Profile {
                 auto_buffer: true,
-                buffer_seconds: 120,
+                buffer_seconds: 30,
                 resolution: Resolution::Native,
                 fps: 60,
                 bitrate_mbps: Bitrate::Auto,
@@ -1217,7 +1217,7 @@ mod tests {
                 auto_bitrate: true,
                 output_height: None,
                 keyframe_interval_s: 1,
-                buffer_seconds: 120,
+                buffer_seconds: 30,
             }
         );
         let profile = Profile {
@@ -1272,7 +1272,7 @@ mod tests {
         assert!(base.same_recording(&base.clone()));
         let recorded = [
             Profile {
-                buffer_seconds: 30,
+                buffer_seconds: 60,
                 ..base.clone()
             },
             Profile {

@@ -32,7 +32,7 @@ exclude = []
 # Default profile, inherited by every game.
 [profile]
 auto_buffer = true       # start the buffer when the game is detected
-buffer_seconds = 120
+buffer_seconds = 30
 resolution = "native"    # native, 720p, 900p, 1080p, 1440p, 2160p (never upscaled)
 fps = 60
 bitrate_mbps = "auto"    # "auto" or a number of Mbit/s

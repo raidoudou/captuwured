@@ -50,7 +50,7 @@ pub struct VideoSettings {
 impl VideoSettings {
     /// Defaults for a given capture resolution: HEVC, 60 fps, bitrate
     /// proportional to pixel rate (and following the encoded size), native
-    /// resolution, 1 s keyframe interval, 120 s buffer.
+    /// resolution, 1 s keyframe interval, 30 s buffer.
     pub fn default_for(width: u32, height: u32) -> VideoSettings {
         let fps = 60;
         VideoSettings {
@@ -60,7 +60,7 @@ impl VideoSettings {
             auto_bitrate: true,
             output_height: None,
             keyframe_interval_s: 1,
-            buffer_seconds: 120,
+            buffer_seconds: 30,
         }
     }
 
@@ -339,8 +339,8 @@ mod tests {
         let s = VideoSettings::default_for(3440, 1440);
         assert_eq!(
             (s.codec, s.fps, s.keyframe_interval_s, s.buffer_seconds),
-            (Codec::Hevc, 60, 1, 120)
+            (Codec::Hevc, 60, 1, 30)
         );
-        assert_eq!(s.estimated_buffer_bytes(), 750_000_000);
+        assert_eq!(s.estimated_buffer_bytes(), 187_500_000);
     }
 }

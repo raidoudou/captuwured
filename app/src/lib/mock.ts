@@ -783,7 +783,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   buffer_estimate: (args): number => {
     const merged: ProfileOverrides = { ...(args.profile as ProfileOverrides), ...((args.game ?? {}) as ProfileOverrides) }
     const mbps = typeof merged.bitrate_mbps === 'number' ? merged.bitrate_mbps : 50
-    return ((mbps * 1_000_000) / 8) * (merged.buffer_seconds ?? 120)
+    return ((mbps * 1_000_000) / 8) * (merged.buffer_seconds ?? 30)
   },
   open_config_file: () => undefined,
   profiles_list: () => profiles,

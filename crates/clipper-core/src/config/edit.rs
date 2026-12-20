@@ -463,7 +463,7 @@ mod tests {
              hotsample_x2 = \"Alt+F2\"\nhotsample_x3 = \"Alt+F3\"\n\
              hotsample_x4 = \"Alt+F5\"\n\n[screenshots]\n\
              clipboard = false\n\n[detection]\nexclude = []\n\n[profile]\nauto_buffer = true\n\
-             buffer_seconds = 120\nresolution = \"native\"\nfps = 60\nbitrate_mbps = \"auto\"\n\
+             buffer_seconds = 30\nresolution = \"native\"\nfps = 60\nbitrate_mbps = \"auto\"\n\
              codec = \"hevc\"\ntracks = [\"mix\", \"game\", \"voice\", \"mic\", \"gvm\"]\n\
              mic = true\nvoice = true\n\n\
              [share]\ndefault_destination = \"fireshare\"\ndiscord_limit_mib = 20\n\

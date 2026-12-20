@@ -656,7 +656,7 @@ impl Default for Config {
             detection: DetectionConfig::default(),
             profile: ProfileOverrides {
                 auto_buffer: Some(true),
-                buffer_seconds: Some(120),
+                buffer_seconds: Some(30),
                 resolution: Some(Resolution::Native),
                 fps: Some(60),
                 bitrate_mbps: Some(Bitrate::Auto),

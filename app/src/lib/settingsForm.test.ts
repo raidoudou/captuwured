@@ -93,7 +93,7 @@ describe('toForm / fromForm', () => {
     config.profile = { fps: 120 }
     const form = toForm(config)
     // Shown with the built-in values…
-    expect(form.buffer_seconds).toBe(120)
+    expect(form.buffer_seconds).toBe(30)
     expect(form.bitrateAuto).toBe(true)
     // …and not written for that.
     form.feedback_sound = false

@@ -179,7 +179,7 @@ struct RecordArgs {
     /// Record the first visible window whose title contains this text (case-insensitive).
     #[arg(long, value_name = "TEXT")]
     window_title: Option<String>,
-    /// Length of the replay buffer, in seconds [default: 120].
+    /// Length of the replay buffer, in seconds [default: 30].
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=3600))]
     seconds: Option<u32>,
     /// Frame rate [default: 60].

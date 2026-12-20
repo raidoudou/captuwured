@@ -21,8 +21,8 @@
   English · <a href="README.fr.md">Français</a>
 </p>
 
-Captuwured keeps the last two minutes of your game in memory. When something worth keeping happens, press `Alt+F10`
-and those two minutes become an MP4 in your Videos folder. You don't have to remember to hit record, and you don't end
+Captuwured keeps the last 30 seconds of your game in memory. When something worth keeping happens, press `Alt+F10`
+and those 30 seconds become an MP4 in your Videos folder. You don't have to remember to hit record, and you don't end
 up with an hour-long file to scrub through.
 
 It notices when a game starts and begins buffering on its own. Encoding runs on the hardware video encoder of your AMD
@@ -33,7 +33,7 @@ injects nothing into the game.
 
 ### Clips
 
-Two minutes at 60 fps by default, at the game's native resolution, in HEVC (H.264 and AV1 are there too). You
+Thirty seconds at 60 fps by default, at the game's native resolution, in HEVC (H.264 and AV1 are there too). You
 can change the length, resolution, frame rate, bitrate and codec, and give each game its own settings. When you quit a
 game you still have 60 seconds to save the last moments.
 
