@@ -38,7 +38,7 @@ sources are attached to the [0.1.0 release](https://github.com/raidoudou/captuwu
 
 | File | SHA-256 |
 |---|---|
-| `Captuwured_0.1.2_x64-setup.exe` | `SHA256` |
+| `Captuwured_0.1.2_x64-setup.exe` | `97cd8f3c99724604706d7bca99b478122a63c0670dbada68debdbce21f6584c7` |
 
 ---
 
