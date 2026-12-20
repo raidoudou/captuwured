@@ -216,7 +216,6 @@
       >
         {#if STEPS[step] === 'welcome'}
           <div class="art hero" aria-hidden="true">
-            <span class="ring r1"></span><span class="ring r2"></span>
             <svg class="mark" viewBox="24 22 208 208" width="150" height="150">
               <path class="left" d="M78 213.67A92 92 0 0 1 170 54.33L153 83.77A58 58 0 0 0 95 184.23Z" />
               <path class="arc" d="M87.23 164.85A48 48 0 0 1 132.34 86.73L130.95 94.61A40 40 0 0 0 93.36 159.71Z" />
@@ -263,7 +262,11 @@
             <Icon name="kbd" size={14} />{customizing ? t('onboarding.keys.hide') : t('onboarding.keys.customize')}
           </button>
           {#if customizing}
-            <div class="pickers" transition:slide={{ duration: still ? 0 : 220 }}>
+            <div
+              class="pickers"
+              transition:slide={{ duration: still ? 0 : 220 }}
+              onintroend={(e) => e.currentTarget.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })}
+            >
               <Hotkeys bind:hotkeys={form.hotkeys} />
             </div>
           {/if}
@@ -647,20 +650,7 @@
       }
     }
 
-    .ring {
-      position: absolute;
-      width: 170px;
-      height: 170px;
-      border-radius: 50%;
-      border: 2px solid var(--logo-acc);
-      opacity: 0;
-      animation: ring 2.8s ease-out 1.1s infinite;
-    }
-
-    .ring.r2 {
-      animation-delay: 2.5s;
-    }
-
+    /* The pulse behind the tick of the last step. */
     @keyframes ring {
       0% {
         opacity: 0.45;
@@ -992,6 +982,8 @@
       align-self: stretch;
       text-align: left;
       margin-top: 8px;
+      /* Scrolled to when opened: « Hide the shortcuts » stays in view. */
+      scroll-margin-top: 56px;
     }
 
     /* ---------- Clips: media drop into the folder of a game. ---------- */
@@ -1325,7 +1317,6 @@
 
     .still .clipcard,
     .still .bit,
-    .still .ring,
     .still .pulse,
     .still .spark {
       display: none;

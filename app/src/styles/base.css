@@ -46,4 +46,12 @@
     clip-path: inset(50%) !important;
     white-space: nowrap !important;
   }
+
+  /* A theme picked (`themeReveal.ts`): the new colours are revealed by a
+     growing circle over the old ones, not cross-faded. */
+  :root.theme-reveal::view-transition-old(root),
+  :root.theme-reveal::view-transition-new(root) {
+    animation: none !important;
+    mix-blend-mode: normal !important;
+  }
 }

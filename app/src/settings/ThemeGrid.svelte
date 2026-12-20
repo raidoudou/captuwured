@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { flushSync } from 'svelte'
+
   import Icon from '../lib/Icon.svelte'
   import { t } from '../lib/i18n.svelte'
+  import { revealTheme } from '../lib/themeReveal'
   import type { Theme } from '../lib/types'
   import MiniApp from './MiniApp.svelte'
   import { chooseTile, modeLabel, moveTile, selectedTile, settingOf, type Family, type Mode } from './themeGrid'
@@ -25,8 +28,15 @@
     tiles[next]?.focus()
   }
 
-  function pick(family: Family, mode?: Mode) {
-    value = mode ? settingOf(family, mode) : chooseTile(family, value)
+  /// The theme picked spreads from the control clicked (`from`): the
+  /// change and the effects that show it run inside the transition.
+  function pick(family: Family, mode: Mode | undefined, from: Element) {
+    const next = mode ? settingOf(family, mode) : chooseTile(family, value)
+    if (next === value) return
+    revealTheme(() => {
+      value = next
+      flushSync()
+    }, from)
   }
 </script>
 
@@ -42,7 +52,7 @@
         role="radio"
         aria-checked={on}
         tabindex={index === current ? 0 : -1}
-        onclick={() => pick(family)}
+        onclick={(e) => pick(family, undefined, e.currentTarget)}
         onkeydown={(e) => keydown(e, index)}
         onfocus={() => (focusIndex = index)}
       >
@@ -68,7 +78,7 @@
               class:on={on && selected?.mode === mode}
               aria-pressed={on && selected?.mode === mode}
               tabindex={on ? 0 : -1}
-              onclick={() => pick(family, mode)}>{t(`settings.appearance.${mode}`)}</button
+              onclick={(e) => pick(family, mode, e.currentTarget)}>{t(`settings.appearance.${mode}`)}</button
             >
           {/each}
         </div>
