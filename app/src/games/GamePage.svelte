@@ -1,16 +1,21 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
+
+  import { onConfigChanged, type Unlisten } from '../lib/api'
   import { formatBytes } from '../lib/format'
   import { t, tn } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
   import type { GameTile } from '../lib/types'
   import type { GameTab } from '../main/nav'
+  import { isExcluded, readExclusions, saveExclusion } from './exclusion'
   import GameIcon from './GameIcon.svelte'
-  import { gameLabel } from './tiles'
+  import { gameLabel, isDesktop } from './tiles'
 
   // The head of the page of a game: « Jeux » to go back, its icon (or its
-  // initials), its name, what it holds, its executable, and the tabs Médias
-  // and Profil. The tab shown below is the Shell's: the library, locked on
-  // the game, or its profile.
+  // initials), its name, what it holds, its executable, the button that
+  // takes its executable out of the detection (or lets it back in), and
+  // the tabs Médias and Profil. The tab shown below is the Shell's: the
+  // library, locked on the game, or its profile.
   let {
     tile,
     tab,
@@ -23,6 +28,32 @@
     { id: 'profile', icon: 'gear' },
   ]
   const tabLabel = (id: GameTab) => (id === 'media' ? t('games.tab.media') : t('games.tab.profile'))
+
+  /// `[detection] exclude` as saved, here or in Settings.
+  let exclude = $state.raw<string[]>([])
+  let excluded = $derived(!!tile.exe && isExcluded(exclude, tile.exe))
+  let saving = $state(false)
+  /// What the last change could not do; computed when shown (language).
+  let failure = $state<(() => string) | null>(null)
+
+  onMount(() => {
+    const changed: Promise<Unlisten> = onConfigChanged((next) => (exclude = next.detection.exclude))
+    void readExclusions().then((list) => (exclude = list))
+    return () => void changed.then((unlisten) => unlisten())
+  })
+
+  async function toggleExclusion(exe: string) {
+    failure = null
+    saving = true
+    try {
+      exclude = await saveExclusion(exe, !excluded)
+    } catch (e) {
+      const error = String(e)
+      failure = () => t('games.error.exclude', { error })
+    } finally {
+      saving = false
+    }
+  }
 
   /// Arrows move between the tabs, as in the tab lists of Windows.
   function keydown(event: KeyboardEvent) {
@@ -44,9 +75,22 @@
       <p class="meta" data-part="game-meta">
         {tn('library.item_count', tile.count)} · {formatBytes(tile.bytes)}{#if tile.exe}{' · '}<span
             class="exe" data-part="game-exe">{tile.exe}</span
-          >{/if}
+          >{/if}{#if excluded}{' · '}<span class="out" data-part="game-excluded">{t('games.page.excluded')}</span>{/if}
       </p>
+      {#if failure}<p class="error" data-part="game-error" role="alert">{failure()}</p>{/if}
     </div>
+    {#if tile.exe && !isDesktop(tile.game)}
+      {@const exe = tile.exe}
+      <button
+        class="btn exclusion"
+        data-part="game-exclusion"
+        disabled={saving}
+        aria-busy={saving}
+        title={excluded ? t('games.page.include_hint', { exe }) : t('games.page.exclude_hint', { exe })}
+        onclick={() => void toggleExclusion(exe)}
+        ><Icon name={excluded ? 'check' : 'x'} size={14} />{excluded ? t('games.page.include') : t('games.page.exclude')}</button
+      >
+    {/if}
   </div>
   <div class="tabs" data-part="game-tabs" role="tablist" aria-label={t('games.tab.list')} tabindex="-1" onkeydown={keydown}>
     {#each TABS as entry (entry.id)}
@@ -119,6 +163,21 @@
     .exe {
       font-family: Consolas, 'Cascadia Mono', monospace;
       font-size: 12.5px;
+    }
+
+    .out {
+      color: var(--danger);
+    }
+
+    .error {
+      margin: 4px 0 0;
+      color: var(--danger);
+      font-size: 13px;
+    }
+
+    .exclusion {
+      margin-left: auto;
+      flex: none;
     }
 
     .tabs {

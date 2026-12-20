@@ -962,9 +962,16 @@
       <button class="btn" onclick={() => void load().then(rescan)}>{t('common.retry')}</button>
     </div>
   {:else}
-    <Filters bind:filters bind:sort {games} hideGame={!!lockedGame}>
+    <Filters bind:filters bind:sort {games} hideGame={!!lockedGame} selection={selection.length ? selectionActions : undefined}>
       {#snippet end()}
-        {#if selection.length}
+        {#if !selection.length}{tn('library.item_count', items.length)}{/if}
+        <ViewMenu bind:view />
+      {/snippet}
+    </Filters>
+
+    <!-- In place of the lists while media are selected: the bar keeps its
+         height, the grid does not move. -->
+    {#snippet selectionActions()}
           {@const toEdit = editTarget(selection)}
           <span class="picked" data-part="library-selection-count">{tn('library.selected', selection.length)}</span>
           <button
@@ -1013,12 +1020,7 @@
             aria-label={t('library.action.deselect')}
             onclick={() => (sel = NONE)}><Icon name="x" size={14} /></button
           >
-        {:else}
-          {tn('library.item_count', items.length)}
-        {/if}
-        <ViewMenu bind:view />
-      {/snippet}
-    </Filters>
+    {/snippet}
 
     {#if items.length}
       <Grid

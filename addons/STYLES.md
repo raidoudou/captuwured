@@ -216,6 +216,10 @@ page has its own header part (`library-header`, `settings-header`,
 | `fade-label` | editor/FadeSelect (`span`) | — |
 | `filter-bar` | library/Filters (`div`) | — |
 | `filter-bar-end` | library/Filters (`span`) | — |
+| `filter-bar-selection` | library/Filters (`span`) | — |
+| `game-error` | games/GamePage (`p`) | — |
+| `game-excluded` | games/GamePage (`span`) | — |
+| `game-exclusion` | games/GamePage (`button`) | `:disabled` |
 | `filter-date-input` | library/Filters (`input`) | — |
 | `filter-date-separator` | library/Filters (`span`) | — |
 | `filter-label` | library/Filters (`span`) | — |

@@ -7,6 +7,7 @@
     libraryClearCover,
     libraryGameTiles,
     librarySetCover,
+    onConfigChanged,
     onEngineStatus,
     onLibraryChanged,
     pickExe,
@@ -21,6 +22,7 @@
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import type { GameTile } from '../lib/types'
   import type { GameTab } from '../main/nav'
+  import { isExcluded, readExclusions, saveExclusion } from './exclusion'
   import GameIcon from './GameIcon.svelte'
   import { filterTiles, gameLabel, isDesktop, tileImage } from './tiles'
 
@@ -28,7 +30,9 @@
   // latest clip), like the game shelves of the media servers; a game with
   // a profile and no media has its tile too. A tile opens the page of its
   // game; its menu changes its image, opens its profile or the library on
-  // it. « Ajouter un jeu… » makes the profile of an executable picked.
+  // it, or takes its executable out of the detection (Settings ›
+  // Detection). « Ajouter un jeu… » makes the profile of an executable
+  // picked.
   let {
     onopen,
     onlibrary,
@@ -52,6 +56,10 @@
   let menu = $state<{ x: number; y: number; entries: MenuEntry[]; tile: HTMLElement } | null>(null)
   /// Images that did not load (a cover or a thumbnail gone): the icon.
   let broken = $state.raw<ReadonlySet<string>>(new Set())
+  /// `[detection] exclude` as saved: the menu offers to exclude or not.
+  let exclude = $state.raw<string[]>([])
+  /// The executable just excluded or let back in, said with « Undo ».
+  let excluding = $state<{ exe: string; excluded: boolean } | null>(null)
 
   let reading = 0
   async function load() {
@@ -82,11 +90,15 @@
       if (gameExe !== undefined && next.game_exe && next.game_exe !== gameExe) later()
       gameExe = next.game_exe ?? null
     })
+    // The exclusions, saved here or in Settings.
+    const config: Promise<Unlisten> = onConfigChanged((next) => (exclude = next.detection.exclude))
+    void readExclusions().then((list) => (exclude = list))
     void load()
     return () => {
       clearTimeout(timer)
       void changed.then((unlisten) => unlisten())
       void status.then((unlisten) => unlisten())
+      void config.then((unlisten) => unlisten())
     }
   })
 
@@ -113,6 +125,20 @@
     } catch (e) {
       const error = String(e)
       actionError = () => error
+    }
+  }
+
+  /// `exe` out of the detection (`excluded`) or back in, saved at once
+  /// with the settings as they are on disk.
+  async function setExcluded(exe: string, excluded: boolean) {
+    actionError = null
+    excluding = null
+    try {
+      exclude = await saveExclusion(exe, excluded)
+      excluding = { exe, excluded }
+    } catch (e) {
+      const error = String(e)
+      actionError = () => t('games.error.exclude', { error })
     }
   }
 
@@ -151,8 +177,23 @@
         ...(tile.cover
           ? [{ label: t('games.menu.default_image'), icon: 'retry' as const, run: () => void clearImage(tile) }]
           : []),
+        ...exclusionEntry(tile),
       ],
     }
+  }
+
+  /// « Exclude from detection », or « Detect again » once excluded; none
+  /// for a tile without an executable (the desktop, media only).
+  function exclusionEntry(tile: GameTile): (MenuEntry | null)[] {
+    const exe = tile.exe
+    if (!exe || isDesktop(tile.game)) return []
+    const excluded = isExcluded(exclude, exe)
+    return [
+      null,
+      excluded
+        ? { label: t('games.menu.include', { exe }), icon: 'check', run: () => void setExcluded(exe, false) }
+        : { label: t('games.menu.exclude', { exe }), icon: 'x', run: () => void setExcluded(exe, true) },
+    ]
   }
 
   async function closeMenu() {
@@ -175,6 +216,16 @@
     const list: Notice[] = []
     if (failure) list.push({ key: 'failure', tone: 'danger', title: t('games.unavailable'), detail: failure })
     if (actionError) list.push({ key: 'action', tone: 'danger', text: actionError(), dismiss: () => (actionError = null) })
+    if (excluding) {
+      const { exe, excluded } = excluding
+      list.push({
+        key: 'exclusion',
+        tone: 'info',
+        text: t(excluded ? 'games.excluded' : 'games.included', { exe }),
+        action: { label: t('editor.undo'), run: () => void setExcluded(exe, !excluded) },
+        dismiss: () => (excluding = null),
+      })
+    }
     return list
   })
 </script>

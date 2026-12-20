@@ -9,13 +9,16 @@
   import type { GameCount, MediaKind } from '../lib/types'
 
   // The command bar (mockup B): Jeu, Type, Date, Tri, and `end` on the
-  // right (the count, or the actions of the selection). Each list is a
-  // Windows 11 drop-down (Select).
+  // right (the count, the view). While media are selected, their actions
+  // (`selection`) take the place of the lists, as in the Explorer of
+  // Windows: the bar keeps one line, the grid under it does not move. Each
+  // list is a Windows 11 drop-down (Select).
   let {
     filters = $bindable(),
     sort = $bindable(),
     games,
     hideGame = false,
+    selection,
     end,
   }: {
     filters: FilterState
@@ -23,6 +26,8 @@
     games: GameCount[]
     /// The page of one game: no menu Jeu.
     hideGame?: boolean
+    /// The actions of the selection, instead of the lists (none: the lists).
+    selection?: Snippet
     end?: Snippet
   } = $props()
 
@@ -61,6 +66,9 @@
 </script>
 
 <div class="cmd" data-part="filter-bar">
+  {#if selection}
+  <span class="selection" data-part="filter-bar-selection">{@render selection()}</span>
+  {:else}
   {#if !hideGame}
     <Select
       label={t('library.filter.game')}
@@ -85,6 +93,7 @@
   <Select label={t('library.sort')} bind:value={sort} options={sorts}>
     {#snippet lead()}<Icon name="sort" size={14} />{/snippet}
   </Select>
+  {/if}
   <span class="end" data-part="filter-bar-end">{@render end?.()}</span>
 </div>
 
@@ -113,6 +122,14 @@
     }
 
     .to {
+      color: var(--mut);
+      font-size: 13px;
+    }
+
+    .selection {
+      display: flex;
+      align-items: center;
+      gap: 8px;
       color: var(--mut);
       font-size: 13px;
     }
