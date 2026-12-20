@@ -1,108 +1,72 @@
-# Captuwured 0.1.0
+# Captuwured 0.1.1
 
 English · [Français](#français)
 
-First public release. Captuwured records game clips on Windows the "replay buffer" way: it keeps the last seconds of
-the game in memory and writes a clip when you press `Alt+F10`. It captures through Windows.Graphics.Capture, so nothing
-is injected into the game.
+## What's new
 
-## Requirements
+- **Share several clips at once.** Select clips or screenshots in the library, then "Share (n)" (or `P`) or
+  "Share to…". Each one is uploaded as if shared alone, but you get one notification when they are all done, and
+  every link lands on the clipboard together, one per line.
+- **Discord, ten at a time.** A Discord message takes at most 10 files, so "Copy for Discord" on a selection puts the
+  first 10 on the clipboard. Paste them in one message, then click "Copy files 11–20 of n" in the library for the
+  next ones.
+- **catbox.moe albums.** When every link of a selection is a catbox.moe link, the library offers to make an album: one
+  link for all the files. The album is anonymous, so nobody can edit or delete it afterwards; the app asks first.
+- **Shorter buffer by default: 30 seconds** instead of 2 minutes. This only changes new installs: if you already have a
+  `config.toml`, it keeps your value. You can change it per game in the profile.
 
-- Windows 10 22H2 x64 or Windows 11 x64.
-- An **AMD graphics card**: the encoders are AMD's (AMF). Other cards are not supported in this version.
-- WebView2 (Windows 11 has it; on Windows 10 the installer downloads it from Microsoft if needed).
+## Install or update
 
-## Install
+Run `Captuwured_0.1.1_x64-setup.exe` over the previous version: your settings, profiles and library are kept. It
+installs for your user only, without administrator rights, into `%LOCALAPPDATA%\Captuwured\`.
 
-Run `Captuwured_0.1.0_x64-setup.exe`. It installs for your user only, without administrator rights, into
-`%LOCALAPPDATA%\Captuwured\`.
+Requirements are unchanged: Windows 10 22H2 x64 or Windows 11 x64, an **AMD graphics card** (AMF encoders), WebView2.
 
 **The installer is not code-signed.** Windows SmartScreen may show "Windows protected your PC": click "More info",
-then "Run anyway". The SHA-256 of the installer is given below so you can check your download.
-
-There is no automatic update of the app yet: new versions are downloaded from the Releases page.
-
-## What it does
-
-- **Clips**: games are detected on their own (known games, or a fullscreen window using the GPU) and the buffer starts
-  with them. `Alt+F10` saves a clip, `Alt+F9` starts or stops the buffer (outside a game it records the monitor under
-  the mouse). HEVC by default, H.264 and AV1 available; separate audio tracks (game, voice, mic).
-- **Screenshots**: `Alt+F1` (lossless PNG), and enlarged screenshots ×2, ×3, ×4 (`Alt+F2`, `Alt+F3`, `Alt+F5`) for
-  windowed or borderless games.
-- **Library**: clips and screenshots sorted by game, a Games page with one tile per game, its profile and its media.
-- **Per-game profiles**: resolution, frame rate, bitrate, codec, tracks, buffer length, sharing.
-- **Editor**: trim and cut sections, crop, vertical format with a blurred background, sound per track, looks, fades,
-  loudness, speed per section, text and logo overlays. Export to MP4, MKV, WebM (AV1), animated GIF or audio only.
-- **Screenshot editor**: crop, blurred zones, looks, overlays, size (½ ⅓ ¼ ×2), export to PNG, JPEG or WebP.
-- **Sharing**: Fireshare (your server), Copy for Discord (a copy that fits under Discord's limit, pasted with
-  `Ctrl+V`), catbox.moe and ShareX uploaders (`.sxcu`); optional automatic upload per game. Tokens and passwords are
-  kept in the Windows Credential Manager.
-- **Add-ons store**: signed, free. At launch it offers the **Discord webhook** sharing destination.
-- **Languages**: English and French, following Windows at first launch.
-- **Themes**: Captuwured light and dark, System light and dark.
+then "Run anyway". Check your download against the SHA-256 below.
 
 ## Licences and sources
 
-Captuwured is under GPL-3.0-or-later. It uses FFmpeg 9.1 as a reduced LGPL build (DLLs next to the program, which you
-may replace). This release attaches that build (`…-slim.zip`) and its complete sources and recipe
-(`…-slim-sources.tar`). The licences of every third-party component are installed in `licenses\`.
+Captuwured is under GPL-3.0-or-later. FFmpeg is the same reduced LGPL 9.1 build as in 0.1.0; that build and its
+sources are attached to the [0.1.0 release](https://github.com/raidoudou/captuwured/releases/tag/v0.1.0).
 
 ## Checksums (SHA-256)
 
 | File | SHA-256 |
 |---|---|
-| `Captuwured_0.1.0_x64-setup.exe` | `a7ccfaa27d49321566bd3637d39f0315f39d0a8ffd98fd8a91719d4326888651` |
-| `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim.zip` | `bb314eca28fe4e504e17a48e1ca719d2ce9d834f91feea39c6686c1b380421da` |
+| `Captuwured_0.1.1_x64-setup.exe` | `6a5eaf995717729edaa8c83899f0464ce8b2d55341527595fa56668614dfd1a9` |
 
 ---
 
 ## Français
 
-Première version publique. Captuwured enregistre des clips de jeu sous Windows à la façon d'un « replay buffer » : il
-garde en mémoire les dernières secondes du jeu et écrit un clip quand tu appuies sur `Alt+F10`. La capture passe par
-Windows.Graphics.Capture : rien n'est injecté dans le jeu.
+### Nouveautés
 
-### Configuration requise
+- **Partager plusieurs clips d'un coup.** Sélectionne des clips ou des screenshots dans la bibliothèque, puis
+  « Partager (n) » (ou `P`) ou « Partager vers… ». Chacun est envoyé comme s'il était partagé seul, mais tu n'as
+  qu'une notification quand tout est fini, et tous les liens arrivent ensemble dans le presse-papiers, un par ligne.
+- **Discord, dix par dix.** Un message Discord prend 10 fichiers au plus : « Copier pour Discord » sur une sélection
+  met les 10 premiers dans le presse-papiers. Colle-les dans un message, puis clique sur « Copier les fichiers 11 à 20
+  sur n » dans la bibliothèque pour les suivants.
+- **Albums catbox.moe.** Quand tous les liens d'une sélection sont des liens catbox.moe, la bibliothèque propose d'en
+  faire un album : un seul lien pour tous les fichiers. L'album est anonyme, personne ne pourra le modifier ni le
+  supprimer ensuite ; l'app demande avant.
+- **Buffer plus court par défaut : 30 secondes** au lieu de 2 minutes. Ça ne change que les nouvelles installations :
+  si tu as déjà un `config.toml`, ta valeur est gardée. Tu peux la changer par jeu dans le profil.
 
-- Windows 10 22H2 x64 ou Windows 11 x64.
-- Une **carte graphique AMD** : les encodeurs sont ceux d'AMD (AMF). Les autres cartes ne sont pas prises en charge
-  dans cette version.
-- WebView2 (présent sous Windows 11 ; sous Windows 10, l'installateur le télécharge chez Microsoft si besoin).
+### Installer ou mettre à jour
 
-### Installation
+Lance `Captuwured_0.1.1_x64-setup.exe` par-dessus la version précédente : réglages, profils et bibliothèque sont
+gardés. Il installe pour ton utilisateur seulement, sans droits administrateur, dans `%LOCALAPPDATA%\Captuwured\`.
 
-Lance `Captuwured_0.1.0_x64-setup.exe`. Il installe pour ton utilisateur seulement, sans droits administrateur, dans
-`%LOCALAPPDATA%\Captuwured\`.
+La configuration requise ne change pas : Windows 10 22H2 x64 ou Windows 11 x64, une **carte graphique AMD**
+(encodeurs AMF), WebView2.
 
 **L'installateur n'est pas signé.** Windows SmartScreen peut afficher « Windows a protégé votre ordinateur » : clique
-sur « Informations complémentaires », puis « Exécuter quand même ». L'empreinte SHA-256 de l'installateur est donnée
-plus haut pour vérifier ton téléchargement.
-
-L'app ne se met pas encore à jour toute seule : les nouvelles versions se téléchargent sur la page des Releases.
-
-### Ce qu'elle fait
-
-- **Clips** : les jeux sont détectés tout seuls (jeux connus, ou fenêtre plein écran qui utilise le GPU) et le buffer
-  démarre avec eux. `Alt+F10` enregistre un clip, `Alt+F9` démarre ou arrête le buffer (hors jeu, il enregistre l'écran
-  sous la souris). HEVC par défaut, H.264 et AV1 au choix ; pistes audio séparées (jeu, voix, micro).
-- **Screenshots** : `Alt+F1` (PNG sans perte), et screenshots agrandis ×2, ×3, ×4 (`Alt+F2`, `Alt+F3`, `Alt+F5`) pour
-  les jeux en fenêtré ou sans bordure.
-- **Bibliothèque** : clips et screenshots rangés par jeu, une page Jeux avec une tuile par jeu, son profil et ses médias.
-- **Profils par jeu** : définition, images par seconde, débit, codec, pistes, durée du buffer, partage.
-- **Éditeur** : couper et retirer des morceaux, recadrer, format vertical avec fond flouté, son piste par piste, looks,
-  fondus, volume égalisé, vitesse par morceau, incrustations de texte et de logo. Export en MP4, MKV, WebM (AV1), GIF
-  animé ou son seul.
-- **Éditeur de screenshots** : recadrage, zones floutées, looks, incrustations, taille (½ ⅓ ¼ ×2), export en PNG, JPEG
-  ou WebP.
-- **Partage** : Fireshare (ton serveur), Copier pour Discord (une copie sous la limite de Discord, à coller avec
-  `Ctrl+V`), catbox.moe et les uploaders ShareX (`.sxcu`) ; envoi automatique par jeu au choix. Jetons et mots de passe
-  sont gardés dans le Gestionnaire d'identification de Windows.
-- **Boutique d'add-ons** : signée, gratuite. À la sortie, elle propose la destination de partage **Webhook Discord**.
-- **Langues** : anglais et français, selon Windows au premier lancement.
-- **Thèmes** : Captuwured clair et sombre, Système clair et sombre.
+sur « Informations complémentaires », puis « Exécuter quand même ». Vérifie ton téléchargement avec l'empreinte
+SHA-256 donnée plus haut.
 
 ### Licences et sources
 
-Captuwured est sous GPL-3.0-or-later. Il utilise FFmpeg 9.1 dans une version réduite sous LGPL (DLL à côté du
-programme, que tu peux remplacer). Cette release joint cette version (`…-slim.zip`) et ses sources complètes avec la
-recette (`…-slim-sources.tar`). Les licences de tous les composants tiers sont installées dans `licenses\`.
+Captuwured est sous GPL-3.0-or-later. FFmpeg est la même version réduite 9.1 sous LGPL qu'en 0.1.0 ; elle et ses
+sources sont jointes à la [release 0.1.0](https://github.com/raidoudou/captuwured/releases/tag/v0.1.0).

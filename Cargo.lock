@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "captuwured"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clipper-addons",
  "clipper-core",
@@ -641,7 +641,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "clipper-addons"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clipper-upload",
  "cssparser",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "clipper-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "clipper-addons",
@@ -676,7 +676,7 @@ dependencies = [
 
 [[package]]
 name = "clipper-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "ffmpeg-next",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "clipper-edit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clipper-core",
  "clipper-library",
@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "clipper-library"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "clipper-core",
@@ -725,7 +725,7 @@ dependencies = [
 
 [[package]]
 name = "clipper-upload"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "tempfile",
