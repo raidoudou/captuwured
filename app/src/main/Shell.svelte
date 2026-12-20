@@ -28,9 +28,11 @@
     type Unlisten,
   } from '../lib/api'
   import { STYLE_CONTEXT, type StyleControl, type StyleSwitch } from '../lib/style'
-  import type { ExportEvent, GameTile, MediaKind, Page, Theme } from '../lib/types'
+  import type { ExportEvent, GameTile, MediaKind, Page, SettingsView, Theme } from '../lib/types'
   import LeaveSettings from './LeaveSettings.svelte'
   import { exportNote, navEntries, type GameTab, type Route } from './nav'
+  import Onboarding from './Onboarding.svelte'
+  import { ONBOARDING_CONTEXT, shouldShow, type OnboardingControl } from './onboarding'
 
   // The one window of the app: the column, the bar, and the page shown.
   // The library stays mounted (its list, selection and scroll are kept);
@@ -40,6 +42,20 @@
   let { theme, style }: { theme: { set(setting: Theme): void }; style: StyleControl } = $props()
   // The hand-install warning turns the style off while it shows.
   setContext<StyleSwitch>(STYLE_CONTEXT, { suspend: () => style.suspend(), resume: () => style.resume() })
+
+  // The welcome screens: at the first opening of the window of a new
+  // install, then whenever Settings › General asks (the settings read
+  // again: what was saved since shows).
+  let welcome = $state.raw<SettingsView | null>(null)
+  function openWelcome(always: boolean) {
+    settingsGet()
+      .then((view) => {
+        if (view.config && (always || shouldShow(view))) welcome = view
+      })
+      .catch(() => {})
+  }
+  setContext<OnboardingControl>(ONBOARDING_CONTEXT, { open: () => openWelcome(true) })
+  onMount(() => openWelcome(false))
 
   let route = $state<Route>({ page: 'library', kind: null })
   /// The Type filter of the library (`null`: all), the field of the bar.
@@ -341,6 +357,10 @@
     {/if}
   {/if}
 </AppFrame>
+
+{#if welcome}
+  <Onboarding initial={welcome} {theme} onclose={() => (welcome = null)} />
+{/if}
 
 {#if leaving}
   <LeaveSettings

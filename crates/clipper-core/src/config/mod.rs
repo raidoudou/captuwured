@@ -205,6 +205,16 @@ pub struct UiConfig {
     /// else English) or a language code (`en`, `fr`, a pack's). A code the
     /// app has no catalog for shows English: never an error.
     pub language: String,
+    /// The welcome screens were seen (or skipped). The model says `false`:
+    /// a new install shows them; a file without the key (written by 0.1.x)
+    /// is that of someone who knows the app already.
+    #[serde(default = "already_onboarded")]
+    pub onboarded: bool,
+}
+
+/// `onboarded` of a file that leaves it out.
+fn already_onboarded() -> bool {
+    true
 }
 
 /// The `language` that follows the display language of Windows.
@@ -216,6 +226,7 @@ impl Default for UiConfig {
             theme: Theme::default(),
             style: Style::default(),
             language: LANGUAGE_SYSTEM.into(),
+            onboarded: false,
         }
     }
 }
@@ -895,6 +906,24 @@ mod tests {
                 .replace("\r\n", "\n")
                 .contains("\n[ui]\ntheme = \"auto\"")
         );
+    }
+
+    #[test]
+    fn a_new_install_shows_the_welcome_and_a_file_of_0_1_does_not() {
+        let (_temp, paths) = temp_paths();
+        // No file yet: the model.
+        assert!(!load_config(&paths).unwrap().ui.onboarded);
+        // A file of 0.1.x: `[ui]` without the key.
+        write_config(&paths, "[ui]\ntheme = \"captuwured-dark\"\nlanguage = \"fr\"\n");
+        assert!(load_config(&paths).unwrap().ui.onboarded);
+        // Seen, then written: it stays.
+        let mut config = Config::default();
+        config.ui.onboarded = true;
+        let (_temp, paths) = temp_paths();
+        edit::save_config(&paths, &config).unwrap();
+        assert!(load_config(&paths).unwrap().ui.onboarded);
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(text.contains("onboarded = true"), "{text}");
     }
 
     #[test]

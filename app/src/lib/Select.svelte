@@ -217,7 +217,11 @@
        the chosen entry. */
     .list {
       position: fixed !important;
-      inset: auto !important;
+      /* Not `inset`: its `!important` would beat the left and top of the
+         script, and the list would open in the corner of the window. */
+      right: auto !important;
+      bottom: auto !important;
+      margin: 0 !important;
       overflow-y: auto !important;
     }
   }

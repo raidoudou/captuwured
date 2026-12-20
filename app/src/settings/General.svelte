@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { getContext } from 'svelte'
+
   import Icon from '../lib/Icon.svelte'
+  import { ONBOARDING_CONTEXT, type OnboardingControl } from '../main/onboarding'
   import { pickFolder } from '../lib/api'
   import { languageOptions, t } from '../lib/i18n.svelte'
   import { withLibraryDir, type SettingsForm } from '../lib/settingsForm'
@@ -53,6 +56,9 @@
   function keepFolder() {
     form = { ...form, library_dir: savedDir, moveFiles: false }
   }
+
+  /// The welcome screens of the window (none outside it).
+  const welcome = getContext<OnboardingControl | undefined>(ONBOARDING_CONTEXT)
 </script>
 
 <Row
@@ -118,6 +124,18 @@
 >
   <Toggle id="addon-updates" bind:checked={form.checkUpdates} />
 </Row>
+
+{#if welcome}
+  <Row
+    id="welcome" icon="home"
+    title={t('settings.general.welcome.title')}
+    description={t('settings.general.welcome.description')}
+  >
+    <button id="welcome" class="btn" aria-describedby="welcome-d" onclick={() => welcome.open()}>
+      {t('settings.general.welcome.button')}
+    </button>
+  </Row>
+{/if}
 
 <style>
   @layer windows11 {

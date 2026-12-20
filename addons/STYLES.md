@@ -383,6 +383,14 @@ page has its own header part (`library-header`, `settings-header`,
 | `notice-detail` | lib/Notices (`span`) | — |
 | `notice-lines` | lib/Notices (`ul`) | — |
 | `notice-title` | lib/Notices (`b`) | — |
+| `onboarding` | main/Onboarding (`dialog`) | — |
+| `onboarding-bar` | main/Onboarding (`header`) | — |
+| `onboarding-engine` | main/Onboarding (`p`) | — |
+| `onboarding-finish` | main/Onboarding (`button`) | `:disabled` |
+| `onboarding-footer` | main/Onboarding (`footer`) | — |
+| `onboarding-language` | main/Onboarding (`div`) | — |
+| `onboarding-skip` | main/Onboarding (`button`) | `:disabled` |
+| `onboarding-step` | main/Onboarding (`section`) | — |
 | `overlay-adds` | editor/OverlayPanel (`div`) | — |
 | `overlay-box` | editor/OverlayLayer (`div`) | `aria-pressed` |
 | `overlay-box-file` | editor/OverlayLayer (`span`) | — |

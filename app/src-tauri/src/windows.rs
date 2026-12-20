@@ -46,15 +46,42 @@ pub(crate) struct WindowSpec {
     pub decorations: bool,
 }
 
-/// The window of the app (its minimum is the one the editor needs).
+/// The window of the app (its minimum is the one the editor needs). Its
+/// size shrinks to fit a smaller screen ([`fitted_size`]).
 pub(crate) const MAIN: WindowSpec = WindowSpec {
     label: "main",
     page: "index.html",
     title: "Captuwured",
-    size: (1280.0, 820.0),
+    size: (1440.0, 900.0),
     min_size: (960.0, 600.0),
     decorations: false,
 };
+
+/// Share of the work area (the screen less the taskbar) the window may
+/// take at most when it opens.
+const MAX_SHARE_OF_SCREEN: f64 = 0.92;
+
+/// The size the window opens at: `spec.size`, shrunk to fit `work_area`
+/// (logical pixels, `None`: unknown), never below `spec.min_size`.
+pub(crate) fn fitted_size(spec: &WindowSpec, work_area: Option<(f64, f64)>) -> (f64, f64) {
+    let Some((width, height)) = work_area else {
+        return spec.size;
+    };
+    let fit = |wanted: f64, room: f64, min: f64| (wanted.min(room * MAX_SHARE_OF_SCREEN)).max(min);
+    (
+        fit(spec.size.0, width, spec.min_size.0),
+        fit(spec.size.1, height, spec.min_size.1),
+    )
+}
+
+/// The work area of the primary screen in logical pixels (where a new
+/// window opens).
+fn primary_work_area(app: &AppHandle) -> Option<(f64, f64)> {
+    let monitor = app.primary_monitor().ok()??;
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area().size;
+    Some((f64::from(area.width) / scale, f64::from(area.height) / scale))
+}
 
 /// Name of the event that asks the window to show a page ([`Navigate`]).
 pub const APP_NAVIGATE: &str = "app-navigate";
@@ -154,11 +181,13 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
     }
     // Before its page can ask anything.
     PICKER.window_opened();
+    let (width, height) = fitted_size(&MAIN, primary_work_area(app));
     // Closing it destroys it: the default of Tauri, nothing keeps it hidden.
     let window = WebviewWindowBuilder::new(app, MAIN.label, WebviewUrl::App(MAIN.page.into()))
         .title(MAIN.title)
-        .inner_size(MAIN.size.0, MAIN.size.1)
+        .inner_size(width, height)
         .min_inner_size(MAIN.min_size.0, MAIN.min_size.1)
+        .center()
         .decorations(MAIN.decorations)
         .shadow(true)
         .build()?;
@@ -265,11 +294,25 @@ mod tests {
                 label: "main",
                 page: "index.html",
                 title: "Captuwured",
-                size: (1280.0, 820.0),
+                size: (1440.0, 900.0),
                 min_size: (960.0, 600.0),
                 decorations: false,
             }
         );
+    }
+
+    #[test]
+    fn the_window_fits_a_smaller_screen_but_not_below_its_minimum() {
+        // A 1920×1080 screen at 100 %: room enough.
+        assert_eq!(fitted_size(&MAIN, Some((1920.0, 1032.0))), (1440.0, 900.0));
+        // 1920×1080 at 125 % (1536×864 logical, less the taskbar).
+        let (w, h) = fitted_size(&MAIN, Some((1536.0, 816.0)));
+        assert!((w - 1536.0 * MAX_SHARE_OF_SCREEN).abs() < 1e-9, "{w}");
+        assert!((h - 816.0 * MAX_SHARE_OF_SCREEN).abs() < 1e-9, "{h}");
+        // A tiny screen: the minimum.
+        assert_eq!(fitted_size(&MAIN, Some((800.0, 500.0))), MAIN.min_size);
+        // Screen unknown: the size asked.
+        assert_eq!(fitted_size(&MAIN, None), MAIN.size);
     }
 
     #[test]

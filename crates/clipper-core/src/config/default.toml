@@ -64,6 +64,7 @@ public_ok = []           # uploaders whose "public file" warning was accepted
 theme = "auto"           # system-light, system-dark, captuwured-light, captuwured-dark (auto: chosen at the first launch from the mode of Windows)
 style = "windows11"      # windows11, or an installed style add-on: addon:<id>
 language = "system"      # system (follows Windows), en, fr, or the code of a language pack
+onboarded = false        # the welcome screens were seen (false: shown when the window opens next)
 
 # Add-ons (Add-ons in the app). The installed ones are in the add-ons folder
 # next to this file.

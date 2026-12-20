@@ -75,7 +75,7 @@ const CONFIG_KEYS: &[(Option<&str>, &[&str])] = &[
             "public_ok",
         ],
     ),
-    (Some("ui"), &["theme", "style", "language"]),
+    (Some("ui"), &["theme", "style", "language", "onboarded"]),
     (Some("addons"), &["check_updates", "catalogue", "last_check"]),
 ];
 
@@ -468,7 +468,8 @@ mod tests {
              mic = true\nvoice = true\n\n\
              [share]\ndefault_destination = \"fireshare\"\ndiscord_limit_mib = 20\n\
              upload_limit_mbps = 5.0\npublic_ok = []\n\n\
-             [ui]\ntheme = \"system-dark\"\nstyle = \"windows11\"\nlanguage = \"system\"\n\n\
+             [ui]\ntheme = \"system-dark\"\nstyle = \"windows11\"\nlanguage = \"system\"\n\
+             onboarded = false\n\n\
              [addons]\ncheck_updates = true\n"
         );
         assert_eq!(load_config(&paths).unwrap().ui.theme, Theme::SystemDark);

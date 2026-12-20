@@ -278,7 +278,9 @@ export interface Config {
   share: ShareConfig
   /// `language`: `system` (that of Windows) or a code (`en`, `fr`, a pack's).
   /// `style`: `windows11` (built in) or `addon:<id>`.
-  ui: { theme: Theme; style: Style; language: string }
+  /// `onboarded`: the welcome screens were seen or skipped (`false`: the
+  /// window opens on them).
+  ui: { theme: Theme; style: Style; language: string; onboarded: boolean }
   /// `[addons]`: `catalogue` (a local folder read instead of the store) and
   /// `last_check` (`YYYY-MM-DD`) only when set.
   addons: { check_updates: boolean; catalogue?: string; last_check?: string }
