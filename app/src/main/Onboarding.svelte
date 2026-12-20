@@ -54,6 +54,19 @@
   let customizing = $state(false)
   let title = $state<HTMLElement>()
   let dialog = $state<HTMLDialogElement>()
+  /// The area of the steps, the only one that scrolls.
+  let stage = $state<HTMLElement>()
+  /// Space kept above the pickers scrolled to: « Hide the shortcuts » stays
+  /// in view.
+  const PICKERS_MARGIN = 56
+
+  /// The pickers just opened, scrolled into the area of the steps (not
+  /// `scrollIntoView`: it would scroll the dialog itself too).
+  function showPickers(pickers: HTMLElement) {
+    if (!stage) return
+    const top = pickers.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop - PICKERS_MARGIN
+    stage.scrollTo({ top, behavior: still ? 'auto' : 'smooth' })
+  }
 
   const LAST = STEPS.length - 1
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -206,7 +219,7 @@
     <WindowControls />
   </header>
 
-  <div class="stage">
+  <div class="stage" bind:this={stage}>
     {#key step}
       <section
         class="step {STEPS[step]}"
@@ -265,7 +278,7 @@
             <div
               class="pickers"
               transition:slide={{ duration: still ? 0 : 220 }}
-              onintroend={(e) => e.currentTarget.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })}
+              onintroend={(e) => showPickers(e.currentTarget)}
             >
               <Hotkeys bind:hotkeys={form.hotkeys} />
             </div>
@@ -403,7 +416,9 @@
       flex-direction: column;
       background: var(--main);
       color: var(--tx);
-      overflow: hidden;
+      /* Not `hidden`: a script could still scroll it, and the bar and the
+         footer would slide out of the window. */
+      overflow: clip;
       animation: ob-in 360ms ease-out backwards;
     }
 
@@ -982,8 +997,6 @@
       align-self: stretch;
       text-align: left;
       margin-top: 8px;
-      /* Scrolled to when opened: « Hide the shortcuts » stays in view. */
-      scroll-margin-top: 56px;
     }
 
     /* ---------- Clips: media drop into the folder of a game. ---------- */
