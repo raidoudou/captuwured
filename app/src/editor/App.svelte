@@ -21,6 +21,7 @@
     libraryRevealPath,
     libraryShow,
     lookDelete,
+    lookFileDelete,
     lookImport,
     looksList,
     lookSave,
@@ -50,6 +51,7 @@
     ExportPlan,
     FormatKind,
     LookValues,
+    LookLeftOut,
     LookView,
     Overlay,
     Preset,
@@ -99,6 +101,7 @@
     loadImage,
     newImage,
     outputFrame,
+    whileSliding,
     replaceOverlay,
     withLayer,
     type OverlayEnv,
@@ -167,6 +170,8 @@
 
   /// « Rogner… » open: the crop being drawn, and its proportions.
   let draft = $state.raw<Rect | null>(null)
+  /// The centre of the vertical frame while it is dragged (not given yet).
+  let slidingCenter = $state<number | null>(null)
   let ratio = $state<number | null>(null)
   /// The last crop and vertical frame of this clip, found again when the
   /// format comes back.
@@ -189,6 +194,8 @@
   /// values of a slider being moved (the preview follows before the change).
   let lookOpen = $state(false)
   let looks = $state.raw<LookView[]>([])
+  /// The files of the looks folder that are no look.
+  let looksLeftOut = $state.raw<LookLeftOut[]>([])
   let liveLook = $state.raw<LookValues | null>(null)
 
   /// The overlays panel shown (instead of the look panel), the overlay
@@ -481,7 +488,9 @@
   /// The looks read again (on opening the panel, after a change of them).
   async function readLooks(): Promise<void> {
     try {
-      looks = (await looksList()).looks
+      const listed = await looksList()
+      looks = listed.looks
+      looksLeftOut = listed.left_out
       // A look of the user deleted: the edit keeps its values, not its name,
       // in its past too (no step: Undo never brings the name back).
       const list = looks
@@ -513,6 +522,12 @@
 
   async function deleteLook(name: string): Promise<void> {
     await lookDelete(name)
+    await readLooks()
+  }
+
+  /// A file left out of the looks, deleted by its file name.
+  async function deleteLookFile(file: string): Promise<void> {
+    await lookFileDelete(file)
     await readLooks()
   }
 
@@ -970,13 +985,14 @@
                   {draft}
                   {ratio}
                   oncenter={moveFrame}
+                  onslide={(center) => (slidingCenter = center)}
                   ondraft={(crop) => (draft = crop)}
                 />
               {/snippet}
               {#snippet above(box)}
                 {#if !draft && state.overlays.length > 0}
                   <OverlayLayer
-                    frame={outputFrame(state.format, shown.width, shown.height, box)}
+                    frame={outputFrame(whileSliding(state.format, slidingCenter), shown.width, shown.height, box)}
                     overlays={state.overlays}
                     env={overlayEnv}
                     selected={chosenOverlay}
@@ -1006,6 +1022,8 @@
             onsave={saveLook}
             onimport={importLook}
             ondelete={deleteLook}
+            leftOut={looksLeftOut}
+            ondeletefile={deleteLookFile}
           />
         {/if}
         {#if overlayOpen}

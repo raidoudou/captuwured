@@ -829,6 +829,15 @@ describe('outside Tauri, the fake backend answers', () => {
     expect((await api.lookImport())?.name).toBe('Night')
     await api.lookDelete('Punchy')
     expect((await api.looksList()).looks.map((l) => l.name)).not.toContain('Punchy')
+    // A file left out is deleted by its file name, once.
+    expect(listed.left_out).toEqual([{ file: 'broken.toml', reason: 'grain: between 0 and 1' }])
+    expectKeys<LooksView['left_out'][number]>(listed.left_out[0], { file: true, reason: true })
+    await api.lookFileDelete('broken.toml')
+    expect((await api.looksList()).left_out).toEqual([])
+    await expect(api.lookFileDelete('broken.toml')).rejects.toEqual({
+      code: null,
+      message: 'The file wasn\'t deleted: the looks folder has no file “broken.toml”',
+    })
 
     const image = (await api.overlayImageAdd())!
     expect(image.data_url).toMatch(/^data:image\/png;base64,/)

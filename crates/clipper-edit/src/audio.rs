@@ -105,12 +105,22 @@ pub fn atempo_chain(speed: f64) -> String {
 /// by its gain, clipped to ±1. An input shorter than `out` is silent past
 /// its end; without input, `out` is silence.
 pub fn mix_into(out: &mut [f32], inputs: &[(&[f32], f32)]) {
+    sum_into(out, inputs);
+    for out in out.iter_mut() {
+        *out = out.clamp(-1.0, 1.0);
+    }
+}
+
+/// [`mix_into`] without the clipping: the sum as it is, which may go past
+/// ±1. What a measure of loudness takes: the gain it gives is applied to
+/// the sources, before the sum is clipped, so a sum clipped first would be
+/// measured quieter than it is.
+fn sum_into(out: &mut [f32], inputs: &[(&[f32], f32)]) {
     for (i, out) in out.iter_mut().enumerate() {
-        let sum: f32 = inputs
+        *out = inputs
             .iter()
             .map(|(samples, gain)| samples.get(i).copied().unwrap_or(0.0) * gain)
             .sum();
-        *out = sum.clamp(-1.0, 1.0);
     }
 }
 
@@ -403,7 +413,9 @@ impl Fades {
     /// copy) in a copy of `total` samples that shows `fps` pictures a
     /// second (`(numerator, denominator)`; not a rate: nothing is held). A
     /// picture longer than half the shortest fade holds no more than that
-    /// half.
+    /// half. The fade to silence is one picture longer than asked, as the
+    /// pictures' is (`fade` starts one picture early so that the last one
+    /// is black): both start together, and end together.
     fn new(fade_in_ms: u32, fade_out_ms: u32, fps: (i32, i32), total: i64) -> Fades {
         let samples = |ms: u32| (i64::from(ms) * i64::from(SAMPLE_RATE) / 1000).min(total.max(0));
         let (fade_in, fade_out) = (samples(fade_in_ms), samples(fade_out_ms));
@@ -418,11 +430,17 @@ impl Fades {
             .filter(|&fade| fade > 0)
             .min()
             .unwrap_or(0);
+        let hold = picture.min(shortest / 2);
+        let fade_out = if fade_out > 0 {
+            (fade_out + hold).min(total.max(0))
+        } else {
+            0
+        };
         Fades {
             total,
             fade_in,
             fade_out,
-            hold: picture.min(shortest / 2),
+            hold,
         }
     }
 
@@ -625,6 +643,15 @@ impl Meter {
     }
 
     fn push(&mut self, interleaved: &[f32]) -> Result<(), EditError> {
+        // The filter writes its true peaks with three decimals: one under
+        // 0.0005 would read 0. The highest sample is never above the true
+        // peak, and is exact.
+        let highest = interleaved
+            .iter()
+            .fold(0f32, |highest, sample| highest.max(sample.abs()));
+        if highest.is_finite() {
+            self.peak = self.peak.max(f64::from(highest));
+        }
         self.chain.push(interleaved)?;
         self.read()
     }
@@ -816,7 +843,10 @@ impl Render<'_> {
                 .iter()
                 .map(|&(source, gain)| (&sources[source].sped[..len], gain))
                 .collect();
-            mix_into(&mut self.mix, &inputs);
+            match out.sink {
+                Sink::Encode(_) => mix_into(&mut self.mix, &inputs),
+                Sink::Measure(_) => sum_into(&mut self.mix, &inputs),
+            }
             if !self.fades.is_none() {
                 self.fades.apply(self.done, &mut self.mix);
             }
@@ -1246,6 +1276,45 @@ mod tests {
     }
 
     #[test]
+    fn a_very_quiet_sound_still_has_a_peak() {
+        // Under what the filter writes (three decimals): −70,5 dBTP.
+        let mut meter = Meter::new().unwrap();
+        for chunk in sine(1000.0, 0.0003, 2.0).chunks(4096 * CHANNELS) {
+            meter.push(chunk).unwrap();
+        }
+        let (_, peak) = meter.finish().unwrap().expect("a measure");
+        assert!((peak + 70.46).abs() <= 0.1, "{peak} dBTP");
+    }
+
+    #[test]
+    fn a_measure_takes_the_sum_before_it_is_clipped() {
+        let mut out = [0.0f32; 2];
+        sum_into(&mut out, &[(&[0.8, -0.9], 1.0), (&[0.8, -0.9], 1.0)]);
+        assert_eq!(out, [1.6, -1.8]);
+        sum_into(&mut out, &[(&[0.5], 0.5)]);
+        assert_eq!(out, [0.25, 0.0]);
+        // Louder than full scale: measured as such, so brought down enough.
+        let loud: Vec<f32> = sine(1000.0, 1.0, 2.0).iter().map(|s| s * 2.0).collect();
+        let mut clipped = loud.clone();
+        for sample in &mut clipped {
+            *sample = sample.clamp(-1.0, 1.0);
+        }
+        let measure = |samples: &[f32]| {
+            let mut meter = Meter::new().unwrap();
+            for chunk in samples.chunks(4096 * CHANNELS) {
+                meter.push(chunk).unwrap();
+            }
+            meter.finish().unwrap().expect("a measure")
+        };
+        let (whole, whole_peak) = measure(&loud);
+        let (cut, cut_peak) = measure(&clipped);
+        // 1 kHz at twice full scale: +6 LUFS, +6 dBTP.
+        assert!((whole - 6.0).abs() <= 0.3, "{whole} LUFS");
+        assert!((whole_peak - 6.0).abs() <= 0.3, "{whole_peak} dBTP");
+        assert!(loudness_gain_db(whole, whole_peak) < loudness_gain_db(cut, cut_peak));
+    }
+
+    #[test]
     fn fades_ramp_from_and_to_silence() {
         // 4 s, 500 ms in, 1 s out, pictures of 1 600 samples (30 per second).
         let fades = Fades {
@@ -1298,8 +1367,18 @@ mod tests {
         let plan_fades = Fades::new(500, 2_000, (60, 1), 480_000);
         assert_eq!(
             (plan_fades.fade_in, plan_fades.fade_out, plan_fades.hold),
-            (24_000, 96_000, 800)
+            (24_000, 96_800, 800)
         );
+        // The sound fades with the pictures: 1 s to black in 120 pictures
+        // starts on the picture 89 (sample 142 400), the last one is black.
+        let timed = Fades::new(0, 1_000, (30, 1), 192_000);
+        assert_eq!(timed.gain(142_399), 1.0);
+        assert!(timed.gain(142_400) < 1.0 && timed.gain(142_400) > 0.999);
+        assert!(timed.gain(190_398) > 0.0);
+        assert_eq!(timed.gain(190_399), 0.0);
+        // A fade as long as the copy starts at once.
+        let whole = Fades::new(0, 4_000, (30, 1), 192_000);
+        assert_eq!((whole.fade_out, whole.hold), (192_000, 1_600));
         let cut = Fades::new(2_000, 250, (0, 0), 48_000);
         assert_eq!((cut.fade_in, cut.fade_out, cut.hold), (48_000, 12_000, 0));
         // A picture longer than half a fade does not hold all of it.

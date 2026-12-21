@@ -18,6 +18,7 @@ import {
   newImage,
   newText,
   outputFrame,
+  whileSliding,
   OVERLAY_IMAGE,
   overlayBox,
   overlayText,
@@ -204,6 +205,15 @@ describe('placing', () => {
     // The 9:16 frame of 1280 × 720: 404 wide, at the left edge.
     expect(outputFrame({ kind: 'vertical_crop', center_x: 0 }, 1280, 720, box)).toEqual({ x: 0, y: 0, w: 202, h: 360 })
     expect(outputFrame({ kind: 'vertical_blur' }, 1280, 720, { width: 180, height: 320 })).toEqual({ x: 0, y: 0, w: 180, h: 320 })
+    // While the vertical frame is dragged, what is drawn on it follows.
+    const dragged = whileSliding({ kind: 'vertical_crop', center_x: 0 }, 1)
+    expect(dragged).toEqual({ kind: 'vertical_crop', center_x: 1 })
+    expect(outputFrame(dragged, 1280, 720, box).x).toBeGreaterThan(400)
+    const still = { kind: 'vertical_crop', center_x: 0.3 } as const
+    expect(whileSliding(still, null)).toBe(still)
+    // Another format has no frame to drag.
+    const whole = { kind: 'original', crop: null } as const
+    expect(whileSliding(whole, 0.7)).toBe(whole)
   })
 
   it('moves and sizes inside the frame, by 1 % with the arrows (10 % with Shift)', () => {

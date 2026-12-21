@@ -4,7 +4,7 @@
   import { errorText } from '../lib/api'
   import Icon from '../lib/Icon.svelte'
   import { formatNumber, t } from '../lib/i18n.svelte'
-  import type { LookValues, LookView } from '../lib/types'
+  import type { LookLeftOut, LookValues, LookView } from '../lib/types'
   import { SLIDERS, moveSlider, pickLook, type SliderMeta } from './look'
 
   // The look panel, on the side of the image as in Photos of Windows 11: the
@@ -23,6 +23,8 @@
     onsave,
     onimport,
     ondelete,
+    leftOut = [],
+    ondeletefile,
   }: {
     values: LookValues
     lookName: string | null
@@ -35,6 +37,10 @@
     onsave: (name: string) => Promise<void>
     onimport: () => Promise<void>
     ondelete: (name: string) => Promise<void>
+    /// The files of the looks folder that are no look, with the reason.
+    leftOut?: LookLeftOut[]
+    /// Deletes one of them, by its file name (to the Recycle Bin).
+    ondeletefile?: (file: string) => Promise<void>
   } = $props()
 
   /// The value of a slider being moved.
@@ -171,6 +177,25 @@
         </button>
         <button class="btn sm" onclick={() => (confirming = null)}>{t('editor.look.delete_keep')}</button>
       </div>
+    </div>
+  {/if}
+  {#if leftOut.length > 0}
+    <div class="left-out" data-part="look-left-out" role="group" aria-labelledby="look-out-t">
+      <h3 id="look-out-t" class="lbl">{t('editor.look.left_out')}</h3>
+      <ul>
+        {#each leftOut as left (left.file)}
+          {@const drop = t('editor.look.left_out.delete', { file: left.file })}
+          <li data-part="look-left-out-file">
+            <span class="file">{left.file}</span>
+            {#if ondeletefile}
+              <button class="reset" disabled={busy} aria-label={drop} title={drop} onclick={() => void run(() => ondeletefile(left.file))}>
+                <Icon name="trash" size={12} />
+              </button>
+            {/if}
+            <span class="why">{left.reason}</span>
+          </li>
+        {/each}
+      </ul>
     </div>
   {/if}
 
@@ -397,6 +422,34 @@
 
     .range:focus-visible {
       outline-offset: 2px;
+    }
+
+    .left-out ul {
+      margin: 4px 0 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .left-out li {
+      display: grid;
+      grid-template-columns: 1fr 22px;
+      align-items: center;
+      gap: 0 6px;
+      font-size: 12.5px;
+    }
+
+    .left-out .file {
+      overflow-wrap: anywhere;
+    }
+
+    .left-out .why {
+      grid-column: 1 / -1;
+      font-size: 11.5px;
+      color: var(--mut);
+      overflow-wrap: anywhere;
     }
 
     .confirm p {

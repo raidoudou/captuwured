@@ -10,14 +10,14 @@
 
 use std::path::{Path, PathBuf};
 
-use clipper_core::screenshot::{BgraImage, decode_png, encode_png, png_size};
+use clipper_core::screenshot::{BgraImage, decode_png, png_size, write_png_rows};
 use ffmpeg_next::format::Pixel;
-use ffmpeg_next::{Rational, frame};
+use ffmpeg_next::{Rational, ffi, frame};
 use serde::{Deserialize, Serialize};
 
 use crate::EditError;
 use crate::filters::OVERLAY_INPUT;
-use crate::image::{ImageFormat, encode, write_free};
+use crate::image::{ImageFormat, encode_picture, write_free};
 use crate::look::{LOOK_INPUT, LookValues, look_filter};
 use crate::model::{FormatKind, MAX_OVERLAYS, Overlay, Rect, check_look_name};
 use crate::plan::export_stem;
@@ -380,69 +380,134 @@ fn rgb_picture(image: &BgraImage) -> Result<frame::Video, EditError> {
     Ok(picture)
 }
 
-/// The `rgb24` picture the graph gave, as an opaque image.
-fn bgra_image(picture: &frame::Video) -> Result<BgraImage, EditError> {
-    if picture.format() != Pixel::RGB24 {
-        return Err(invalid(format!(
-            "the filters gave a {:?} picture",
-            picture.format()
-        )));
-    }
-    let (width, height) = (picture.width(), picture.height());
-    let stride = picture.stride(0);
-    let plane = picture.data(0);
-    let mut data = Vec::new();
-    data.try_reserve_exact(width as usize * height as usize * 4)
-        .map_err(|_| clipper_core::CoreError::OutOfMemory { width, height })?;
-    for y in 0..height as usize {
-        let line = &plane[y * stride..][..width as usize * 3];
-        data.extend(
-            line.as_chunks::<3>()
-                .0
-                .iter()
-                .flat_map(|rgb| [rgb[2], rgb[1], rgb[0], 255]),
-        );
-    }
-    Ok(BgraImage {
-        width,
-        height,
-        data,
-    })
-}
-
-/// The screenshot `source` through the graph `spec`, which must give a
-/// picture of `size`; `layer` is the overlay layer of a `spec` that has
-/// one. The screenshot must have the size its edit was made on: the crop
-/// and the blur zones are in its pixels.
-fn render(
-    source: &Path,
-    state: &ImageEditState,
-    spec: &str,
-    layer: Option<&frame::Video>,
-    size: (u32, u32),
-) -> Result<BgraImage, EditError> {
+/// The screenshot `source` decoded, as the opaque RGB picture the graph
+/// takes. It must have the size its edit was made on: the crop and the blur
+/// zones are in its pixels.
+fn decode_source(source: &Path, state: &ImageEditState) -> Result<frame::Video, EditError> {
     let png = std::fs::read(source)?;
     let stamped = (state.source.width, state.source.height);
-    let changed = |width: u32, height: u32| {
-        invalid(format!(
-            "the screenshot is {width}x{height}, its edit was made on {}x{}",
-            stamped.0, stamped.1
-        ))
-    };
     // On the header first: nothing is decoded of a file that changed.
     if let Some((width, height)) = png_size(&png)
         && (width, height) != stamped
     {
-        return Err(changed(width, height));
+        return Err(changed(state, width, height));
     }
     let image = decode_png(&png)?;
     drop(png);
     if (image.width, image.height) != stamped {
-        return Err(changed(image.width, image.height));
+        return Err(changed(state, image.width, image.height));
     }
-    let mut picture = rgb_picture(&image)?;
-    drop(image);
+    rgb_picture(&image)
+}
 
+/// The screenshot is not of the size its edit was made on.
+fn changed(state: &ImageEditState, width: u32, height: u32) -> EditError {
+    invalid(format!(
+        "the screenshot is {width}x{height}, its edit was made on {}x{}",
+        state.source.width, state.source.height
+    ))
+}
+
+/// What tells a file from another, and from itself once written again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileKey {
+    path: PathBuf,
+    bytes: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileKey {
+    fn of(path: &Path) -> Result<FileKey, EditError> {
+        let meta = std::fs::metadata(path)?;
+        Ok(FileKey {
+            path: path.to_path_buf(),
+            bytes: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
+}
+
+/// A screenshot decoded, kept between two previews of it: decoding the PNG
+/// of an enlarged capture takes far longer than its filters.
+struct Kept {
+    key: FileKey,
+    picture: frame::Video,
+}
+
+/// Where the screenshot last previewed is kept.
+type KeptSlot = std::sync::Mutex<Option<Kept>>;
+
+/// The screenshot last previewed ([`preview_edited_image`]), until another
+/// is, or [`forget_preview_source`].
+static KEPT: KeptSlot = std::sync::Mutex::new(None);
+
+/// Largest decoded screenshot kept between two previews, in bytes; a larger
+/// one is decoded again at each preview.
+const MAX_KEPT_BYTES: usize = 512 * 1024 * 1024;
+
+/// Another reference to the pixels of `picture`, not a copy of them: a
+/// graph takes the picture it is given, and leaves alone the pixels that
+/// are referred to twice.
+fn share(picture: &frame::Video) -> Result<frame::Video, EditError> {
+    let mut shared = frame::Video::empty();
+    // SAFETY: both are valid frames, `shared` empty; `picture` was made by
+    // `frame::Video::new`, whose buffers are counted references.
+    let ret = unsafe { ffi::av_frame_ref(shared.as_mut_ptr(), picture.as_ptr()) };
+    if ret < 0 {
+        return Err(EditError::Ffmpeg("cannot share the picture".into()));
+    }
+    Ok(shared)
+}
+
+/// The screenshot `source` decoded for a preview: the picture kept in
+/// `slot` when it is of this file as it is now, else decoded (and kept, up
+/// to [`MAX_KEPT_BYTES`]; the one kept before is dropped first).
+fn preview_source(
+    slot: &KeptSlot,
+    source: &Path,
+    state: &ImageEditState,
+) -> Result<frame::Video, EditError> {
+    let key = FileKey::of(source)?;
+    let mut kept = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(have) = kept.as_ref().filter(|have| have.key == key) {
+        let (width, height) = (have.picture.width(), have.picture.height());
+        if (width, height) != (state.source.width, state.source.height) {
+            return Err(changed(state, width, height));
+        }
+        return share(&have.picture);
+    }
+    *kept = None;
+    let picture = decode_source(source, state)?;
+    if picture.stride(0) * picture.height() as usize > MAX_KEPT_BYTES {
+        return Ok(picture);
+    }
+    let shared = share(&picture)?;
+    *kept = Some(Kept { key, picture });
+    Ok(shared)
+}
+
+/// Drops the screenshot `source` kept between two previews, when it is the
+/// one kept: its editor is closed.
+pub fn forget_preview_source(source: &Path) {
+    let mut kept = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if kept.as_ref().is_some_and(|kept| kept.key.path == source) {
+        *kept = None;
+    }
+}
+
+/// `picture` (a screenshot decoded, taken) through the graph `spec`, which
+/// must give an `rgb24` picture of `size`; `layer` is the overlay layer of
+/// a `spec` that has one.
+fn render(
+    mut picture: frame::Video,
+    spec: &str,
+    layer: Option<&frame::Video>,
+    size: (u32, u32),
+) -> Result<frame::Video, EditError> {
     let stills: Vec<(&str, &frame::Video)> = layer
         .map(|layer| (OVERLAY_INPUT, layer))
         .into_iter()
@@ -462,7 +527,26 @@ fn render(
     if !filter.pull(&mut filtered)? {
         return Err(invalid("the filters gave no picture"));
     }
-    bgra_image(&filtered)
+    if filtered.format() != Pixel::RGB24 {
+        return Err(invalid(format!(
+            "the filters gave a {:?} picture",
+            filtered.format()
+        )));
+    }
+    Ok(filtered)
+}
+
+/// Writes the `rgb24` `picture` as a PNG at `path`, row after row: no other
+/// copy of the picture is made, however large it is.
+fn write_png_file(picture: &frame::Video, path: &Path) -> Result<(), EditError> {
+    use std::io::Write as _;
+    let (width, height) = (picture.width(), picture.height());
+    let stride = picture.stride(0);
+    let plane = picture.data(0);
+    let rows = (0..height as usize).map(|y| &plane[y * stride..][..width as usize * 3]);
+    let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(path)?);
+    write_png_rows(&mut file, width, height, rows)?;
+    Ok(file.flush()?)
 }
 
 /// Writes the copy of the PNG screenshot `source` edited as `state` says,
@@ -490,7 +574,12 @@ pub fn export_edited_image(
         (false, Some(path)) => Some(overlay_layer(path, width, height)?),
     };
     let spec = graph(state, layer.is_some(), None);
-    let image = render(source, state, &spec, layer.as_ref(), (width, height))?;
+    let picture = render(
+        decode_source(source, state)?,
+        &spec,
+        layer.as_ref(),
+        (width, height),
+    )?;
     drop(layer);
 
     let stem = source.file_stem().unwrap_or_default().to_string_lossy();
@@ -501,14 +590,10 @@ pub fn export_edited_image(
     );
     let asked = source.with_file_name(name);
     match state.output.format() {
-        None => {
-            let png = encode_png(&image)?;
-            drop(image);
-            write_free(&asked, |part| Ok(std::fs::write(part, png)?))
-        }
+        None => write_free(&asked, |part| write_png_file(&picture, part)),
         Some(format) => {
-            let encoded = encode(&image, format)?;
-            drop(image);
+            let encoded = encode_picture(&picture, format)?;
+            drop(picture);
             write_free(&asked, |part| encoded.write(part))
         }
     }
@@ -517,7 +602,8 @@ pub fn export_edited_image(
 /// Writes at `out` (replaced) a JPEG of what the copy of `source` edited as
 /// `state` says will look like, at most `max_width` wide, without its
 /// overlays (the editor draws them itself). Written as `.part`, then
-/// renamed.
+/// renamed. The screenshot decoded is kept for the next preview of it
+/// ([`forget_preview_source`] drops it).
 pub fn preview_edited_image(
     source: &Path,
     state: &ImageEditState,
@@ -534,9 +620,14 @@ pub fn preview_edited_image(
         (max_width, (scaled as u32).max(1))
     });
     let spec = graph(state, false, fit);
-    let image = render(source, state, &spec, None, fit.unwrap_or((width, height)))?;
-    let encoded = encode(&image, ImageFormat::Jpeg)?;
-    drop(image);
+    let picture = render(
+        preview_source(&KEPT, source, state)?,
+        &spec,
+        None,
+        fit.unwrap_or((width, height)),
+    )?;
+    let encoded = encode_picture(&picture, ImageFormat::Jpeg)?;
+    drop(picture);
 
     let mut part = out.as_os_str().to_owned();
     part.push(".part");
@@ -555,6 +646,7 @@ mod tests {
     use super::*;
     use crate::OverlayContent;
     use crate::image::tests::{files_in, mean_rgb, probe, write_png};
+    use clipper_core::screenshot::encode_png;
 
     /// The stamp of a `width` × `height` screenshot.
     fn stamp(width: u32, height: u32) -> ImageStamp {
@@ -1080,6 +1172,87 @@ mod tests {
             assert!((c - 88.0).abs() < 5.0, "({r}, {g}, {b})");
         }
         assert_eq!(files_in(dir.path()), ["preview.jpg", "x.png"]);
+    }
+
+    #[test]
+    fn a_screenshot_is_decoded_once_for_its_previews() {
+        clipper_core::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("x.png");
+        let source = write_pattern(&png, 64, 48);
+        let slot = KeptSlot::new(None);
+        let edit = state(64, 48);
+        let pixels = |picture: &frame::Video| picture.data(0).as_ptr();
+
+        let first = preview_source(&slot, &png, &edit).unwrap();
+        let kept = pixels(&slot.lock().unwrap().as_ref().unwrap().picture);
+        // The picture given is the one kept, not a copy of it.
+        assert_eq!(pixels(&first), kept);
+        // Through a graph that changes every pixel: the one kept is left as
+        // it was, and given again without decoding.
+        let mut dark = edit.clone();
+        dark.look.exposure = -2.0;
+        let spec = graph(&dark, false, None);
+        let filtered = render(first, &spec, None, (64, 48)).unwrap();
+        assert_ne!(
+            filtered.data(0)[..3],
+            [source.data[2], source.data[1], source.data[0]]
+        );
+        let again = preview_source(&slot, &png, &edit).unwrap();
+        assert_eq!(pixels(&again), kept);
+        assert_eq!(
+            again.data(0)[..3],
+            [source.data[2], source.data[1], source.data[0]]
+        );
+        drop(again);
+
+        // An edit made on another size is refused, kept or not.
+        assert!(matches!(
+            preview_source(&slot, &png, &state(32, 48)),
+            Err(EditError::Invalid(_))
+        ));
+
+        // The file written again: decoded again, and that one is kept.
+        let other = dir.path().join("y.png");
+        write_pattern(&other, 32, 16);
+        std::fs::copy(&other, &png).unwrap();
+        let changed = preview_source(&slot, &png, &state(32, 16)).unwrap();
+        assert_eq!((changed.width(), changed.height()), (32, 16));
+        let key = slot.lock().unwrap().as_ref().unwrap().key.clone();
+        assert_eq!(key, FileKey::of(&png).unwrap());
+
+        // Another file takes its place; a file that is gone keeps nothing.
+        preview_source(&slot, &other, &state(32, 16)).unwrap();
+        assert_eq!(slot.lock().unwrap().as_ref().unwrap().key.path, other);
+        std::fs::remove_file(&other).unwrap();
+        assert!(preview_source(&slot, &other, &state(32, 16)).is_err());
+        std::fs::remove_file(&png).unwrap();
+        assert!(preview_source(&slot, &png, &state(32, 16)).is_err());
+    }
+
+    #[test]
+    fn the_previews_of_one_screenshot_are_the_same_whatever_came_between() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("x.png");
+        write_pattern(&png, 320, 180);
+        let plain = state(320, 180);
+        let mut edited = plain.clone();
+        edited.crop = Some(rect(40, 20, 160, 90));
+        edited.look.contrast = 0.6;
+        edited.blurs = vec![rect(60, 30, 64, 32)];
+        let preview = |edit: &ImageEditState, name: &str| {
+            let out = dir.path().join(name);
+            preview_edited_image(&png, edit, 1280, &out).unwrap();
+            std::fs::read(out).unwrap()
+        };
+        let first = preview(&plain, "a.jpg");
+        let other = preview(&edited, "b.jpg");
+        assert_ne!(first, other);
+        assert_eq!(preview(&plain, "c.jpg"), first);
+        assert_eq!(preview(&edited, "d.jpg"), other);
+        // Forgotten: decoded again, the same picture.
+        forget_preview_source(&png);
+        assert_eq!(preview(&plain, "e.jpg"), first);
     }
 
     #[test]

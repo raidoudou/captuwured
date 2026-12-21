@@ -212,6 +212,8 @@ impl EditorSession {
         self.proxy_cancel.store(true, Ordering::SeqCst);
         // Its `.part` file is closed once the proxy has returned.
         let _stopped = proxy_work();
+        // The screenshot decoded for its previews (tens to hundreds of MB).
+        clipper_edit::forget_preview_source(&self.source);
         remove_dir(&self.dir);
     }
 }

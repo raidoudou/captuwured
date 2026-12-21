@@ -22,6 +22,7 @@
     draft,
     ratio,
     oncenter,
+    onslide,
     ondraft,
   }: {
     /// The box, in CSS pixels.
@@ -36,6 +37,9 @@
     draft: Rect | null
     ratio: number | null
     oncenter: (center: number, merge?: string) => void
+    /// The centre of the vertical frame while it is dragged, at each move;
+    /// `null` once it is let go (`oncenter` gave it just before, if moved).
+    onslide?: (center: number | null) => void
     ondraft: (crop: Rect) => void
   } = $props()
 
@@ -67,12 +71,14 @@
     target.focus({ preventScroll: true })
     slideFrom = { center: format.center_x, x: event.clientX }
     sliding = format.center_x
+    onslide?.(sliding)
   }
 
   function slide(event: PointerEvent): void {
     if (!slideFrom || scale === 0) return
     const dx = (event.clientX - slideFrom.x) / scale / source.width
     sliding = clampCenter(slideFrom.center + dx, source.width, source.height)
+    onslide?.(sliding)
   }
 
   function dropFrame(): void {
@@ -80,6 +86,7 @@
     slideFrom = null
     sliding = null
     if (done !== null && format.kind === 'vertical_crop' && done !== format.center_x) oncenter(done)
+    if (done !== null) onslide?.(null)
   }
 
   function frameKey(event: KeyboardEvent): void {

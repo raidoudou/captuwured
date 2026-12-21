@@ -333,6 +333,8 @@ page has its own header part (`library-header`, `settings-header`,
 | `look-chip` | editor/LookPanel (`button`) | `aria-pressed` |
 | `look-chips` | editor/LookPanel (`div`) | — |
 | `look-delete-confirm` | editor/LookPanel (`div`) | — |
+| `look-left-out` | editor/LookPanel (`div`) | — |
+| `look-left-out-file` | editor/LookPanel (`li`) | — |
 | `look-note` | editor/App (`p`) | — |
 | `look-panel` | editor/LookPanel (`aside`) | — |
 | `look-panel-title` | editor/LookPanel (`h2`) | — |

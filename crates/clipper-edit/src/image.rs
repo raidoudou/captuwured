@@ -129,13 +129,35 @@ impl Encoded {
     }
 }
 
+/// The colour range of the pictures of `format`.
+fn range_of(format: ImageFormat) -> color::Range {
+    match format {
+        ImageFormat::Jpeg => color::Range::JPEG,
+        ImageFormat::Webp => color::Range::MPEG,
+    }
+}
+
 /// Encodes `image` in `format`.
 pub(crate) fn encode(image: &BgraImage, format: ImageFormat) -> Result<Encoded, EditError> {
-    let (name, what, range) = match format {
-        ImageFormat::Jpeg => ("mjpeg", "cannot encode the JPEG", color::Range::JPEG),
-        ImageFormat::Webp => ("libwebp", "cannot encode the WebP", color::Range::MPEG),
+    encode_yuv(yuv420(image, range_of(format))?, format)
+}
+
+/// Encodes in `format` the packed RGB or BGRA `picture` (the alpha is
+/// dropped), without a copy of it in another layout.
+pub(crate) fn encode_picture(
+    picture: &frame::Video,
+    format: ImageFormat,
+) -> Result<Encoded, EditError> {
+    encode_yuv(yuv420_of(picture, range_of(format))?, format)
+}
+
+/// Encodes in `format` the 4:2:0 `picture` ([`yuv420_of`]) of its range.
+fn encode_yuv(mut picture: frame::Video, format: ImageFormat) -> Result<Encoded, EditError> {
+    let (name, what) = match format {
+        ImageFormat::Jpeg => ("mjpeg", "cannot encode the JPEG"),
+        ImageFormat::Webp => ("libwebp", "cannot encode the WebP"),
     };
-    let mut picture = yuv420(image, range)?;
+    let range = range_of(format);
     let codec = ff::encoder::find_by_name(name)
         .ok_or_else(|| EditError::Ffmpeg(format!("no {name} encoder in FFmpeg")))?;
     let mut encoder = codec::Context::new_with_codec(codec)
@@ -184,15 +206,24 @@ fn yuv420(image: &BgraImage, range: color::Range) -> Result<frame::Video, EditEr
     if width == 0 || height == 0 || image.data.len() != row * height as usize {
         return Err(invalid("the picture is empty"));
     }
-    let what = "cannot convert the colours of the picture";
     let mut bgra = frame::Video::new(Pixel::BGRA, width, height);
     let stride = bgra.stride(0);
     let plane = bgra.data_mut(0);
     for (y, line) in image.data.chunks_exact(row).enumerate() {
         plane[y * stride..y * stride + row].copy_from_slice(line);
     }
+    yuv420_of(&bgra, range)
+}
+
+/// [`yuv420`] of a packed RGB or BGRA `picture`.
+fn yuv420_of(source: &frame::Video, range: color::Range) -> Result<frame::Video, EditError> {
+    let (width, height) = (source.width(), source.height());
+    if width == 0 || height == 0 {
+        return Err(invalid("the picture is empty"));
+    }
+    let what = "cannot convert the colours of the picture";
     let mut scaler = scaling::Context::get(
-        Pixel::BGRA,
+        source.format(),
         width,
         height,
         // Not YUVJ420P: swscale warns about that deprecated name. The range
@@ -223,7 +254,7 @@ fn yuv420(image: &BgraImage, range: color::Range) -> Result<frame::Video, EditEr
         return Err(EditError::Ffmpeg(what.into()));
     }
     let mut picture = frame::Video::empty();
-    scaler.run(&bgra, &mut picture).map_err(failed(what))?;
+    scaler.run(source, &mut picture).map_err(failed(what))?;
     if full {
         // Same layout, full range: the name the MJPEG encoder expects.
         picture.set_format(Pixel::YUVJ420P);

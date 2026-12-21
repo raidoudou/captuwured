@@ -1721,6 +1721,111 @@ mod tests {
         assert_eq!(out.len(), 1);
     }
 
+    /// Each slider that moves the light moves the luma of a grey picture by
+    /// what it says: one stop of exposure doubles or halves it, the contrast
+    /// pulls it away from the middle, the vignette darkens the corners and
+    /// leaves the centre; what only touches the colours leaves it alone.
+    #[test]
+    fn a_look_moves_the_luma_as_its_sliders_say() {
+        let neutral = crate::LookValues::default();
+        // The luma, at (`x`, `y`), of a 1280×720 picture of the luma `grey`
+        // through `look`.
+        let luma_at = |look: &crate::LookValues, grey: u8, x: usize, y: usize| {
+            let filter = with_look(
+                look,
+                &video_filter(&Format::Original { crop: None }, 1280, 720),
+            );
+            let picture = flat(Pixel::YUV420P, 1280, 720, [grey, 128, 128], 0);
+            let (_, out) = run(&filter, vec![picture]);
+            assert_eq!(out.len(), 1, "{filter}");
+            f64::from(nv12_at(&out[0], x, y)[0])
+        };
+        let luma = |look: &crate::LookValues, grey: u8| luma_at(look, grey, 640, 360);
+        // 0 for black, 1 for white (limited range).
+        let level = |luma: f64| (luma - 16.0) / 219.0;
+        let near = |got: f64, wanted: f64, what: &str| {
+            assert!((got - wanted).abs() <= 0.015, "{what}: {got}, not {wanted}");
+        };
+
+        for (stops, grey) in [(1.0, 80u8), (0.5, 100), (-1.0, 160), (-2.0, 200)] {
+            let look = crate::LookValues {
+                exposure: stops,
+                ..neutral
+            };
+            near(
+                level(luma(&look, grey)),
+                level(f64::from(grey)) * f64::powf(2.0, stops),
+                &format!("{stops} stops on {grey}"),
+            );
+        }
+        // More than white is white.
+        let look = crate::LookValues {
+            exposure: 2.0,
+            ..neutral
+        };
+        near(level(luma(&look, 160)), 1.0, "2 stops on 160");
+
+        // The contrast: the levels k and 1 − k become black and white
+        // (k = c / 4), or black and white become them.
+        for (contrast, grey) in [(0.4, 60u8), (0.4, 126), (0.4, 200), (1.0, 100)] {
+            let look = crate::LookValues {
+                contrast,
+                ..neutral
+            };
+            let k = contrast / 4.0;
+            near(
+                level(luma(&look, grey)),
+                (level(f64::from(grey)) - k) / (1.0 - 2.0 * k),
+                &format!("contrast {contrast} on {grey}"),
+            );
+        }
+        for (contrast, grey) in [(-0.4, 16u8), (-0.4, 60), (-0.4, 235), (-1.0, 200)] {
+            let look = crate::LookValues {
+                contrast,
+                ..neutral
+            };
+            let k = -contrast / 4.0;
+            near(
+                level(luma(&look, grey)),
+                k + level(f64::from(grey)) * (1.0 - 2.0 * k),
+                &format!("contrast {contrast} on {grey}"),
+            );
+        }
+
+        // The vignette: the centre as it was, a corner at cos⁴ of the angle.
+        let look = crate::LookValues {
+            vignette: 0.5,
+            ..neutral
+        };
+        near(level(luma(&look, 180)), level(180.0), "the centre");
+        let corner = level(luma_at(&look, 180, 2, 2));
+        let wanted = level(180.0) * (0.5 * std::f64::consts::FRAC_PI_2).cos().powi(4);
+        assert!(
+            (corner - wanted).abs() <= 0.03,
+            "a corner: {corner}, not {wanted}"
+        );
+        let side = level(luma_at(&look, 180, 2, 360));
+        assert!(corner < side && side < level(180.0), "{corner}, {side}");
+
+        // The colours alone: the luma of a grey stays.
+        for look in [
+            crate::LookValues {
+                saturation: -1.0,
+                ..neutral
+            },
+            crate::LookValues {
+                saturation: 0.5,
+                ..neutral
+            },
+            crate::LookValues {
+                vibrance: 0.6,
+                ..neutral
+            },
+        ] {
+            near(level(luma(&look, 120)), level(120.0), &format!("{look:?}"));
+        }
+    }
+
     /// `filter` as an export finishes it: the look and the fades after what
     /// gives the pictures their size.
     fn finished_with(

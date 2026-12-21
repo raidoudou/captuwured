@@ -409,6 +409,9 @@ export const lookImport = () => call<LookView | null>('look_import')
 /// Deletes the user look `name` (to the recycle bin); a built-in look is
 /// refused (a `CommandError`).
 export const lookDelete = (name: string) => call<void>('look_delete', { name })
+/// Deletes a file of the looks folder left out of the looks (`left_out` of
+/// `looksList`), by its file name: it goes to the Recycle Bin.
+export const lookFileDelete = (file: string) => call<void>('look_file_delete', { file })
 /// « Logo »: the file picker of Windows (PNG, at most 16 MiB), the image
 /// copied among the overlay images; `null` when cancelled.
 export const overlayImageAdd = () => call<OverlayImage | null>('overlay_image_add')

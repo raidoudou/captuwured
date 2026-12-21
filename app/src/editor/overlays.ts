@@ -256,6 +256,12 @@ export function outputFrame(format: EditFormat, width: number, height: number, b
   return { x: area.x * sx, y: area.y * sy, w: area.w * sx, h: area.h * sy }
 }
 
+/// `format` while its vertical frame is dragged to the centre `center`, not
+/// given yet (`null`: not dragged): what is drawn on the frame follows it.
+export function whileSliding(format: EditFormat, center: number | null): EditFormat {
+  return format.kind === 'vertical_crop' && center !== null ? { ...format, center_x: center } : format
+}
+
 /// The overlay under the point (`x`, `y`) of the frame: the one drawn last
 /// (on top) first; `null` when none.
 export function hitTest(boxes: Box[], x: number, y: number): number | null {

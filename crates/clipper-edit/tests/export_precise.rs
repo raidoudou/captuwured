@@ -462,6 +462,8 @@ fn a_precise_export_to_mkv_is_a_matroska_file() {
         assert!(stream.start_time_s.abs() <= 0.03, "{stream:?}");
     }
     assert_eq!(count_frames(&copy), 132);
+    // One keyframe per second of the copy, as in an MP4.
+    assert_eq!(keyframes_ms(&copy), [0, 1_000, 2_000, 3_000, 4_000]);
     // (Not read back by `analyze`: the FFmpeg of the app writes Matroska
     // files, and reads none.)
     assert_eq!(colours(&copy), "yuv420p,tv,bt709");
@@ -636,6 +638,159 @@ fn cancel_stops_a_precise_export() {
     assert_eq!(files(dir), before);
 }
 
+/// Where the keyframes of the video of the file at `path` are, in ms.
+fn keyframes_ms(path: &Path) -> Vec<i64> {
+    let out = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-skip_frame",
+            "nokey",
+        ])
+        .args(["-show_entries", "frame=pts_time", "-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .expect("failed to run ffprobe (is it on PATH?)");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.trim().trim_end_matches(',').parse::<f64>().ok())
+        .map(|seconds| (seconds * 1000.0).round() as i64)
+        .collect()
+}
+
+/// The mean of the luma of each picture of the video of the file at `path`,
+/// full range (black is 0).
+fn picture_lumas(path: &Path) -> Vec<f64> {
+    const SIDE: usize = 32;
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args([
+            "-vf",
+            &format!("scale={SIDE}:{SIDE}:flags=area,format=gray"),
+        ])
+        .args(["-f", "rawvideo", "-"])
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+        .as_chunks::<{ SIDE * SIDE }>()
+        .0
+        .iter()
+        .map(|picture| picture.iter().map(|&y| f64::from(y)).sum::<f64>() / (SIDE * SIDE) as f64)
+        .collect()
+}
+
+/// The first track of the file at `path`, as mono samples at 48 kHz.
+fn first_track(path: &Path) -> Vec<f32> {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:a:0", "-af", "pan=mono|c0=0.5*c0+0.5*c1"])
+        .args(["-f", "f32le", "-ar", "48000", "-"])
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect()
+}
+
+/// In an MP4, the pictures and the sound fade together: from black and
+/// silence over the first half second, to black and silence over the last
+/// second, each at the same share of its level picture after picture.
+#[test]
+#[ignore = "needs AMD GPU"]
+fn the_pictures_and_the_sound_fade_together() {
+    let plain_source = clip("precise-fades-plain");
+    let info = analyze(&plain_source).unwrap();
+    let plain = run(
+        &plain_source,
+        &cuts(&info),
+        "precise export of the 8 s clip",
+    );
+    let source = clip("precise-fades");
+    let mut state = cuts(&info);
+    state.fade_in_ms = 500;
+    state.fade_out_ms = 1_000;
+    let plan = plan(&state, &info, &source);
+    assert_eq!((plan.fade_in_ms, plan.fade_out_ms), (500, 1_000));
+    let faded = run(&source, &state, "precise export with fades of the 8 s clip");
+    assert_eq!(decode_errors(&faded), "");
+
+    // 132 pictures of 1 600 samples each.
+    const PICTURE: usize = 1_600;
+    let (lumas, plain_lumas) = (picture_lumas(&faded), picture_lumas(&plain));
+    assert_eq!((lumas.len(), plain_lumas.len()), (132, 132));
+    let (sound, plain_sound) = (first_track(&faded), first_track(&plain));
+    assert!(sound.len() >= 131 * PICTURE && plain_sound.len() >= 131 * PICTURE);
+    let peak = |samples: &[f32]| samples.iter().fold(0f32, |peak, s| peak.max(s.abs()));
+    // What is left of the picture `i`, and of the sound while it is shown
+    // (its middle: the level moves within a picture), 0 to 1. (`gray` is
+    // full range: black is 0.)
+    let picture = |i: usize| lumas[i] / plain_lumas[i];
+    let heard = |i: usize| {
+        let middle = i * PICTURE + PICTURE / 4..i * PICTURE + 3 * PICTURE / 4;
+        f64::from(peak(&sound[middle.clone()])) / f64::from(peak(&plain_sound[middle]))
+    };
+    for i in [0, 131] {
+        assert!(picture(i).abs() <= 0.03, "picture {i} at {}", picture(i));
+        assert!(heard(i) <= 0.01, "the sound of picture {i} at {}", heard(i));
+    }
+    // Whole between the fades: from the picture 15 to the picture 101.
+    for i in [15, 16, 60, 100, 101] {
+        assert!(
+            (picture(i) - 1.0).abs() <= 0.03,
+            "picture {i} at {}",
+            picture(i)
+        );
+        assert!(
+            (heard(i) - 1.0).abs() <= 0.05,
+            "the sound of picture {i} at {}",
+            heard(i)
+        );
+    }
+    // Within the fades, the same share of both, and each picture further
+    // than the one before.
+    let fading: Vec<usize> = (1..15).chain(102..131).collect();
+    for &i in &fading {
+        let (seen, heard) = (picture(i), heard(i));
+        assert!(
+            (seen - heard).abs() <= 0.04,
+            "picture {i}: {seen} of the picture, {heard} of the sound"
+        );
+        assert!(seen > 0.0 && seen < 1.0, "picture {i} at {seen}");
+    }
+    for pair in fading.windows(2).filter(|pair| pair[1] == pair[0] + 1) {
+        let (a, b) = (pair[0], pair[1]);
+        let rising = a < 15;
+        assert_eq!(picture(b) > picture(a), rising, "pictures {a} and {b}");
+        assert_eq!(
+            heard(b) > heard(a),
+            rising,
+            "the sound of pictures {a} and {b}"
+        );
+    }
+}
+
 /// The first picture of the video of the file at `path`, as RGB samples.
 fn first_picture_rgb(path: &Path) -> Vec<u8> {
     let out = Command::new("ffmpeg")
@@ -644,7 +799,11 @@ fn first_picture_rgb(path: &Path) -> Vec<u8> {
         .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
         .output()
         .expect("failed to run ffmpeg (is it on PATH?)");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     out.stdout
 }
 
@@ -670,13 +829,20 @@ fn an_overlay_lands_where_placed() {
         .arg(&layer)
         .output()
         .expect("failed to run ffmpeg (is it on PATH?)");
-    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
     plan.overlay = Some(layer.clone());
     let cancel = AtomicBool::new(false);
     let copy = export(&source, &info, &plan, dir, &cancel, &mut |_| {}).unwrap();
     std::fs::remove_file(&layer).unwrap();
     let probe = ffprobe(&copy);
-    assert_eq!((probe.streams[0].width, probe.streams[0].height), (1280, 720));
+    assert_eq!(
+        (probe.streams[0].width, probe.streams[0].height),
+        (1280, 720)
+    );
     assert_eq!(count_frames(&copy), 132);
     assert_eq!(decode_errors(&copy), "");
 

@@ -5,6 +5,7 @@
   import { formatNumber, t } from '../lib/i18n.svelte'
   import type { EditFormat, EditorView } from '../lib/types'
   import { formatTag } from './edit'
+  import { vignetteGradient } from './look'
   import type { Player } from './player'
 
   // The image of the clip: the original itself in a muted `<video>` (its
@@ -152,12 +153,20 @@
       data-part="preview-vignette"
       style:width="{box.width}px"
       style:height="{box.height}px"
-      style:opacity={look.vignette}
+      style:background={vignetteGradient(look.vignette)}
       aria-hidden="true"
     ></div>
   {/if}
   {#if overlay && mounted && box.width > 0}
-    <div class="layer" data-part="preview-layer" class:under={blur} style:width="{box.width}px" style:height="{box.height}px">
+    <!-- The blurred background is part of the picture: it gets the look too. -->
+    <div
+      class="layer"
+      data-part="preview-layer"
+      class:under={blur}
+      style:width="{box.width}px"
+      style:height="{box.height}px"
+      style:filter={blur && look.filter !== 'none' ? look.filter : null}
+    >
       {@render overlay({ ...box, video: mounted })}
     </div>
   {/if}
@@ -234,11 +243,11 @@
       grid-area: 1 / 1;
     }
 
-    /* The vignette of the look: the corners darkened, over the image. */
+    /* The vignette of the look: the corners darkened, over the image (its
+       gradient is the script's, as dark as the export). */
     .vignette {
       grid-area: 1 / 1;
       z-index: 1;
-      background: radial-gradient(ellipse at center, transparent 45%, var(--stage) 110%);
     }
 
     /* A click outside the frames reaches the video (play / pause):
