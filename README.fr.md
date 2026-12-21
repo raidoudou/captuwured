@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/library.png" alt="La bibliothèque de Captuwured, clips et screenshots rangés par jeu" width="900">
+  <img src="docs/assets/captuwured-tour.gif" alt="Visite de Captuwured : premier lancement, bibliothèque, éditeur, screenshots, partage et boutique" width="720">
 </p>
 
 Captuwured garde en mémoire les 30 dernières secondes de ta partie. Quand il se passe quelque chose qui mérite d'être

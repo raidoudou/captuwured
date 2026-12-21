@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/library.png" alt="The Captuwured library, with clips and screenshots sorted by game" width="900">
+  <img src="docs/assets/captuwured-tour.gif" alt="A tour of Captuwured: the first launch, the library, the editor, screenshots, sharing and the store" width="720">
 </p>
 
 Captuwured keeps the last 30 seconds of your game in memory. When something worth keeping happens, press `Alt+F10`
