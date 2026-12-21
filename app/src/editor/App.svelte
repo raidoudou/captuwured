@@ -101,6 +101,7 @@
     loadImage,
     newImage,
     outputFrame,
+    whileSliding,
     replaceOverlay,
     withLayer,
     type OverlayEnv,
@@ -169,6 +170,8 @@
 
   /// « Rogner… » open: the crop being drawn, and its proportions.
   let draft = $state.raw<Rect | null>(null)
+  /// The centre of the vertical frame while it is dragged (not given yet).
+  let slidingCenter = $state<number | null>(null)
   let ratio = $state<number | null>(null)
   /// The last crop and vertical frame of this clip, found again when the
   /// format comes back.
@@ -982,13 +985,14 @@
                   {draft}
                   {ratio}
                   oncenter={moveFrame}
+                  onslide={(center) => (slidingCenter = center)}
                   ondraft={(crop) => (draft = crop)}
                 />
               {/snippet}
               {#snippet above(box)}
                 {#if !draft && state.overlays.length > 0}
                   <OverlayLayer
-                    frame={outputFrame(state.format, shown.width, shown.height, box)}
+                    frame={outputFrame(whileSliding(state.format, slidingCenter), shown.width, shown.height, box)}
                     overlays={state.overlays}
                     env={overlayEnv}
                     selected={chosenOverlay}
