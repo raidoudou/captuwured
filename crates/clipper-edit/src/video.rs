@@ -1754,7 +1754,7 @@ mod tests {
             };
             near(
                 level(luma(&look, grey)),
-                level(f64::from(grey)) * f64::powf(2.0, f64::from(stops)),
+                level(f64::from(grey)) * f64::powf(2.0, stops),
                 &format!("{stops} stops on {grey}"),
             );
         }
@@ -1772,7 +1772,7 @@ mod tests {
                 contrast,
                 ..neutral
             };
-            let k = f64::from(contrast) / 4.0;
+            let k = contrast / 4.0;
             near(
                 level(luma(&look, grey)),
                 (level(f64::from(grey)) - k) / (1.0 - 2.0 * k),
@@ -1784,7 +1784,7 @@ mod tests {
                 contrast,
                 ..neutral
             };
-            let k = f64::from(-contrast) / 4.0;
+            let k = -contrast / 4.0;
             near(
                 level(luma(&look, grey)),
                 k + level(f64::from(grey)) * (1.0 - 2.0 * k),
