@@ -188,9 +188,10 @@ pub(crate) fn sessions_list_impl(state: &AppState) -> Result<Vec<SessionSummary>
 pub(crate) fn session_get_impl(
     state: &AppState,
     id: &str,
+    end: Option<&str>,
 ) -> Result<Option<SessionDetail>, String> {
     let list = all_sessions(state)?;
-    Ok(find(&list, id).map(|session| SessionDetail {
+    Ok(find(&list, id, end).map(|session| SessionDetail {
         summary: summary_of(state, session),
         stretches: session.stretches.clone(),
         media: session.media.clone(),
@@ -214,11 +215,16 @@ pub async fn sessions_list(app: AppHandle) -> Result<Vec<SessionSummary>, String
     blocking(app, |app| sessions_list_impl(&app.state::<AppState>())).await
 }
 
-/// The session `id`, or the one around it when its start has changed.
+/// The session `id`, or the one around it when its start has changed;
+/// `end`: its end when the page read it (see `find`).
 #[tauri::command]
-pub async fn session_get(app: AppHandle, id: String) -> Result<Option<SessionDetail>, String> {
+pub async fn session_get(
+    app: AppHandle,
+    id: String,
+    end: Option<String>,
+) -> Result<Option<SessionDetail>, String> {
     blocking(app, move |app| {
-        session_get_impl(&app.state::<AppState>(), &id)
+        session_get_impl(&app.state::<AppState>(), &id, end.as_deref())
     })
     .await
 }
@@ -413,7 +419,9 @@ mod tests {
         let list = sessions_list_impl(&state).unwrap();
         assert_eq!((list[0].clips, list[0].screenshots), (0, 2));
         assert_eq!(list[0].seconds, None);
-        let detail = session_get_impl(&state, &list[0].id).unwrap().unwrap();
+        let detail = session_get_impl(&state, &list[0].id, None)
+            .unwrap()
+            .unwrap();
         assert_eq!(detail.summary, list[0]);
         assert_eq!(detail.media.len(), 2);
         assert_eq!(detail.copies.len(), 1);
@@ -446,10 +454,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let state = state(temp.path(), "A", &TIMES);
         assert_eq!(
-            session_get_impl(&state, "2020-01-01 00:00:00").unwrap(),
+            session_get_impl(&state, "2020-01-01 00:00:00", None).unwrap(),
             None
         );
-        assert_eq!(session_get_impl(&state, "").unwrap(), None);
+        assert_eq!(session_get_impl(&state, "", None).unwrap(), None);
     }
 
     #[test]

@@ -241,7 +241,10 @@ export const libraryClearCover = (game: string) => call<void>('library_clear_cov
 export const sessionsList = () => call<SessionSummary[]>('sessions_list')
 /// The session `id`, or the one around it when its start has changed;
 /// `null`: it is gone.
-export const sessionGet = (id: string) => call<SessionDetail | null>('session_get', { id })
+/// `end`: the end of the session already shown, to find what is left of
+/// it after its first media are deleted.
+export const sessionGet = (id: string, end?: string) =>
+  call<SessionDetail | null>('session_get', { id, end: end ?? null })
 /// Shows the window on the session `id` (`onSessionSelect`).
 export const sessionShow = (id: string) => call<void>('session_show', { id })
 /// For the window when it mounts: the session `sessionShow` asked it to show (once), else `null`.

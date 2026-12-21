@@ -783,8 +783,10 @@ const commands: Record<string, (args: Args) => unknown> = {
   session_get: (args): SessionDetail | null => {
     const list = sessionDetails()
     const id = String(args.id)
-    const near = (text: string) => Math.abs(Date.parse(text.replace(' ', 'T')) - Date.parse(id.replace(' ', 'T')))
-    return list.find((s) => s.id === id) ?? list.find((s) => near(s.start) < 90 * 60_000) ?? null
+    const ms = (text: string) => Date.parse(text.replace(' ', 'T'))
+    const until = ms(args.end ? String(args.end) : id)
+    const left = (s: SessionDetail) => ms(s.start) - 90 * 60_000 <= until && ms(id) <= ms(s.end) + 90 * 60_000
+    return list.find((s) => s.id === id) ?? list.find(left) ?? null
   },
   session_show: () => undefined,
   session_pending: () => null,

@@ -123,7 +123,7 @@
     if (!id) return
     const call = ++sessionReading
     try {
-      const found = await sessionGet(id)
+      const found = await sessionGet(id, session?.id === id ? session.end : undefined)
       if (call !== sessionReading || route.page !== 'session') return
       if (!found) return show({ page: 'sessions', kind: null })
       session = found

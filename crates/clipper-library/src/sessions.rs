@@ -253,15 +253,18 @@ fn split_copies<'a>(
 }
 
 /// The session `id`; when its start has changed since, the one around.
-pub fn find<'a>(sessions: &'a [Session], id: &str) -> Option<&'a Session> {
+/// `end`: its end when it was read, to find what is left of it once several
+/// of its first media are gone.
+pub fn find<'a>(sessions: &'a [Session], id: &str, end: Option<&str>) -> Option<&'a Session> {
     if let Some(session) = sessions.iter().find(|s| s.id == id) {
         return Some(session);
     }
     let at = local_seconds(id)?;
+    let until = end.and_then(local_seconds).map_or(at, |end| end.max(at));
     sessions
         .iter()
         .filter_map(|s| Some((local_seconds(&s.start)?, local_seconds(&s.end)?, s)))
-        .filter(|(start, end, _)| start - BREAK_S <= at && at <= end + BREAK_S)
+        .filter(|(start, end, _)| start - BREAK_S <= until && at <= end + BREAK_S)
         .min_by_key(|(start, ..)| (start - at).abs())
         .map(|(_, _, s)| s)
 }
@@ -496,9 +499,37 @@ mod tests {
         let id = sessions(&[], &media)[0].id.clone();
         let after = sessions(&[], &media[1..]);
         assert_ne!(after[0].id, id);
-        assert_eq!(find(&after, &id), Some(&after[0]));
-        assert_eq!(find(&after, "2026-12-18 21:00:00"), None);
-        assert_eq!(find(&after, "nonsense"), None);
+        assert_eq!(find(&after, &id, None), Some(&after[0]));
+        assert_eq!(find(&after, "2026-12-18 21:00:00", None), None);
+        assert_eq!(find(&after, "nonsense", None), None);
+    }
+
+    #[test]
+    fn a_session_is_found_after_several_of_its_media_are_deleted() {
+        let media = [
+            shot(1, "A", "2026-12-20 21:00:00"),
+            shot(2, "A", "2026-12-20 22:00:00"),
+            shot(3, "A", "2026-12-20 23:00:00"),
+            shot(4, "A", "2026-12-20 23:10:00"),
+        ];
+        let before = sessions(&[], &media)[0].clone();
+        let end = Some(before.end.as_str());
+        // The first two: what is left starts two hours later.
+        let after = sessions(&[], &media[2..]);
+        assert_eq!(find(&after, &before.id, end), Some(&after[0]));
+        // The second alone: the evening splits, the first media is no session.
+        let split = sessions(&[], &[&media[..1], &media[2..]].concat());
+        assert_eq!(split.len(), 1);
+        assert_eq!(find(&split, &before.id, end), Some(&split[0]));
+        // Nothing left of it: another evening is not taken for it.
+        let other = sessions(
+            &[],
+            &[
+                shot(5, "A", "2026-12-21 21:00:00"),
+                shot(6, "A", "2026-12-21 21:10:00"),
+            ],
+        );
+        assert_eq!(find(&other, &before.id, end), None);
     }
 
     #[test]
