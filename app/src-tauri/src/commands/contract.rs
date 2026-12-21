@@ -31,7 +31,9 @@ use super::addons::{
     FileInstallPreview, InstalledItem, InstalledView, Replaced, StoreAvailability, StoreItem,
     StoreView, StyleChoice, StyleCssView, ThemeChoice, ThemeModes, ThemeTokensView,
 };
-use super::editor::{EditorView, ImageEditorView, ImageExport, LookView, LooksView, TrackView};
+use super::editor::{
+    EditorView, ImageEditorView, ImageExport, LookLeftOut, LookView, LooksView, TrackView,
+};
 use super::engine::RunningProgram;
 use super::library::{AssignResult, DeleteResult, GameTile, KeptMedia, LibraryRescan};
 use super::settings::{ProfilesView, SettingsView};
@@ -271,7 +273,13 @@ fn looks_view() -> LooksView {
             ..LookValues::default()
         },
     });
-    LooksView { looks }
+    LooksView {
+        looks,
+        left_out: vec![LookLeftOut {
+            file: "broken.toml".into(),
+            reason: "grain: between 0 and 1".into(),
+        }],
+    }
 }
 
 /// A share of [`clip`] to Fireshare, done, the video left private: a line

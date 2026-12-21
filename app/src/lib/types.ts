@@ -464,9 +464,18 @@ export interface LookView {
   values: LookValues
 }
 
-/// `LooksView` of `looks_list`: the built-in looks, then the user's own.
+/// `LookLeftOut`: a file of the looks folder that is no look to choose, by
+/// its file name, with the reason in the language in use.
+export interface LookLeftOut {
+  file: string
+  reason: string
+}
+
+/// `LooksView` of `looks_list`: the built-in looks, then the user's own, and
+/// the files of the looks folder left out.
 export interface LooksView {
   looks: LookView[]
+  left_out: LookLeftOut[]
 }
 
 /// `OverlayImage`: an image of the overlays folder, by the file name an

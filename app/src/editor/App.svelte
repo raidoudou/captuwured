@@ -21,6 +21,7 @@
     libraryRevealPath,
     libraryShow,
     lookDelete,
+    lookFileDelete,
     lookImport,
     looksList,
     lookSave,
@@ -50,6 +51,7 @@
     ExportPlan,
     FormatKind,
     LookValues,
+    LookLeftOut,
     LookView,
     Overlay,
     Preset,
@@ -189,6 +191,8 @@
   /// values of a slider being moved (the preview follows before the change).
   let lookOpen = $state(false)
   let looks = $state.raw<LookView[]>([])
+  /// The files of the looks folder that are no look.
+  let looksLeftOut = $state.raw<LookLeftOut[]>([])
   let liveLook = $state.raw<LookValues | null>(null)
 
   /// The overlays panel shown (instead of the look panel), the overlay
@@ -481,7 +485,9 @@
   /// The looks read again (on opening the panel, after a change of them).
   async function readLooks(): Promise<void> {
     try {
-      looks = (await looksList()).looks
+      const listed = await looksList()
+      looks = listed.looks
+      looksLeftOut = listed.left_out
       // A look of the user deleted: the edit keeps its values, not its name,
       // in its past too (no step: Undo never brings the name back).
       const list = looks
@@ -513,6 +519,12 @@
 
   async function deleteLook(name: string): Promise<void> {
     await lookDelete(name)
+    await readLooks()
+  }
+
+  /// A file left out of the looks, deleted by its file name.
+  async function deleteLookFile(file: string): Promise<void> {
+    await lookFileDelete(file)
     await readLooks()
   }
 
@@ -1006,6 +1018,8 @@
             onsave={saveLook}
             onimport={importLook}
             ondelete={deleteLook}
+            leftOut={looksLeftOut}
+            ondeletefile={deleteLookFile}
           />
         {/if}
         {#if overlayOpen}

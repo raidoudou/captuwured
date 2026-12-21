@@ -44,15 +44,43 @@ const MAX_TINT = 0.45
 /// A number for CSS, without the noise of floats (`1.25`, not `1.2500000001`).
 const css = (n: number) => String(Math.round(n * 1000) / 1000)
 
+/// The slope of the contrast `c` around mid grey, as the export's
+/// `colorlevels` gives it: with k = |c| / 4, more contrast stretches the
+/// inputs k..1−k to the whole range (1 / (1 − 2k)), less squeezes the
+/// outputs into k..1−k (1 − 2k).
+export function contrastSlope(c: number): number {
+  const span = 1 - Math.abs(c) / 2
+  return c > 0 ? 1 / span : span
+}
+
+/// How many steps the gradient of the vignette has.
+const VIGNETTE_STEPS = 8
+
+/// The vignette `v` (0 to 1) as a CSS background drawn over the image: black
+/// whose opacity follows the export's `vignette` filter, which multiplies
+/// each pixel by cos⁴(angle × d), `angle` = v × π/2 and d the distance to the
+/// centre, 1 at the corners.
+export function vignetteGradient(v: number): string {
+  const angle = (Math.min(1, Math.max(0, v)) * Math.PI) / 2
+  const stops: string[] = []
+  for (let i = 0; i <= VIGNETTE_STEPS; i++) {
+    const d = i / VIGNETTE_STEPS
+    const alpha = 1 - Math.cos(angle * d) ** 4
+    stops.push(`rgba(0, 0, 0, ${css(alpha)}) ${css(d * 100)}%`)
+  }
+  return `radial-gradient(circle farthest-corner at center, ${stops.join(', ')})`
+}
+
 /// The look as CSS: `filter` for the `<video>` (`none` when nothing shows)
-/// and the strength of the vignette (0 to 1) drawn over it. Exposure E is
-/// `brightness(2^E)`, contrast c `contrast(1+c)`, saturation s and vibrance
+/// and the strength of the vignette (0 to 1) drawn over it
+/// ([`vignetteGradient`]). Exposure E is `brightness(2^E)`, contrast c
+/// `contrast()` of its slope ([`contrastSlope`]), saturation s and vibrance
 /// v `saturate(1+s+v/2)`; a warm temperature is a sepia tint, a cold one the
 /// same tint turned to blue.
 export function cssPreview(values: LookValues): { filter: string; vignette: number } {
   const parts: string[] = []
   if (values.exposure !== 0) parts.push(`brightness(${css(2 ** values.exposure)})`)
-  if (values.contrast !== 0) parts.push(`contrast(${css(Math.max(0, 1 + values.contrast))})`)
+  if (values.contrast !== 0) parts.push(`contrast(${css(contrastSlope(values.contrast))})`)
   const saturate = 1 + values.saturation + values.vibrance / 2
   if (saturate !== 1) parts.push(`saturate(${css(Math.max(0, saturate))})`)
   const t = values.temperature

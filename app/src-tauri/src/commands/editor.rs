@@ -15,9 +15,9 @@ use clipper_edit::{
     Container, EditError, EditState, ExportPlan, FormatKind, ImageEditState, ImageOutput,
     ImageStamp, Look, LookError, LookValues, MAX_LOOK_BYTES, MAX_PRESET_BYTES, Overlay,
     OverlayContent, Preset, SourceInfo, SourceStamp, analyze, builtin_looks, builtin_presets,
-    delete_look, export, export_edited_image, extract_track, filmstrip, import_look, import_preset,
-    load_looks, load_presets, make_proxy, parse_look, plan_export, preview_edited_image, save_look,
-    tidy_saved, waveform,
+    delete_look, delete_look_file, export, export_edited_image, extract_track, filmstrip,
+    import_look, import_preset, load_looks_reserving, load_presets, make_proxy, parse_look,
+    plan_export, preview_edited_image, save_look, tidy_saved, waveform,
 };
 use clipper_library::{LibraryError, MediaItem, MediaKind, rename_no_replace};
 use serde::Serialize;
@@ -800,10 +800,21 @@ impl LookView {
     }
 }
 
-/// What `looks_list` answers: the built-in looks, then the user's own.
+/// A file of the looks folder that is not listed as a look: its file name
+/// and why, in the language in use. It can only be deleted by that name
+/// (`look_file_delete`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LookLeftOut {
+    pub file: String,
+    pub reason: String,
+}
+
+/// What `looks_list` answers: the built-in looks, then the user's own, and
+/// the files of the looks folder left out.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LooksView {
     pub looks: Vec<LookView>,
+    pub left_out: Vec<LookLeftOut>,
 }
 
 /// The user's looks: `%APPDATA%\Captuwured\looks`.
@@ -811,28 +822,31 @@ fn looks_dir(state: &AppState) -> std::path::PathBuf {
     state.paths.dir.join("looks")
 }
 
-/// The looks to choose from ([`load_looks`]): the files left out are
-/// logged once per file and reason, a user look named as a built-in one in
-/// any language ([`is_builtin_look_name`]) is left out too.
+/// The looks to choose from ([`load_looks_reserving`]): a user look named
+/// as a built-in one in any language ([`is_builtin_look_name`]) is left out
+/// as any file that is no look. The files left out are logged once per file
+/// and reason, and listed with the reason for the panel to offer deleting
+/// them.
 pub(crate) fn looks_list_impl(state: &AppState) -> LooksView {
     let dir = looks_dir(state);
-    let (looks, errors) = load_looks(&dir);
+    let (looks, errors) = load_looks_reserving(&dir, &is_builtin_look_name);
+    let mut left_out = Vec::new();
     for (path, why) in errors {
         note_rejected("look", &path, &why.to_string());
+        // The folder itself, when it cannot be read, is no file to delete.
+        if path.parent() == Some(dir.as_path())
+            && let Some(file) = path.file_name()
+        {
+            left_out.push(LookLeftOut {
+                file: file.to_string_lossy().into_owned(),
+                reason: words::look(&why),
+            });
+        }
     }
-    let looks = looks
-        .into_iter()
-        .filter(|look| {
-            let hidden = !look.builtin && is_builtin_look_name(&look.name);
-            if hidden {
-                let why = format!("the name \"{}\" is that of a built-in look", look.name);
-                note_rejected("look", &dir, &why);
-            }
-            !hidden
-        })
-        .map(LookView::of)
-        .collect();
-    LooksView { looks }
+    LooksView {
+        looks: looks.into_iter().map(LookView::of).collect(),
+        left_out,
+    }
 }
 
 /// `error` of a look, under the title of `key` (« The look wasn't saved »…).
@@ -901,6 +915,14 @@ pub(crate) fn look_delete_impl(state: &AppState, name: &str) -> Result<(), Comma
         return Err(not_deleted(&LookError::NameBuiltin(name.into())));
     }
     delete_look(&looks_dir(state), name).map_err(|e| not_deleted(&e))
+}
+
+/// Deletes the file `file` of the looks folder, one left out of the looks
+/// ([`LooksView::left_out`]): it goes to the recycle bin. Only a `.toml`
+/// file name of that folder is taken.
+pub(crate) fn look_file_delete_impl(state: &AppState, file: &str) -> Result<(), CommandError> {
+    delete_look_file(&looks_dir(state), file)
+        .map_err(|e| look_refused("error.look.file_not_deleted", &e))
 }
 
 // Overlays.
@@ -1814,6 +1836,14 @@ pub async fn look_import(app: AppHandle) -> Result<Option<LookView>, CommandErro
 pub async fn look_delete(app: AppHandle, name: String) -> Result<(), CommandError> {
     blocking(app, move |app| {
         look_delete_impl(&app.state::<AppState>(), &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn look_file_delete(app: AppHandle, file: String) -> Result<(), CommandError> {
+    blocking(app, move |app| {
+        look_file_delete_impl(&app.state::<AppState>(), &file)
     })
     .await
 }
@@ -3323,6 +3353,26 @@ pub(crate) mod tests {
         );
         assert_eq!(view.looks[1].values, builtin_looks()[1].values);
         assert_eq!(view.looks[6].values.contrast, 0.3);
+        // The files left out, each with its own name and the reason.
+        let left_out: Vec<(&str, &str)> = view
+            .left_out
+            .iter()
+            .map(|file| (file.file.as_str(), file.reason.as_str()))
+            .collect();
+        assert_eq!(
+            left_out,
+            [
+                ("bad.toml", "grain: between 0 and 1"),
+                (
+                    "froid.toml",
+                    "the name “Froid” is that of a built-in look"
+                ),
+                (
+                    "nb.toml",
+                    "the name “NOIR ET BLANC” is that of a built-in look"
+                ),
+            ]
+        );
 
         // In French: the labels change, the names stay those of the edits.
         crate::i18n::set_language("fr");
@@ -3435,6 +3485,24 @@ pub(crate) mod tests {
             look_delete_impl(&state, "Nothing").unwrap_err().message,
             "The look wasn't deleted: no look is named “Nothing”"
         );
+    }
+
+    #[test]
+    fn only_a_file_of_the_looks_folder_is_deleted_by_its_file_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = bare_state(temp.path());
+        let dir = state.paths.dir.join("looks");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("bad.toml"), "not a look").unwrap();
+        std::fs::write(state.paths.dir.join("config.toml"), "").unwrap();
+        for file in ["../config.toml", "..\\config.toml", "none.toml", ""] {
+            assert_eq!(
+                look_file_delete_impl(&state, file).unwrap_err().message,
+                format!("The file wasn't deleted: the looks folder has no file “{file}”"),
+            );
+        }
+        assert!(dir.join("bad.toml").is_file());
+        assert!(state.paths.dir.join("config.toml").is_file());
     }
 
     #[test]

@@ -300,6 +300,7 @@ pub(crate) fn look(error: &LookError) -> String {
         LookError::NameTaken(name) => tr("error.look.name_taken", &[("name", name)]),
         LookError::NameBuiltin(name) => tr("error.look.name_builtin", &[("name", name)]),
         LookError::NotFound(name) => tr("error.look.not_found", &[("name", name)]),
+        LookError::FileNotFound(file) => tr("error.look.file_not_found", &[("file", file)]),
         LookError::Io(detail) => tr("error.look.io", &[("detail", detail)]),
     }
 }
@@ -902,6 +903,10 @@ mod tests {
             (
                 LookError::NotFound("Moody".into()),
                 "no look is named “Moody”",
+            ),
+            (
+                LookError::FileNotFound("bad.toml".into()),
+                "the looks folder has no file “bad.toml”",
             ),
             (
                 LookError::Io("Access is denied.".into()),

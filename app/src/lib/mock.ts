@@ -58,6 +58,7 @@ import type {
   LanguageView,
   LibraryQuery,
   LibraryRescan,
+  LookLeftOut,
   LooksView,
   LookValues,
   LookView,
@@ -372,6 +373,7 @@ const IMPORTED: Preset = {
 /// The looks: those of the fixture (the built-in ones, then « Moody »);
 /// « Importer… » adds « Night » (once: then its name is taken).
 const looks: LookView[] = clone(looksViewFixture.looks as LookView[])
+const looksLeftOut: LookLeftOut[] = clone(looksViewFixture.left_out)
 const IMPORTED_LOOK: LookView = {
   name: 'Night',
   label: 'Night',
@@ -1053,7 +1055,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     emit('library-changed', { added: [copy], updated: [], removed: [], reset: false, root_missing: null })
     return clone(copy)
   },
-  looks_list: (): LooksView => ({ looks: clone(looks) }),
+  looks_list: (): LooksView => ({ looks: clone(looks), left_out: clone(looksLeftOut) }),
   look_save: (args): LookView => {
     const name = String(args.name).trim()
     const refused = (why: string) => ({ code: null, message: `The look wasn't saved: ${why}` })
@@ -1078,6 +1080,12 @@ const commands: Record<string, (args: Args) => unknown> = {
     const at = looks.findIndex((l) => !l.builtin && l.name.toLowerCase() === name.toLowerCase())
     if (at < 0) throw refused(`no look is named “${name}”`)
     looks.splice(at, 1)
+  },
+  look_file_delete: (args) => {
+    const file = String(args.file)
+    const at = looksLeftOut.findIndex((f) => f.file === file)
+    if (at < 0) throw { code: null, message: `The file wasn't deleted: the looks folder has no file “${file}”` }
+    looksLeftOut.splice(at, 1)
   },
   overlay_image_add: (): OverlayImage => {
     let file = 'logo.png'

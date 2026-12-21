@@ -133,9 +133,18 @@ fn is_toml(path: &Path) -> bool {
 /// A file left out, with the reason.
 type Refused = (PathBuf, LookError);
 
+/// No name is kept aside beyond the built-in looks' own.
+fn none_reserved(_: &str) -> bool {
+    false
+}
+
 /// The user looks of `dir` with their files, sorted by name, and the files
-/// left out with the reason.
-fn user_looks(dir: &Path) -> (Vec<(PathBuf, Look)>, Vec<Refused>) {
+/// left out with the reason. A name `reserved` says is kept aside is taken
+/// for a built-in look's.
+fn user_looks(
+    dir: &Path,
+    reserved: &dyn Fn(&str) -> bool,
+) -> (Vec<(PathBuf, Look)>, Vec<Refused>) {
     let mut errors = Vec::new();
     let mut files: Vec<PathBuf> = match std::fs::read_dir(dir) {
         Ok(entries) => entries
@@ -152,7 +161,7 @@ fn user_looks(dir: &Path) -> (Vec<(PathBuf, Look)>, Vec<Refused>) {
     let mut own: Vec<(PathBuf, Look)> = Vec::new();
     for path in files {
         match read_look_file(&path).and_then(|text| parse_look(&text)) {
-            Ok(look) if is_builtin_name(&look.name) => {
+            Ok(look) if is_builtin_name(&look.name) || reserved(&look.name) => {
                 errors.push((path, LookError::NameBuiltin(look.name)));
             }
             Ok(look)
@@ -178,7 +187,17 @@ fn user_looks(dir: &Path) -> (Vec<(PathBuf, Look)>, Vec<Refused>) {
 /// listed with the reason; none stops the others. No folder: the built-in
 /// looks alone.
 pub fn load_looks(dir: &Path) -> (Vec<Look>, Vec<(PathBuf, LookError)>) {
-    let (own, errors) = user_looks(dir);
+    load_looks_reserving(dir, &none_reserved)
+}
+
+/// [`load_looks`], with more names kept aside: a user look whose name
+/// `reserved` accepts (a built-in look's label in another language) is left
+/// out as one named as a built-in look ([`LookError::NameBuiltin`]).
+pub fn load_looks_reserving(
+    dir: &Path,
+    reserved: &dyn Fn(&str) -> bool,
+) -> (Vec<Look>, Vec<(PathBuf, LookError)>) {
+    let (own, errors) = user_looks(dir, reserved);
     let mut looks = builtin_looks();
     looks.extend(own.into_iter().map(|(_, look)| look));
     (looks, errors)
@@ -191,7 +210,7 @@ fn check_new_name(dir: &Path, name: &str) -> Result<(), LookError> {
     if is_builtin_name(name) {
         return Err(LookError::NameBuiltin(name.into()));
     }
-    if user_looks(dir)
+    if user_looks(dir, &none_reserved)
         .0
         .iter()
         .any(|(_, look)| same_name(&look.name, name))
@@ -291,19 +310,46 @@ pub fn delete_look(dir: &Path, name: &str) -> Result<(), LookError> {
     if is_builtin_name(name) {
         return Err(LookError::NameBuiltin(name.into()));
     }
-    let (own, _) = user_looks(dir);
+    let (own, _) = user_looks(dir, &none_reserved);
     let Some((path, _)) = own
         .into_iter()
         .find(|(_, look)| same_name(&look.name, name))
     else {
         return Err(LookError::NotFound(name.into()));
     };
-    let report = clipper_library::move_to_recycle_bin(std::slice::from_ref(&path))
+    recycle(&path)
+}
+
+/// Sends `path` to the recycle bin.
+fn recycle(path: &Path) -> Result<(), LookError> {
+    let report = clipper_library::move_to_recycle_bin(std::slice::from_ref(&path.to_path_buf()))
         .map_err(|e| LookError::Io(e.to_string()))?;
     match report.kept.into_iter().next() {
         Some((_, why)) => Err(LookError::Io(why)),
         None => Ok(()),
     }
+}
+
+/// Where the look file named `file` is in `dir`: `file` is a bare `.toml`
+/// file name (no folder, no `..`) of a file that is there; anything else is
+/// [`LookError::FileNotFound`].
+fn look_file(dir: &Path, file: &str) -> Result<PathBuf, LookError> {
+    let bare = Path::new(file)
+        .file_name()
+        .is_some_and(|name| name.to_str() == Some(file));
+    let path = dir.join(file);
+    if bare && is_toml(&path) && path.is_file() {
+        Ok(path)
+    } else {
+        Err(LookError::FileNotFound(file.into()))
+    }
+}
+
+/// Deletes the look file named `file` of `dir`, whatever is in it (a file
+/// left out of the looks cannot be deleted by a name): it goes to the
+/// recycle bin. See [`look_file`] for what `file` may be.
+pub fn delete_look_file(dir: &Path, file: &str) -> Result<(), LookError> {
+    recycle(&look_file(dir, file)?)
 }
 
 #[cfg(test)]
@@ -588,6 +634,75 @@ mod tests {
             Err(LookError::TooLarge { .. })
         ));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn more_names_can_be_kept_aside() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        write(dir, "froid.toml", "name = \"Froid\"\ntemperature = 9000");
+        write(dir, "moody.toml", "name = \"Moody\"\nexposure = -0.5");
+        let french = |name: &str| name.eq_ignore_ascii_case("froid");
+        let (looks, errors) = load_looks_reserving(dir, &french);
+        assert_eq!(names(&looks)[6..], ["Moody"]);
+        assert_eq!(
+            errors,
+            [(
+                dir.join("froid.toml"),
+                LookError::NameBuiltin("Froid".into())
+            )]
+        );
+        // Without them it is a look as any other.
+        assert_eq!(names(&load_looks(dir).0)[6..], ["Froid", "Moody"]);
+    }
+
+    #[test]
+    fn only_a_look_file_of_the_folder_is_deleted_by_its_file_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("looks");
+        write(&dir, "bad.toml", "not toml at all");
+        write(&dir, "notes.txt", "not a look");
+        write(temp.path(), "outside.toml", "name = \"Outside\"");
+        std::fs::create_dir_all(dir.join("folder.toml")).unwrap();
+        assert_eq!(look_file(&dir, "bad.toml"), Ok(dir.join("bad.toml")));
+        assert_eq!(look_file(&dir, "BAD.TOML"), Ok(dir.join("BAD.TOML")));
+        for file in [
+            "",
+            ".",
+            "..",
+            "none.toml",
+            "notes.txt",
+            "folder.toml",
+            "../outside.toml",
+            "..\\outside.toml",
+            "sub/bad.toml",
+            "bad.toml/",
+        ] {
+            assert_eq!(
+                delete_look_file(&dir, file),
+                Err(LookError::FileNotFound(file.into())),
+                "{file:?}"
+            );
+        }
+        let whole = dir.join("bad.toml").to_string_lossy().into_owned();
+        assert_eq!(
+            delete_look_file(&dir, &whole),
+            Err(LookError::FileNotFound(whole.clone()))
+        );
+        assert!(dir.join("bad.toml").is_file());
+        assert!(temp.path().join("outside.toml").is_file());
+    }
+
+    /// Goes through the desktop shell and leaves a file in the recycle bin:
+    /// run on demand with `cargo test -p clipper-edit delete_look -- --ignored`.
+    #[test]
+    #[ignore = "needs desktop shell; leaves a file in the recycle bin"]
+    fn a_look_file_left_out_goes_to_the_recycle_bin() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("looks");
+        write(&dir, "captuwured-delete_look-test.toml", "not toml at all");
+        delete_look_file(&dir, "captuwured-delete_look-test.toml").unwrap();
+        assert!(!dir.join("captuwured-delete_look-test.toml").exists());
     }
 
     /// Goes through the desktop shell and leaves a file in the recycle bin:

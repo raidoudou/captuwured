@@ -425,6 +425,7 @@ pub fn run() {
             commands::editor::look_save,
             commands::editor::look_import,
             commands::editor::look_delete,
+            commands::editor::look_file_delete,
             commands::editor::overlay_image_add,
             commands::editor::overlay_image_read,
             commands::editor::image_editor_load,

@@ -130,6 +130,9 @@ pub enum LookError {
     /// No user look has this name.
     #[error("no look is named \"{0}\"")]
     NotFound(String),
+    /// The looks folder has no `.toml` file of this file name.
+    #[error("no look file is named \"{0}\"")]
+    FileNotFound(String),
     /// A file or the folder could not be read, written or deleted: the
     /// system's message.
     #[error("file error: {0}")]

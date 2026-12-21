@@ -2,7 +2,17 @@ import { describe, expect, it } from 'vitest'
 
 import looksFixture from '../lib/fixtures/looks_view.json'
 import type { LookValues, LookView } from '../lib/types'
-import { MAX_LOOK_NAME, NEUTRAL_LOOK, SLIDERS, cssPreview, isNeutral, lookGone, moveSlider, pickLook } from './look'
+import {
+  MAX_LOOK_NAME,
+  NEUTRAL_LOOK,
+  SLIDERS,
+  cssPreview,
+  isNeutral,
+  lookGone,
+  moveSlider,
+  pickLook,
+  vignetteGradient,
+} from './look'
 
 const looks = looksFixture.looks as LookView[]
 const look = (name: string) => looks.find((l) => l.name === name)!
@@ -18,7 +28,12 @@ describe('cssPreview', () => {
     const with_ = (change: Partial<LookValues>) => cssPreview({ ...NEUTRAL_LOOK, ...change })
     expect(with_({ exposure: 1 }).filter).toBe('brightness(2)')
     expect(with_({ exposure: -1 }).filter).toBe('brightness(0.5)')
-    expect(with_({ contrast: 0.5 }).filter).toBe('contrast(1.5)')
+    // The slope of the export's `colorlevels`: 1 / (1 − c/2) up, 1 + c/2 down.
+    expect(with_({ contrast: 0.5 }).filter).toBe('contrast(1.333)')
+    expect(with_({ contrast: 1 }).filter).toBe('contrast(2)')
+    expect(with_({ contrast: -0.5 }).filter).toBe('contrast(0.75)')
+    // The least contrast keeps half of it, as the export (never plain grey).
+    expect(with_({ contrast: -1 }).filter).toBe('contrast(0.5)')
     expect(with_({ saturation: -0.5 }).filter).toBe('saturate(0.5)')
     expect(with_({ vibrance: 0.5 }).filter).toBe('saturate(1.25)')
     // Saturation −1 with vibrance cannot go below grey.
@@ -34,8 +49,26 @@ describe('cssPreview', () => {
     expect(with_({ sharpness: 1, grain: 1 })).toEqual({ filter: 'none', vignette: 0 })
     // In the order of the export, together.
     expect(with_({ exposure: 1, contrast: 0.5, saturation: 0.5 }).filter).toBe(
-      'brightness(2) contrast(1.5) saturate(1.5)',
+      'brightness(2) contrast(1.333) saturate(1.5)',
     )
+  })
+
+  it('the vignette darkens as the export: cos⁴ of the distance, black', () => {
+    const stops = (v: number) =>
+      [...vignetteGradient(v).matchAll(/rgba\(0, 0, 0, ([\d.]+)\) ([\d.]+)%/g)].map((m) => [Number(m[1]), Number(m[2])])
+    expect(vignetteGradient(0.5)).toMatch(/^radial-gradient\(circle farthest-corner at center, /)
+    const half = stops(0.5)
+    expect(half).toHaveLength(9)
+    // Nothing at the centre; at the corners 1 − cos⁴(π/4) = 0.75.
+    expect(half[0]).toEqual([0, 0])
+    expect(half[8]).toEqual([0.75, 100])
+    // Halfway: 1 − cos⁴(π/8).
+    expect(half[4]).toEqual([0.271, 50])
+    // Darker towards the corners, and with the slider.
+    for (let i = 1; i < half.length; i++) expect(half[i][0]).toBeGreaterThan(half[i - 1][0])
+    expect(stops(1)[8][0]).toBe(1)
+    expect(stops(0.2)[8][0]).toBeLessThan(0.75)
+    expect(stops(0).every(([alpha]) => alpha === 0)).toBe(true)
   })
 
   it('has the eight sliders with their bounds, neutral first', () => {

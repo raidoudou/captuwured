@@ -40,9 +40,8 @@ mod tests;
 /// [`InstalledView`].
 pub const ADDONS_CHANGED: &str = "addons-changed";
 
-/// Where the store is published.
-// TODO(user): the repository `captuwured-addons` and its release, when the
-// add-ons are published; until then the store answers "not available".
+/// Where the store is published: the latest release of the repository
+/// `captuwured-addons`.
 pub const CATALOGUE_URL: &str =
     "https://github.com/raidoudou/captuwured-addons/releases/latest/download";
 

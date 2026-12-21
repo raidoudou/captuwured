@@ -35,6 +35,7 @@
     libraryRevealPath,
     libraryShow,
     lookDelete,
+    lookFileDelete,
     lookImport,
     looksList,
     lookSave,
@@ -45,7 +46,7 @@
   import { t } from '../lib/i18n.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import Select from '../lib/Select.svelte'
-  import type { ImageEditorView, ImageEditState, LookView, MediaItem, Overlay, Rect } from '../lib/types'
+  import type { ImageEditorView, ImageEditState, LookLeftOut, LookView, MediaItem, Overlay, Rect } from '../lib/types'
   import BlurZones from './BlurZones.svelte'
   import {
     addBlur,
@@ -134,6 +135,7 @@
 
   let lookOpen = $state(false)
   let looks = $state.raw<LookView[]>([])
+  let looksLeftOut = $state.raw<LookLeftOut[]>([])
   let overlayOpen = $state(false)
   let overlayChosen = $state<number | null>(null)
   let images = $state.raw(new Map<string, HTMLImageElement>())
@@ -246,7 +248,9 @@
 
   async function readLooks(): Promise<void> {
     try {
-      looks = (await looksList()).looks
+      const listed = await looksList()
+      looks = listed.looks
+      looksLeftOut = listed.left_out
       // A look of the user deleted: the edit keeps its values, not its name,
       // in its past too (no step: Undo never brings the name back).
       const list = looks
@@ -275,6 +279,11 @@
 
   async function deleteLook(name: string): Promise<void> {
     await lookDelete(name)
+    await readLooks()
+  }
+
+  async function deleteLookFile(file: string): Promise<void> {
+    await lookFileDelete(file)
     await readLooks()
   }
 
@@ -525,6 +534,8 @@
           onsave={saveLook}
           onimport={importLook}
           ondelete={deleteLook}
+          leftOut={looksLeftOut}
+          ondeletefile={deleteLookFile}
         />
       {/if}
       {#if overlayOpen}
