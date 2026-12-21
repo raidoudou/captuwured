@@ -273,6 +273,7 @@ function expectPreset(preset: Loose<Preset>): void {
     codec: true,
     video_bitrate_bps: true,
     max_duration_s: true,
+    max_size_mb: true,
     audio: true,
   })
   expect(FORMAT_KINDS).toContain(preset.format)
@@ -633,10 +634,18 @@ describe('fixtures of the editor', () => {
     expect(fixtures.imageExport).toMatch(/\(edited\)\.webp$/)
   })
 
-  it('the built-in presets, one per format', () => {
+  it('the built-in presets, one per format, then one per format for Discord', () => {
     for (const preset of fixtures.presets) expectPreset(preset)
-    expect(fixtures.presets.map((p) => p.format)).toEqual(FORMAT_KINDS)
-    expect(fixtures.presets.map((p) => p.name)).toEqual(['Original', 'Vertical · crop', 'Vertical · blurred background'])
+    expect(fixtures.presets.map((p) => p.format)).toEqual([...FORMAT_KINDS, ...FORMAT_KINDS])
+    expect(fixtures.presets.map((p) => p.name)).toEqual([
+      'Original',
+      'Vertical · crop',
+      'Vertical · blurred background',
+      'Original · Discord',
+      'Vertical · crop · Discord',
+      'Vertical · blurred background · Discord',
+    ])
+    expect(fixtures.presets.map((p) => p.max_size_mb)).toEqual([null, null, null, 20, 20, 20])
   })
 
   it('a load overtaken by another clip, told by its code', () => {

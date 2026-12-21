@@ -1,6 +1,7 @@
-//! Export presets. The three built-in ones (one per format) always exist; the
-//! user's own come from `%APPDATA%\Captuwured\presets\*.toml`
-//! ([`load_presets`], [`import_preset`]).
+//! Export presets. The built-in ones (per format: the plain one, then the
+//! one for Discord, under a size) always exist; the user's own come from
+//! `%APPDATA%\Captuwured\presets\*.toml` ([`load_presets`],
+//! [`import_preset`]).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,11 @@ pub struct Preset {
     /// `None`: computed from the source and the format.
     pub video_bitrate_bps: Option<u64>,
     pub max_duration_s: Option<u32>,
+    /// Largest size of the copy, in MiB (what Windows and Discord call MB):
+    /// the video gets the bitrate that fits, its size and its rate lowered
+    /// when that is little. `None`: no limit.
+    #[serde(default)]
+    pub max_size_mb: Option<u32>,
     pub audio: PresetAudio,
 }
 
@@ -44,8 +50,14 @@ pub enum PresetAudio {
     MixOnly,
 }
 
-/// The built-in presets, one per format: « Original », « Vertical · rognage »,
-/// « Vertical · fond flou ».
+/// Size limit of the built-in presets for Discord, in MiB: the one of a
+/// fresh configuration. The app puts the limit of its settings in its place.
+pub const DISCORD_SIZE_MB: u32 = clipper_core::config::DISCORD_FREE_LIMIT_MIB;
+
+/// The built-in presets: one per format (« Original », « Vertical ·
+/// rognage », « Vertical · fond flou »), then one per format for Discord:
+/// H.264, the Mix alone, under [`DISCORD_SIZE_MB`]. Their names are frozen:
+/// edits keep them.
 pub fn builtin_presets() -> Vec<Preset> {
     let vertical = |name: &str, format| Preset {
         name: name.into(),
@@ -55,9 +67,17 @@ pub fn builtin_presets() -> Vec<Preset> {
         codec: PresetCodec::H264,
         video_bitrate_bps: None,
         max_duration_s: None,
+        max_size_mb: None,
         audio: PresetAudio::MixOnly,
     };
-    vec![
+    let discord = |preset: Preset| Preset {
+        name: format!("{} · Discord", preset.name),
+        codec: PresetCodec::H264,
+        max_size_mb: Some(DISCORD_SIZE_MB),
+        audio: PresetAudio::MixOnly,
+        ..preset
+    };
+    let plain = vec![
         Preset {
             name: "Original".into(),
             format: FormatKind::Original,
@@ -66,14 +86,17 @@ pub fn builtin_presets() -> Vec<Preset> {
             codec: PresetCodec::Same,
             video_bitrate_bps: None,
             max_duration_s: None,
+            max_size_mb: None,
             audio: PresetAudio::AllTracks,
         },
         vertical("Vertical · rognage", FormatKind::VerticalCrop),
         vertical("Vertical · fond flou", FormatKind::VerticalBlur),
-    ]
+    ];
+    let sized: Vec<Preset> = plain.iter().cloned().map(discord).collect();
+    plain.into_iter().chain(sized).collect()
 }
 
-/// The built-in preset of a format.
+/// The built-in preset of a format: the plain one.
 pub fn builtin_preset(kind: FormatKind) -> Preset {
     builtin_presets()
         .into_iter()
@@ -86,6 +109,8 @@ pub fn builtin_preset(kind: FormatKind) -> Preset {
 const MIN_VERTICAL_WIDTH: u32 = 360;
 const MAX_VERTICAL_WIDTH: u32 = 1080;
 const MAX_BITRATE_MBPS: u32 = 200;
+/// Largest `max_size_mb` of a preset file.
+const MAX_SIZE_MB: u32 = 10_000;
 
 /// A preset file, as written (README, « Préréglages d'export »). Every field
 /// but `name` and `format` may be left out: the built-in preset of the
@@ -100,6 +125,7 @@ struct PresetFile {
     codec: Option<String>,
     video_bitrate_mbps: Option<u32>,
     max_duration_s: Option<u32>,
+    max_size_mb: Option<u32>,
     audio: Option<String>,
 }
 
@@ -136,6 +162,11 @@ pub enum PresetError {
     Bitrate { mbps: u32, max: u32 },
     #[error("max_duration_s = 0: at least 1")]
     NoDuration,
+    #[error("max_size_mb = {mb}: expected 1 to {max}")]
+    MaxSize { mb: u32, max: u32 },
+    /// `max_size_mb` with `video_bitrate_mbps`: the size gives the bitrate.
+    #[error("max_size_mb and video_bitrate_mbps: one or the other")]
+    SizeAndBitrate,
     /// `audio = "all"` on a vertical format: the Mix only.
     #[error("audio = \"all\": the vertical formats have the Mix only")]
     AllTracksVertical,
@@ -219,6 +250,17 @@ pub fn parse_preset(text: &str) -> Result<Preset, PresetError> {
     if file.max_duration_s == Some(0) {
         return Err(PresetError::NoDuration);
     }
+    if let Some(mb) = file.max_size_mb {
+        if !(1..=MAX_SIZE_MB).contains(&mb) {
+            return Err(PresetError::MaxSize {
+                mb,
+                max: MAX_SIZE_MB,
+            });
+        }
+        if video_bitrate_bps.is_some() {
+            return Err(PresetError::SizeAndBitrate);
+        }
+    }
     let audio = match file.audio.as_deref() {
         None => builtin.audio,
         Some("mix") => PresetAudio::MixOnly,
@@ -234,6 +276,7 @@ pub fn parse_preset(text: &str) -> Result<Preset, PresetError> {
         codec,
         video_bitrate_bps,
         max_duration_s: file.max_duration_s,
+        max_size_mb: file.max_size_mb,
         audio,
     })
 }
@@ -386,7 +429,19 @@ audio = "mix"              # mix, all
                 codec: PresetCodec::H264,
                 video_bitrate_bps: Some(12_000_000),
                 max_duration_s: Some(60),
+                max_size_mb: None,
                 audio: PresetAudio::MixOnly,
+            }
+        );
+        // A size in place of a bitrate.
+        let sized =
+            parse_preset("name = \"Nitro\"\nformat = \"original\"\nmax_size_mb = 500").unwrap();
+        assert_eq!(
+            sized,
+            Preset {
+                name: "Nitro".into(),
+                max_size_mb: Some(500),
+                ..builtin_preset(FormatKind::Original)
             }
         );
         // Only the name and the format are needed: the rest is the built-in
@@ -466,6 +521,16 @@ audio = "mix"              # mix, all
             refused(&vertical("max_duration_s = 0")),
             PresetError::NoDuration
         );
+        for mb in [0, 10_001] {
+            assert_eq!(
+                refused(&vertical(&format!("max_size_mb = {mb}"))),
+                PresetError::MaxSize { mb, max: 10_000 }
+            );
+        }
+        assert_eq!(
+            refused(&vertical("max_size_mb = 10\nvideo_bitrate_mbps = 8")),
+            PresetError::SizeAndBitrate
+        );
         assert_eq!(
             refused("name = \"  \"\nformat = \"original\""),
             PresetError::EmptyName
@@ -513,6 +578,9 @@ audio = "mix"              # mix, all
                 "Original",
                 "Vertical · rognage",
                 "Vertical · fond flou",
+                "Original · Discord",
+                "Vertical · rognage · Discord",
+                "Vertical · fond flou · Discord",
                 "Archive",
                 "TikTok 60 s"
             ]
@@ -584,7 +652,7 @@ audio = "mix"              # mix, all
         files.sort();
         assert_eq!(files, ["tiktok (2).toml", "tiktok.toml"]);
         let (presets, errors) = load_presets(&dir);
-        assert_eq!(presets.len(), 5);
+        assert_eq!(presets.len(), builtin_presets().len() + 2);
         assert!(errors.is_empty());
     }
 
@@ -629,13 +697,35 @@ audio = "mix"              # mix, all
     }
 
     #[test]
-    fn one_builtin_preset_per_format() {
+    fn one_builtin_preset_per_format_then_one_for_discord() {
         let presets = builtin_presets();
         let names: Vec<&str> = presets.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(
             names,
-            ["Original", "Vertical · rognage", "Vertical · fond flou"]
+            [
+                "Original",
+                "Vertical · rognage",
+                "Vertical · fond flou",
+                "Original · Discord",
+                "Vertical · rognage · Discord",
+                "Vertical · fond flou · Discord",
+            ]
         );
+        // The ones for Discord: the plain one of the format, in H.264, with
+        // the Mix alone, under the limit of a fresh configuration.
+        for (plain, discord) in presets[..3].iter().zip(&presets[3..]) {
+            assert_eq!(plain.max_size_mb, None);
+            assert_eq!(
+                *discord,
+                Preset {
+                    name: discord.name.clone(),
+                    codec: PresetCodec::H264,
+                    audio: PresetAudio::MixOnly,
+                    max_size_mb: Some(DISCORD_SIZE_MB),
+                    ..plain.clone()
+                }
+            );
+        }
         let original = builtin_preset(FormatKind::Original);
         assert_eq!(original.codec, PresetCodec::Same);
         assert_eq!(original.audio, PresetAudio::AllTracks);

@@ -38,7 +38,10 @@ export function fastRefusal(edit: EditState, preset: Preset | undefined, codec: 
   if (edit.container === 'm4a') return t('editor.export.slow.m4a')
   if (edit.format.kind !== 'original') return t('editor.export.slow.vertical')
   if (edit.format.crop) return t('editor.export.slow.crop')
-  if (preset && (preset.codec !== 'same' || preset.width || preset.height || preset.video_bitrate_bps)) {
+  if (
+    preset &&
+    (preset.codec !== 'same' || preset.width || preset.height || preset.video_bitrate_bps || preset.max_size_mb)
+  ) {
     return t('editor.export.slow.preset')
   }
   if (!codec) return t('editor.export.slow.codec')

@@ -88,12 +88,16 @@ pub(crate) fn invalid_name() -> String {
     tr("error.invalid_name", &[])
 }
 
-/// The key of the name of the built-in preset of `kind`.
-fn builtin_preset_key(kind: FormatKind) -> &'static str {
-    match kind {
-        FormatKind::Original => "preset.original",
-        FormatKind::VerticalCrop => "preset.vertical_crop",
-        FormatKind::VerticalBlur => "preset.vertical_blur",
+/// The key of the name of the built-in preset `builtin`: the plain one of
+/// its format, or the one for Discord (it has a size limit).
+fn builtin_preset_key(builtin: &Preset) -> &'static str {
+    match (builtin.format, builtin.max_size_mb.is_some()) {
+        (FormatKind::Original, false) => "preset.original",
+        (FormatKind::VerticalCrop, false) => "preset.vertical_crop",
+        (FormatKind::VerticalBlur, false) => "preset.vertical_blur",
+        (FormatKind::Original, true) => "preset.discord.original",
+        (FormatKind::VerticalCrop, true) => "preset.discord.vertical_crop",
+        (FormatKind::VerticalBlur, true) => "preset.discord.vertical_blur",
     }
 }
 
@@ -106,7 +110,7 @@ pub(crate) fn preset_shown(name: &str) -> String {
         .find(|builtin| builtin.name == name)
         .map_or_else(
             || name.to_owned(),
-            |builtin| tr(builtin_preset_key(builtin.format), &[]),
+            |builtin| tr(builtin_preset_key(&builtin), &[]),
         )
 }
 
@@ -116,7 +120,7 @@ pub(crate) fn preset_shown(name: &str) -> String {
 fn names_builtin(builtin: &Preset, name: &str) -> bool {
     let name = name.to_lowercase();
     builtin.name.to_lowercase() == name
-        || i18n::every_text(builtin_preset_key(builtin.format))
+        || i18n::every_text(builtin_preset_key(builtin))
             .iter()
             .any(|shown| shown.to_lowercase() == name)
 }
@@ -285,7 +289,9 @@ fn presets_dir(state: &AppState) -> std::path::PathBuf {
 /// The presets an export may use ([`load_presets`]); the files left out are
 /// logged, once per file and reason ([`note_rejected_preset`]): the presets
 /// are read again at every `editor_plan`. A user preset named as a built-in
-/// one in any language ([`is_builtin_name`]) is left out too.
+/// one in any language ([`is_builtin_name`]) is left out too. The built-in
+/// presets for Discord get the size limit of the settings (« Partage »),
+/// the one of « Copier pour Discord ».
 fn presets(state: &AppState) -> Vec<Preset> {
     let dir = presets_dir(state);
     let (mut presets, errors) = load_presets(&dir);
@@ -294,6 +300,16 @@ fn presets(state: &AppState) -> Vec<Preset> {
     }
     let builtins = builtin_presets().len();
     let own = presets.split_off(builtins.min(presets.len()));
+    let limit = lock(&state.config)
+        .as_ref()
+        .map_or(clipper_edit::DISCORD_SIZE_MB, |config| {
+            config.share.discord_limit_mib
+        });
+    for builtin in &mut presets {
+        if builtin.max_size_mb.is_some() {
+            builtin.max_size_mb = Some(limit.max(1));
+        }
+    }
     for preset in own {
         if is_builtin_name(&preset.name) {
             let why = format!("the name \"{}\" is that of a built-in preset", preset.name);
@@ -2144,7 +2160,10 @@ pub(crate) mod tests {
             [
                 "Original",
                 "Vertical · crop",
-                "Vertical · blurred background"
+                "Vertical · blurred background",
+                "Original · Discord",
+                "Vertical · crop · Discord",
+                "Vertical · blurred background · Discord"
             ]
         );
 
@@ -2806,7 +2825,10 @@ pub(crate) mod tests {
             [
                 "Original",
                 "Vertical · crop",
-                "Vertical · blurred background"
+                "Vertical · blurred background",
+                "Original · Discord",
+                "Vertical · crop · Discord",
+                "Vertical · blurred background · Discord"
             ]
         );
 
@@ -2835,6 +2857,39 @@ pub(crate) mod tests {
 
     const TIKTOK: &str = "name = \"TikTok 60 s\"\nformat = \"vertical_crop\"\nwidth = 720\nheight = 1280\nmax_duration_s = 1\n";
 
+    /// The built-in presets for Discord take the limit of the settings, and
+    /// a plan made with one stays under it.
+    #[test]
+    fn the_presets_for_discord_follow_the_limit_of_the_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, clips, _) = library(temp.path(), &["a.mp4"]);
+        let id = clips[0].id;
+        let limits = |view: &[Preset]| -> Vec<Option<u32>> {
+            view.iter().map(|preset| preset.max_size_mb).collect()
+        };
+        let view = load(&state, id).unwrap();
+        let free = Some(clipper_core::config::DISCORD_FREE_LIMIT_MIB);
+        assert_eq!(
+            limits(&view.presets),
+            [None, None, None, free, free, free]
+        );
+
+        lock(&state.config).as_mut().unwrap().share.discord_limit_mib = 1;
+        let presets = editor_import_preset_impl(&state, None).unwrap();
+        assert_eq!(
+            limits(&presets),
+            [None, None, None, Some(1), Some(1), Some(1)]
+        );
+        // Under its name in the language in use, as the window sends it.
+        let plan = editor_plan_impl(&state, id, &view.state, "Original · Discord").unwrap();
+        assert!(!plan.fast_allowed);
+        assert_eq!(plan.codec, Codec::H264);
+        assert_eq!(plan.audio.len(), 1);
+        let bits = (plan.video_bitrate_bps + plan.audio[0].bitrate_bps) * plan.duration_ms / 1000;
+        assert!(bits <= 8 * 1024 * 1024, "{bits} bits");
+        assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+    }
+
     #[test]
     fn the_user_presets_are_imported_without_overwriting_and_used() {
         let temp = tempfile::tempdir().unwrap();
@@ -2859,6 +2914,9 @@ pub(crate) mod tests {
                 "Original",
                 "Vertical · crop",
                 "Vertical · blurred background",
+                "Original · Discord",
+                "Vertical · crop · Discord",
+                "Vertical · blurred background · Discord",
                 "Archive"
             ]
         );
@@ -2870,6 +2928,9 @@ pub(crate) mod tests {
                 "Original",
                 "Vertical · crop",
                 "Vertical · blurred background",
+                "Original · Discord",
+                "Vertical · crop · Discord",
+                "Vertical · blurred background · Discord",
                 "Archive",
                 "TikTok 60 s"
             ]
@@ -2890,7 +2951,7 @@ pub(crate) mod tests {
 
         // The editor offers them, and the plan uses them.
         let view = load(&state, id).unwrap();
-        assert_eq!(view.presets.len(), 5);
+        assert_eq!(view.presets.len(), builtin_presets().len() + 2);
         let mut edit = view.state.clone();
         edit.format = Format::VerticalCrop { center_x: 0.5 };
         let plan = editor_plan_impl(&state, id, &edit, "TikTok 60 s").unwrap();

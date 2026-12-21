@@ -158,6 +158,9 @@
           {importing ? t('editor.export.importing') : t('editor.export.import')}
         </button>
       </div>
+      {#if preset?.max_size_mb}
+        <p class="note" data-part="export-max-size">{t('editor.export.max_size', { max: preset.max_size_mb })}</p>
+      {/if}
       {#if importFailure}
         <p class="error" role="alert">{importFailure}</p>
       {/if}

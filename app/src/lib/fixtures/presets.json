@@ -5,6 +5,7 @@
     "format": "original",
     "height": null,
     "max_duration_s": null,
+    "max_size_mb": null,
     "name": "Original",
     "video_bitrate_bps": null,
     "width": null
@@ -15,6 +16,7 @@
     "format": "vertical_crop",
     "height": 1920,
     "max_duration_s": null,
+    "max_size_mb": null,
     "name": "Vertical · crop",
     "video_bitrate_bps": null,
     "width": 1080
@@ -25,7 +27,41 @@
     "format": "vertical_blur",
     "height": 1920,
     "max_duration_s": null,
+    "max_size_mb": null,
     "name": "Vertical · blurred background",
+    "video_bitrate_bps": null,
+    "width": 1080
+  },
+  {
+    "audio": "mix_only",
+    "codec": "h264",
+    "format": "original",
+    "height": null,
+    "max_duration_s": null,
+    "max_size_mb": 20,
+    "name": "Original · Discord",
+    "video_bitrate_bps": null,
+    "width": null
+  },
+  {
+    "audio": "mix_only",
+    "codec": "h264",
+    "format": "vertical_crop",
+    "height": 1920,
+    "max_duration_s": null,
+    "max_size_mb": 20,
+    "name": "Vertical · crop · Discord",
+    "video_bitrate_bps": null,
+    "width": 1080
+  },
+  {
+    "audio": "mix_only",
+    "codec": "h264",
+    "format": "vertical_blur",
+    "height": 1920,
+    "max_duration_s": null,
+    "max_size_mb": 20,
+    "name": "Vertical · blurred background · Discord",
     "video_bitrate_bps": null,
     "width": 1080
   }

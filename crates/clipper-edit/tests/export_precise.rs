@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use clipper_edit::{
-    Container, EditError, EditState, ExportPlan, Format, FormatKind, PieceSpeed, Quality, Rect,
-    SourceInfo, SourceStamp, analyze, builtin_preset, export, make_proxy, plan_export,
+    Container, EditError, EditState, ExportPlan, Format, FormatKind, PieceSpeed, Preset, Quality,
+    Rect, SourceInfo, SourceStamp, analyze, builtin_preset, builtin_presets, export, make_proxy,
+    plan_export,
 };
 use common::{ClipSpec, ffprobe, is_faststart, make_clip, tmp};
 
@@ -789,6 +790,88 @@ fn the_pictures_and_the_sound_fade_together() {
             "the sound of pictures {a} and {b}"
         );
     }
+}
+
+/// A copy with a size limit really is under it, with smaller and slower
+/// pictures when the limit leaves little: the built-in preset for Discord,
+/// under 1 MiB.
+#[test]
+#[ignore = "needs AMD GPU"]
+fn a_copy_with_a_size_limit_is_under_it() {
+    const LIMIT: u64 = 1024 * 1024;
+    let discord = |kind| Preset {
+        max_size_mb: Some(1),
+        ..builtin_presets()
+            .into_iter()
+            .find(|preset| preset.format == kind && preset.max_size_mb.is_some())
+            .unwrap()
+    };
+    let sized = |source: &Path, state: &EditState| {
+        let info = analyze(source).unwrap();
+        let stem = source.file_stem().unwrap().to_str().unwrap();
+        let preset = discord(state.format.kind());
+        let plan = plan_export(state, &info, &preset, stem, "edited").unwrap();
+        assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+        let cancel = AtomicBool::new(false);
+        let dir = source.parent().unwrap();
+        let mut steps: Vec<f32> = Vec::new();
+        let copy = export(source, &info, &plan, dir, &cancel, &mut |p| steps.push(p)).unwrap();
+        // Made again or not, the progress never goes back, and the copy is
+        // alone with its clip.
+        assert_eq!(steps.last(), Some(&1.0));
+        assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+        assert_eq!(files(dir).len(), 2, "{:?}", files(dir));
+        let bytes = std::fs::metadata(&copy).unwrap().len();
+        eprintln!(
+            "{}×{} at {} bit/s for {} ms: {bytes} bytes",
+            plan.width, plan.height, plan.video_bitrate_bps, plan.duration_ms
+        );
+        assert!(bytes <= LIMIT, "{bytes} bytes");
+        // Not far under either: the room is used.
+        assert!(bytes >= LIMIT / 2, "{bytes} bytes");
+        assert_eq!(decode_errors(&copy), "");
+        (plan, copy)
+    };
+
+    // 2 s of 3440 × 1440 in HEVC: 3.86 Mbit/s, 1080 high, in H.264.
+    let source = clip_of(wide_master(), "precise-sized-wide");
+    let info = analyze(&source).unwrap();
+    let (plan, copy) = sized(&source, &raw(&info));
+    assert_eq!((plan.width, plan.height), (2580, 1080));
+    let probe = ffprobe(&copy);
+    let video = &probe.streams[0];
+    assert_eq!(video.codec_name, "h264");
+    assert_eq!((video.width, video.height), (2580, 1080));
+    assert_eq!(count_frames(&copy), 60);
+    assert_eq!(probe.streams.len(), 2);
+
+    // 8 s of 1280 × 720 at 60 pictures per second, vertical: 868 kbit/s
+    // would be too little; 6 s of it: 1.2 Mbit/s, 720 × 1280 at 30 pictures
+    // per second.
+    let source = tmp("precise-sized-60").join(format!("{STEM}.mp4"));
+    make_clip(
+        &source,
+        &ClipSpec {
+            width: 1280,
+            height: 720,
+            fps: 60,
+            keyint: 60,
+            tracks: vec![("Mix", 440.0)],
+            ..ClipSpec::default()
+        },
+    );
+    let info = analyze(&source).unwrap();
+    let mut state = raw(&info);
+    state.end_ms = 6_000;
+    state.format = Format::VerticalBlur;
+    let (plan, copy) = sized(&source, &state);
+    assert_eq!((plan.width, plan.height), (720, 1280));
+    let probe = ffprobe(&copy);
+    let video = &probe.streams[0];
+    assert_eq!((video.width, video.height), (720, 1280));
+    assert!((video.avg_fps - 30.0).abs() <= 0.2, "fps {}", video.avg_fps);
+    assert_eq!(count_frames(&copy), 180);
+    assert!((probe.duration_s - 6.0).abs() <= 0.05, "{probe:?}");
 }
 
 /// The first picture of the video of the file at `path`, as RGB samples.

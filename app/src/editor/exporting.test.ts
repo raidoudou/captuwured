@@ -81,6 +81,7 @@ describe('fastRefusal', () => {
       fastRefusal({ ...base, format: { kind: 'original', crop: { x: 0, y: 0, w: 100, h: 100 } } }, original, 'hevc'),
     ).toBe('Cropping needs a re-encode.')
     expect(fastRefusal(base, { ...original, codec: 'h264' }, 'hevc')).toBe('This preset needs a re-encode.')
+    expect(fastRefusal(base, { ...original, max_size_mb: 10 }, 'hevc')).toBe('This preset needs a re-encode.')
     expect(fastRefusal(base, original, null)).toBe("This clip's codec doesn't allow a fast export.")
     expect(fastRefusal(base, original, 'hevc')).toBe(
       "This clip doesn't allow a fast export (B-frames, or no readable keyframes).",

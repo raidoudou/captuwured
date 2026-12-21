@@ -272,6 +272,10 @@ pub(crate) fn preset(error: &PresetError) -> String {
             tr("error.preset.bitrate", &[("mbps", mbps), ("max", max)])
         }
         PresetError::NoDuration => tr("error.preset.no_duration", &[]),
+        PresetError::MaxSize { mb, max } => {
+            tr("error.preset.max_size", &[("mb", mb), ("max", max)])
+        }
+        PresetError::SizeAndBitrate => tr("error.preset.size_and_bitrate", &[]),
         PresetError::AllTracksVertical => tr("error.preset.all_tracks_vertical", &[]),
         PresetError::Audio(audio) => value("error.preset.audio", audio),
         PresetError::NameTaken(name) => tr("error.editor.preset_name_taken", &[("name", name)]),
@@ -313,6 +317,7 @@ pub(crate) fn plan_warning(warning: &PlanWarning) -> String {
         }
         PlanWarning::LongerThan(max) => tr("export.warning.longer_than", &[("max", max)]),
         PlanWarning::LongGif => tr("export.warning.long_gif", &[]),
+        PlanWarning::TooLongForSize(mb) => tr("export.warning.too_long_for_size", &[("max", mb)]),
     }
 }
 
@@ -827,6 +832,14 @@ mod tests {
             ),
             (PresetError::NoDuration, "max_duration_s = 0: at least 1"),
             (
+                PresetError::MaxSize { mb: 0, max: 10_000 },
+                "max_size_mb = 0: between 1 and 10000",
+            ),
+            (
+                PresetError::SizeAndBitrate,
+                "max_size_mb and video_bitrate_mbps: one or the other",
+            ),
+            (
                 PresetError::AllTracksVertical,
                 "audio = \"all\": vertical formats only have the Mix",
             ),
@@ -945,6 +958,10 @@ mod tests {
         assert_eq!(
             plan_warning(&PlanWarning::LongerThan(60)),
             "Longer than 60 s: the platform may refuse the copy."
+        );
+        assert_eq!(
+            plan_warning(&PlanWarning::TooLongForSize(10)),
+            "Too long for 10 MB: the copy will look rough, and may be larger. Shorten the clip."
         );
         assert_eq!(
             plan_warning(&PlanWarning::LongGif),
