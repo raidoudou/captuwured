@@ -62,6 +62,11 @@ mod post_processing {
 
     /// One 64x64 yuv420p picture, a luma ramp with grey chroma, through `spec`.
     fn picture_through(spec: &str) -> frame::Video {
+        picture_at(spec, 0)
+    }
+
+    /// The same picture, shown at `pts` thirtieths of a second.
+    fn picture_at(spec: &str, pts: i64) -> frame::Video {
         let mut graph = graph(
             "buffer",
             "buffersink",
@@ -77,7 +82,7 @@ mod post_processing {
         }
         picture.data_mut(1).fill(128);
         picture.data_mut(2).fill(128);
-        picture.set_pts(Some(0));
+        picture.set_pts(Some(pts));
         let mut input = graph.get("in").unwrap();
         input.source().add(&picture).unwrap();
         input.source().flush().unwrap();
@@ -137,8 +142,23 @@ mod post_processing {
         assert!(brighter > plain + 10.0, "{plain} then {brighter}");
         let faded = mean_luma(&picture_through("fade=t=in:st=0:d=0.5,format=yuv420p"));
         assert!(faded < 20.0, "the first picture of a fade in is black: {faded}");
-        let kept = mean_luma(&picture_through("fade=t=out:st=1:d=0.5,format=yuv420p"));
-        assert!((kept - plain).abs() < 1.0, "{plain} then {kept}");
+        // A fade out of half a second from 1 s: whole before it and at its
+        // first picture, half-way to black (16) in its middle, black from
+        // its last picture on.
+        let out = "fade=t=out:st=1:d=0.5,format=yuv420p";
+        for pts in [0, 29, 30] {
+            let kept = mean_luma(&picture_at(out, pts));
+            assert!((kept - plain).abs() < 1.0, "picture {pts}: {plain} then {kept}");
+        }
+        let middle = mean_luma(&picture_at(out, 37));
+        let wanted = 16.0 + (plain - 16.0) * (1.0 - 7.0 / 15.0);
+        assert!((middle - wanted).abs() < 2.0, "picture 37: {middle}, not {wanted}");
+        let (before, after) = (mean_luma(&picture_at(out, 36)), mean_luma(&picture_at(out, 38)));
+        assert!(before > middle && middle > after, "{before}, {middle}, {after}");
+        for pts in [45, 46, 90] {
+            let black = mean_luma(&picture_at(out, pts));
+            assert!((black - 16.0).abs() < 1.0, "picture {pts}: {black}");
+        }
     }
 
     /// `seconds` of a 1 kHz tone of `amplitude` on both channels, through `spec`:

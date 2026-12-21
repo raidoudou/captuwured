@@ -788,6 +788,28 @@ fn speed_keeps_the_pitch() {
         assert!((pitch(part) - 1000.0).abs() <= 20.0, "{} Hz", pitch(part));
         assert!((peak(part) - 0.5).abs() <= 0.1, "peaks at {}", peak(part));
     }
+
+    // Speeds that are no power of two: 3 s three times as fast, then 1 s
+    // at three quarters of its speed: 1 s then 1.333 s.
+    state.splits_ms = vec![3_000];
+    state.speeds = vec![speed(0, 3.0), speed(3_000, 0.75)];
+    let (plan, copy) = run_sound(&source, &state);
+    assert_eq!(plan.speeds, [3.0, 0.75]);
+    assert_eq!(plan.duration_ms, 2_333);
+    let probe = ffprobe(&copy);
+    assert!((probe.duration_s - 2.333).abs() <= 0.03, "{probe:?}");
+    let samples = decode_track(&copy, 0);
+    assert!(
+        (samples.len() as i64 - 112_000).abs() <= 480,
+        "{}",
+        samples.len()
+    );
+    for (from, to) in [(4_800, 43_200), (52_800, 107_200)] {
+        let part = &samples[from..to];
+        assert!((pitch(part) - 1000.0).abs() <= 20.0, "{} Hz", pitch(part));
+        assert!((peak(part) - 0.5).abs() <= 0.1, "peaks at {}", peak(part));
+    }
+    assert_eq!(decode_errors(&copy), "");
 }
 
 /// `(type, codec, title, default)` of each stream of the file at `path`.
