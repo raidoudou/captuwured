@@ -299,19 +299,42 @@ pub(crate) fn taken_at_from_name(stem: &str) -> Option<String> {
     Some(format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}"))
 }
 
+/// Whether `stem` is the name of a copy the app made: its ending holds
+/// ` (edited)` (or its French form), ` (vertical)` or ` (Discord)`, a number
+/// maybe after or before it.
+pub(crate) fn is_copy_name(stem: &str) -> bool {
+    let mut rest = stem;
+    while let Some((before, inner)) = split_suffix(rest) {
+        if !is_number(inner) {
+            return true;
+        }
+        rest = before;
+    }
+    false
+}
+
 /// `stem` without its trailing ` (n)`, ` (edited)` (or the French
 /// ` (édité)`: [`is_edited_word`]), ` (vertical)` and ` (Discord)`, in any
 /// number and order.
 fn strip_suffixes(mut stem: &str) -> &str {
-    while let Some(open) = stem.rfind(" (")
-        && let Some(inner) = stem[open + 2..].strip_suffix(')')
-        && (is_edited_word(inner)
-            || matches!(inner, "vertical" | "Discord")
-            || (!inner.is_empty() && inner.bytes().all(|c| c.is_ascii_digit())))
-    {
-        stem = &stem[..open];
+    while let Some((before, _)) = split_suffix(stem) {
+        stem = before;
     }
     stem
+}
+
+/// `stem` cut before its last suffix the app gives, and what is between the
+/// parentheses of that suffix; `None` when it ends with none.
+fn split_suffix(stem: &str) -> Option<(&str, &str)> {
+    let open = stem.rfind(" (")?;
+    let inner = stem[open + 2..].strip_suffix(')')?;
+    let known =
+        is_edited_word(inner) || matches!(inner, "vertical" | "Discord") || is_number(inner);
+    known.then_some((&stem[..open], inner))
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit())
 }
 
 fn days_in_month(y: u32, m: u32) -> u32 {
@@ -522,5 +545,31 @@ mod tests {
     fn the_civil_date_helper_counts_seconds() {
         assert_eq!(seconds("1970-01-01 00:00:00"), 0);
         assert_eq!(seconds("2000-03-01 00:00:01"), 951_868_801);
+    }
+
+    #[test]
+    fn the_names_of_copies() {
+        for copy in [
+            "(edited)",
+            "(édité)",
+            "(vertical)",
+            "(Discord)",
+            "(edited) (2)",
+            "(2) (edited)",
+            "(edited) (vertical)",
+        ] {
+            assert!(
+                is_copy_name(&format!("A 2026-12-20 21-40-12 {copy}")),
+                "{copy}"
+            );
+        }
+        for not in [
+            "A 2026-12-20 21-40-12",
+            "A 2026-12-20 21-40-12 (2)",
+            "A (my cut)",
+            "(edited) A",
+        ] {
+            assert!(!is_copy_name(not), "{not}");
+        }
     }
 }

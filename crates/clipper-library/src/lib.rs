@@ -31,6 +31,9 @@
 //!   `(bytes, mtime_ms)` if there is exactly one (moved or renamed: `id`,
 //!   upload status and link kept, game = new folder), removed otherwise;
 //! - new file: added.
+//!
+//! The index also keeps the plays of the games ([`Library::start_play`]),
+//! tied to no media; with them, [`sessions`] makes the evenings of play.
 
 mod assign;
 mod db;
@@ -39,6 +42,7 @@ mod probe;
 mod recycle;
 mod relocate;
 mod scan;
+pub mod sessions;
 mod thumbs;
 
 use std::path::PathBuf;

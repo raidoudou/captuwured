@@ -12,9 +12,10 @@ use crate::model::{
 use crate::probe::{Probe, probe};
 use crate::relocate::{Move, rename_no_replace};
 use crate::scan::{self, DiskFile, game_of, path_key};
+use crate::sessions::Play;
 
 /// Schema version (`PRAGMA user_version`).
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 /// Schema 1, as the first version created it (frozen: a new index runs it,
 /// then the migrations).
@@ -77,6 +78,20 @@ CREATE TABLE shares (
 );
 CREATE INDEX shares_media ON shares (media_id, destination);
 PRAGMA user_version = 3;
+";
+
+/// Schema 4: the plays of the games, tied to no media.
+const MIGRATE_V4: &str = "
+CREATE TABLE plays (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    game       TEXT NOT NULL,
+    exe        TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at   TEXT NOT NULL,
+    seconds    INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX plays_started_at ON plays (started_at);
+PRAGMA user_version = 4;
 ";
 
 const SHARE_COLUMNS: &str = "id, media_id, destination, settings, manual, stage, progress, error, \
@@ -520,6 +535,55 @@ impl Library {
         Ok(())
     }
 
+    /// Records that `game` (`exe`) started at `at` (local time, as
+    /// `taken_at`). Returns the id of the play.
+    pub fn start_play(&mut self, game: &str, exe: &str, at: &str) -> Result<i64, LibraryError> {
+        self.conn.execute(
+            "INSERT INTO plays (game, exe, started_at, ended_at) VALUES (?1, ?2, ?3, ?3)",
+            params![game, exe, at],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// The play `id` lasts until `ended_at`, `seconds` played. `false`: there
+    /// is no such play (erased since).
+    pub fn extend_play(
+        &mut self,
+        id: i64,
+        ended_at: &str,
+        seconds: u64,
+    ) -> Result<bool, LibraryError> {
+        let changed = self.conn.execute(
+            "UPDATE plays SET ended_at = ?2, seconds = ?3 WHERE id = ?1",
+            params![id, ended_at, seconds as i64],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Every play recorded, oldest first.
+    pub fn plays(&self) -> Result<Vec<Play>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, game, exe, started_at, ended_at, seconds FROM plays \
+             ORDER BY started_at, id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(Play {
+                id: row.get(0)?,
+                game: row.get(1)?,
+                exe: row.get(2)?,
+                started_at: row.get(3)?,
+                ended_at: row.get(4)?,
+                seconds: row.get::<_, i64>(5)?.max(0) as u64,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Erases every play (the media stay). Returns how many there were.
+    pub fn erase_plays(&mut self) -> Result<u64, LibraryError> {
+        Ok(self.conn.execute("DELETE FROM plays", [])? as u64)
+    }
+
     /// Removes rows from the index (the files are not touched), and their
     /// edit settings.
     pub fn forget(&mut self, ids: &[i64]) -> Result<(), LibraryError> {
@@ -820,6 +884,9 @@ fn open_conn(db: &Path) -> rusqlite::Result<Connection> {
         }
         if version < 3 {
             tx.execute_batch(MIGRATE_V3)?;
+        }
+        if version < 4 {
+            tx.execute_batch(MIGRATE_V4)?;
         }
         tx.commit()?;
     }
@@ -1317,7 +1384,7 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, SCHEMA_VERSION);
-        assert_eq!(v, 3);
+        assert_eq!(v, 4);
         assert_eq!(lib.edit(items[0].id).unwrap(), None);
         assert!(lib.shares_of(items[0].id).unwrap().is_empty());
         let fk: i32 = lib
@@ -1326,13 +1393,13 @@ mod tests {
             .unwrap();
         assert_eq!(fk, 1);
         drop(lib);
-        // Opened again: already at 3, nothing to do.
+        // Opened again: already at 4, nothing to do.
         let lib = Library::open(&db, dir.path().join("Lib")).unwrap();
         assert_eq!(lib.list(&LibraryQuery::default()).unwrap().len(), 1);
     }
 
     #[test]
-    fn an_index_of_schema_2_is_migrated_to_3() {
+    fn an_index_of_schema_2_is_migrated() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("library.db");
         let path = dir.path().join("Lib").join("G1").join("a.mp4");
@@ -1365,7 +1432,7 @@ mod tests {
             assert_eq!(shares, 0);
         }
         let mut lib = Library::open(&db, dir.path().join("Lib")).unwrap();
-        assert_eq!(user_version(&lib.conn).unwrap(), 3);
+        assert_eq!(user_version(&lib.conn).unwrap(), 4);
         let item = lib.get(1).unwrap();
         assert_eq!(item.path, path);
         assert_eq!(item.upload_status, UploadStatus::Done);
@@ -1418,9 +1485,92 @@ mod tests {
         lib.forget(&[1]).unwrap();
         assert!(lib.open_shares().unwrap().is_empty());
         drop(lib);
-        // Opened again: already at 3.
+        // Opened again: already at 4.
         let lib = Library::open(&db, dir.path().join("Lib")).unwrap();
-        assert_eq!(user_version(&lib.conn).unwrap(), 3);
+        assert_eq!(user_version(&lib.conn).unwrap(), 4);
+    }
+
+    #[test]
+    fn schema_3_gains_the_plays() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        let path = dir.path().join("Lib").join("G1").join("a.mp4");
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.execute_batch(MIGRATE_V2).unwrap();
+            conn.execute_batch(MIGRATE_V3).unwrap();
+            conn.execute(
+                "INSERT INTO media (path, game, kind, taken_at, bytes, mtime_ms) \
+                 VALUES (?1, 'G1', 'clip', '2026-12-12 21:14:03', 10, 5)",
+                [path.to_str().unwrap()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO edits (media_id, data, updated_at) VALUES (1, '{\"a\":1}', 7)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO shares (media_id, destination, settings, manual, stage, \
+                 created_ms, updated_ms) VALUES (1, 'discord', '{}', 1, 'done', 1, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let mut lib = Library::open(&db, dir.path().join("Lib")).unwrap();
+        assert_eq!(user_version(&lib.conn).unwrap(), 4);
+        assert_eq!(lib.get(1).unwrap().path, path);
+        assert_eq!(lib.edit(1).unwrap().as_deref(), Some("{\"a\":1}"));
+        assert_eq!(lib.shares_of(1).unwrap().len(), 1);
+        assert!(lib.plays().unwrap().is_empty());
+        lib.start_play("G1", "g1.exe", "2026-12-20 21:00:00")
+            .unwrap();
+        assert_eq!(lib.plays().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn plays_are_kept_and_erased() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::open(&dir.path().join("library.db"), dir.path().into()).unwrap();
+        let late = lib.start_play("B", "b.exe", "2026-12-20 22:00:00").unwrap();
+        let id = lib.start_play("A", "a.exe", "2026-12-20 21:00:00").unwrap();
+        assert!(lib.extend_play(id, "2026-12-20 21:02:00", 120).unwrap());
+        let plays = lib.plays().unwrap();
+        assert_eq!(plays.iter().map(|p| p.id).collect::<Vec<_>>(), [id, late]);
+        assert_eq!(
+            plays[0],
+            Play {
+                id,
+                game: "A".into(),
+                exe: "a.exe".into(),
+                started_at: "2026-12-20 21:00:00".into(),
+                ended_at: "2026-12-20 21:02:00".into(),
+                seconds: 120,
+            }
+        );
+        // Not extended yet: it ends where it starts.
+        assert_eq!(
+            (plays[1].ended_at.as_str(), plays[1].seconds),
+            ("2026-12-20 22:00:00", 0)
+        );
+        assert_eq!(lib.erase_plays().unwrap(), 2);
+        assert!(!lib.extend_play(id, "2026-12-20 21:03:00", 180).unwrap());
+        // Its id is not given again.
+        assert!(lib.start_play("A", "a.exe", "2026-12-20 21:04:00").unwrap() > id);
+    }
+
+    #[test]
+    fn deleting_media_keeps_the_plays() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Lib");
+        write_png(&root.join("G1").join("a.png"), 4);
+        let mut lib = Library::open(&dir.path().join("library.db"), root).unwrap();
+        let id = lib.rescan().unwrap().added[0].id;
+        lib.start_play("G1", "g1.exe", "2026-12-20 21:00:00")
+            .unwrap();
+        lib.forget(&[id]).unwrap();
+        assert_eq!(lib.plays().unwrap().len(), 1);
     }
 
     #[test]
