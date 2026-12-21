@@ -90,9 +90,10 @@ export type Unlisten = () => void
 
 /// What `api.ts` needs of a backend: Tauri, or the fake one.
 export interface Backend {
-  invoke<T>(command: string, args?: InvokeArgs): Promise<T>
+  invoke<T>(command: string, args?: InvokeArgs, headers?: Record<string, string>): Promise<T>
   listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten>
   thumbUrl(item: MediaItem): string
+  pictureUrl(item: MediaItem): string
   coverUrl(cover: Cover): string
   exeIconUrl(icon: ExeIcon): string
   /// The folder picker of Windows; `null` when cancelled.
@@ -114,8 +115,8 @@ export function isTauri(): boolean {
 }
 
 const tauriBackend: Backend = {
-  invoke<T>(command: string, args?: InvokeArgs): Promise<T> {
-    return invoke<T>(command, args)
+  invoke<T>(command: string, args?: InvokeArgs, headers?: Record<string, string>): Promise<T> {
+    return invoke<T>(command, args, headers && { headers })
   },
   listen<T>(event: string, callback: (payload: T) => void): Promise<Unlisten> {
     return listen<T>(event, (e) => callback(e.payload))
@@ -123,6 +124,10 @@ const tauriBackend: Backend = {
   /// `http://thumb.localhost/<id>-<mtime_ms>` under WebView2.
   thumbUrl(item: MediaItem): string {
     return convertFileSrc(`${item.id}-${item.mtime_ms}`, 'thumb')
+  },
+  /// `http://thumb.localhost/picture/<id>-<mtime_ms>`.
+  pictureUrl(item: MediaItem): string {
+    return convertFileSrc(`picture/${item.id}-${item.mtime_ms}`, 'thumb')
   },
   /// `http://thumb.localhost/cover/<key>-<mtime_ms>`.
   coverUrl(cover: Cover): string {
@@ -194,8 +199,8 @@ function backend(): Promise<Backend> {
   return Promise.reject(outsideTheApp())
 }
 
-async function call<T>(command: string, args?: InvokeArgs): Promise<T> {
-  return (await backend()).invoke<T>(command, args)
+async function call<T>(command: string, args?: InvokeArgs, headers?: Record<string, string>): Promise<T> {
+  return (await backend()).invoke<T>(command, args, headers)
 }
 
 /// Code of an `editor_load` overtaken by « Éditer » on another clip: not an
@@ -241,6 +246,12 @@ export const sessionGet = (id: string) => call<SessionDetail | null>('session_ge
 export const sessionShow = (id: string) => call<void>('session_show', { id })
 /// For the window when it mounts: the session `sessionShow` asked it to show (once), else `null`.
 export const sessionPending = () => call<string | null>('session_pending')
+/// The picture of a session (a PNG of 1600 x 900) on the clipboard.
+export const sessionPictureCopy = (png: Uint8Array) => call<void>('session_picture_copy', png)
+/// The same in a file the user names, `day` (`YYYY-MM-DD`) in the name
+/// proposed. Resolves to its path, `null` when cancelled.
+export const sessionPictureSave = (png: Uint8Array, day: string) =>
+  call<string | null>('session_picture_save', png, { 'session-day': day })
 /// Erases the time played recorded so far (the media stay).
 export const playsErase = () => call<void>('plays_erase')
 export const libraryRename = (id: number, name: string) => call<MediaItem>('library_rename', { id, name })
@@ -617,6 +628,11 @@ export function exeIconUrl(icon: ExeIcon): string {
 
 export async function pickImage(title: string): Promise<string | null> {
   return (await backend()).pickImage(title)
+}
+
+/// A media 960 pixels wide at most, that a canvas may draw and read.
+export function pictureUrl(item: MediaItem): string {
+  return isTauri() ? tauriBackend.pictureUrl(item) : (fakeBackend?.pictureUrl(item) ?? '')
 }
 
 export function thumbUrl(item: MediaItem): string {

@@ -199,6 +199,23 @@ fn a_screenshot_thumbnail_is_the_picture_itself() {
 }
 
 #[test]
+fn a_picture_is_as_wide_as_asked_but_never_enlarged_nor_kept() {
+    let fx = Fixture::new();
+    write_png(&fx.game().join("wide.png"), 1920, 1080, RED);
+    write_png(&fx.game().join("small.png"), 640, 360, GREEN);
+    let size = |name: &str| {
+        let jpeg = fx.thumbs.picture(&fx.item(name), 960).unwrap();
+        let file = fx.dir.path().join("picture.jpg");
+        std::fs::write(&file, jpeg).unwrap();
+        let (width, height, _) = decode_jpeg(&file);
+        (width, height)
+    };
+    assert_eq!(size("wide.png"), (960, 540));
+    assert_eq!(size("small.png"), (640, 360));
+    assert!(fx.cached().is_empty(), "{:?}", fx.cached());
+}
+
+#[test]
 fn odd_sizes_give_an_even_height_and_the_colours_keep_their_range() {
     let fx = Fixture::new();
     // 480 × 333 / 1000 = 159.84: rounded to 160.

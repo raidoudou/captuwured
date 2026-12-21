@@ -857,6 +857,8 @@
   function keydown(event: KeyboardEvent) {
     if (!active) return
     if (menu || renaming || deleting || confirming || assigning) return
+    // A dialog of the head (the picture of a session) has its own keys.
+    if (document.querySelector('dialog[open]')) return
     const target = event.target as HTMLElement
     // Ctrl + / Ctrl − / Ctrl 0: the size of the view, from anywhere. The 0
     // by its place (« à » on an AZERTY keyboard), + and − by their sign.

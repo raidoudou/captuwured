@@ -464,6 +464,10 @@ A session ends when nothing was played or captured for 90 minutes: it may hold s
 timeline shows when each clip and screenshot was taken; a click on a point finds it in the list below. Edited copies are
 listed with the others but not counted.
 
+"Create a picture" makes one image of the evening (1600 × 900, in the colours of the theme): the day, the games, the time
+played, the counts, the timeline and up to four pictures you choose. **Copy** puts it on the clipboard, to paste in
+Discord; **Save…** writes a PNG where you say. It shows no file name and no folder, and is not added to the library.
+
 The time played is recorded from this version on (older evenings show none), on this PC only. Two switches in Settings ›
 General, or in `config.toml`:
 

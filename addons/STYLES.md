@@ -171,16 +171,16 @@ page has its own header part (`library-header`, `settings-header`,
 | `crop-third` | editor/FrameOverlay (`span`) | — |
 | `default-profile` | settings/Profiles (`div`) | — |
 | `default-profile-badge` | settings/Profiles (`span`) | — |
-| `dialog` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, settings/RunningPrograms, settings/Sharing (`dialog`) | — |
-| `dialog-actions` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, settings/RunningPrograms, settings/Sharing (`div`) | — |
+| `dialog` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/PictureDialog, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`dialog`) | — |
+| `dialog-actions` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/PictureDialog, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`div`) | — |
 | `dialog-error` | library/AssignGameDialog, library/RenameDialog (`p`) | — |
 | `dialog-field` | library/AssignGameDialog, library/RenameDialog (`div`) | — |
 | `dialog-form` | library/AssignGameDialog, library/RenameDialog (`form`) | — |
 | `dialog-hint` | library/AssignGameDialog, library/RenameDialog (`p`) | — |
 | `dialog-input` | library/AssignGameDialog, library/RenameDialog (`input`) | `aria-invalid` |
 | `dialog-input-suffix` | library/RenameDialog (`span`) | — |
-| `dialog-text` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, main/LeaveSettings, settings/RunningPrograms, settings/Sharing (`div`, `p`) | — |
-| `dialog-title` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, settings/RunningPrograms, settings/Sharing (`h2`) | — |
+| `dialog-text` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, main/LeaveSettings, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`div`, `p`) | — |
+| `dialog-title` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/PictureDialog, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`h2`) | — |
 | `editor` | editor/App (`div`) | — |
 | `editor-body` | editor/App (`div`) | — |
 | `editor-empty` | editor/App (`div`) | — |
@@ -477,6 +477,14 @@ page has its own header part (`library-header`, `settings-header`,
 | `session-legend-item` | sessions/SessionTimeline (`li`) | — |
 | `session-meta` | sessions/SessionHead (`p`) | — |
 | `session-page` | sessions/SessionHead (`div`) | — |
+| `session-picture` | sessions/PictureDialog (`canvas`) | — |
+| `session-picture-button` | sessions/SessionHead (`button`) | — |
+| `session-picture-choice` | sessions/PictureDialog (`button`) | `aria-pressed` |
+| `session-picture-hint` | sessions/PictureDialog (`p`) | — |
+| `session-picture-item` | sessions/PictureDialog (`li`) | — |
+| `session-picture-mark` | sessions/PictureDialog (`span`) | — |
+| `session-picture-media` | sessions/PictureDialog (`ul`) | — |
+| `session-picture-status` | sessions/PictureDialog (`p`) | — |
 | `session-point` | sessions/SessionTimeline (`button`) | — |
 | `session-timeline` | sessions/SessionTimeline (`div`) | — |
 | `session-tip` | sessions/SessionTimeline (`div`) | — |

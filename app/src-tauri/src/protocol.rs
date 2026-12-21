@@ -14,6 +14,9 @@
 //!
 //! `/cover/<key>-<mtime_ms>` is the cover of a game ([`crate::covers`]),
 //! same rule.
+//!
+//! `/picture/<id>-<mtime_ms>` is a media [`PICTURE_WIDTH`] wide, for the
+//! picture of a session (served by the pool too, not kept on the disk).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
@@ -30,6 +33,10 @@ pub const SCHEME: &str = "thumb";
 /// Threads that serve the thumbnails.
 const WORKERS: usize = 2;
 
+/// Width of `/picture/`: the widest frame of the picture of a session is
+/// about as wide (`AREA` of `picture.ts`).
+const PICTURE_WIDTH: u32 = 960;
+
 /// Requests waiting for a thread, at most.
 const QUEUE: usize = 512;
 
@@ -45,6 +52,17 @@ pub(crate) fn parse_path(path: &str) -> Option<(i64, i64)> {
         return None;
     }
     Some((id.parse().ok()?, mtime_ms.parse().ok()?))
+}
+
+/// `(id, mtime_ms)` of the path `/picture/<id>-<mtime_ms>` (or `%2F`, see
+/// [`parse_keyed_path`]).
+pub(crate) fn parse_picture_path(path: &str) -> Option<(i64, i64)> {
+    let rest = path.strip_prefix("/picture")?;
+    let rest = rest
+        .strip_prefix('/')
+        .or_else(|| rest.strip_prefix("%2F"))
+        .or_else(|| rest.strip_prefix("%2f"))?;
+    parse_path(&format!("/{rest}"))
 }
 
 /// An empty answer with `status`.
@@ -76,6 +94,30 @@ pub(crate) fn thumb_response(state: &AppState, id: i64, mtime_ms: i64) -> Respon
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, "image/jpeg".parse().unwrap());
     headers.insert(header::CACHE_CONTROL, CACHE_FOREVER.parse().unwrap());
+    response
+}
+
+/// The answer to `/picture/<id>-<mtime_ms>`. Blocks while it is made. The
+/// page draws it in a canvas it then reads: allowed to any origin, or the
+/// canvas could not be read (only the windows of the app reach this
+/// protocol).
+pub(crate) fn picture_response(state: &AppState, id: i64, mtime_ms: i64) -> Response<Vec<u8>> {
+    let item = match state.with_library(|library| library.get(id)) {
+        Ok(Ok(item)) if item.mtime_ms == mtime_ms => item,
+        _ => return empty(StatusCode::NOT_FOUND),
+    };
+    let jpeg = match state.thumbs.picture(&item, PICTURE_WIDTH) {
+        Ok(jpeg) => jpeg,
+        Err(e) => {
+            tracing::debug!("no picture for media {id}: {e}");
+            return empty(StatusCode::NOT_FOUND);
+        }
+    };
+    let mut response = Response::new(jpeg);
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, "image/jpeg".parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, CACHE_FOREVER.parse().unwrap());
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".parse().unwrap());
     response
 }
 
@@ -254,8 +296,9 @@ pub fn handle(
         });
         return;
     }
+    let picture = parse_picture_path(request.uri().path());
     let (Some((id, mtime_ms)), Some(pool)) = (
-        parse_path(request.uri().path()),
+        picture.or_else(|| parse_path(request.uri().path())),
         app.try_state::<ThumbPool>(),
     ) else {
         responder.respond(empty(StatusCode::NOT_FOUND));
@@ -265,6 +308,7 @@ pub fn handle(
         generation: pool.generation(),
         id,
         mtime_ms,
+        picture: picture.is_some(),
         app: app.clone(),
         responder,
     });
@@ -282,6 +326,8 @@ struct Job {
     generation: u64,
     id: i64,
     mtime_ms: i64,
+    /// `/picture/`, not the thumbnail.
+    picture: bool,
     app: AppHandle,
     responder: UriSchemeResponder,
 }
@@ -346,7 +392,12 @@ fn serve(receiver: &Mutex<Receiver<Job>>, generation: &AtomicU64) {
             Err(_) => return,
         };
         let response = if job.generation == generation.load(Ordering::SeqCst) {
-            thumb_response(&job.app.state::<AppState>(), job.id, job.mtime_ms)
+            let answer = if job.picture {
+                picture_response
+            } else {
+                thumb_response
+            };
+            answer(&job.app.state::<AppState>(), job.id, job.mtime_ms)
         } else {
             empty(StatusCode::NOT_FOUND)
         };
@@ -392,6 +443,33 @@ mod tests {
             parse_path(&path("http://thumb.localhost/42-17")),
             Some((42, 17))
         );
+    }
+
+    #[test]
+    fn the_path_of_a_picture() {
+        assert_eq!(parse_picture_path("/picture/12-17"), Some((12, 17)));
+        assert_eq!(parse_picture_path("/picture%2F12-17"), Some((12, 17)));
+        for bad in ["/picture/", "/picture/12", "/pictures/12-17", "/12-17"] {
+            assert_eq!(parse_picture_path(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn serves_a_picture_a_canvas_can_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Hades").join("Hades 2026-12-20 21-00-00.png"));
+        let state = state_with_library(temp.path(), &root);
+        let item = indexed(&state).remove(0);
+
+        let response = picture_response(&state, item.id, item.mtime_ms);
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+        assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+        assert_eq!(response.body()[..3], [0xFF, 0xD8, 0xFF]);
+
+        let stale = picture_response(&state, item.id, item.mtime_ms - 1);
+        assert_eq!(stale.status(), StatusCode::NOT_FOUND);
     }
 
     #[test]

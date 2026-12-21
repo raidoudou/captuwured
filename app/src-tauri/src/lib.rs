@@ -387,6 +387,8 @@ pub fn run() {
             commands::sessions::plays_erase,
             commands::sessions::session_show,
             commands::sessions::session_pending,
+            commands::sessions::session_picture_copy,
+            commands::sessions::session_picture_save,
             commands::library::library_set_cover,
             commands::library::library_clear_cover,
             commands::library::library_reveal,

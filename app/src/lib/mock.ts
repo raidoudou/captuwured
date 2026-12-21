@@ -788,6 +788,8 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   session_show: () => undefined,
   session_pending: () => null,
+  session_picture_copy: () => undefined,
+  session_picture_save: () => 'C:\\Users\\Example\\Pictures\\Session 2026-12-11.png',
   plays_erase: () => {
     for (const evening of EVENINGS) evening.played = false
     emit('library-changed', { added: [], updated: [], removed: [], reset: true, root_missing: null })
@@ -1904,6 +1906,7 @@ export const mockBackend: Backend = {
     return () => set.delete(listener)
   },
   thumbUrl: mockThumbUrl,
+  pictureUrl: mockThumbUrl,
   coverUrl: mockCoverUrl,
   exeIconUrl: mockExeIconUrl,
   /// No dialog in a browser: always the same image.

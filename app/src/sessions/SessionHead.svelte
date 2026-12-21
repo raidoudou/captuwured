@@ -3,6 +3,7 @@
   import { t } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
   import type { SessionDetail } from '../lib/types'
+  import PictureDialog from './PictureDialog.svelte'
   import { countsText, dayText, playedText, timesText } from './sessions'
   import SessionTimeline from './SessionTimeline.svelte'
 
@@ -19,6 +20,9 @@
     onpoint: (id: number) => void
   } = $props()
 
+  /// « Create a picture » is open.
+  let picturing = $state(false)
+  let pictureButton = $state<HTMLButtonElement>()
   let played = $derived(playedText(session.seconds))
   let meta = $derived(
     [
@@ -39,9 +43,22 @@
       <h1 class="display" data-part="session-title">{dayText(session)}</h1>
       <p class="meta" data-part="session-meta">{meta}</p>
     </div>
+    <button class="btn" data-part="session-picture-button" bind:this={pictureButton} onclick={() => (picturing = true)}
+      ><Icon name="image" size={14} />{t('sessions.picture.create')}</button
+    >
   </div>
   <SessionTimeline {session} {onpoint} />
 </div>
+
+{#if picturing}
+  <PictureDialog
+    {session}
+    onclose={() => {
+      picturing = false
+      pictureButton?.focus()
+    }}
+  />
+{/if}
 
 <style>
   @layer windows11 {

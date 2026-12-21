@@ -458,6 +458,11 @@ Une session se termine quand rien n'a été joué ni capturé pendant 90 minutes
 minuit. Son déroulé montre quand chaque clip et chaque capture a été pris ; un clic sur un point le retrouve dans la
 liste en dessous. Les copies modifiées sont dans la liste mais ne sont pas comptées.
 
+« Créer une image » fait une seule image de la soirée (1600 × 900, aux couleurs du thème) : le jour, les jeux, le temps
+de jeu, les nombres, le déroulé et jusqu'à quatre images au choix. **Copier** la met dans le presse-papier, à coller dans
+Discord ; **Enregistrer…** écrit un PNG où vous voulez. Elle ne montre aucun nom de fichier ni de dossier, et n'est pas
+ajoutée à la bibliothèque.
+
 Le temps de jeu est enregistré à partir de cette version (les soirées plus anciennes n'en montrent pas), sur ce PC
 seulement. Deux interrupteurs dans Réglages › Général, ou dans `config.toml` :
 

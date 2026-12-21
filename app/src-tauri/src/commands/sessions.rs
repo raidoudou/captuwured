@@ -9,10 +9,12 @@ use clipper_core::config::profile::{
 };
 use clipper_core::game::GameLists;
 use clipper_core::library::sanitize_name;
+use clipper_core::screenshot::{BgraImage, decode_png, png_size};
 use clipper_library::sessions::{Play, Session, Stretch, find, sessions};
 use clipper_library::{LibraryError, LibraryQuery, MediaItem, MediaKind};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
 
 use super::{Events, blocking, send, titled};
 use crate::exe_icons::ExeIcon;
@@ -243,6 +245,105 @@ pub async fn session_pending(app: AppHandle) -> Result<Option<String>, String> {
     Ok(session_pending_impl(&app.state::<AppState>()))
 }
 
+/// Size of the picture of a session (`PICTURE` of `picture.ts`).
+const PICTURE_SIZE: (u32, u32) = (1600, 900);
+
+/// The picture the page drew, once checked: a PNG of [`PICTURE_SIZE`].
+fn checked_picture(png: &[u8]) -> Result<BgraImage, String> {
+    let invalid = || tr("error.sessions.picture_invalid", &[]);
+    if png_size(png) != Some(PICTURE_SIZE) {
+        tracing::warn!("picture of a session refused: {:?}", png_size(png));
+        return Err(invalid());
+    }
+    decode_png(png).map_err(|e| {
+        tracing::warn!("picture of a session refused: {e}");
+        invalid()
+    })
+}
+
+/// The name proposed for the picture of the session of `day`
+/// (`YYYY-MM-DD`); `None` when it is not a day.
+fn picture_name(day: &str) -> Option<String> {
+    let shape = day.len() == 10
+        && day.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        });
+    shape.then(|| tr("sessions.picture.file", &[("day", &day)]))
+}
+
+/// The raw body of `request` (a `Uint8Array` on the page side).
+fn png_of(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, String> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        // A body sent as JSON: an array of bytes.
+        tauri::ipc::InvokeBody::Json(value) => serde_json::from_value(value.clone()).map_err(|e| {
+            tracing::warn!("picture of a session refused: {e}");
+            tr("error.sessions.picture_invalid", &[])
+        }),
+    }
+}
+
+/// Puts the picture drawn by the page (the body: a PNG) on the clipboard.
+#[tauri::command]
+pub async fn session_picture_copy(
+    app: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let png = png_of(&request)?;
+    blocking(app, move |_| {
+        let image = checked_picture(&png)?;
+        clipper_core::clipboard::copy_image(&image, &png).map_err(|e| {
+            tracing::warn!("picture of a session not copied: {e}");
+            tr("error.sessions.picture_not_copied", &[])
+        })
+    })
+    .await
+}
+
+/// Saves the picture drawn by the page (the body: a PNG) where the user
+/// says, in Pictures by default; `session-day` (a header): the day of the
+/// session, for its name. Answers the file written, `None` when cancelled.
+#[tauri::command]
+pub async fn session_picture_save(
+    app: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<String>, String> {
+    let png = png_of(&request)?;
+    let name = request
+        .headers()
+        .get("session-day")
+        .and_then(|day| day.to_str().ok())
+        .and_then(picture_name)
+        .ok_or_else(|| tr("error.sessions.picture_invalid", &[]))?;
+    blocking(app, move |app| {
+        checked_picture(&png)?;
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title(tr("sessions.picture.save_title", &[]))
+            .add_filter("PNG", &["png"])
+            .set_file_name(name);
+        if let Ok(pictures) = app.path().picture_dir() {
+            dialog = dialog.set_directory(pictures);
+        }
+        if let Some(window) = app.get_webview_window(crate::windows::MAIN.label) {
+            dialog = dialog.set_parent(&window);
+        }
+        let Some(file) = dialog.blocking_save_file() else {
+            return Ok(None);
+        };
+        let not_saved = |why: String| titled(&tr("error.sessions.picture_not_saved", &[]), why);
+        let path = file.into_path().map_err(|e| not_saved(e.to_string()))?;
+        std::fs::write(&path, &png).map_err(|e| {
+            tracing::warn!("{} not written: {e}", path.display());
+            not_saved(crate::words::io(e.kind()))
+        })?;
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -391,5 +492,34 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let state = AppState::for_tests(temp.path(), Err("no index".into()));
         assert_eq!(sessions_list_impl(&state), Err("no index".into()));
+    }
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        clipper_core::screenshot::encode_png(&clipper_core::screenshot::BgraImage {
+            width,
+            height,
+            data: vec![200; (width * height * 4) as usize],
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_picture_of_another_size_is_refused() {
+        assert!(checked_picture(&png(1600, 900)).is_ok());
+        assert!(checked_picture(&png(1600, 901)).is_err());
+        assert!(checked_picture(&png(64, 36)).is_err());
+        assert!(checked_picture(b"not a picture").is_err());
+        assert!(checked_picture(b"").is_err());
+    }
+
+    #[test]
+    fn the_file_of_a_picture_is_named_after_its_day_only() {
+        assert_eq!(
+            picture_name("2026-12-20").unwrap(),
+            "Session 2026-12-20.png"
+        );
+        for bad in ["", "2026-12-2", "..\\..\\evil", "2026-12-20x", "2026/12/20"] {
+            assert_eq!(picture_name(bad), None, "{bad}");
+        }
     }
 }

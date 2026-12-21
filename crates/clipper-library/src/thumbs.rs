@@ -107,6 +107,14 @@ impl Failure {
     }
 }
 
+/// Width of the JPEG to make.
+#[derive(Clone, Copy)]
+enum Width {
+    Exactly(u32),
+    /// That of the picture when it is narrower.
+    AtMost(u32),
+}
+
 /// A generation slot taken for an item. Dropped (panic included): the slot
 /// and the item are free again, and the waiting requests are woken up.
 struct Slot<'a> {
@@ -166,14 +174,7 @@ impl Thumbnailer {
                 .wait(state)
                 .unwrap_or_else(PoisonError::into_inner);
         }
-        state.running += 1;
-        state.peak = state.peak.max(state.running);
-        state.in_flight.insert(item.id);
-        drop(state);
-        let slot = Slot {
-            thumbs: self,
-            id: item.id,
-        };
+        let slot = self.take_slot(state, item.id);
 
         let result = self.generate(item, &target);
 
@@ -193,6 +194,30 @@ impl Thumbnailer {
         result
             .map(|()| target)
             .map_err(|failure| LibraryError::Thumbnail(failure.message))
+    }
+
+    /// The picture of `item` as a JPEG `width` pixels wide at most (never
+    /// enlarged), made now and not kept: it waits for a free slot, as the
+    /// thumbnails do. A failure is not remembered.
+    pub fn picture(&self, item: &MediaItem, width: u32) -> Result<Vec<u8>, LibraryError> {
+        let mut state = self.lock();
+        while state.running >= MAX_GENERATIONS || state.in_flight.contains(&item.id) {
+            state = self
+                .generation_ended
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        let _slot = self.take_slot(state, item.id);
+        self.jpeg(item, Width::AtMost(width))
+            .map_err(|failure| LibraryError::Thumbnail(failure.message))
+    }
+
+    /// Takes a free slot for the item `id`, until it is dropped.
+    fn take_slot(&self, mut state: MutexGuard<'_, State>, id: i64) -> Slot<'_> {
+        state.running += 1;
+        state.peak = state.peak.max(state.running);
+        state.in_flight.insert(id);
+        Slot { thumbs: self, id }
     }
 
     /// Deletes the thumbnails of the item `id` (its file is gone). Waits for
@@ -229,12 +254,9 @@ impl Thumbnailer {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Makes the thumbnail of `item` at `target`, on a low-priority thread
-    /// of its own: a panic in there is an error here.
-    fn generate(&self, item: &MediaItem, target: &Path) -> Result<(), Failure> {
-        std::fs::create_dir_all(&self.dir).map_err(|e| {
-            Failure::transient(format!("cannot create {}: {e}", self.dir.display()))
-        })?;
+    /// The JPEG of `item`, made on a low-priority thread of its own: a panic
+    /// in there is an error here.
+    fn jpeg(&self, item: &MediaItem, width: Width) -> Result<Vec<u8>, Failure> {
         self.opens.fetch_add(1, Ordering::SeqCst);
         let (path, kind) = (item.path.clone(), item.kind);
         let (time_limit, deadline) = (self.time_limit, Instant::now() + self.time_limit);
@@ -242,7 +264,7 @@ impl Thumbnailer {
             .name("clipper-thumb".into())
             .spawn(move || {
                 lower_thread_priority();
-                render(&path, kind, deadline).map_err(|e| {
+                render(&path, kind, width, deadline).map_err(|e| {
                     if Instant::now() >= deadline {
                         Failure::transient(format!("timed out after {time_limit:?} ({e})"))
                     } else {
@@ -251,9 +273,17 @@ impl Thumbnailer {
                 })
             })
             .map_err(|e| Failure::transient(format!("cannot start the thumbnail thread: {e}")))?;
-        let jpeg = worker
+        worker
             .join()
-            .map_err(|_| Failure::of_the_file("the thumbnail thread panicked".to_string()))??;
+            .map_err(|_| Failure::of_the_file("the thumbnail thread panicked".to_string()))?
+    }
+
+    /// Makes the thumbnail of `item` at `target`.
+    fn generate(&self, item: &MediaItem, target: &Path) -> Result<(), Failure> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| {
+            Failure::transient(format!("cannot create {}: {e}", self.dir.display()))
+        })?;
+        let jpeg = self.jpeg(item, Width::Exactly(THUMB_WIDTH))?;
 
         let part = target.with_extension("jpg.part");
         let written = std::fs::write(&part, &jpeg).and_then(|()| std::fs::rename(&part, target));
@@ -305,12 +335,22 @@ fn lower_thread_priority() {
     }
 }
 
-/// The JPEG thumbnail of the media at `path`. Stops reading at `deadline`.
-fn render(path: &Path, kind: MediaKind, deadline: Instant) -> Result<Vec<u8>, String> {
+/// The JPEG of the media at `path`, as wide as `to` says. Stops reading at
+/// `deadline`.
+fn render(path: &Path, kind: MediaKind, to: Width, deadline: Instant) -> Result<Vec<u8>, String> {
     clipper_core::init().map_err(|e| e.to_string())?;
     let picture = decode_frame(path, kind, deadline)?;
     let (width, height) = (picture.width(), picture.height());
-    jpeg_of(scale(&picture, THUMB_WIDTH, thumb_height(width, height))?)
+    let to_width = match to {
+        Width::Exactly(to) => to,
+        // Even, as the height.
+        Width::AtMost(to) => (width.min(to) & !1).max(2),
+    };
+    jpeg_of(scale(
+        &picture,
+        to_width,
+        height_for(to_width, width, height),
+    )?)
 }
 
 /// `picture` scaled to `width`×`height` in the pixel format [`encode_jpeg`]
@@ -437,11 +477,11 @@ fn decode_frame(path: &Path, kind: MediaKind, deadline: Instant) -> Result<frame
     last.ok_or_else(|| format!("no picture could be decoded ({end})"))
 }
 
-/// Height of the thumbnail of a `width`×`height` picture: aspect ratio kept,
-/// rounded to the nearest even number.
-fn thumb_height(width: u32, height: u32) -> u32 {
+/// Height of a `width`×`height` picture made `to_width` wide: aspect ratio
+/// kept, rounded to the nearest even number.
+fn height_for(to_width: u32, width: u32, height: u32) -> u32 {
     let (w, h) = (u64::from(width.max(1)), u64::from(height));
-    let half = (u64::from(THUMB_WIDTH) * h + w) / (2 * w);
+    let half = (u64::from(to_width) * h + w) / (2 * w);
     (half * 2).clamp(2, MAX_HEIGHT) as u32
 }
 
@@ -551,12 +591,12 @@ mod tests {
 
     #[test]
     fn the_height_keeps_the_ratio_and_is_even() {
-        assert_eq!(thumb_height(320, 180), 270);
-        assert_eq!(thumb_height(1000, 500), 240);
-        assert_eq!(thumb_height(3440, 1440), 200);
-        assert_eq!(thumb_height(1000, 333), 160);
-        assert_eq!(thumb_height(4000, 1), 2);
-        assert_eq!(thumb_height(1, 4000), 4320);
-        assert_eq!(thumb_height(0, 0), 2);
+        assert_eq!(height_for(THUMB_WIDTH, 320, 180), 270);
+        assert_eq!(height_for(THUMB_WIDTH, 1000, 500), 240);
+        assert_eq!(height_for(THUMB_WIDTH, 3440, 1440), 200);
+        assert_eq!(height_for(THUMB_WIDTH, 1000, 333), 160);
+        assert_eq!(height_for(THUMB_WIDTH, 4000, 1), 2);
+        assert_eq!(height_for(THUMB_WIDTH, 1, 4000), 4320);
+        assert_eq!(height_for(THUMB_WIDTH, 0, 0), 2);
     }
 }
