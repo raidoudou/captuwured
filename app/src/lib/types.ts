@@ -26,6 +26,8 @@ export interface ShownToast {
   item: MediaItem | null
   /// Announces a clip or a screenshot (`item` may not be there yet).
   media: boolean
+  /// The session it tells (`Your session`): its button opens it.
+  session: string | null
   /// How long the card stays, in ms (`lifetime` of `toasts.rs`).
   lifetime_ms: number
 }
@@ -428,7 +430,7 @@ export type EngineRequest = 'clip' | 'screenshot' | 'toggle_buffer'
 
 /// A page of the window. `editor` shown this way shows its clip, if any;
 /// `editorOpen` shows it on a clip.
-export type Page = 'library' | 'games' | 'editor' | 'settings' | 'addons'
+export type Page = 'library' | 'games' | 'sessions' | 'editor' | 'settings' | 'addons'
 
 /// `AppNavigate`: the page the window is asked to show.
 export interface AppNavigate {
@@ -791,6 +793,11 @@ export interface ExportEvent {
   copy_id: number | null
   /// Why it failed (French, an English detail after the colon).
   error: string | null
+}
+
+/// Payload of `session-select`: the session the window is to show.
+export interface SessionSelect {
+  id: string
 }
 
 /// Payload of `library-select`: the media the library window is to select.

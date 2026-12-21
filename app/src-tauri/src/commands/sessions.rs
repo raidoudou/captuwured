@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager};
 use super::{Events, blocking, send, titled};
 use crate::exe_icons::ExeIcon;
 use crate::i18n::tr;
-use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange};
+use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
 
 /// Pictures of a session on its card, and at most on the picture to share.
 const COVERS: usize = 4;
@@ -148,6 +148,33 @@ fn summary(session: &Session, icons: &Icons) -> SessionSummary {
     }
 }
 
+/// `session` as the list shows it.
+pub(crate) fn summary_of(state: &AppState, session: &Session) -> SessionSummary {
+    summary(session, &Icons::new(state))
+}
+
+/// Name of the event that asks the window to show a session
+/// ([`SessionSelect`]).
+pub const SESSION_SELECT: &str = "session-select";
+
+/// Payload of [`SESSION_SELECT`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SessionSelect {
+    pub id: String,
+}
+
+/// The window is told to show the session `id`; a window whose page is not
+/// listening yet finds it with [`session_pending_impl`].
+pub(crate) fn session_show_impl(state: &AppState, events: &dyn Events, id: String) {
+    *lock(&state.session_select) = Some(id.clone());
+    send(events, SESSION_SELECT, &SessionSelect { id });
+}
+
+/// For the page when it mounts: the session asked before it listened, once.
+pub(crate) fn session_pending_impl(state: &AppState) -> Option<String> {
+    lock(&state.session_select).take()
+}
+
 pub(crate) fn sessions_list_impl(state: &AppState) -> Result<Vec<SessionSummary>, String> {
     let icons = Icons::new(state);
     Ok(all_sessions(state)?
@@ -162,7 +189,7 @@ pub(crate) fn session_get_impl(
 ) -> Result<Option<SessionDetail>, String> {
     let list = all_sessions(state)?;
     Ok(find(&list, id).map(|session| SessionDetail {
-        summary: summary(session, &Icons::new(state)),
+        summary: summary_of(state, session),
         stretches: session.stretches.clone(),
         media: session.media.clone(),
         copies: session.copies.iter().map(|m| m.id).collect(),
@@ -197,6 +224,23 @@ pub async fn session_get(app: AppHandle, id: String) -> Result<Option<SessionDet
 #[tauri::command]
 pub async fn plays_erase(app: AppHandle) -> Result<(), String> {
     blocking(app, |app| plays_erase_impl(&app.state::<AppState>(), app)).await
+}
+
+/// Shows the window on the session `id` (the button of its notification).
+#[tauri::command]
+pub async fn session_show(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |app| {
+        crate::windows::open(app, crate::windows::Page::Sessions)
+            .map_err(|e| titled(&tr("error.window_not_opened", &[]), e))?;
+        session_show_impl(&app.state::<AppState>(), app, id);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn session_pending(app: AppHandle) -> Result<Option<String>, String> {
+    Ok(session_pending_impl(&app.state::<AppState>()))
 }
 
 #[cfg(test)]
@@ -324,6 +368,22 @@ mod tests {
         let list = sessions_list_impl(&state).unwrap();
         assert_eq!((list.len(), list[0].seconds), (1, None));
         assert_eq!(events.payloads(LIBRARY_CHANGED)[0]["reset"], true);
+    }
+
+    #[test]
+    fn a_session_shown_waits_for_the_page_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_tests(temp.path(), Err("no index".into()));
+        let events = Recorder::default();
+        let id = "2026-12-20 21:00:00";
+        session_show_impl(&state, &events, id.into());
+        assert_eq!(events.payloads(SESSION_SELECT)[0]["id"], id);
+        assert_eq!(session_pending_impl(&state).as_deref(), Some(id));
+        assert_eq!(session_pending_impl(&state), None);
+        // The window closed before its page asked.
+        session_show_impl(&state, &events, id.into());
+        crate::commands::library::library_window_closed(&state);
+        assert_eq!(session_pending_impl(&state), None);
     }
 
     #[test]

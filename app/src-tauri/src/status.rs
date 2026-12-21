@@ -132,6 +132,8 @@ pub struct Toast {
     /// The clip or screenshot it announces: its card shows it, with its
     /// actions, once the library has indexed it.
     pub media: Option<PathBuf>,
+    /// The session it announces: its card has a button to it.
+    pub session: Option<String>,
 }
 
 impl Toast {
@@ -141,6 +143,7 @@ impl Toast {
             body: body.into(),
             error: false,
             media: None,
+            session: None,
         }
     }
 
@@ -150,6 +153,14 @@ impl Toast {
         Toast {
             error: true,
             ..Toast::new(&tr("toast.error_title", &[]), message)
+        }
+    }
+
+    /// The toast of the session `id`.
+    pub fn session(title: &str, body: String, id: &str) -> Toast {
+        Toast {
+            session: Some(id.into()),
+            ..Toast::new(title, body)
         }
     }
 
@@ -431,6 +442,7 @@ mod tests {
                 body: "recorder: device lost".into(),
                 error: true,
                 media: None,
+                session: None,
             })
         );
     }

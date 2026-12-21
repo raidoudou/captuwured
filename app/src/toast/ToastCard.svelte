@@ -3,7 +3,7 @@
 
   import Icon from '../lib/Icon.svelte'
   import { t } from '../lib/i18n.svelte'
-  import { editorOpen, libraryOpen, libraryReveal, libraryShow, thumbUrl } from '../lib/api'
+  import { editorOpen, libraryOpen, libraryReveal, libraryShow, sessionShow, thumbUrl } from '../lib/api'
   import type { ShownToast } from '../lib/types'
 
   // One card of the notification window: title, text, the media it
@@ -81,8 +81,8 @@
   }
 
   let item = $derived(card.item)
-  let icon = $derived<'warn' | 'cam' | 'clip' | 'info'>(
-    card.error ? 'warn' : item?.kind === 'screenshot' ? 'cam' : card.media ? 'clip' : 'info',
+  let icon = $derived<'warn' | 'cam' | 'clip' | 'sessions' | 'info'>(
+    card.error ? 'warn' : item?.kind === 'screenshot' ? 'cam' : card.media ? 'clip' : card.session ? 'sessions' : 'info',
   )
 </script>
 
@@ -140,6 +140,11 @@
         <div class="thumb pending" data-part="toast-thumb-pending"></div>
       {/if}
     </div>
+  {/if}
+
+  {#if card.session}
+    {@const session = card.session}
+    <button class="session" data-part="toast-session" onclick={() => act(() => sessionShow(session))}>{t('app.toast.session')}</button>
   {/if}
 
   <div class="time" data-part="toast-timer"><div class="bar" data-part="toast-timer-bar" bind:this={bar}></div></div>
@@ -294,6 +299,23 @@
       border-color: var(--acc);
     }
 
+    .session {
+      display: block;
+      width: calc(100% - 20px);
+      height: 32px;
+      margin: 0 10px 12px;
+      border: 1px solid var(--ctl-line);
+      border-top-color: var(--ctl-top);
+      border-bottom-color: var(--ctl-bottom);
+      border-radius: var(--radius-ctl);
+      background: var(--ctl);
+      font-size: 13px;
+    }
+
+    .session:hover {
+      background: var(--ctl-hover);
+    }
+
     button:focus-visible {
       outline: 2px solid var(--acc);
       outline-offset: 1px;
@@ -302,6 +324,7 @@
     /* The mouse is held by a game: nothing can be clicked, so nothing
        looks clickable. */
     .passive .actions,
+    .passive .session,
     .passive .close {
       opacity: 0;
     }

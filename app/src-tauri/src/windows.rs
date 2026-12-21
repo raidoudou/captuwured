@@ -23,6 +23,8 @@ pub enum Page {
     Library,
     /// The tiles of the games.
     Games,
+    /// The evenings of play.
+    Sessions,
     /// As it is (its clip kept), else empty; `editor_open` shows it on a
     /// clip.
     Editor,

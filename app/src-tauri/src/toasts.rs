@@ -74,7 +74,7 @@ const CURSOR_POLL: Duration = Duration::from_millis(100);
 /// How long a card stays on screen (the page counts it, `lifetime_ms`): a
 /// plain message.
 pub(crate) const LIFETIME_INFO: Duration = Duration::from_millis(5_000);
-/// A clip or a screenshot, with its actions.
+/// A clip, a screenshot or a session, with its actions.
 pub(crate) const LIFETIME_MEDIA: Duration = Duration::from_millis(7_000);
 /// An error.
 pub(crate) const LIFETIME_ERROR: Duration = Duration::from_millis(10_000);
@@ -112,6 +112,8 @@ pub struct ShownToast {
     pub item: Option<MediaItem>,
     /// Announces a clip or a screenshot (its item may not be there yet).
     pub media: bool,
+    /// The session announced.
+    pub session: Option<String>,
     /// How long the card stays, in ms ([`lifetime`]).
     pub lifetime_ms: u64,
     #[serde(skip)]
@@ -135,7 +137,7 @@ impl ToastList {
         self.next_id += 1;
         let id = self.next_id;
         let media = toast.media.is_some();
-        let lifetime = lifetime(toast.error, media);
+        let lifetime = lifetime(toast.error, media || toast.session.is_some());
         self.shown.push(ShownToast {
             id,
             title: toast.title,
@@ -143,6 +145,7 @@ impl ToastList {
             error: toast.error,
             item: None,
             media,
+            session: toast.session,
             lifetime_ms: lifetime.as_millis() as u64,
             path: toast.media,
             expires: now + lifetime + EXPIRY_MARGIN,
@@ -989,7 +992,7 @@ mod tests {
             json,
             serde_json::json!([{
                 "id": 1, "title": "Captuwured: error", "body": "boom",
-                "error": true, "item": null, "media": false, "lifetime_ms": 10_000
+                "error": true, "item": null, "media": false, "session": null, "lifetime_ms": 10_000
             }])
         );
     }

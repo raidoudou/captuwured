@@ -66,6 +66,7 @@ import type {
   ProxyProgress,
   RunningProgram,
   SessionDetail,
+  SessionSelect,
   SessionSummary,
   SecretKey,
   SettingsView,
@@ -236,6 +237,10 @@ export const sessionsList = () => call<SessionSummary[]>('sessions_list')
 /// The session `id`, or the one around it when its start has changed;
 /// `null`: it is gone.
 export const sessionGet = (id: string) => call<SessionDetail | null>('session_get', { id })
+/// Shows the window on the session `id` (`onSessionSelect`).
+export const sessionShow = (id: string) => call<void>('session_show', { id })
+/// For the window when it mounts: the session `sessionShow` asked it to show (once), else `null`.
+export const sessionPending = () => call<string | null>('session_pending')
 /// Erases the time played recorded so far (the media stay).
 export const playsErase = () => call<void>('plays_erase')
 export const libraryRename = (id: number, name: string) => call<MediaItem>('library_rename', { id, name })
@@ -546,6 +551,8 @@ export const onEditorExport = (callback: (event: ExportEvent) => void) =>
   on<ExportEvent>('editor-export', callback)
 export const onLibrarySelect = (callback: (select: LibrarySelect) => void) =>
   on<LibrarySelect>('library-select', callback)
+export const onSessionSelect = (callback: (select: SessionSelect) => void) =>
+  on<SessionSelect>('session-select', callback)
 /// A share changed (asked, progress, stage, done…).
 export const onShareChanged = (callback: (item: ShareItem) => void) => on<ShareItem>('share-changed', callback)
 /// A batch of shares is over (« Partager (n) »).

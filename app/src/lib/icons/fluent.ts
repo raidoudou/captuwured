@@ -510,4 +510,14 @@ export const FLUENT = {
       cut: '<path stroke-width="1.25" d="M7.5 7.5v2M12.5 7.5v2"/>',
     },
     c: { hue: 'orange', hue2: 'yellow', m: '<path class="p" d="M4 7h12l-.85 9.15A2 2 0 0 1 13.16 18H6.84a2 2 0 0 1-1.99-1.85z"/><path class="d" fill="none" stroke-width="1.5" d="M7.5 9.5V6a2.5 2.5 0 0 1 5 0v3.5"/>' },
-  },} satisfies Record<string, FluentIcon>
+  },
+  // A clock (an evening of play).
+  sessions: {
+    r: '<circle cx="10" cy="10" r="7.5"/><path d="M10 5.75V10l2.75 1.75"/>',
+    f: {
+      solid: '<circle cx="10" cy="10" r="7.5"/>',
+      cut: '<path stroke-width="1.5" d="M10 5.75V10l2.75 1.75"/>',
+    },
+    c: { hue: 'purple', hue2: 'pink', m: '<circle class="p" cx="10" cy="10" r="8"/><circle class="l" cx="10" cy="10" r="6"/><path class="d" fill="none" stroke-width="1.5" d="M10 6v4l2.5 1.6"/>' },
+  },
+} satisfies Record<string, FluentIcon>

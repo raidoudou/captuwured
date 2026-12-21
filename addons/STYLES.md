@@ -577,6 +577,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `toast-header` | toast/ToastCard (`header`) | — |
 | `toast-icon` | toast/ToastCard (`span`) | — |
 | `toast-media` | toast/ToastCard (`div`) | — |
+| `toast-session` | toast/ToastCard (`button`) | — |
 | `toast-slot` | toast/Toasts (`div`) | — |
 | `toast-stack` | toast/Toasts (`div`) | — |
 | `toast-text` | toast/ToastCard (`div`) | — |

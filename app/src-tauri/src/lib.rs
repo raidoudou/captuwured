@@ -17,6 +17,7 @@ pub mod host;
 pub mod i18n;
 pub mod icons;
 pub mod logging;
+pub mod plays;
 pub mod protocol;
 pub mod shares;
 pub mod shortcuts;
@@ -196,6 +197,9 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         exports: Default::default(),
         shares: shares::ShareQueue::new(shares_dir),
         library_select: Default::default(),
+        session_select: Default::default(),
+        plays: Default::default(),
+        teller: Default::default(),
         pending_page: Default::default(),
         addons: addon_store,
         addons_cache: addons_cache_dir,
@@ -233,6 +237,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     let config = state::lock(&state.config).clone();
     commands::addons::start(app);
     commands::update::start(app);
+    plays::start(app);
     let config_ok = config.is_ok();
     match config {
         Ok(config) => state.host.start(app, config, paths),
@@ -317,6 +322,7 @@ fn startup_page(autostart: bool, config_ok: bool) -> Option<Page> {
 ///    (an export cancelled deletes its `.part`);
 /// 3. the shares stop (the upload that runs is cut) and are waited for;
 /// 4. the engine finishes its files;
+///    then the play in progress is written;
 /// 5. the exports are waited for, and take nothing any more.
 ///
 /// A share whose copy or upload is cut stays open: it goes on at the next
@@ -327,6 +333,11 @@ pub(crate) fn stop_work(state: &AppState) -> bool {
     state.exports.cancel_all();
     let shares = state.shares.stop(SHARES_STOP_TIMEOUT);
     state.host.shutdown();
+    state.plays.stopped(
+        state,
+        state.host.sessions_config().play_time,
+        &plays::Moment::now(),
+    );
     let exports = state.exports.stop(EXPORT_STOP_TIMEOUT);
     shares && exports
 }
@@ -374,6 +385,8 @@ pub fn run() {
             commands::sessions::sessions_list,
             commands::sessions::session_get,
             commands::sessions::plays_erase,
+            commands::sessions::session_show,
+            commands::sessions::session_pending,
             commands::library::library_set_cover,
             commands::library::library_clear_cover,
             commands::library::library_reveal,

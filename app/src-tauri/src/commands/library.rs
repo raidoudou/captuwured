@@ -645,9 +645,10 @@ pub(crate) fn library_pending_select_impl(state: &AppState) -> Option<i64> {
     lock(&state.library_select).take()
 }
 
-/// The window is gone: what the library was to select is forgotten (a
-/// window opened later shows the library as it is).
+/// The window is gone: what the library was to select, and the session to
+/// show, are forgotten (a window opened later shows the library as it is).
 pub(crate) fn library_window_closed(state: &AppState) {
+    lock(&state.session_select).take();
     lock(&state.library_select).take();
 }
 

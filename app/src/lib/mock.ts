@@ -278,7 +278,7 @@ const refuseSave = params.get('save') === 'refused'
 const refuseDelete = params.get('delete') === 'refused'
 const editorId = Number(params.get('id'))
 const pageParam = params.get('page')
-const PAGES: readonly Page[] = ['library', 'games', 'editor', 'settings', 'addons']
+const PAGES: readonly Page[] = ['library', 'games', 'sessions', 'editor', 'settings', 'addons']
 const editorEdit = params.get('edit')
 const editorTracks = params.get('tracks')
 const exportCase = params.get('export')
@@ -786,6 +786,8 @@ const commands: Record<string, (args: Args) => unknown> = {
     const near = (text: string) => Math.abs(Date.parse(text.replace(' ', 'T')) - Date.parse(id.replace(' ', 'T')))
     return list.find((s) => s.id === id) ?? list.find((s) => near(s.start) < 90 * 60_000) ?? null
   },
+  session_show: () => undefined,
+  session_pending: () => null,
   plays_erase: () => {
     for (const evening of EVENINGS) evening.played = false
     emit('library-changed', { added: [], updated: [], removed: [], reset: true, root_missing: null })
@@ -1227,7 +1229,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   library_pending_select: () => null,
   // The notification window (`/toast.html` in a browser): a clip, a
-  // screenshot and an error.
+  // screenshot, an error and a session.
   toast_list: (): ShownToast[] => {
     const clip = media.find((m) => m.kind === 'clip') ?? null
     const shot = media.find((m) => m.kind === 'screenshot') ?? null
@@ -1239,6 +1241,7 @@ const commands: Record<string, (args: Args) => unknown> = {
         error: true,
         item: null,
         media: false,
+        session: null,
         lifetime_ms: 10000,
       },
       {
@@ -1248,6 +1251,7 @@ const commands: Record<string, (args: Args) => unknown> = {
         error: false,
         item: shot,
         media: true,
+        session: null,
         lifetime_ms: 7000,
       },
       {
@@ -1257,6 +1261,17 @@ const commands: Record<string, (args: Args) => unknown> = {
         error: false,
         item: clip,
         media: true,
+        session: null,
+        lifetime_ms: 7000,
+      },
+      {
+        id: 4,
+        title: 'Your session',
+        body: '3 h 05 min · 9 clips · 5 screenshots',
+        error: false,
+        item: null,
+        media: false,
+        session: sessionDetails()[0]?.id ?? null,
         lifetime_ms: 7000,
       },
     ]

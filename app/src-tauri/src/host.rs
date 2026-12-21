@@ -46,7 +46,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use clipper_core::config::profile::{GameProfile, find_profile, resolve};
-use clipper_core::config::{Config, ConfigPaths, HotkeyConfig};
+use clipper_core::config::{Config, ConfigPaths, HotkeyConfig, SessionsConfig};
 use clipper_core::engine::{Engine, EngineAction, EngineEvent};
 use clipper_library::{MediaItem, MediaKind};
 use tauri::{AppHandle, Emitter, Manager};
@@ -122,6 +122,11 @@ pub(crate) trait EventSink: Clone + Send + 'static {
     /// The game `exe`, process `pid`, started: the icon of its .exe is
     /// kept for the pages ([`crate::exe_icons`]).
     fn game_started(&self, _exe: &str, _pid: u32) {}
+    /// `game` (`exe`) runs from now on: its play is recorded
+    /// ([`crate::plays`]).
+    fn play_started(&self, _game: &str, _exe: &str) {}
+    /// The game stopped: its play ends, its session is announced later.
+    fn play_stopped(&self) {}
 }
 
 /// What to do with an engine whose thread died.
@@ -209,6 +214,30 @@ impl EventSink for AppSink {
         crate::spawn("clipper-app-game-change", move || {
             app.state::<AppState>().shares.game_changed();
         });
+    }
+
+    // The plays are written on this thread, to keep the order of the events
+    // (the library lock, for an instant).
+    fn play_started(&self, game: &str, exe: &str) {
+        let state = self.0.state::<AppState>();
+        state.teller.game_started();
+        let running = crate::plays::Running {
+            game: game.into(),
+            exe: exe.into(),
+        };
+        let on = state.host.sessions_config().play_time;
+        state
+            .plays
+            .started(&state, on, running, &crate::plays::Moment::now());
+    }
+
+    fn play_stopped(&self) {
+        let state = self.0.state::<AppState>();
+        let on = state.host.sessions_config().play_time;
+        state
+            .plays
+            .stopped(&state, on, &crate::plays::Moment::now());
+        crate::plays::announce_later(&self.0);
     }
 
     fn game_started(&self, exe: &str, pid: u32) {
@@ -376,6 +405,15 @@ impl EngineHost {
         }
     }
 
+    /// `[sessions]` of the settings last given to the engine (the default
+    /// ones before any). Never waits.
+    pub fn sessions_config(&self) -> SessionsConfig {
+        match &*lock(&self.inner.settings) {
+            Some((config, _)) => config.sessions,
+            None => SessionsConfig::default(),
+        }
+    }
+
     /// Handles one event of the engine: the state takes it and is told
     /// (under `publishing`), then the toast, then the library, whose lock
     /// may be busy: a toast tells that the key press worked.
@@ -405,8 +443,13 @@ impl EngineHost {
         ) {
             sink.game_changed();
         }
-        if let EngineEvent::GameStarted { exe, pid, .. } = event {
-            sink.game_started(exe, *pid);
+        match event {
+            EngineEvent::GameStarted { name, exe, pid } => {
+                sink.game_started(exe, *pid);
+                sink.play_started(name, exe);
+            }
+            EngineEvent::GameStopped { .. } => sink.play_stopped(),
+            _ => {}
         }
         if let Some(path) = media_path(event) {
             sink.media(path);
@@ -922,6 +965,14 @@ mod tests {
         fn game_changed(&self) {
             self.0.lock().unwrap().push("shares game".into());
         }
+
+        fn play_started(&self, game: &str, exe: &str) {
+            self.0.lock().unwrap().push(format!("play {game} {exe}"));
+        }
+
+        fn play_stopped(&self) {
+            self.0.lock().unwrap().push("play stopped".into());
+        }
     }
 
     fn dispatched(host: &EngineHost, event: EngineEvent) -> Vec<String> {
@@ -972,6 +1023,28 @@ mod tests {
         fn media(&self, _path: &Path) {}
 
         fn game_changed(&self) {}
+    }
+
+    #[test]
+    fn the_plays_follow_the_events_of_the_games() {
+        let host = Fake::default().host();
+        let plays = |event| -> Vec<String> {
+            let mut lines = dispatched(&host, event);
+            lines.retain(|line| line.starts_with("play"));
+            lines
+        };
+        let started = EngineEvent::GameStarted {
+            name: "Elden Ring".into(),
+            exe: "eldenring.exe".into(),
+            pid: 7,
+        };
+        assert_eq!(plays(started), ["play Elden Ring eldenring.exe"]);
+        assert_eq!(plays(buffer_started()), [""; 0]);
+        let stopped = EngineEvent::GameStopped {
+            name: "Elden Ring".into(),
+        };
+        assert_eq!(plays(stopped), ["play stopped"]);
+        assert_eq!(host.sessions_config(), SessionsConfig::default());
     }
 
     #[test]
@@ -1098,7 +1171,12 @@ mod tests {
         };
         assert_eq!(
             dispatched(&host, started),
-            ["tray buffer=false", "status pending=false", "shares game"]
+            [
+                "tray buffer=false",
+                "status pending=false",
+                "shares game",
+                "play Star Citizen StarCitizen.exe"
+            ]
         );
         assert_eq!(host.status().game_exe.as_deref(), Some("StarCitizen.exe"));
         let stopped = EngineEvent::GameStopped {
@@ -1106,7 +1184,12 @@ mod tests {
         };
         assert_eq!(
             dispatched(&host, stopped),
-            ["tray buffer=false", "status pending=false", "shares game"]
+            [
+                "tray buffer=false",
+                "status pending=false",
+                "shares game",
+                "play stopped"
+            ]
         );
         // Nothing else changes the game.
         assert_eq!(

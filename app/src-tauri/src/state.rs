@@ -22,6 +22,7 @@
 //!   [`EngineHost::hotkeys`].
 //! - `library` is never held while files are probed
 //!   ([`AppState::rescan`]) nor while they go to the recycle bin.
+//! - The lock of [`PlayRecorder`] is taken before `library`, with no other.
 //! - `editor` is held alone, for a few statements: never with another lock
 //!   of this list, never while a file is read or written (see
 //!   [`crate::editor`]). So is the slot of [`ExportJobs`].
@@ -45,6 +46,7 @@ use serde::Serialize;
 use crate::editor::EditorSlot;
 use crate::exports::ExportJobs;
 use crate::host::EngineHost;
+use crate::plays::{PlayRecorder, Teller};
 use crate::shares::ShareQueue;
 
 /// Name of the event that carries a [`LibraryChange`].
@@ -83,6 +85,13 @@ pub struct AppState {
     /// for a window it had to create (its page takes it once mounted,
     /// `library_pending_select`); forgotten when the window closes.
     pub library_select: Mutex<Option<i64>>,
+    /// The session `session_show` last asked the window to show, as
+    /// `library_select`.
+    pub session_select: Mutex<Option<String>>,
+    /// The play in progress, and the sessions announced: see
+    /// [`crate::plays`].
+    pub plays: PlayRecorder,
+    pub teller: Teller,
     /// The page the window is to show, for a page not listening yet (see
     /// [crate::windows::navigate]); forgotten when the window closes.
     pub pending_page: Mutex<Option<crate::windows::Page>>,
@@ -262,6 +271,9 @@ impl AppState {
             exports: ExportJobs::default(),
             shares: ShareQueue::new(dir.join("shares")),
             library_select: Mutex::default(),
+            session_select: Mutex::default(),
+            plays: PlayRecorder::default(),
+            teller: Teller::default(),
             pending_page: Mutex::default(),
             addons: AddonStore::new(dir.join("config").join(crate::addons::ADDONS_DIR)),
             addons_cache: dir.join("addons-cache"),
@@ -289,6 +301,9 @@ mod tests {
             editor: Mutex::default(),
             exports: ExportJobs::default(),
             library_select: Mutex::default(),
+            session_select: Mutex::default(),
+            plays: PlayRecorder::default(),
+            teller: Teller::default(),
             pending_page: Mutex::default(),
             addons: AddonStore::new(PathBuf::from("unused-addons")),
             addons_cache: PathBuf::from("unused-addons-cache"),
