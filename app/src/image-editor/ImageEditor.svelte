@@ -46,7 +46,7 @@
   import { t } from '../lib/i18n.svelte'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import Select from '../lib/Select.svelte'
-  import type { ImageEditorView, ImageEditState, LookLeftOut, LookView, MediaItem, Overlay, Rect } from '../lib/types'
+  import type { ImageEditorView, ImageEditState, ImageExport, LookLeftOut, LookView, MediaItem, Overlay, Rect } from '../lib/types'
   import BlurZones from './BlurZones.svelte'
   import {
     addBlur,
@@ -65,6 +65,7 @@
     setScale,
     tooLarge,
   } from './imageEdit'
+  import { imageExportOf, trackImageExport } from './imageExports'
   import ImageToolbar from './ImageToolbar.svelte'
 
   // The screenshot editor, in the frame of the clip editor: the toolbar, the
@@ -340,25 +341,32 @@
     }
   }
 
-  async function exportCopy(): Promise<void> {
+  function exportCopy(): void {
     if (!edit || exporting) return
     const state = edit
+    const run = () => imageEditorExport(id, state)
+    // With overlays, their layer is drawn at the size of the copy and
+    // sent first; drawn again if the app finds it stale (`overlay_size`).
+    const work =
+      state.overlays.length === 0
+        ? run()
+        : withLayer({
+            size: async () => ({ ...outputSize(state), has_video: true }),
+            draw: (width, height) => imagedLayer(state.overlays, width, height, loadOverlayImage, () => overlayEnv),
+            put: editorOverlayPut,
+            run,
+          })
+    void followExport(trackImageExport(id, work))
+  }
+
+  /// Shows the export `work` of this screenshot to its end: started here,
+  /// or by the page this one took the place of (« Edit » again meanwhile).
+  async function followExport(work: Promise<ImageExport>): Promise<void> {
     exporting = true
     actionError = null
     written = null
     try {
-      const run = () => imageEditorExport(id, state)
-      // With overlays, their layer is drawn at the size of the copy and
-      // sent first; drawn again if the app finds it stale (`overlay_size`).
-      const copy =
-        state.overlays.length === 0
-          ? await run()
-          : await withLayer({
-              size: async () => ({ ...outputSize(state), has_video: true }),
-              draw: (width, height) => imagedLayer(state.overlays, width, height, loadOverlayImage, () => overlayEnv),
-              put: editorOverlayPut,
-              run,
-            })
+      const copy = await work
       if (gone) return
       written = typeof copy === 'string' ? { item: null, path: copy } : { item: copy, path: copy.path }
     } catch (e) {
@@ -391,6 +399,8 @@
   }
 
   onMount(() => {
+    const going = imageExportOf<ImageExport>(id)
+    if (going) void followExport(going)
     void (async () => {
       try {
         const loaded = await imageEditorLoad(id)

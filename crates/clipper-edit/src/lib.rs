@@ -32,7 +32,8 @@ pub use filters::{even, proxy_filter, video_filter};
 pub use image::{ImageFormat, export_image};
 pub use image_edit::{
     IMAGE_EDIT_VERSION, ImageEditState, ImageOutput, ImageScale, ImageStamp, MAX_BLUR_ZONES,
-    MAX_IMAGE_SIDE, export_edited_image, image_filter, image_output_size, preview_edited_image,
+    MAX_IMAGE_SIDE, export_edited_image, forget_preview_source, image_filter, image_output_size,
+    preview_edited_image,
 };
 pub use look::{
     LOOK_INPUT, Look, LookError, LookValues, MAX_LOOK_NAME, NEUTRAL_TEMPERATURE, builtin_looks,

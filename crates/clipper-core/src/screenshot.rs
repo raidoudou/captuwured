@@ -57,6 +57,47 @@ pub fn encode_png(image: &BgraImage) -> Result<Vec<u8>, CoreError> {
     Ok(png)
 }
 
+/// Writes into `out` a PNG, 8-bit RGB, of the `width` × `height` picture
+/// whose `rows` come from top to bottom, each of `width` × 3 bytes (red,
+/// green, blue). Compressed as [`encode_png`] does. The picture is written
+/// row after row: nothing of its size is kept in memory, whatever it is.
+pub fn write_png_rows<'a>(
+    out: impl std::io::Write,
+    width: u32,
+    height: u32,
+    rows: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<(), CoreError> {
+    use std::io::Write as _;
+    let png_error = |e: png::EncodingError| CoreError::Screenshot(format!("PNG encoding: {e}"));
+    let layout = |what: String| CoreError::Screenshot(format!("PNG encoding: {what}"));
+    if width == 0 || height == 0 {
+        return Err(layout("the picture is empty".into()));
+    }
+    let mut encoder = png::Encoder::new(out, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().map_err(png_error)?;
+    let mut stream = writer.stream_writer().map_err(png_error)?;
+    let row_len = width as usize * 3;
+    let mut written = 0u32;
+    for row in rows {
+        if row.len() != row_len || written == height {
+            return Err(layout(format!(
+                "row {written} of {} bytes, the picture has {height} rows of {row_len}",
+                row.len()
+            )));
+        }
+        stream.write_all(row).map_err(|e| layout(e.to_string()))?;
+        written += 1;
+    }
+    if written != height {
+        return Err(layout(format!("{written} rows, the picture has {height}")));
+    }
+    stream.finish().map_err(png_error)?;
+    writer.finish().map_err(png_error)
+}
+
 /// Most pixels of a PNG file that [`decode_png`] reads: 16 384 × 16 384,
 /// 1 GiB once decoded. No screen comes near (an 8K one has 33 million).
 pub const MAX_PNG_PIXELS: u64 = 1 << 28;
@@ -426,6 +467,35 @@ mod tests {
             255, 0, 0,   0, 255, 0,     0, 0, 255,
             30, 20, 10,  50, 100, 200,  3, 2, 1, // alpha 0 keeps its colour
         ]);
+    }
+
+    #[test]
+    fn rows_are_written_as_the_png_of_the_whole_picture() {
+        #[rustfmt::skip]
+        let rgb: [u8; 18] = [
+            255, 0, 0,   0, 255, 0,     0, 0, 255,
+            30, 20, 10,  50, 100, 200,  3, 2, 1,
+        ];
+        let mut png = Vec::new();
+        write_png_rows(&mut png, 3, 2, rgb.chunks(9)).unwrap();
+        // The same picture as the whole one (its bytes are packed otherwise).
+        let (info, pixels) = decode(&png);
+        let (whole_info, whole) = decode(&encode_png(&sample()).unwrap());
+        assert_eq!((info.width, info.height), (3, 2));
+        assert_eq!(info.color_type, whole_info.color_type);
+        assert_eq!(info.bit_depth, whole_info.bit_depth);
+        assert_eq!(pixels, rgb);
+        assert_eq!(pixels, whole);
+
+        // A row of another length, a row too many or too few: refused.
+        let refused = |rows: Vec<&[u8]>| {
+            let error = write_png_rows(Vec::new(), 3, 2, rows).unwrap_err();
+            assert!(matches!(error, CoreError::Screenshot(_)), "{error}");
+        };
+        refused(vec![&rgb[..9], &rgb[9..17]]);
+        refused(vec![&rgb[..9]]);
+        refused(vec![&rgb[..9], &rgb[9..], &rgb[..9]]);
+        assert!(write_png_rows(Vec::new(), 0, 2, std::iter::empty()).is_err());
     }
 
     #[test]

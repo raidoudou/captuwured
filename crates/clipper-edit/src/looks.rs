@@ -141,10 +141,7 @@ fn none_reserved(_: &str) -> bool {
 /// The user looks of `dir` with their files, sorted by name, and the files
 /// left out with the reason. A name `reserved` says is kept aside is taken
 /// for a built-in look's.
-fn user_looks(
-    dir: &Path,
-    reserved: &dyn Fn(&str) -> bool,
-) -> (Vec<(PathBuf, Look)>, Vec<Refused>) {
+fn user_looks(dir: &Path, reserved: &dyn Fn(&str) -> bool) -> (Vec<(PathBuf, Look)>, Vec<Refused>) {
     let mut errors = Vec::new();
     let mut files: Vec<PathBuf> = match std::fs::read_dir(dir) {
         Ok(entries) => entries
