@@ -559,7 +559,8 @@ One editor export at a time; it goes ahead of the waiting share copies, without 
 ### Export presets
 
 The "Export a copy" panel of the editor offers, for the chosen format, the built-in preset ("Original",
-"Vertical · crop", "Vertical · blurred background") then yours: one `.toml` file per preset in
+"Vertical · crop", "Vertical · blurred background"), its "· Discord" variant (see below), then yours: one `.toml`
+file per preset in
 `%APPDATA%\Captuwured\presets\`. The panel's "Import…" button copies a chosen file there, never overwriting another
 one (` (2)`, ` (3)`… if the file name is taken). An invalid file, or one whose preset name is already taken (case
 ignored, built-in ones included), is refused with the reason on import, and ignored (noted in the log) if dropped
@@ -575,6 +576,7 @@ height = 1920
 codec = "h264"             # same, h264, hevc
 video_bitrate_mbps = 12    # absent: bitrate computed
 max_duration_s = 60        # absent: no limit (warning only)
+# max_size_mb = 50         # largest size of the copy, in MB; in place of video_bitrate_mbps
 audio = "mix"              # mix, all
 ```
 
@@ -583,6 +585,13 @@ Only `name` and `format` are required; a missing key takes the value of the form
 formats only have the Mix (`audio = "all"` is refused). Beyond `max_duration_s`, the export is not blocked: the panel
 shows "Longer than 60 s: the platform may refuse the copy.". A preset that sets the codec (other than `same`), the size
 or the bitrate always exports in Precise mode.
+
+With `max_size_mb` (1 to 10000, without `video_bitrate_mbps`), the copy aims at 95 % of that size: the video gets the
+bitrate the sound leaves it (128 kbit/s per track). If that bitrate is enough for the pictures as they are, nothing
+else changes; otherwise they are brought to 1080 pixels on their short side and 60 fps, then, under 2.5 Mbit/s, to
+720 pixels and 30 fps. Under 1 Mbit/s, the panel warns that the clip is too long for that size. A GIF and the sound
+alone (M4A) ignore the limit. The built-in "· Discord" presets (H.264, Mix only) take the limit of Settings → Sharing,
+the one of "Copy for Discord": one compression, edits included, instead of an export then a share copy.
 
 ### Looks
 

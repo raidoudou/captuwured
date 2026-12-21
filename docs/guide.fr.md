@@ -559,7 +559,8 @@ les copies de partage en attente, sans interrompre celle en cours.
 ### Préréglages d'export
 
 Le panneau « Exporter une copie » de l'éditeur propose, pour le format choisi, le préréglage intégré (« Original »,
-« Vertical · rognage », « Vertical · fond flou ») puis les vôtres : un fichier `.toml` par préréglage dans
+« Vertical · rognage », « Vertical · fond flou »), sa variante « · Discord » (voir plus bas), puis les vôtres : un
+fichier `.toml` par préréglage dans
 `%APPDATA%\Captuwured\presets\`. Le bouton « Importer… » du panneau y copie un fichier choisi, sans jamais en
 écraser un autre (` (2)`, ` (3)`… si le nom de fichier est pris). Un fichier invalide, ou dont le nom de préréglage
 est déjà pris (majuscules ignorées, intégrés compris), est refusé avec la raison à l'import, et ignoré (noté dans le
@@ -575,6 +576,7 @@ height = 1920
 codec = "h264"             # same, h264, hevc
 video_bitrate_mbps = 12    # absent : débit calculé
 max_duration_s = 60        # absent : pas de limite (avertissement seulement)
+# max_size_mb = 50         # taille maximale de la copie, en Mo ; à la place de video_bitrate_mbps
 audio = "mix"              # mix, all
 ```
 
@@ -583,6 +585,13 @@ Seuls `name` et `format` sont obligatoires ; une clé absente prend la valeur du
 Les formats verticaux n'ont que le Mix (`audio = "all"` est refusé). Au-delà de `max_duration_s`, l'export n'est pas
 bloqué : le panneau affiche « Plus long que 60 s : la plateforme refusera peut-être la copie. ». Un préréglage qui
 fixe le codec (autre que `same`), la taille ou le débit exporte toujours en mode Précis.
+
+Avec `max_size_mb` (de 1 à 10000, sans `video_bitrate_mbps`), la copie vise 95 % de cette taille : la vidéo reçoit le
+débit que laisse le son (128 kbit/s par piste). Si ce débit suffit à l'image telle quelle, rien d'autre ne change ;
+sinon l'image est ramenée à 1080 pixels de petit côté et 60 i/s, puis, sous 2,5 Mbit/s, à 720 pixels et 30 i/s. Sous
+1 Mbit/s, le panneau prévient que le clip est trop long pour cette taille. Un GIF et le son seul (M4A) ignorent la
+limite. Les préréglages intégrés « · Discord » (H.264, Mix seul) prennent la limite de Réglages → Partage, celle de
+« Copier pour Discord » : une seule compression, montage compris, au lieu d'un export puis d'une copie de partage.
 
 ### Looks
 

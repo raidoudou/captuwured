@@ -163,6 +163,8 @@ pub fn share_plan(
         container: Container::Mp4,
         faststart: true,
         file_stem,
+        // The app checks the size of a Discord copy, and makes it again.
+        max_bytes: None,
         warnings: Vec::new(),
     })
 }

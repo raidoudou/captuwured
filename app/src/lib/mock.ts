@@ -367,6 +367,7 @@ const IMPORTED: Preset = {
   codec: 'h264',
   video_bitrate_bps: 12_000_000,
   max_duration_s: 60,
+  max_size_mb: null,
   audio: 'mix_only',
 }
 
@@ -568,7 +569,10 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
     state.fade_in_ms === 0 &&
     state.fade_out_ms === 0 &&
     !pieces(state).some((p) => !p.removed && speedOf(state, p.from) !== 1) &&
-    state.overlays.length === 0
+    state.overlays.length === 0 &&
+    preset.codec === 'same' &&
+    preset.video_bitrate_bps === null &&
+    preset.max_size_mb === null
   const fast = fastAllowed && state.quality === 'fast'
   const exact = keptRanges(state)
   const kept = exact.map(([from, to]): [number, number] => [fast ? Math.floor(from / 1000) * 1000 : from, to])
@@ -599,6 +603,33 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
   }
   let width = vertical ? (preset.width ?? 1080) : (crop?.w ?? item.width ?? base.width)
   let height = vertical ? (preset.height ?? 1920) : (crop?.h ?? item.height ?? base.height)
+  // The sound of the clip as `?tracks=` has it: the Mix alone for a vertical
+  // copy, or with a preset that asks for it.
+  const present = fakeTracks().map((t) => t.track)
+  const tracks = base.audio.filter((t) => present.includes(t.track))
+  const mixOnly = vertical || preset.audio === 'mix_only'
+  const audio = container === 'gif' ? [] : mixOnly ? tracks.slice(0, 1) : tracks
+  // A size limit, as the core: the video gets what the sound leaves it of
+  // 95 % of the limit; pictures too large for that bitrate are made smaller
+  // (1080 then 720 on their short side).
+  let video_bitrate_bps = base.video_bitrate_bps
+  if (preset.max_size_mb !== null && container !== 'gif' && container !== 'm4a') {
+    const total = Math.floor((preset.max_size_mb * 1024 * 1024 * 8 * 0.95 * 1000) / Math.max(1, duration_ms))
+    const room = Math.max(0, total - 128_000 * audio.length)
+    if (room < 1_000_000) {
+      warnings.push(
+        `Too long for ${preset.max_size_mb} MB: the copy will look rough, and may be larger. Shorten the clip.`,
+      )
+    }
+    const ample = (width * height * 12_000_000) / (1920 * 1080)
+    const short = Math.min(width, height)
+    const max = room >= ample ? short : room >= 2_500_000 ? 1080 : 720
+    if (short > max) {
+      const scaled = (side: number) => Math.max(2, Math.floor(Math.round((side * max) / short) / 2) * 2)
+      ;[width, height] = [scaled(width), scaled(height)]
+    }
+    video_bitrate_bps = Math.max(300_000, Math.min(video_bitrate_bps, room))
+  }
   // A GIF is at most 480 px high (the width follows, even; never enlarged);
   // its rate, the clip's up to 15 i/s, is not in the plan the front gets.
   if (container === 'gif' && height > 480) {
@@ -612,10 +643,6 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
     ;[width, height] = [nearest(width, 64), nearest(height, 16)]
   }
   if (container === 'm4a') [width, height] = [0, 0]
-  // The sound of the clip as `?tracks=` has it: the Mix alone for a vertical copy.
-  const present = fakeTracks().map((t) => t.track)
-  const tracks = base.audio.filter((t) => present.includes(t.track))
-  const audio = container === 'gif' ? [] : vertical ? tracks.slice(0, 1) : tracks
   if (container === 'm4a' && audio.length === 0) throw "This clip has no sound."
   return {
     ...base,
@@ -627,8 +654,8 @@ function fakePlan(item: MediaItem, state: EditState, presetName: string): Export
     duration_ms,
     width,
     height,
-    codec: container === 'webm' ? 'av1' : vertical ? 'h264' : base.codec,
-    video_bitrate_bps: container === 'm4a' ? 0 : base.video_bitrate_bps,
+    codec: container === 'webm' ? 'av1' : vertical || preset.codec === 'h264' ? 'h264' : base.codec,
+    video_bitrate_bps: container === 'm4a' ? 0 : video_bitrate_bps,
     audio,
     audio_codec: container === 'webm' ? 'opus' : 'aac',
     has_video: container !== 'm4a',

@@ -563,7 +563,9 @@ export type PresetAudio = 'all_tracks' | 'mix_only'
 
 /// `Preset`: what an export produces, besides the edit. A `null` is
 /// computed from the clip and the format. `max_duration_s` only warns
-/// (`ExportPlan.warnings`).
+/// (`ExportPlan.warnings`). `max_size_mb`: the largest size of the copy, in
+/// MiB (the bitrate, then the size of the pictures, follow it); the
+/// built-in presets for Discord have the limit of the settings.
 export interface Preset {
   name: string
   format: FormatKind
@@ -572,6 +574,7 @@ export interface Preset {
   codec: PresetCodec
   video_bitrate_bps: number | null
   max_duration_s: number | null
+  max_size_mb: number | null
   audio: PresetAudio
 }
 

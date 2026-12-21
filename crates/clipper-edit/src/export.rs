@@ -38,6 +38,10 @@ const FAST_AUDIO_SHARE: f32 = 0.8;
 /// `progress` is told how far the export is, from 0 to 1, never going back;
 /// `cancel` is checked at every packet, and ends the export with
 /// [`EditError::Cancelled`].
+///
+/// A copy with a size limit ([`ExportPlan::max_bytes`]) that comes out
+/// larger (an encoder only aims at its bitrate) is made again, twice at
+/// most, at a video bitrate lowered by what it was over, and 5 % more.
 pub fn export(
     source: &Path,
     info: &SourceInfo,
@@ -46,10 +50,48 @@ pub fn export(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<PathBuf, EditError> {
-    match plan.quality {
-        Quality::Fast => export_fast(source, info, plan, out_dir, cancel, progress),
-        Quality::Precise => export_precise(source, info, plan, out_dir, cancel, progress),
+    match (plan.quality, plan.max_bytes) {
+        (Quality::Fast, _) => export_fast(source, info, plan, out_dir, cancel, progress),
+        (Quality::Precise, Some(max)) if plan.has_video => {
+            export_under(max, source, info, plan, out_dir, cancel, progress)
+        }
+        (Quality::Precise, _) => export_precise(source, info, plan, out_dir, cancel, progress),
     }
+}
+
+/// The share of the progress each try of a copy with a size limit ends at:
+/// the first one is nearly always the only one.
+const SIZED_TRIES: [f32; 3] = [0.9, 0.97, 1.0];
+
+/// [`export_precise`], made again while the copy is larger than `max`
+/// bytes; the last try is kept as it is.
+fn export_under(
+    max: u64,
+    source: &Path,
+    info: &SourceInfo,
+    plan: &ExportPlan,
+    out_dir: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<PathBuf, EditError> {
+    let mut plan = plan.clone();
+    let mut from = 0.0;
+    for (try_, &to) in SIZED_TRIES.iter().enumerate() {
+        let copy = export_precise(source, info, &plan, out_dir, cancel, &mut |done| {
+            progress(from + done * (to - from))
+        })?;
+        let bytes = std::fs::metadata(&copy).map_or(0, |meta| meta.len());
+        if bytes <= max || try_ + 1 == SIZED_TRIES.len() {
+            progress(1.0);
+            return Ok(copy);
+        }
+        // The sound keeps its bitrate: the video gives back what is over.
+        let scale = max as f64 / bytes as f64 * 0.95;
+        plan.video_bitrate_bps = ((plan.video_bitrate_bps as f64 * scale) as u64).max(1);
+        std::fs::remove_file(&copy)?;
+        from = to;
+    }
+    unreachable!("the last try returns")
 }
 
 pub(crate) fn cancelled(cancel: &AtomicBool) -> Result<(), EditError> {

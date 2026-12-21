@@ -35,6 +35,9 @@ pub enum PlanWarning {
     LongerThan(u32),
     /// An animated GIF longer than [`GIF_WARN_S`]: a very heavy file.
     LongGif,
+    /// Too long for the size limit of the preset (`max_size_mb`, in MiB):
+    /// even small and at the lowest bitrate, the copy may be larger.
+    TooLongForSize(u32),
 }
 
 /// What the export needs to know of its source (read by the clip analysis).
@@ -131,6 +134,11 @@ pub struct ExportPlan {
     pub faststart: bool,
     /// File name of the copy, without ` (2)` and without extension.
     pub file_stem: String,
+    /// The size limit of the preset, in bytes: a copy that comes out
+    /// larger is made again at a lower video bitrate ([`crate::export`]).
+    /// `None`: no limit. Not shown to the front.
+    #[serde(skip)]
+    pub max_bytes: Option<u64>,
     /// Not sent as is: the app sends them in words.
     #[serde(skip)]
     pub warnings: Vec<PlanWarning>,
@@ -199,7 +207,8 @@ pub fn plan_export(
         && preset.codec == PresetCodec::Same
         && preset.width.is_none()
         && preset.height.is_none()
-        && preset.video_bitrate_bps.is_none();
+        && preset.video_bitrate_bps.is_none()
+        && preset.max_size_mb.is_none();
     let quality = if fast_allowed {
         state.quality
     } else {
@@ -295,6 +304,47 @@ pub fn plan_export(
         codec
     };
     let unaligned = (width, height);
+    let mix_only = vertical || preset.audio == PresetAudio::MixOnly;
+    let mut audio = if container == Container::Gif {
+        Vec::new()
+    } else {
+        out_tracks(&state, info, mix_only)
+    };
+    // A size limit: the video gets the bitrate the sound leaves it, smaller
+    // and slower pictures when that is little. A GIF has no bitrate, an M4A
+    // no video.
+    let limit = preset
+        .max_size_mb
+        .filter(|_| has_video && container != Container::Gif);
+    let mut max_fps = None;
+    let (width, height, video_bitrate_bps) = match limit {
+        None => (width, height, video_bitrate_bps),
+        Some(mb) => {
+            for track in &mut audio {
+                track.bitrate_bps = track.bitrate_bps.min(SIZED_AUDIO_BPS);
+            }
+            let sound: u64 = audio.iter().map(|track| track.bitrate_bps).sum();
+            let room = sized_bitrate(mb, duration_ms).saturating_sub(sound);
+            if room < SIZED_SMALL_BPS {
+                warnings.push(PlanWarning::TooLongForSize(mb));
+            }
+            // Room for the pictures as they are: nothing is made smaller.
+            let (width, height) = if room >= ample_bitrate(width, height, info.fps) {
+                (width, height)
+            } else if room >= SIZED_FULL_BPS {
+                max_fps = Some(60);
+                fit_short_side(width, height, 1080)
+            } else {
+                max_fps = Some(30);
+                fit_short_side(width, height, 720)
+            };
+            (
+                width,
+                height,
+                video_bitrate_bps.min(room).max(SIZED_MIN_BPS),
+            )
+        }
+    };
     let (width, height) = match container {
         Container::Gif if height > GIF_MAX_HEIGHT => {
             let scaled = u64::from(width) * u64::from(GIF_MAX_HEIGHT) / u64::from(height);
@@ -312,7 +362,14 @@ pub fn plan_export(
         let slower = num > 0 && den > 0 && i64::from(num) < i64::from(GIF_FPS) * i64::from(den);
         if slower { info.fps } else { (GIF_FPS, 1) }
     } else {
-        info.fps
+        match (max_fps, info.fps) {
+            (Some(max), (num, den))
+                if num <= 0 || den <= 0 || i64::from(num) > i64::from(max) * i64::from(den) =>
+            {
+                (max, 1)
+            }
+            _ => info.fps,
+        }
     };
 
     // What is seen only: a copy without pictures has no look.
@@ -341,6 +398,10 @@ pub fn plan_export(
             Container::Gif if !vertical && finish.changes() => {
                 lanczos_scaled_to(&filter, unaligned, width, height)
             }
+            // The original image made smaller for a size limit.
+            Container::Mp4 | Container::Mkv if !vertical => {
+                scaled_to(&filter, unaligned, width, height)
+            }
             _ => filter,
         };
         finished(&sized, &finish)
@@ -353,12 +414,6 @@ pub fn plan_export(
     if container == Container::Gif && duration_ms > GIF_WARN_S * 1000 {
         warnings.push(PlanWarning::LongGif);
     }
-    let mix_only = vertical || preset.audio == PresetAudio::MixOnly;
-    let audio = if container == Container::Gif {
-        Vec::new()
-    } else {
-        out_tracks(&state, info, mix_only)
-    };
     if container == Container::M4a && audio.is_empty() {
         return Err(EditError::Silent);
     }
@@ -398,6 +453,7 @@ pub fn plan_export(
             Container::Mkv | Container::Webm | Container::Gif => false,
         },
         file_stem: export_stem(source_stem, kind, edited),
+        max_bytes: limit.map(|mb| u64::from(mb) * 1024 * 1024),
         warnings,
     })
 }
@@ -426,6 +482,56 @@ fn preset_codec(codec: PresetCodec, info: &SourceInfo) -> Codec {
 
 /// Lowest video bitrate of a precise export in the original format.
 const MIN_PRECISE_BITRATE_BPS: u64 = 4_000_000;
+
+/// Share of a size limit a copy aims at, in percent: the rest is for the
+/// container, and for what an encoder writes over its bitrate.
+const SIZED_AIM_PERCENT: u128 = 95;
+/// Highest bitrate of an audio track of a copy with a size limit.
+const SIZED_AUDIO_BPS: u64 = 128_000;
+/// Lowest video bitrate of a copy with a size limit whose short side is at
+/// most 1080 pixels, at 60 pictures per second at most; with less, 720
+/// pixels and 30 pictures per second.
+const SIZED_FULL_BPS: u64 = 2_500_000;
+/// Lowest video bitrate of such a smaller copy that still looks like
+/// something: with less, the user is told the clip is too long.
+const SIZED_SMALL_BPS: u64 = 1_000_000;
+/// Video bitrate a copy with a size limit never goes under (it is then
+/// larger than the limit).
+const SIZED_MIN_BPS: u64 = 300_000;
+
+/// The video bitrate from which pictures of `width` × `height` at `fps`
+/// are kept as they are under a size limit: 12 Mbit/s for 1920 × 1080 at
+/// 60 pictures per second, in proportion of the pixels per second.
+fn ample_bitrate(width: u32, height: u32, (num, den): (i32, i32)) -> u64 {
+    let (num, den) = if num > 0 && den > 0 {
+        (num.unsigned_abs(), den.unsigned_abs())
+    } else {
+        (60, 1)
+    };
+    let rate = u128::from(width) * u128::from(height) * u128::from(num) * 12_000_000;
+    u64::try_from(rate / (1920 * 1080 * 60 * u128::from(den))).unwrap_or(u64::MAX)
+}
+
+/// The bitrate, sound included, of a copy of `duration_ms` that aims at
+/// [`SIZED_AIM_PERCENT`] of `mb` MiB.
+fn sized_bitrate(mb: u32, duration_ms: u64) -> u64 {
+    let aimed_bits = u128::from(mb) * 1024 * 1024 * 8 * SIZED_AIM_PERCENT / 100;
+    u64::try_from(aimed_bits * 1000 / u128::from(duration_ms.max(1))).unwrap_or(u64::MAX)
+}
+
+/// The size of a picture of `width` × `height` whose short side is brought
+/// to at most `max`, its format kept, both sides even; never enlarged.
+fn fit_short_side(width: u32, height: u32, max: u32) -> (u32, u32) {
+    let short = width.min(height);
+    if short <= max || short == 0 {
+        return (width, height);
+    }
+    let scaled = |side: u32| {
+        let exact = (u64::from(side) * u64::from(max) + u64::from(short) / 2) / u64::from(short);
+        even(u32::try_from(exact).unwrap_or(u32::MAX)).max(2)
+    };
+    (scaled(width), scaled(height))
+}
 
 fn ms_to_us(ms: u64) -> i64 {
     i64::try_from(ms).unwrap_or(i64::MAX / 1000) * 1000
@@ -930,6 +1036,183 @@ mod tests {
         };
         let fast = plan_export(&cuts(Quality::Fast), &info(), &shorter, "x", "edited").unwrap();
         assert_eq!(fast.warnings, [PlanWarning::LongerThan(90)]);
+    }
+
+    /// The built-in preset for Discord of `kind`, under `mb` MiB.
+    fn sized(kind: FormatKind, mb: u32) -> Preset {
+        let preset = crate::presets::builtin_presets()
+            .into_iter()
+            .find(|preset| preset.format == kind && preset.max_size_mb.is_some())
+            .unwrap();
+        Preset {
+            max_size_mb: Some(mb),
+            ..preset
+        }
+    }
+
+    /// The first `ms` of the clip, in `container`, with `preset`.
+    fn first(ms: u64, container: Container, format: Format, preset: &Preset) -> ExportPlan {
+        let mut state = state(120_000, 0, ms, &[], &[]);
+        state.container = container;
+        state.format = format;
+        plan_export(&state, &info(), preset, "x", "edited").unwrap()
+    }
+
+    #[test]
+    fn a_size_limit_gives_the_bitrate_and_smaller_pictures_when_it_is_low() {
+        let whole = Format::Original { crop: None };
+        let discord = sized(FormatKind::Original, 10);
+        // 10 s under 10 MiB: 95 % of it is 7.97 Mbit/s, 128 kbit/s of them
+        // for the Mix. Not enough for 3440 × 1440: 1080 high, in H.264.
+        let short = first(10_000, Container::Mp4, whole, &discord);
+        assert_eq!(
+            (short.fast_allowed, short.quality),
+            (false, Quality::Precise)
+        );
+        assert_eq!(short.codec, Codec::H264);
+        assert_eq!(
+            (short.width, short.height, short.fps),
+            (2580, 1080, (60, 1))
+        );
+        assert_eq!(short.video_bitrate_bps, 7_969_177 - 128_000);
+        assert_eq!(short.video_filter, "scale=2580:1080,setsar=1,format=nv12");
+        assert_eq!(tracks(&short), [("Mix", vec![(MIX, 1.0)], true)]);
+        assert_eq!(short.audio[0].bitrate_bps, 128_000);
+        assert!(short.warnings.is_empty());
+        let size =
+            |plan: &ExportPlan| (plan.video_bitrate_bps + 128_000) * plan.duration_ms / 8_000;
+        assert!(size(&short) <= 10 * 1024 * 1024 * 95 / 100);
+
+        // A minute: 1.2 Mbit/s, 720 high at 30 pictures per second.
+        let minute = first(60_000, Container::Mkv, whole, &discord);
+        assert_eq!(
+            (minute.width, minute.height, minute.fps),
+            (1720, 720, (30, 1))
+        );
+        assert_eq!(minute.video_bitrate_bps, 1_328_196 - 128_000);
+        assert_eq!(minute.video_filter, "scale=1720:720,setsar=1,format=nv12");
+        assert!(minute.warnings.is_empty());
+        assert!(size(&minute) <= 10 * 1024 * 1024 * 95 / 100);
+
+        // Two minutes: 536 kbit/s, too little, and said.
+        let long = first(120_000, Container::Mp4, whole, &discord);
+        assert_eq!((long.width, long.height, long.fps), (1720, 720, (30, 1)));
+        assert_eq!(long.video_bitrate_bps, 664_098 - 128_000);
+        assert_eq!(long.warnings, [PlanWarning::TooLongForSize(10)]);
+        // Never under 300 kbit/s: the copy is then larger than the limit.
+        let tiny = first(
+            120_000,
+            Container::Mp4,
+            whole,
+            &sized(FormatKind::Original, 1),
+        );
+        assert_eq!(tiny.video_bitrate_bps, 300_000);
+        assert_eq!(tiny.warnings, [PlanWarning::TooLongForSize(1)]);
+
+        // Room to spare (500 MiB for 10 s): the pictures as they are, at the
+        // bitrate they would have without a limit.
+        let nitro = first(
+            10_000,
+            Container::Mp4,
+            whole,
+            &sized(FormatKind::Original, 500),
+        );
+        assert_eq!(
+            (nitro.width, nitro.height, nitro.fps),
+            (3440, 1440, (60, 1))
+        );
+        assert_eq!(nitro.video_bitrate_bps, 50_000_000);
+        assert_eq!(nitro.video_filter, "setsar=1,format=nv12");
+        assert!(!nitro.fast_allowed);
+        // 50 MiB for 10 s: 39.7 Mbit/s, the pictures as they are.
+        let boost = first(
+            10_000,
+            Container::Mp4,
+            whole,
+            &sized(FormatKind::Original, 50),
+        );
+        assert_eq!((boost.width, boost.height), (3440, 1440));
+        assert_eq!(boost.video_bitrate_bps, 39_845_888 - 128_000);
+
+        // A crop is cut before it is made smaller.
+        let crop = Format::Original {
+            crop: Some(Rect {
+                x: 0,
+                y: 0,
+                w: 2560,
+                h: 1440,
+            }),
+        };
+        let cropped = first(10_000, Container::Mp4, crop, &discord);
+        assert_eq!((cropped.width, cropped.height), (1920, 1080));
+        assert_eq!(
+            cropped.video_filter,
+            "crop=2560:1440:0:0,scale=1920:1080,setsar=1,format=nv12"
+        );
+    }
+
+    #[test]
+    fn a_size_limit_in_the_other_formats_and_files() {
+        // Vertical: 1080 × 1920 while the bitrate allows, then 720 × 1280.
+        for format in [Format::VerticalCrop { center_x: 0.5 }, Format::VerticalBlur] {
+            let discord = sized(format.kind(), 10);
+            let short = first(10_000, Container::Mp4, format, &discord);
+            assert_eq!(
+                (short.width, short.height, short.fps),
+                (1080, 1920, (60, 1))
+            );
+            assert_eq!(short.video_bitrate_bps, 7_969_177 - 128_000);
+            assert!(short.faststart);
+            let minute = first(60_000, Container::Mp4, format, &discord);
+            assert_eq!(
+                (minute.width, minute.height, minute.fps),
+                (720, 1280, (30, 1))
+            );
+            assert_eq!(
+                minute.video_filter,
+                video_filter_to(&format, 3440, 1440, (720, 1280))
+            );
+        }
+
+        let whole = Format::Original { crop: None };
+        let discord = sized(FormatKind::Original, 10);
+        // A WebM: AV1 at a size it codes, Opus.
+        let webm = first(10_000, Container::Webm, whole, &discord);
+        assert_eq!(webm.codec, Codec::Av1);
+        assert_eq!((webm.width, webm.height), (2560, 1072));
+        assert_eq!(webm.video_filter, "scale=2560:1072,setsar=1,format=nv12");
+        assert_eq!(webm.audio_codec, AudioCodec::Opus);
+        assert_eq!(webm.video_bitrate_bps, 7_969_177 - 128_000);
+        // A GIF has no bitrate: as without a limit (its codec is not used).
+        let gif = first(10_000, Container::Gif, whole, &discord);
+        let plain = first(
+            10_000,
+            Container::Gif,
+            whole,
+            &builtin_preset(FormatKind::Original),
+        );
+        assert_eq!(
+            gif,
+            ExportPlan {
+                codec: Codec::H264,
+                ..plain
+            }
+        );
+        // The sound alone: the Mix as it is.
+        let m4a = first(10_000, Container::M4a, whole, &discord);
+        assert_eq!(m4a.video_bitrate_bps, 0);
+        assert_eq!(tracks(&m4a), [("Mix", vec![(MIX, 1.0)], true)]);
+        assert_eq!(m4a.audio[0].bitrate_bps, Track::Mix.bitrate_bps());
+
+        // Speeds count: 20 s twice as fast are 10 s of copy.
+        let mut state = state(120_000, 0, 20_000, &[], &[]);
+        state.speeds = vec![PieceSpeed {
+            start_ms: 0,
+            speed: 2.0,
+        }];
+        let fast = plan_export(&state, &info(), &discord, "x", "edited").unwrap();
+        assert_eq!(fast.duration_ms, 10_000);
+        assert_eq!(fast.video_bitrate_bps, 7_969_177 - 128_000);
     }
 
     #[test]

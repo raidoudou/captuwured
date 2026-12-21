@@ -54,7 +54,7 @@ pub use plan::{
     SourceInfo, SourceTrack, discord_stem, export_stem, plan_export,
 };
 pub use presets::{
-    MAX_PRESET_BYTES, Preset, PresetAudio, PresetCodec, PresetError, builtin_preset,
+    DISCORD_SIZE_MB, MAX_PRESET_BYTES, Preset, PresetAudio, PresetCodec, PresetError, builtin_preset,
     builtin_presets, import_preset, load_presets, parse_preset,
 };
 pub use share::{ShareAudio, ShareCopy, ShareRefusal, fits_as_is, share_plan};

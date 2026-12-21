@@ -1,6 +1,13 @@
 {
   "_language": "English",
   "_code": "en",
+  "editor.export.max_size": "At most {max} MB: the pictures get smaller when the clip is long.",
+  "error.preset.max_size": "max_size_mb = {mb}: between 1 and {max}",
+  "error.preset.size_and_bitrate": "max_size_mb and video_bitrate_mbps: one or the other",
+  "export.warning.too_long_for_size": "Too long for {max} MB: the copy will look rough, and may be larger. Shorten the clip.",
+  "preset.discord.original": "Original · Discord",
+  "preset.discord.vertical_blur": "Vertical · blurred background · Discord",
+  "preset.discord.vertical_crop": "Vertical · crop · Discord",
   "settings.section.appearance": "Appearance",
   "settings.appearance.theme": "Theme",
   "settings.appearance.style": "Style",

@@ -210,6 +210,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `export-progress` | editor/ExportStatus (`progress`) | — |
 | `export-share-progress` | editor/ExportStatus (`progress`) | — |
 | `export-share-status` | editor/ExportStatus (`div`) | — |
+| `export-max-size` | editor/ExportPanel (`p`) | — |
 | `export-start` | editor/ExportPanel (`button`) | `disabled` |
 | `export-status` | editor/ExportStatus (`div`) | — |
 | `export-warnings` | editor/ExportPanel (`ul`) | — |
