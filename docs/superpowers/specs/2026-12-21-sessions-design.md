@@ -144,7 +144,8 @@ These are the builder's calls; the user left the how to us.
   database.
 - App: a play opens on `GameStarted` and closes on `GameStopped` or when the app
   quits. Its end is written every minute, so a crash loses one minute at most.
-  A game renamed or assigned in the app renames its plays.
+  The name of its game is read from its profile when shown, so a game renamed
+  in the app renames its plays.
 - With play time turned off, nothing is written; sessions still come from the
   media.
 - Commands: `sessions_list`, `session_get`, `plays_erase`, and those that copy
@@ -156,10 +157,12 @@ These are the builder's calls; the user left the how to us.
 
 ### Risks
 
-- A canvas that draws a thumbnail of another origin can no longer be read. The
-  thumbnail protocol needs the `Access-Control-Allow-Origin` header the edit
-  protocol already sends. To check in the real app: the browser preview does not
-  show it.
+- A canvas that draws an image of another origin can no longer be read, and the
+  thumbnails (480 px) are too small for the picture. The protocol serves larger
+  ones at an address of their own, with the `Access-Control-Allow-Origin`
+  header. To check in the real app: the browser preview does not show it.
+- An index with the new schema cannot be opened by version 0.1.2: going back to
+  it after the update would leave the library unreadable there.
 - `plays` lives in `library.db`: an unreadable index is set aside, and the play
   time with it. Accepted; the file set aside stays on the disk.
 
