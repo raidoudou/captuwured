@@ -10,6 +10,8 @@
   import GamesPage from '../games/GamesPage.svelte'
   import { tileOf } from '../games/tiles'
   import LibraryPage from '../library/App.svelte'
+  import SessionHead from '../sessions/SessionHead.svelte'
+  import SessionsPage from '../sessions/SessionsPage.svelte'
   import SettingsPage from '../settings/App.svelte'
   import AppFrame, { type NavEntry } from '../lib/AppFrame.svelte'
   import Icon from '../lib/Icon.svelte'
@@ -23,12 +25,15 @@
     onAppNavigate,
     onEditorExport,
     onLibraryChanged,
+    onSessionSelect,
     openPage,
+    sessionGet,
+    sessionPending,
     settingsGet,
     type Unlisten,
   } from '../lib/api'
   import { STYLE_CONTEXT, type StyleControl, type StyleSwitch } from '../lib/style'
-  import type { ExportEvent, GameTile, MediaKind, Page, SettingsView, Theme } from '../lib/types'
+  import type { ExportEvent, GameTile, MediaKind, Page, SessionDetail, SettingsView, Theme } from '../lib/types'
   import LeaveSettings from './LeaveSettings.svelte'
   import { exportNote, navEntries, type GameTab, type Route } from './nav'
   import Onboarding from './Onboarding.svelte'
@@ -90,6 +95,55 @@
   /// Wait after the last change of the library before reading the tile.
   const TILE_RELOAD_MS = 500
 
+  // The page of a session (a route of the window too): read again when the
+  // library changes. Its id moves with its start: the one answered is kept.
+  let session = $state.raw<SessionDetail | null>(null)
+
+  /// The page of the session `id`; gone since: the list.
+  let sessionReading = 0
+  async function openSession(id: string) {
+    const call = ++sessionReading
+    navError = null
+    try {
+      const found = await sessionGet(id)
+      if (call !== sessionReading) return
+      if (!found) return show({ page: 'sessions', kind: null })
+      // Kept until shown: leaving the settings may be refused.
+      asked = found
+      show({ page: 'session', kind: null, session: found.id })
+    } catch (e) {
+      if (call === sessionReading) navError = String(e)
+    }
+  }
+  /// The session read for the route asked last.
+  let asked: SessionDetail | null = null
+
+  async function readSession() {
+    const id = route.page === 'session' ? route.session : undefined
+    if (!id) return
+    const call = ++sessionReading
+    try {
+      const found = await sessionGet(id)
+      if (call !== sessionReading || route.page !== 'session') return
+      if (!found) return show({ page: 'sessions', kind: null })
+      session = found
+      if (found.id !== id) route = { ...route, session: found.id }
+    } catch {
+      // The library cannot be read: the page keeps the session it has.
+    }
+  }
+
+  let reload: ReturnType<typeof setTimeout> | undefined
+  /// The library has changed: the game or the session shown is read again.
+  function readShownLater() {
+    if (route.page !== 'game' && route.page !== 'session') return
+    clearTimeout(reload)
+    reload = setTimeout(() => {
+      void readGameTile()
+      void readSession()
+    }, TILE_RELOAD_MS)
+  }
+
   /// Whether leaving the route shown for `next` would lose edits.
   function losesEdits(next: Route): boolean {
     if (route.page === 'settings') return next.page !== 'settings' && settingsDirty
@@ -114,6 +168,9 @@
       gameTile = null
       profileDirty = false
     }
+    session = next.page === 'session' ? asked : null
+    // A session still being read is no longer waited for.
+    if (next.page !== 'session') sessionReading++
   }
 
   /// The page of the game of `tile`, on `tab`.
@@ -165,8 +222,10 @@
   /// is asked of the core (the window follows its `app-navigate`).
   function go(next: Route) {
     navError = null
-    if (next.page === 'game') return show(next)
+    if (next.page === 'game' || next.page === 'session') return show(next)
     if (next.page === 'library' && route.page === 'library') return show(next)
+    // From a session back to the list: the core is on that page already.
+    if (next.page === 'sessions' && route.page === 'session') return show(next)
     // A tab of Add-ons: the page is there already.
     if (next.page === 'addons' && route.page === 'addons') return show(next)
     // Éditeur, from the library with one clip selected alone: that clip,
@@ -200,25 +259,30 @@
   onMount(() => {
     let stop: Unlisten | null = null
     let gone = false
-    let timer: ReturnType<typeof setTimeout> | undefined
     // Listened to before asking what was asked before (a window just made).
     void onAppNavigate(({ page }) => arrive(page)).then((unlisten) => {
       if (gone) unlisten()
       else stop = unlisten
     })
-    const changed = onLibraryChanged(() => {
-      if (route.page !== 'game') return
-      clearTimeout(timer)
-      timer = setTimeout(() => void readGameTile(), TILE_RELOAD_MS)
+    const changed = onLibraryChanged(readShownLater)
+    // « See the session » of a notification: the page Sessions is asked,
+    // then the session. Taken from the core either way: asked once.
+    const selected = onSessionSelect(({ id }) => {
+      void sessionPending().catch(() => {})
+      void openSession(id)
     })
     appPendingPage()
       .then((page) => page && arrive(page))
+      .then(() => selected)
+      .then(() => sessionPending())
+      .then((id) => (id ? openSession(id) : undefined))
       .catch(() => {})
     return () => {
       gone = true
       stop?.()
-      clearTimeout(timer)
+      clearTimeout(reload)
       void changed.then((unlisten) => unlisten())
+      void selected.then((unlisten) => unlisten())
     }
   })
 
@@ -232,6 +296,8 @@
     pendingKind = undefined
     pendingReset = false
     pendingAddons = undefined
+    // The page Sessions asked for one of its sessions, shown already.
+    if (page === 'sessions' && (route.page === 'session' || leaving?.page === 'session')) return
     // Already there: the library keeps its view.
     if (page === route.page && page !== 'library') return
     show(page === 'library' && route.page === 'library' ? { page, kind } : next)
@@ -283,8 +349,14 @@
     ),
   )
   /// The library shows: its own page, or the tab Médias of a game.
-  let libraryShown = $derived(route.page === 'library' || (route.page === 'game' && route.tab === 'media' && !!gameTile))
+  let libraryShown = $derived(
+    route.page === 'library' || (route.page === 'game' && route.tab === 'media' && !!gameTile) || (route.page === 'session' && !!session),
+  )
   let lockedGame = $derived(route.page === 'game' && gameTile ? gameTile.game : null)
+  /// The media of the session shown, with the copies made of them.
+  let lockedIds = $derived(
+    route.page === 'session' && session ? new Set([...session.media.map((item) => item.id), ...session.copies]) : null,
+  )
 </script>
 
 {#snippet gameHead(tile: GameTile, tab: GameTab)}
@@ -301,9 +373,19 @@
   {#if gameTile}{@render gameHead(gameTile, 'media')}{/if}
 {/snippet}
 
+{#snippet headerOfSession()}
+  {#if session}
+    <SessionHead
+      {session}
+      onback={() => go({ page: 'sessions', kind: null })}
+      onpoint={(id) => void library?.showItem(id)}
+    />
+  {/if}
+{/snippet}
+
 <AppFrame {nav}>
   {#snippet top()}
-    {#if libraryShown}
+    {#if libraryShown && !lockedIds}
       <label class="search" data-part="search">
         <Icon name="search" size={14} />
         <input
@@ -327,8 +409,10 @@
     bind:search
     bind:editable
     {lockedGame}
+    {lockedIds}
     ongame={(name) => void openGameProfile(name)}
-    header={lockedGame && gameTile && route.page === 'game' ? headerOfGame : undefined}
+    onedited={readShownLater}
+    header={lockedGame ? headerOfGame : lockedIds ? headerOfSession : undefined}
   />
   {#if route.page === 'games'}
     <GamesPage
@@ -348,6 +432,8 @@
         <GameProfile tile={gameTile} bind:dirty={profileDirty} onchanged={() => void readGameTile()} />
       {/key}
     </div>
+  {:else if route.page === 'sessions'}
+    <SessionsPage onopen={(id) => void openSession(id)} />
   {:else if route.page === 'editor'}
     <EditorPage />
   {:else if route.page === 'settings'}

@@ -18,6 +18,7 @@
     sort = $bindable(),
     games,
     hideGame = false,
+    hideLists = false,
     selection,
     end,
   }: {
@@ -26,6 +27,8 @@
     games: GameCount[]
     /// The page of one game: no menu Jeu.
     hideGame?: boolean
+    /// The page of one session: no list at all.
+    hideLists?: boolean
     /// The actions of the selection, instead of the lists (none: the lists).
     selection?: Snippet
     end?: Snippet
@@ -68,7 +71,7 @@
 <div class="cmd" data-part="filter-bar">
   {#if selection}
   <span class="selection" data-part="filter-bar-selection">{@render selection()}</span>
-  {:else}
+  {:else if !hideLists}
   {#if !hideGame}
     <Select
       label={t('library.filter.game')}

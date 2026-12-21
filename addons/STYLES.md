@@ -459,6 +459,40 @@ page has its own header part (`library-header`, `settings-header`,
 | `select-menu` | lib/Select (`div`) | — |
 | `select-option` | lib/Select (`div`) | `aria-selected` |
 | `select-text` | lib/Select (`span`) | — |
+| `session-back` | sessions/SessionHead (`button`) | — |
+| `session-bar` | sessions/SessionTimeline (`span`) | — |
+| `session-card` | sessions/SessionsPage (`button`) | — |
+| `session-card-cover` | sessions/SessionsPage (`span`) | — |
+| `session-card-covers` | sessions/SessionsPage (`span`) | — |
+| `session-card-day` | sessions/SessionsPage (`span`) | — |
+| `session-card-game` | sessions/SessionsPage (`span`) | — |
+| `session-card-games` | sessions/SessionsPage (`span`) | — |
+| `session-card-meta` | sessions/SessionsPage (`span`) | — |
+| `session-card-text` | sessions/SessionsPage (`span`) | — |
+| `session-ends` | sessions/SessionTimeline (`div`) | — |
+| `session-heading` | sessions/SessionHead (`div`) | — |
+| `session-identity` | sessions/SessionHead (`div`) | — |
+| `session-legend` | sessions/SessionTimeline (`ul`) | — |
+| `session-legend-colour` | sessions/SessionTimeline (`span`) | — |
+| `session-legend-item` | sessions/SessionTimeline (`li`) | — |
+| `session-meta` | sessions/SessionHead (`p`) | — |
+| `session-page` | sessions/SessionHead (`div`) | — |
+| `session-point` | sessions/SessionTimeline (`button`) | — |
+| `session-timeline` | sessions/SessionTimeline (`div`) | — |
+| `session-tip` | sessions/SessionTimeline (`div`) | — |
+| `session-tip-picture` | sessions/SessionTimeline (`span`) | — |
+| `session-title` | sessions/SessionHead (`h1`) | — |
+| `session-track` | sessions/SessionTimeline (`div`) | — |
+| `sessions-list` | sessions/SessionsPage (`ul`) | — |
+| `sessions-list-item` | sessions/SessionsPage (`li`) | — |
+| `sessions-message` | sessions/SessionsPage (`p`) | — |
+| `sessions-month` | sessions/SessionsPage (`h2`) | — |
+| `sessions-page` | sessions/SessionsPage (`div`) | — |
+| `sessions-scroll` | sessions/SessionsPage (`div`) | — |
+| `sessions-state` | sessions/SessionsPage (`div`) | — |
+| `sessions-state-text` | sessions/SessionsPage (`p`) | — |
+| `sessions-state-title` | sessions/SessionsPage (`h2`) | — |
+| `sessions-title` | sessions/SessionsPage (`h1`) | — |
 | `setting-below` | settings/Row (`div`) | — |
 | `setting-control` | settings/Row (`div`) | — |
 | `setting-description` | settings/Row (`div`) | — |
@@ -475,6 +509,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `settings-group-title` | settings/Appearance, settings/Sharing (`h2`, `h3`) | — |
 | `settings-header` | settings/App (`div`) | — |
 | `settings-message` | settings/Profiles, settings/Sharing (`div`) | — |
+| `settings-play-time-erase` | settings/General (`button`) | — |
 | `settings-save` | settings/App (`button`) | `aria-busy`, `disabled` |
 | `settings-scroll` | settings/App (`div`) | — |
 | `settings-section` | settings/App (`section`) | — |

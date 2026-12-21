@@ -40,31 +40,65 @@ export function formatBytes(n: number): string {
 /// costly to build, and a grid has thousands of cards).
 const dateTimeFormats = new Map<string, Intl.DateTimeFormat>()
 
-function dateTimeFormat(shape: 'day' | 'dayYear' | 'time'): Intl.DateTimeFormat {
+type Shape = 'day' | 'dayYear' | 'time' | 'weekday' | 'weekdayYear' | 'month'
+
+const SHAPES: Record<Shape, Intl.DateTimeFormatOptions> = {
+  day: { day: 'numeric', month: 'short' },
+  dayYear: { day: 'numeric', month: 'short', year: 'numeric' },
+  time: { timeStyle: 'short' },
+  weekday: { weekday: 'long', day: 'numeric', month: 'long' },
+  weekdayYear: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' },
+  month: { month: 'long', year: 'numeric' },
+}
+
+function dateTimeFormat(shape: Shape): Intl.DateTimeFormat {
   const key = `${language().code}|${shape}`
   let format = dateTimeFormats.get(key)
   if (!format) {
-    const options: Intl.DateTimeFormatOptions =
-      shape === 'time'
-        ? { timeStyle: 'short' }
-        : { day: 'numeric', month: 'short', ...(shape === 'dayYear' ? { year: 'numeric' } : {}) }
-    format = intl((code) => new Intl.DateTimeFormat(code, options))
+    format = intl((code) => new Intl.DateTimeFormat(code, SHAPES[shape]))
     dateTimeFormats.set(key, format)
   }
   return format
+}
+
+/// `"2026-12-12 21:04:33"` as a local time; `null` when it is not one.
+function localDate(s: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(s)
+  if (!m) return null
+  const [year, month, day, hours, minutes] = m.slice(1).map(Number)
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hours > 23 || minutes > 59) return null
+  return new Date(year, month - 1, day, hours, minutes)
+}
+
+const capitalized = (s: string) => s.charAt(0).toLocaleUpperCase() + s.slice(1)
+
+/// `Saturday, December 12` (`Samedi 12 décembre` in French), with its year
+/// when it is not `currentYear`.
+export function formatDay(s: string, currentYear?: number): string {
+  const when = localDate(s)
+  if (!when) return s
+  return capitalized(dateTimeFormat(when.getFullYear() === currentYear ? 'weekday' : 'weekdayYear').format(when))
+}
+
+/// `9:04 PM`, `21:04` in French.
+export function formatTime(s: string): string {
+  const when = localDate(s)
+  return when ? dateTimeFormat('time').format(when) : s
+}
+
+/// `2026-12` → `December 2026`, `Décembre 2026`.
+export function formatMonth(month: string): string {
+  const when = localDate(`${month}-01 00:00`)
+  return when ? capitalized(dateTimeFormat('month').format(when)) : month
 }
 
 /// `"2026-12-12 21:04:33"` → `Dec 12, 2026 · 9:04 PM` (`12 déc. 2026 ·
 /// 21:04` in French); what it cannot read is given back as is. The year is
 /// left out when it is `currentYear` (the cards are narrow).
 export function formatTakenAt(s: string, currentYear?: number): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(s)
-  if (!m) return s
-  const [year, month, day, hours, minutes] = m.slice(1).map(Number)
-  if (month < 1 || month > 12 || day < 1 || day > 31 || hours > 23 || minutes > 59) return s
-  // Local time, as `taken_at` is.
-  const when = new Date(year, month - 1, day, hours, minutes)
-  const date = dateTimeFormat(year === currentYear ? 'day' : 'dayYear').format(when)
+  const when = localDate(s)
+  if (!when) return s
+  const date = dateTimeFormat(when.getFullYear() === currentYear ? 'day' : 'dayYear').format(when)
   return `${date} · ${dateTimeFormat('time').format(when)}`
 }
 

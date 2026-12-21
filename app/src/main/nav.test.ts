@@ -17,7 +17,7 @@ describe('the navigation column', () => {
     const nav = at({ page: 'library', kind: 'clip' })
     expect(labels(nav)).toEqual(['Library', 'Editor', 'Add-ons', 'Settings'])
     expect(active(nav)).toEqual(['Library'])
-    expect(labels(nav[0].children)).toEqual(['All', 'Clips', 'Screenshots', 'Games'])
+    expect(labels(nav[0].children)).toEqual(['All', 'Clips', 'Screenshots', 'Games', 'Sessions'])
     expect(active(nav[0].children)).toEqual(['Clips'])
     expect(nav[3].bottom).toBe(true)
     expect(nav[3].children).toBeUndefined()
@@ -28,7 +28,7 @@ describe('the navigation column', () => {
     const nav = at({ page: 'library', kind: null })
     expect(labels(nav)).toEqual(['Bibliothèque', 'Éditeur', 'Add-ons', 'Réglages'])
     expect(labels(nav[2].children)).toEqual(['Installés', 'Boutique'])
-    expect(labels(nav[0].children)).toEqual(['Tout', 'Clips', 'Screenshots', 'Jeux'])
+    expect(labels(nav[0].children)).toEqual(['Tout', 'Clips', 'Screenshots', 'Jeux', 'Sessions'])
   })
 
   it('the whole library: « All »', () => {
@@ -47,6 +47,17 @@ describe('the navigation column', () => {
       const nav = at({ page: 'game', kind: null, game: 'Hades', tab })
       expect(active(nav)).toEqual(['Library'])
       expect(active(nav[0].children)).toEqual(['Games'])
+    }
+  })
+
+  it('the sessions, and the page of one: « Sessions » under Library', () => {
+    for (const route of [
+      { page: 'sessions', kind: null },
+      { page: 'session', kind: null, session: '2026-12-20 21:00:00' },
+    ] as const) {
+      const nav = at(route)
+      expect(active(nav)).toEqual(['Library'])
+      expect(active(nav[0].children)).toEqual(['Sessions'])
     }
   })
 
@@ -116,6 +127,7 @@ describe('the navigation column', () => {
       { page: 'library', kind: 'clip' },
       { page: 'library', kind: 'screenshot' },
       { page: 'games', kind: null },
+      { page: 'sessions', kind: null },
       { page: 'editor', kind: null },
       { page: 'addons', kind: null, addons: 'installed' },
       { page: 'addons', kind: null, addons: 'installed' },

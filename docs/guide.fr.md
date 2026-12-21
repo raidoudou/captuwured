@@ -451,6 +451,21 @@ touche de capture agrandie par facteur les remplace) et retirées à la prochain
 1080p : l'image est réduite à 900 pixels de haut, format d'image gardé, et jamais agrandie (une source plus petite reste
 telle quelle).
 
+### Sessions
+
+Bibliothèque › Sessions garde une page par soirée de jeu qui a au moins deux clips ou captures, les anciennes comprises.
+Une session se termine quand rien n'a été joué ni capturé pendant 90 minutes : elle peut réunir plusieurs jeux et passer
+minuit. Son déroulé montre quand chaque clip et chaque capture a été pris ; un clic sur un point le retrouve dans la
+liste en dessous. Les copies modifiées sont dans la liste mais ne sont pas comptées.
+
+Le temps de jeu est enregistré à partir de cette version (les soirées plus anciennes n'en montrent pas), sur ce PC
+seulement. Deux interrupteurs dans Réglages › Général, ou dans `config.toml` :
+
+| Clé dans `[sessions]` | Défaut | Effet |
+|---|---|---|
+| `play_time` | `true` | Garder le temps de jeu. « Effacer le temps de jeu… » retire ce qui a été gardé ; les clips restent |
+| `notify` | `true` | Montrer la session deux minutes après le jeu, si elle a au moins deux clips ou captures |
+
 ## Éditeur
 
 L'éditeur coupe un clip, le rogne, en règle le son piste par piste, lui donne un look, des fondus, un niveau de

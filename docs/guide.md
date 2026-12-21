@@ -457,6 +457,21 @@ Profile keys: `auto_buffer`, `buffer_seconds`, `resolution`, `fps`, `bitrate_mbp
 key per factor replaces them) and removed the next time the profile is saved. `resolution = "900p"` sits between 720p and 1080p: the
 image is reduced to 900 pixels high, aspect ratio kept, and never enlarged (a smaller source stays as it is).
 
+### Sessions
+
+Library › Sessions keeps one page per evening of play that has at least two clips or screenshots, the old ones included.
+A session ends when nothing was played or captured for 90 minutes: it may hold several games, and go past midnight. Its
+timeline shows when each clip and screenshot was taken; a click on a point finds it in the list below. Edited copies are
+listed with the others but not counted.
+
+The time played is recorded from this version on (older evenings show none), on this PC only. Two switches in Settings ›
+General, or in `config.toml`:
+
+| Key in `[sessions]` | Default | Effect |
+|---|---|---|
+| `play_time` | `true` | Keep the time played. "Erase the play time…" removes what was kept; the clips stay |
+| `notify` | `true` | Show the session two minutes after the game, when it has at least two clips or screenshots |
+
 ## Editor
 
 The editor trims a clip, crops it, sets its sound track by track, gives it a look, fades, a loudness level, speeds and

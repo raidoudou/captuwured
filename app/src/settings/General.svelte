@@ -4,15 +4,17 @@
   import Icon from '../lib/Icon.svelte'
   import { appUpdate, checkAppUpdate, followAppUpdate, installAppUpdate } from '../main/appUpdate.svelte'
   import { ONBOARDING_CONTEXT, type OnboardingControl } from '../main/onboarding'
-  import { pickFolder } from '../lib/api'
+  import { pickFolder, playsErase } from '../lib/api'
   import { languageOptions, t } from '../lib/i18n.svelte'
   import { withLibraryDir, type SettingsForm } from '../lib/settingsForm'
   import Select from '../lib/Select.svelte'
+  import ErasePlayTime from './ErasePlayTime.svelte'
   import Row from './Row.svelte'
   import Toggle from './Toggle.svelte'
 
   // General: language, library folder (and whether its files follow),
-  // start with Windows, sound, clipboard, the updates of the app (check
+  // start with Windows, sound, clipboard, the play time (kept or not, erased
+  // at once) and the session shown after a game, the updates of the app (check
   // now, install) and the update check at start (app and add-ons).
   // The theme is in Appearance.
   let {
@@ -57,6 +59,21 @@
 
   function keepFolder() {
     form = { ...form, library_dir: savedDir, moveFiles: false }
+  }
+
+  // « Erase the play time… »: at once, whatever is not saved yet.
+  let erasing = $state(false)
+  let erased = $state(false)
+  let eraseError = $state<string | null>(null)
+  async function erasePlayTime() {
+    eraseError = null
+    erased = false
+    try {
+      await playsErase()
+      erased = true
+    } catch (e) {
+      eraseError = String(e)
+    }
   }
 
   /// The welcome screens of the window (none outside it).
@@ -131,6 +148,24 @@
 </Row>
 
 <Row
+  id="play-time" icon="sessions"
+  title={t('settings.general.play_time.title')}
+  description={erased ? t('settings.general.play_time.erased') : t('settings.general.play_time.description')}
+  error={eraseError}
+>
+  <button class="btn" data-part="settings-play-time-erase" onclick={() => (erasing = true)}>{t('settings.general.play_time.erase')}</button>
+  <Toggle id="play-time" bind:checked={form.playTime} />
+</Row>
+
+<Row
+  id="session-notify" icon="info"
+  title={t('settings.general.session_notify.title')}
+  description={t('settings.general.session_notify.description')}
+>
+  <Toggle id="session-notify" bind:checked={form.sessionNotify} />
+</Row>
+
+<Row
   id="app-update" icon="retry"
   title={t('settings.general.app_update.title')}
   description={updateText}
@@ -170,6 +205,10 @@
       {t('settings.general.welcome.button')}
     </button>
   </Row>
+{/if}
+
+{#if erasing}
+  <ErasePlayTime onconfirm={() => void erasePlayTime()} onclose={() => (erasing = false)} />
 {/if}
 
 <style>

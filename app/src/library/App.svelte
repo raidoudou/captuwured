@@ -128,6 +128,9 @@
   // in place of the title, and `lockedGame` the game: the list shows it
   // alone, its menu Jeu hidden; the Jeu filter of the library is kept for
   // when the library shows again.
+  // On the page of a session, `header` is its head and `lockedIds` its
+  // media: the list shows them alone, oldest first, without the filters nor
+  // the search of the library, which are kept too.
   let {
     active,
     kind = $bindable(null),
@@ -136,7 +139,9 @@
     editable = $bindable(null),
     header,
     lockedGame = null,
+    lockedIds = null,
     ongame,
+    onedited,
   }: {
     active: boolean
     kind?: MediaKind | null
@@ -145,8 +150,11 @@
     editable?: number | null
     header?: Snippet
     lockedGame?: string | null
+    lockedIds?: ReadonlySet<number> | null
     /// « Profil » beside the name of a game: the profile of that game.
     ongame?: (game: string) => void
+    /// Media renamed, moved or deleted from here: no event tells it.
+    onedited?: () => void
   } = $props()
 
   /// « Bibliothèque » in the column: the whole library again, without the
@@ -169,9 +177,18 @@
   let view = $state<View>(loadView())
   let today = $state(localDay())
   /// The filters as applied: the game of the page shown, if any.
-  let applied = $derived<FilterState>(lockedGame ? { ...filters, game: lockedGame } : filters)
+  let applied = $derived<FilterState>(lockedIds ? NO_FILTERS : lockedGame ? { ...filters, game: lockedGame } : filters)
   let query = $derived(toQuery(applied, today))
-  let groups = $derived(groupByGame(sortItems(items, sort)))
+  /// The media listed: those of the session shown, if any.
+  let listed = $derived(lockedIds ? items.filter((item) => lockedIds.has(item.id)) : items)
+  /// The order on the page of a session: oldest first each time one opens
+  /// (the headers of the view Details change it).
+  let lockedSort = $state<SortKey>('oldest')
+  $effect(() => {
+    if (!lockedIds) lockedSort = 'oldest'
+  })
+  let shownSort = $derived(lockedIds ? lockedSort : sort)
+  let groups = $derived(groupByGame(sortItems(listed, shownSort)))
   /// Games folded by their header: out of the keyboard moves, the Shift
   /// ranges and the actions.
   let folded = $state.raw<ReadonlySet<string>>(new Set())
@@ -496,18 +513,29 @@
       if (call !== showing) return
     }
     const item = byId.get(id)
-    if (!item) return
+    if (item) await pickOut(item)
+  }
+
+  /// A point of the timeline of the session shown: its media alone selected,
+  /// scrolled to and focused, its game unfolded.
+  export async function showItem(id: number) {
+    const item = byId.get(id)
+    if (item) await pickOut(item)
+  }
+
+  /// `item`, listed, alone selected, scrolled to and focused.
+  async function pickOut(item: MediaItem) {
     if (folded.has(item.game)) {
       const next = new Set(folded)
       next.delete(item.game)
       folded = next
       await tick()
     }
-    sel = { ids: new Set([id]), anchor: id }
+    sel = { ids: new Set([item.id]), anchor: item.id }
     menu = null
     // A dialog open keeps the focus; it gives it to this card when it closes.
-    if (renaming || deleting || assigning) focused = id
-    else focusOn(id)
+    if (renaming || deleting || assigning) focused = item.id
+    else focusOn(item.id)
   }
 
   /// After a dialog or the menu: back to the card, unless the focus went
@@ -574,6 +602,7 @@
     const renamed = await libraryRename(item.id, name)
     // No event for a rename: the answer is the change.
     absorb({ added: [], updated: [renamed], removed: [], reset: false, root_missing: null })
+    onedited?.()
   }
 
   function askDelete(ids: number[]) {
@@ -590,6 +619,7 @@
       const next = nextAfterRemoval(shown, gone, focused)
       const lostFocus = focused !== null && gone.has(focused)
       absorb({ added: [], updated: [], removed: result.deleted, reset: false, root_missing: null })
+      onedited?.()
       keptBy = 'delete'
       kept = result.kept.map((k) => ({ name: names.get(k.id) ?? `#${k.id}`, reason: k.reason }))
       if (lostFocus) {
@@ -607,6 +637,7 @@
     const names = new Map(items.map((item) => [item.id, stem(item.name)]))
     const result = await libraryAssignGame(ids, game)
     absorb({ added: [], updated: result.moved, removed: [], reset: false, root_missing: null })
+    onedited?.()
     const target = result.moved[0]?.game
     if (target && folded.has(target)) {
       const next = new Set(folded)
@@ -962,9 +993,9 @@
       <button class="btn" onclick={() => void load().then(rescan)}>{t('common.retry')}</button>
     </div>
   {:else}
-    <Filters bind:filters bind:sort {games} hideGame={!!lockedGame} selection={selection.length ? selectionActions : undefined}>
+    <Filters bind:filters bind:sort {games} hideGame={!!lockedGame} hideLists={!!lockedIds} selection={selection.length ? selectionActions : undefined}>
       {#snippet end()}
-        {#if !selection.length}{tn('library.item_count', items.length)}{/if}
+        {#if !selection.length}{tn('library.item_count', listed.length)}{/if}
         <ViewMenu bind:view />
       {/snippet}
     </Filters>
@@ -1022,12 +1053,15 @@
           >
     {/snippet}
 
-    {#if items.length}
+    {#if listed.length}
       <Grid
         bind:this={grid}
         {view}
-        {sort}
-        onsort={(next) => (sort = next)}
+        sort={shownSort}
+        onsort={(next) => {
+          if (lockedIds) lockedSort = next
+          else sort = next
+        }}
         onzoom={(direction) => void zoom(direction)}
         {groups}
         badge={(item) => badgeFor(item, shares)}
@@ -1043,7 +1077,7 @@
         onclear={() => (sel = NONE)}
         onprofile={lockedGame ? undefined : ongame}
       />
-    {:else if loading}
+    {:else if loading || lockedIds}
       <div class="state quiet" data-part="library-state" role="status">{t('library.loading')}</div>
     {:else if isFiltered({ ...filters, game: null })}
       <div class="state" data-part="library-state">
