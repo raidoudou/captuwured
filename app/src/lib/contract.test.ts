@@ -35,6 +35,8 @@ import runningPrograms from './fixtures/running_programs.json'
 import profilesView from './fixtures/profiles_view.json'
 import libraryRescan from './fixtures/library_rescan.json'
 import looksView from './fixtures/looks_view.json'
+import session from './fixtures/session.json'
+import sessions from './fixtures/sessions.json'
 import settingsView from './fixtures/settings_view.json'
 import shareEvent from './fixtures/share_event.json'
 import shareItem from './fixtures/share_item.json'
@@ -92,6 +94,10 @@ import type {
   Resolution,
   LibraryRescan,
   RunningProgram,
+  SessionDetail,
+  SessionGame,
+  SessionStretch,
+  SessionSummary,
   SettingsView,
   ShareBatch,
   ShareConfig,
@@ -136,6 +142,8 @@ const fixtures = {
   editState: editState satisfies Loose<EditState>,
   editorView: editorView satisfies Loose<EditorView>,
   gameTiles: gameTiles satisfies Loose<GameTile[]>,
+  session: session satisfies Loose<SessionDetail>,
+  sessions: sessions satisfies Loose<SessionSummary[]>,
   exportPlan: exportPlan satisfies Loose<ExportPlan>,
   engineStatus: engineStatus satisfies Loose<EngineStatus>,
   gameCount: gameCount satisfies Loose<GameCount[]>,
@@ -355,6 +363,7 @@ describe('fixtures of the core', () => {
       profile: true,
       share: true,
       ui: true,
+      sessions: true,
       addons: true,
     })
     expect(fixtures.config.addons).toEqual({ check_updates: true })
@@ -453,6 +462,21 @@ describe('fixtures of the core', () => {
     expect(fixtures.libraryChange.reset).toBe(false)
     expect(fixtures.libraryChange.root_missing).toBe(false)
     expect(fixtures.gameCount.map((g) => g.game)).toEqual(['Bureau', 'Star Citizen'])
+  })
+})
+
+describe('fixtures of the sessions', () => {
+  const summary = { id: true, start: true, end: true, seconds: true, games: true, clips: true, screenshots: true, covers: true } as const
+
+  it('a session of the list, and its page', () => {
+    for (const s of fixtures.sessions) {
+      expectKeys<SessionSummary>(s, summary)
+      s.covers.forEach(expectMedia)
+      expectKeys<SessionGame>(s.games[0], { game: true, icon: true })
+    }
+    expectKeys<SessionDetail>(fixtures.session, { ...summary, stretches: true, media: true, copies: true })
+    expectKeys<SessionStretch>(fixtures.session.stretches[0], { game: true, start: true, end: true, recorded: true })
+    fixtures.session.media.forEach(expectMedia)
   })
 })
 
@@ -711,6 +735,18 @@ describe('outside Tauri, the fake backend answers', () => {
     expect(screenshots.every((i) => i.kind === 'screenshot' && i.game === 'Star Citizen')).toBe(true)
     const games = await api.libraryGames()
     expect(games.reduce((sum, g) => sum + g.count, 0)).toBe(MOCK_MEDIA_COUNT)
+  })
+
+  it('with the sessions of its library', async () => {
+    const list = await api.sessionsList()
+    expect(list.length).toBe(3)
+    expect(list.some((s) => s.games.length === 2)).toBe(true)
+    expect(list.some((s) => s.seconds === null)).toBe(true)
+    expect(list.some((s) => s.start.slice(0, 10) !== s.end.slice(0, 10))).toBe(true)
+    const detail = (await api.sessionGet(list[0].id))!
+    expect(detail.media).toHaveLength(list[0].clips + list[0].screenshots)
+    expect(detail.media.map((m) => m.taken_at)).toEqual(detail.media.map((m) => m.taken_at).sort())
+    expect(await api.sessionGet('2020-01-01 00:00:00')).toBeNull()
   })
 
   it('with the fixtures for the settings and their events', async () => {

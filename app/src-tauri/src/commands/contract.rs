@@ -36,6 +36,7 @@ use super::editor::{
 };
 use super::engine::RunningProgram;
 use super::library::{AssignResult, DeleteResult, GameTile, KeptMedia, LibraryRescan};
+use super::sessions::{SessionDetail, SessionGame, SessionSummary};
 use super::settings::{ProfilesView, SettingsView};
 use super::update::{AppUpdate, UpdateProgress};
 use super::share::{
@@ -115,6 +116,40 @@ fn moved(id: i64, name: &str) -> Move {
         id,
         from: library(&format!(r"Star Citizen\{name}")),
         to: Path::new(r"D:\Clips\Star Citizen").join(name),
+    }
+}
+
+/// The evening of [`clip`] and [`screenshot`].
+fn session() -> SessionSummary {
+    SessionSummary {
+        id: "2026-12-12 20:31:07".into(),
+        start: "2026-12-12 20:31:07".into(),
+        end: "2026-12-12 23:14:40".into(),
+        seconds: Some(9_780),
+        games: vec![SessionGame {
+            game: "Star Citizen".into(),
+            icon: Some(ExeIcon {
+                key: "737461726369746978656e2e657865".into(),
+                mtime_ms: 1_765_540_100_000,
+            }),
+        }],
+        clips: 1,
+        screenshots: 1,
+        covers: vec![clip(), screenshot()],
+    }
+}
+
+fn session_detail() -> SessionDetail {
+    SessionDetail {
+        summary: session(),
+        stretches: vec![clipper_library::sessions::Stretch {
+            game: "Star Citizen".into(),
+            start: "2026-12-12 20:31:07".into(),
+            end: "2026-12-12 23:14:40".into(),
+            recorded: true,
+        }],
+        media: vec![clip(), screenshot()],
+        copies: vec![44],
     }
 }
 
@@ -509,6 +544,8 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
                 }],
             }),
         ),
+        ("session", json(session_detail())),
+        ("sessions", json(vec![session()])),
         (
             "game_tiles",
             json(vec![

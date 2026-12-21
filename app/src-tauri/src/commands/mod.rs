@@ -17,6 +17,7 @@ pub mod addons;
 pub mod editor;
 pub mod engine;
 pub mod library;
+pub mod sessions;
 pub mod settings;
 pub mod share;
 pub mod toast;

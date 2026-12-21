@@ -1,0 +1,96 @@
+{
+  "clips": 1,
+  "copies": [
+    44
+  ],
+  "covers": [
+    {
+      "bytes": 742000000,
+      "duration_ms": 120000,
+      "game": "Star Citizen",
+      "hdr": false,
+      "height": 1440,
+      "id": 42,
+      "kind": "clip",
+      "mtime_ms": 1765569873000,
+      "name": "Star Citizen 2026-12-12 21-04-33.mp4",
+      "path": "C:\\Users\\Exemple\\Videos\\Captuwured\\Star Citizen\\Star Citizen 2026-12-12 21-04-33.mp4",
+      "share_url": null,
+      "taken_at": "2026-12-12 21:04:33",
+      "upload_status": "none",
+      "width": 3440
+    },
+    {
+      "bytes": 3400000,
+      "duration_ms": null,
+      "game": "Bureau",
+      "hdr": false,
+      "height": 1440,
+      "id": 43,
+      "kind": "screenshot",
+      "mtime_ms": 1765570202000,
+      "name": "Bureau 2026-12-12 21-10-02.png",
+      "path": "C:\\Users\\Exemple\\Videos\\Captuwured\\Bureau\\Bureau 2026-12-12 21-10-02.png",
+      "share_url": "https://clips.example.com/s/abc",
+      "taken_at": "2026-12-12 21:10:02",
+      "upload_status": "done",
+      "width": 2560
+    }
+  ],
+  "end": "2026-12-12 23:14:40",
+  "games": [
+    {
+      "game": "Star Citizen",
+      "icon": {
+        "key": "737461726369746978656e2e657865",
+        "mtime_ms": 1765540100000
+      }
+    }
+  ],
+  "id": "2026-12-12 20:31:07",
+  "media": [
+    {
+      "bytes": 742000000,
+      "duration_ms": 120000,
+      "game": "Star Citizen",
+      "hdr": false,
+      "height": 1440,
+      "id": 42,
+      "kind": "clip",
+      "mtime_ms": 1765569873000,
+      "name": "Star Citizen 2026-12-12 21-04-33.mp4",
+      "path": "C:\\Users\\Exemple\\Videos\\Captuwured\\Star Citizen\\Star Citizen 2026-12-12 21-04-33.mp4",
+      "share_url": null,
+      "taken_at": "2026-12-12 21:04:33",
+      "upload_status": "none",
+      "width": 3440
+    },
+    {
+      "bytes": 3400000,
+      "duration_ms": null,
+      "game": "Bureau",
+      "hdr": false,
+      "height": 1440,
+      "id": 43,
+      "kind": "screenshot",
+      "mtime_ms": 1765570202000,
+      "name": "Bureau 2026-12-12 21-10-02.png",
+      "path": "C:\\Users\\Exemple\\Videos\\Captuwured\\Bureau\\Bureau 2026-12-12 21-10-02.png",
+      "share_url": "https://clips.example.com/s/abc",
+      "taken_at": "2026-12-12 21:10:02",
+      "upload_status": "done",
+      "width": 2560
+    }
+  ],
+  "screenshots": 1,
+  "seconds": 9780,
+  "start": "2026-12-12 20:31:07",
+  "stretches": [
+    {
+      "end": "2026-12-12 23:14:40",
+      "game": "Star Citizen",
+      "recorded": true,
+      "start": "2026-12-12 20:31:07"
+    }
+  ]
+}

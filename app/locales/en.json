@@ -1019,6 +1019,7 @@
   "error.secret.not_saved": "The secret “{key}” couldn't be saved in the Windows Credential Manager ({error})",
   "error.secret.too_long": "Secret too long: 2,560 bytes at most (in UTF-16)",
   "error.secret.unreadable": "The secret “{key}” of the Windows Credential Manager can't be read",
+  "error.sessions.erase": "The play time wasn't erased",
   "error.settings.autostart": "“Start with Windows” couldn't be changed",
   "error.settings.config_not_opened": "config.toml couldn't be opened",
   "error.settings.files_not_moved": "The files weren't moved",

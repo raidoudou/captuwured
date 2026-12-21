@@ -66,6 +66,11 @@ style = "windows11"      # windows11, or an installed style add-on: addon:<id>
 language = "system"      # system (follows Windows), en, fr, or the code of a language pack
 onboarded = false        # the welcome screens were seen (false: shown when the window opens next)
 
+# Sessions: the evenings of play, with their clips and screenshots.
+[sessions]
+play_time = true         # keep when games run (on this PC only)
+notify = true            # announce the session 2 minutes after the game
+
 # Add-ons (Add-ons in the app). The installed ones are in the add-ons folder
 # next to this file.
 [addons]

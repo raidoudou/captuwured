@@ -65,6 +65,8 @@ import type {
   ProfilesView,
   ProxyProgress,
   RunningProgram,
+  SessionDetail,
+  SessionSummary,
   SecretKey,
   SettingsView,
   ShareDestination,
@@ -229,6 +231,13 @@ export const libraryGameTiles = () => call<GameTile[]>('library_game_tiles')
 export const librarySetCover = (game: string, path: string) => call<Cover>('library_set_cover', { game, path })
 /// The tile of `game` shows its latest media again.
 export const libraryClearCover = (game: string) => call<void>('library_clear_cover', { game })
+/// The evenings of play, most recent first.
+export const sessionsList = () => call<SessionSummary[]>('sessions_list')
+/// The session `id`, or the one around it when its start has changed;
+/// `null`: it is gone.
+export const sessionGet = (id: string) => call<SessionDetail | null>('session_get', { id })
+/// Erases the time played recorded so far (the media stay).
+export const playsErase = () => call<void>('plays_erase')
 export const libraryRename = (id: number, name: string) => call<MediaItem>('library_rename', { id, name })
 /// To the recycle bin, never deleted for good.
 export const libraryDelete = (ids: number[]) => call<DeleteResult>('library_delete', { ids })

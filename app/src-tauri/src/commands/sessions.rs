@@ -1,0 +1,335 @@
+//! Commands of the page Sessions: the evenings of play, computed from the
+//! plays and the media of the index ([`clipper_library::sessions`]).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use clipper_core::config::profile::{
+    GameProfile, find_profile, find_profile_by_game, load_game_profiles,
+};
+use clipper_core::game::GameLists;
+use clipper_core::library::sanitize_name;
+use clipper_library::sessions::{Play, Session, Stretch, find, sessions};
+use clipper_library::{LibraryError, LibraryQuery, MediaItem, MediaKind};
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+
+use super::{Events, blocking, send, titled};
+use crate::exe_icons::ExeIcon;
+use crate::i18n::tr;
+use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange};
+
+/// Pictures of a session on its card, and at most on the picture to share.
+const COVERS: usize = 4;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SessionGame {
+    pub game: String,
+    /// The icon of its executable, once extracted.
+    pub icon: Option<ExeIcon>,
+}
+
+/// A session of the list.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SessionSummary {
+    pub id: String,
+    pub start: String,
+    pub end: String,
+    /// Time played; `None` when it was not recorded.
+    pub seconds: Option<u64>,
+    /// In the order they were played.
+    pub games: Vec<SessionGame>,
+    pub clips: u32,
+    pub screenshots: u32,
+    /// Up to 4 of its captures, spread over it.
+    pub covers: Vec<MediaItem>,
+}
+
+/// A session with all it holds.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SessionDetail {
+    #[serde(flatten)]
+    pub summary: SessionSummary,
+    pub stretches: Vec<Stretch>,
+    /// Oldest first, without the copies.
+    pub media: Vec<MediaItem>,
+    /// The edited, vertical and Discord copies of its media.
+    pub copies: Vec<i64>,
+}
+
+fn read_failed(e: LibraryError) -> String {
+    titled(&tr("error.library.read", &[]), e)
+}
+
+/// The name of the library folder of each play: that of its profile now, so
+/// that a renamed game keeps its plays; as recorded without a profile.
+fn name_plays(plays: &mut [Play], profiles: &[GameProfile]) {
+    let names = GameLists::new(profiles, &[]);
+    for play in plays {
+        let name = match find_profile(profiles, &play.exe) {
+            Some(profile) => names.display_name(&profile.exe),
+            None => play.game.clone(),
+        };
+        play.game = sanitize_name(&name);
+    }
+}
+
+/// Every session, most recent first.
+pub(crate) fn all_sessions(state: &AppState) -> Result<Vec<Session>, String> {
+    let (mut plays, media) = state
+        .with_library(|library| Ok((library.plays()?, library.list(&LibraryQuery::default())?)))?
+        .map_err(read_failed)?;
+    let (profiles, _) = load_game_profiles(&state.paths);
+    name_plays(&mut plays, &profiles);
+    Ok(sessions(&plays, &media))
+}
+
+/// The icons of the games, each looked for once.
+struct Icons {
+    profiles: Vec<GameProfile>,
+    dir: std::path::PathBuf,
+    seen: RefCell<HashMap<String, Option<ExeIcon>>>,
+}
+
+impl Icons {
+    fn new(state: &AppState) -> Icons {
+        Icons {
+            profiles: load_game_profiles(&state.paths).0,
+            dir: crate::exe_icons::icons_dir(state),
+            seen: RefCell::default(),
+        }
+    }
+
+    fn of(&self, game: &str) -> Option<ExeIcon> {
+        self.seen
+            .borrow_mut()
+            .entry(game.to_lowercase())
+            .or_insert_with(|| {
+                let profile = find_profile_by_game(&self.profiles, game)?;
+                crate::exe_icons::icon_of(&self.dir, &profile.exe)
+            })
+            .clone()
+    }
+}
+
+/// Up to [`COVERS`] of `media`, from the first to the last, evenly apart.
+fn spread(media: &[MediaItem]) -> Vec<MediaItem> {
+    if media.len() <= COVERS {
+        return media.to_vec();
+    }
+    (0..COVERS)
+        .map(|i| media[i * (media.len() - 1) / (COVERS - 1)].clone())
+        .collect()
+}
+
+fn summary(session: &Session, icons: &Icons) -> SessionSummary {
+    let mut games: Vec<SessionGame> = Vec::new();
+    for stretch in &session.stretches {
+        if !games
+            .iter()
+            .any(|g| g.game.eq_ignore_ascii_case(&stretch.game))
+        {
+            games.push(SessionGame {
+                game: stretch.game.clone(),
+                icon: icons.of(&stretch.game),
+            });
+        }
+    }
+    let of = |kind| session.media.iter().filter(|m| m.kind == kind).count() as u32;
+    SessionSummary {
+        id: session.id.clone(),
+        start: session.start.clone(),
+        end: session.end.clone(),
+        seconds: session.seconds,
+        games,
+        clips: of(MediaKind::Clip),
+        screenshots: of(MediaKind::Screenshot),
+        covers: spread(&session.media),
+    }
+}
+
+pub(crate) fn sessions_list_impl(state: &AppState) -> Result<Vec<SessionSummary>, String> {
+    let icons = Icons::new(state);
+    Ok(all_sessions(state)?
+        .iter()
+        .map(|session| summary(session, &icons))
+        .collect())
+}
+
+pub(crate) fn session_get_impl(
+    state: &AppState,
+    id: &str,
+) -> Result<Option<SessionDetail>, String> {
+    let list = all_sessions(state)?;
+    Ok(find(&list, id).map(|session| SessionDetail {
+        summary: summary(session, &Icons::new(state)),
+        stretches: session.stretches.clone(),
+        media: session.media.clone(),
+        copies: session.copies.iter().map(|m| m.id).collect(),
+    }))
+}
+
+/// Erases the time played recorded so far; the windows read the sessions
+/// again.
+pub(crate) fn plays_erase_impl(state: &AppState, events: &dyn Events) -> Result<(), String> {
+    let erased = state
+        .with_library(|library| library.erase_plays())?
+        .map_err(|e| titled(&tr("error.sessions.erase", &[]), e))?;
+    tracing::info!("{erased} plays erased");
+    send(events, LIBRARY_CHANGED, &LibraryChange::reset(None));
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sessions_list(app: AppHandle) -> Result<Vec<SessionSummary>, String> {
+    blocking(app, |app| sessions_list_impl(&app.state::<AppState>())).await
+}
+
+/// The session `id`, or the one around it when its start has changed.
+#[tauri::command]
+pub async fn session_get(app: AppHandle, id: String) -> Result<Option<SessionDetail>, String> {
+    blocking(app, move |app| {
+        session_get_impl(&app.state::<AppState>(), &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plays_erase(app: AppHandle) -> Result<(), String> {
+    blocking(app, |app| plays_erase_impl(&app.state::<AppState>(), app)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::commands::testing::{Recorder, state_with_library, write_png};
+
+    /// A library with one screenshot of `game` at each of `times`
+    /// (`2026-12-20 21-00-00`).
+    fn state(temp: &Path, game: &str, times: &[&str]) -> AppState {
+        let root = temp.join("lib");
+        for time in times {
+            write_png(&root.join(game).join(format!("{game} {time}.png")));
+        }
+        state_with_library(temp, &root)
+    }
+
+    fn add_play(state: &AppState, game: &str, exe: &str, start: &str, end: &str) {
+        state
+            .with_library(|library| {
+                let id = library.start_play(game, exe, start).unwrap();
+                assert!(library.extend_play(id, end, 3600).unwrap());
+            })
+            .unwrap();
+    }
+
+    fn add_profile(state: &AppState, exe: &str, name: &str) {
+        let dir = state.paths.dir.join("profiles");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{exe}.toml")),
+            format!("exe = \"{exe}\"\nname = \"{name}\"\n"),
+        )
+        .unwrap();
+    }
+
+    const TIMES: [&str; 2] = ["2026-12-20 21-10-00", "2026-12-20 21-20-00"];
+
+    #[test]
+    fn a_renamed_game_renames_its_plays() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state(temp.path(), "Helldivers 2", &TIMES);
+        add_play(
+            &state,
+            "mygame",
+            "mygame-win64.exe",
+            "2026-12-20 21:00:00",
+            "2026-12-20 22:00:00",
+        );
+        let games = |state: &AppState| -> Vec<String> {
+            let list = sessions_list_impl(state).unwrap();
+            list[0].games.iter().map(|g| g.game.clone()).collect()
+        };
+        assert_eq!(games(&state), ["mygame"]);
+        add_profile(&state, "mygame-win64.exe", "Helldivers 2");
+        assert_eq!(games(&state), ["Helldivers 2"]);
+    }
+
+    #[test]
+    fn a_session_with_its_counts_and_its_copies() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state(
+            temp.path(),
+            "A",
+            &[TIMES[0], TIMES[1], "2026-12-20 21-20-00 (edited)"],
+        );
+        let list = sessions_list_impl(&state).unwrap();
+        assert_eq!((list[0].clips, list[0].screenshots), (0, 2));
+        assert_eq!(list[0].seconds, None);
+        let detail = session_get_impl(&state, &list[0].id).unwrap().unwrap();
+        assert_eq!(detail.summary, list[0]);
+        assert_eq!(detail.media.len(), 2);
+        assert_eq!(detail.copies.len(), 1);
+        assert_eq!(detail.stretches.len(), 1);
+    }
+
+    #[test]
+    fn the_covers_are_spread_over_the_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let times: Vec<String> = (0..10)
+            .map(|i| format!("2026-12-20 21-{i:02}-00"))
+            .collect();
+        let times: Vec<&str> = times.iter().map(String::as_str).collect();
+        let state = state(temp.path(), "A", &times);
+        let session = &all_sessions(&state).unwrap()[0];
+        let picked = |n: usize| -> Vec<usize> {
+            let media = &session.media[..n];
+            spread(media)
+                .iter()
+                .map(|m| media.iter().position(|x| x.id == m.id).unwrap())
+                .collect()
+        };
+        assert_eq!(picked(10), [0, 3, 6, 9]);
+        assert_eq!(picked(5), [0, 1, 2, 4]);
+        assert_eq!(picked(3), [0, 1, 2]);
+    }
+
+    #[test]
+    fn an_unknown_session_is_none() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state(temp.path(), "A", &TIMES);
+        assert_eq!(
+            session_get_impl(&state, "2020-01-01 00:00:00").unwrap(),
+            None
+        );
+        assert_eq!(session_get_impl(&state, "").unwrap(), None);
+    }
+
+    #[test]
+    fn erasing_the_plays_keeps_the_sessions_of_the_media() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state(temp.path(), "A", &TIMES);
+        add_play(
+            &state,
+            "A",
+            "a.exe",
+            "2026-12-20 21:00:00",
+            "2026-12-20 22:00:00",
+        );
+        assert_eq!(sessions_list_impl(&state).unwrap()[0].seconds, Some(3600));
+        let events = Recorder::default();
+        plays_erase_impl(&state, &events).unwrap();
+        let list = sessions_list_impl(&state).unwrap();
+        assert_eq!((list.len(), list[0].seconds), (1, None));
+        assert_eq!(events.payloads(LIBRARY_CHANGED)[0]["reset"], true);
+    }
+
+    #[test]
+    fn without_a_library_the_reason_is_told() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_tests(temp.path(), Err("no index".into()));
+        assert_eq!(sessions_list_impl(&state), Err("no index".into()));
+    }
+}

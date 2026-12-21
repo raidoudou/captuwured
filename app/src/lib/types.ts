@@ -147,6 +147,48 @@ export interface GameTile {
   icon: ExeIcon | null
 }
 
+/// `SessionGame`: a game of a session, with its icon once extracted.
+export interface SessionGame {
+  game: string
+  icon: ExeIcon | null
+}
+
+/// `SessionSummary`: an evening of play in the list of the page Sessions.
+/// Times are local, `YYYY-MM-DD HH:MM:SS`.
+export interface SessionSummary {
+  /// Its start: it changes when its first media is deleted (`session_get`
+  /// still finds it).
+  id: string
+  start: string
+  end: string
+  /// Time played; `null` when it was not recorded.
+  seconds: number | null
+  /// In the order they were played.
+  games: SessionGame[]
+  clips: number
+  screenshots: number
+  /// Up to 4 of its captures, spread over it.
+  covers: MediaItem[]
+}
+
+/// `Stretch`: a part of a session spent on one game.
+export interface SessionStretch {
+  game: string
+  start: string
+  end: string
+  /// `false`: known from its media only.
+  recorded: boolean
+}
+
+/// `SessionDetail`: a session with all it holds.
+export interface SessionDetail extends SessionSummary {
+  stretches: SessionStretch[]
+  /// Oldest first, without the copies.
+  media: MediaItem[]
+  /// The ids of the edited, vertical and Discord copies of its media.
+  copies: number[]
+}
+
 /// `AppUpdate` of `app_update_get` / `app_update_check` and of the event
 /// `app-update`: a newer version of the app, announced by its latest release.
 export interface AppUpdate {
@@ -298,6 +340,9 @@ export interface Config {
   /// `onboarded`: the welcome screens were seen or skipped (`false`: the
   /// window opens on them).
   ui: { theme: Theme; style: Style; language: string; onboarded: boolean }
+  /// `play_time`: keep when games run; `notify`: announce the session
+  /// after the game.
+  sessions: { play_time: boolean; notify: boolean }
   /// `[addons]`: `catalogue` (a local folder read instead of the store) and
   /// `last_check` (`YYYY-MM-DD`) only when set.
   addons: { check_updates: boolean; catalogue?: string; last_check?: string }

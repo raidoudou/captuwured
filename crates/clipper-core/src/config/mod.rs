@@ -75,6 +75,7 @@ pub struct Config {
     pub profile: ProfileOverrides,
     pub share: ShareConfig,
     pub ui: UiConfig,
+    pub sessions: SessionsConfig,
     pub addons: AddonsConfig,
 }
 
@@ -420,6 +421,22 @@ pub fn settle_addon_style(
     Ok((chosen, Some(dropped)))
 }
 
+/// `[sessions]`: the evenings of play.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SessionsConfig {
+    /// Record when games run (in the library index, never sent anywhere).
+    pub play_time: bool,
+    /// Announce the session a little after the game, when it holds media.
+    pub notify: bool,
+}
+
+impl Default for SessionsConfig {
+    fn default() -> Self {
+        SessionsConfig { play_time: true, notify: true }
+    }
+}
+
 /// `[addons]`: the store of add-ons.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -684,6 +701,7 @@ impl Default for Config {
             },
             share: ShareConfig::default(),
             ui: UiConfig::default(),
+            sessions: SessionsConfig::default(),
             addons: AddonsConfig::default(),
         }
     }
@@ -752,6 +770,7 @@ struct ConfigFile {
     profile: Option<profile::OverridesFile>,
     share: ShareConfig,
     ui: UiConfig,
+    sessions: SessionsConfig,
     addons: AddonsConfig,
 }
 
@@ -766,6 +785,7 @@ impl Default for ConfigFile {
             profile: _,
             share,
             ui,
+            sessions,
             addons,
         } = Config::default();
         ConfigFile {
@@ -777,6 +797,7 @@ impl Default for ConfigFile {
             profile: None,
             share,
             ui,
+            sessions,
             addons,
         }
     }
@@ -801,6 +822,7 @@ impl From<ConfigFile> for Config {
             profile,
             share: file.share,
             ui: file.ui,
+            sessions: file.sessions,
             addons: file.addons,
         }
     }
@@ -1083,6 +1105,22 @@ mod tests {
         let installed = |id: &str| (id == "style-retro95").then_some(1);
         let (kept, dropped) = settle_addon_style(&paths, config.clone(), &installed, 1).unwrap();
         assert_eq!((kept, dropped), (config, None));
+    }
+
+    #[test]
+    fn the_sessions_settings_are_on_by_default() {
+        let (_temp, paths) = temp_paths();
+        let config = load_config(&paths).unwrap();
+        assert_eq!(config.sessions, SessionsConfig { play_time: true, notify: true });
+        // A file of an earlier version, then one that sets a key.
+        write_config(&paths, "[ui]\nonboarded = true\n");
+        assert_eq!(load_config(&paths).unwrap().sessions, SessionsConfig::default());
+        write_config(&paths, "[sessions]\nplay_time = false\n");
+        let mut config = load_config(&paths).unwrap();
+        assert_eq!(config.sessions, SessionsConfig { play_time: false, notify: true });
+        config.sessions.notify = false;
+        edit::save_config(&paths, &config).unwrap();
+        assert_eq!(load_config(&paths).unwrap(), config);
     }
 
     #[test]

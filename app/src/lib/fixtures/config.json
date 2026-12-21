@@ -37,6 +37,10 @@
   "screenshots": {
     "clipboard": false
   },
+  "sessions": {
+    "notify": true,
+    "play_time": true
+  },
   "share": {
     "default_destination": "fireshare",
     "discord_limit_mib": 20,

@@ -1019,6 +1019,7 @@
   "error.secret.not_saved": "Impossible d'enregistrer le secret « {key} » dans le Gestionnaire d'identification Windows ({error})",
   "error.secret.too_long": "Secret trop long : 2 560 octets au plus (en UTF-16)",
   "error.secret.unreadable": "Le secret « {key} » du Gestionnaire d'identification Windows est illisible",
+  "error.sessions.erase": "Le temps de jeu n'a pas été effacé",
   "error.settings.autostart": "« Démarrer avec Windows » n'a pas pu être changé",
   "error.settings.config_not_opened": "config.toml n'a pas pu être ouvert",
   "error.settings.files_not_moved": "Les fichiers n'ont pas été déplacés",

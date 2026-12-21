@@ -112,6 +112,9 @@ export interface SettingsForm {
   moveFiles: boolean
   feedback_sound: boolean
   clipboard: boolean
+  /// `[sessions]`: keep the play time, announce the session.
+  playTime: boolean
+  sessionNotify: boolean
   /// `[addons] check_updates`: the store read once a day at start.
   checkUpdates: boolean
   hotkeys: HotkeyConfig
@@ -145,6 +148,8 @@ export function toForm(config: Config, autostart = false): SettingsForm {
     moveFiles: false,
     feedback_sound: config.feedback_sound,
     clipboard: config.screenshots.clipboard,
+    playTime: config.sessions.play_time,
+    sessionNotify: config.sessions.notify,
     checkUpdates: config.addons.check_updates,
     hotkeys: { ...config.hotkeys },
     auto_buffer: p.auto_buffer,
@@ -195,6 +200,7 @@ export function fromForm(form: SettingsForm, base: Config): Config {
     hotkeys: { ...form.hotkeys },
     screenshots: { ...base.screenshots, clipboard: form.clipboard },
     detection: { ...base.detection, exclude: [...form.exclude] },
+    sessions: { play_time: form.playTime, notify: form.sessionNotify },
     ui: { ...base.ui, theme: form.theme, style: form.style, language: form.language },
     addons: { ...base.addons, check_updates: form.checkUpdates },
   }

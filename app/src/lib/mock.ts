@@ -72,6 +72,8 @@ import type {
   ProfileOverrides,
   ProfilesView,
   RunningProgram,
+  SessionDetail,
+  SessionSummary,
   SettingsView,
   ShareConfig,
   ShareBatch,
@@ -172,6 +174,81 @@ function checkHotkeys(hotkeys: HotkeyConfig): void {
 
 const clone = <T>(value: T): T => structuredClone(value)
 
+/// An evening of play of the fake library: `count` of its media from the
+/// index `from`, taken again from `start` on, `step` minutes apart. The
+/// first `split` (0 to 1) of them are of the first game.
+interface Evening {
+  from: number
+  count: number
+  start: Date
+  step: number
+  games: string[]
+  split: number
+  played: boolean
+}
+
+const EVENINGS: Evening[] = [
+  { from: 40, count: 15, start: new Date(2026, 11, 11, 14, 40, 12), step: 13, games: ['Star Citizen', 'Elden Ring'], split: 0.6, played: true },
+  { from: 63, count: 12, start: new Date(2026, 11, 10, 22, 32, 5), step: 14, games: ['Helldivers 2'], split: 1, played: true },
+  { from: 120, count: 9, start: new Date(2026, 11, 9, 13, 5, 41), step: 21, games: ['Cyberpunk 2077'], split: 1, played: false },
+]
+
+/// Gives the media of `items` in `evening` its times and games (`items` stays
+/// most recent first). The second one becomes the edited copy of the first.
+function placeEvening(items: MediaItem[], evening: Evening): void {
+  const { from, count, start, step, games, split } = evening
+  for (let n = 0; n < count; n++) {
+    const item = items[from + count - 1 - n]
+    if (!item) return
+    const copy = n === 1
+    // Not evenly: some of them are close together.
+    const minutes = copy ? 0 : n * step - (n % 4 === 2 ? step * 0.9 : 0)
+    const [taken_at, stamp] = stamps(new Date(start.getTime() + minutes * 60_000))
+    const game = n < count * split ? games[0] : games[1]
+    const name = `${game} ${stamp}${copy ? ' (edited)' : ''}.${item.kind === 'clip' ? 'mp4' : 'png'}`
+    Object.assign(item, { game, name, taken_at, path: `${LIBRARY_DIR}\\${game}\\${name}` })
+  }
+}
+
+/// The sessions of the fake library, most recent first, from what is left of
+/// the media of each evening.
+function sessionDetails(): SessionDetail[] {
+  return EVENINGS.flatMap((evening) => {
+    const ids = new Set(Array.from({ length: evening.count }, (_, n) => mediaCount - evening.from - n))
+    const items = media.filter((m) => ids.has(m.id)).reverse()
+    const isCopy = (m: MediaItem) => m.name.includes(' (edited)')
+    const shown = items.filter((m) => !isCopy(m))
+    if (shown.length < 2) return []
+    const around = (text: string, minutes: number) =>
+      stamps(new Date(new Date(text.replace(' ', 'T')).getTime() + minutes * 60_000))[0]
+    const games = [...new Set(shown.map((m) => m.game))]
+    const stretches = games.map((game) => {
+      const own = shown.filter((m) => m.game === game)
+      const margin = evening.played ? 4 : 0
+      return { game, start: around(own[0].taken_at, -margin), end: around(own[own.length - 1].taken_at, margin), recorded: evening.played }
+    })
+    const start = stretches[0].start
+    const end = stretches[stretches.length - 1].end
+    const ms = (text: string) => new Date(text.replace(' ', 'T')).getTime()
+    const n = Math.min(4, shown.length)
+    return {
+      id: start,
+      start,
+      end,
+      seconds: evening.played ? stretches.reduce((sum, s) => sum + (ms(s.end) - ms(s.start)) / 1000, 0) : null,
+      games: games.map((game) => {
+        const exe = profileOfGame(game)?.exe
+        return { game, icon: exe ? exeIconOf(exe) : null }
+      }),
+      clips: shown.filter((m) => m.kind === 'clip').length,
+      screenshots: shown.filter((m) => m.kind === 'screenshot').length,
+      covers: Array.from({ length: n }, (_, i) => clone(shown[Math.floor((i * (shown.length - 1)) / Math.max(1, n - 1))])),
+      stretches,
+      media: clone(shown),
+      copies: items.filter(isCopy).map((m) => m.id),
+    }
+  })
+}
 // For the visual review, from the address of the page:
 // `?theme=system-light|system-dark|captuwured-light|captuwured-dark|auto`
 // the theme of `config.toml`, `?lang=en|fr`
@@ -208,6 +285,7 @@ const exportCase = params.get('export')
 const editorVideo = params.get('video')
 
 const media = generateMedia(Number.isInteger(mediaCount) && mediaCount >= 0 ? mediaCount : MOCK_MEDIA_COUNT)
+for (const evening of EVENINGS) placeEvening(media, evening)
 let settings = clone(settingsViewFixture as SettingsView)
 const THEMES: readonly Theme[] = ['auto', 'system-light', 'system-dark', 'captuwured-light', 'captuwured-dark']
 if (settings.config && THEMES.includes(theme as Theme)) settings.config.ui.theme = theme as Theme
@@ -699,6 +777,18 @@ const commands: Record<string, (args: Args) => unknown> = {
           icon: exe ? exeIconOf(exe) : null,
         }
       })
+  },
+  sessions_list: (): SessionSummary[] =>
+    sessionDetails().map(({ stretches: _stretches, media: _media, copies: _copies, ...summary }) => summary),
+  session_get: (args): SessionDetail | null => {
+    const list = sessionDetails()
+    const id = String(args.id)
+    const near = (text: string) => Math.abs(Date.parse(text.replace(' ', 'T')) - Date.parse(id.replace(' ', 'T')))
+    return list.find((s) => s.id === id) ?? list.find((s) => near(s.start) < 90 * 60_000) ?? null
+  },
+  plays_erase: () => {
+    for (const evening of EVENINGS) evening.played = false
+    emit('library-changed', { added: [], updated: [], removed: [], reset: true, root_missing: null })
   },
   library_set_cover: (args): Cover => {
     const game = String(args.game)

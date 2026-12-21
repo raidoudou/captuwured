@@ -218,6 +218,7 @@ describe('rebase', () => {
     form.tracks[1].on = false
     form.exclude.push('obs64.exe')
     const changed = defaults()
+    changed.sessions = { play_time: false, notify: true }
     changed.feedback_sound = false
     changed.hotkeys.screenshot = 'Alt+F3'
     changed.hotkeys.hotsample_x3 = 'Alt+F7'
@@ -238,6 +239,9 @@ describe('rebase', () => {
     expect(next.tracks.map((t) => t.on)).toEqual([true, false, true, true, true])
     expect(next.exclude).toEqual(['obs64.exe'])
     expect(next.feedback_sound).toBe(false)
+    expect([next.playTime, next.sessionNotify]).toEqual([false, true])
+    next.sessionNotify = false
+    expect(fromForm(next, changed).sessions).toEqual({ play_time: false, notify: false })
     expect(next.buffer_seconds).toBe(300)
     expect(next.theme).toBe('system-dark')
     expect(isDirty(next, after)).toBe(true)
