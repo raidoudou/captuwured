@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { speak } from '../lib/testLanguage'
 import type { MediaItem, SessionDetail, SessionStretch, SessionSummary } from '../lib/types'
-import { bars, byMonth, hung, localMs, playedText, pointLabel, points, sameEvening, SLOTS } from './sessions'
+import { bars, byMonth, hung, localMs, playedText, pointLabel, points, sameEvening, SLOTS, within, zoomTo } from './sessions'
 
 let nextId = 1
 const media = (taken_at: string, kind: 'clip' | 'screenshot' = 'clip'): MediaItem =>
@@ -117,6 +117,62 @@ describe('the timeline of a session', () => {
       { game: 'Celeste', left: 25, width: 25, tone: 1, recorded: false },
       { game: 'Hades', left: 50, width: 50, tone: 0, recorded: true },
     ])
+  })
+
+  describe('nearer', () => {
+    const at = (time: string) => `2026-12-20 ${time}`
+    // Three in two minutes, among four hours.
+    const near = [media(at('21:00:00')), media(at('21:01:00')), media(at('21:02:00'))]
+    const session = detail(at('20:00:00'), '2026-12-21 00:00:00', [media(at('20:10:00')), ...near, media(at('23:00:00'))], [
+      stretch('Celeste', at('20:00:00'), at('20:30:00')),
+      stretch('Hades', at('20:30:00'), '2026-12-21 00:00:00'),
+    ])
+
+    it('a point of several opens on its media alone, apart', () => {
+      for (const look of ['film', 'skyline', 'polaroids'] as const) {
+        const group = hung(session, 1000, look).find((p) => p.items.length > 1)!
+        expect(group.items).toEqual(near)
+        const view = within(session, zoomTo(session, group.items, 1000, look)!)
+        expect(view.media).toEqual(near)
+        expect(hung(view, 1000, look).map((p) => p.items.length)).toEqual([1, 1, 1])
+      }
+    })
+
+    it('leaves out a neighbour however close', () => {
+      const all = [media(at('21:00:00')), media(at('21:00:01')), media(at('21:10:00')), media(at('21:10:01'))]
+      const close = detail(at('21:00:00'), at('21:10:01'), all)
+      expect(within(close, zoomTo(close, all.slice(1, 3), 1000, 'film')!).media).toEqual(all.slice(1, 3))
+    })
+
+    it('goes on until every media is alone', () => {
+      const all = Array.from({ length: 60 }, (_, n) => media(at(`21:00:${String(n).padStart(2, '0')}`)))
+      let view = detail(at('20:00:00'), at('23:00:00'), all)
+      let steps = 0
+      for (let group; (group = hung(view, 1000, 'film').find((p) => p.items.length > 1)); steps++) {
+        const span = zoomTo(view, group.items, 1000, 'film')
+        expect(span).not.toBeNull()
+        view = within(view, span!)
+        expect(steps).toBeLessThan(5)
+      }
+      expect(view.media.length).toBeGreaterThan(1)
+    })
+
+    it('does not go nearer to what stays one point', () => {
+      const same = [media(at('21:00:00')), media(at('21:00:00'))]
+      const burst = detail(at('20:00:00'), at('23:00:00'), same)
+      expect(zoomTo(burst, same, 1000, 'film')).toBeNull()
+      expect(zoomTo(session, [near[0]], 1000, 'film')).toBeNull()
+    })
+
+    it('keeps the bars it is on, in their colour', () => {
+      const view = within(session, zoomTo(session, near, 1000, 'film')!)
+      expect(bars(view)).toEqual([{ game: 'Hades', left: 0, width: 100, tone: 1, recorded: true }])
+    })
+
+    it('tells the seconds when asked', () => {
+      speak('fr')
+      expect(pointLabel({ left: 0, items: [media(at('21:40:07'))] }, true)).toBe('Clip, 21:40:07')
+    })
   })
 
   it('names its points', () => {

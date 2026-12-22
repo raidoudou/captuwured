@@ -106,6 +106,34 @@ export function hung(session: SessionDetail, widthPx: number, look: SessionLook)
   return shown.map((point, i) => ({ ...point, x: middles[i] }))
 }
 
+/// A part of a session, both ends in it.
+export type Span = { start: string; end: string }
+
+/// The room around the media zoomed on, as a share of their own.
+const AROUND = 0.08
+
+/// The part of the session to show for the media of a point to be apart,
+/// without its neighbours; `null` when they would still be one point.
+export function zoomTo(session: SessionDetail, items: MediaItem[], widthPx: number, look: SessionLook): Span | null {
+  const [first, last] = [localMs(items[0].taken_at), localMs(items[items.length - 1].taken_at)]
+  const around = Math.max(1000, (last - first) * AROUND)
+  const times = session.media.map((item) => localMs(item.taken_at))
+  const before = Math.max(localMs(session.start), ...times.filter((ms) => ms < first).map((ms) => ms + 1000))
+  const after = Math.min(localMs(session.end), ...times.filter((ms) => ms > last).map((ms) => ms - 1000))
+  // To the second, as the times of the media.
+  const text = (ms: number) => new Date(Math.round(ms / 1000) * 1000).toISOString().slice(0, 19).replace('T', ' ')
+  const span = { start: text(Math.max(before, first - around)), end: text(Math.min(after, last + around)) }
+  return hung(within(session, span), widthPx, look).length > 1 ? span : null
+}
+
+/// The session as if it were `span` alone. Its stretches stay whole: `bars`
+/// cuts them, and a game keeps its colour.
+export function within(session: SessionDetail, { start, end }: Span): SessionDetail {
+  const [from, to] = [localMs(start), localMs(end)]
+  const media = session.media.filter((item) => localMs(item.taken_at) >= from && localMs(item.taken_at) <= to)
+  return { ...session, start, end, media }
+}
+
 /// Whether `b` is `a` read again: its id changes when its first media is
 /// deleted, what is left of it does not.
 export function sameEvening(a: SessionDetail, b: SessionDetail): boolean {
@@ -113,9 +141,9 @@ export function sameEvening(a: SessionDetail, b: SessionDetail): boolean {
   return b.media.some((item) => ids.has(item.id))
 }
 
-/// `Clip, 21:40`, `3 items, 21:40`.
-export function pointLabel(point: Point): string {
-  const time = formatTime(point.items[0].taken_at)
+/// `Clip, 21:40`, `3 items, 21:40`; `exact`: with the seconds.
+export function pointLabel(point: Point, exact = false): string {
+  const time = formatTime(point.items[0].taken_at, exact)
   if (point.items.length > 1) return t('sessions.point.many', { count: formatNumber(point.items.length), time })
   return point.items[0].kind === 'clip' ? t('sessions.point.clip', { time }) : t('sessions.point.screenshot', { time })
 }
@@ -125,8 +153,11 @@ export type Bar = { game: string; left: number; width: number; tone: number; rec
 
 export function bars(session: SessionDetail): Bar[] {
   const games = [...new Set(session.stretches.map((s) => s.game))]
-  const span = localMs(session.end) > localMs(session.start)
-  return session.stretches.map(({ game, start, end, recorded }) => {
+  const [from, to] = [localMs(session.start), localMs(session.end)]
+  const span = to > from
+  // Those of a part of a session only (`within`).
+  const shown = session.stretches.filter(({ start, end }) => localMs(end) >= from && localMs(start) <= to)
+  return shown.map(({ game, start, end, recorded }) => {
     const left = span ? place(session, start) : 0
     const right = span ? place(session, end) : 100
     return { game, left, width: right - left, tone: games.indexOf(game) % TONES, recorded }

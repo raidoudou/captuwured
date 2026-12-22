@@ -72,6 +72,7 @@
   "sessions.times": "{start} → {end}",
   "sessions.title": "Sessions",
   "sessions.unavailable": "Sessions aren't available.",
+  "sessions.whole": "Whole session",
   "settings.section.appearance": "Appearance",
   "settings.appearance.theme": "Theme",
   "settings.appearance.style": "Style",

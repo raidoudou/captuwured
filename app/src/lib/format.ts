@@ -40,12 +40,13 @@ export function formatBytes(n: number): string {
 /// costly to build, and a grid has thousands of cards).
 const dateTimeFormats = new Map<string, Intl.DateTimeFormat>()
 
-type Shape = 'day' | 'dayYear' | 'time' | 'weekday' | 'weekdayYear' | 'month'
+type Shape = 'day' | 'dayYear' | 'time' | 'seconds' | 'weekday' | 'weekdayYear' | 'month'
 
 const SHAPES: Record<Shape, Intl.DateTimeFormatOptions> = {
   day: { day: 'numeric', month: 'short' },
   dayYear: { day: 'numeric', month: 'short', year: 'numeric' },
   time: { timeStyle: 'short' },
+  seconds: { timeStyle: 'medium' },
   weekday: { weekday: 'long', day: 'numeric', month: 'long' },
   weekdayYear: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' },
   month: { month: 'long', year: 'numeric' },
@@ -63,11 +64,11 @@ function dateTimeFormat(shape: Shape): Intl.DateTimeFormat {
 
 /// `"2026-12-12 21:04:33"` as a local time; `null` when it is not one.
 function localDate(s: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(s)
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(s)
   if (!m) return null
-  const [year, month, day, hours, minutes] = m.slice(1).map(Number)
+  const [year, month, day, hours, minutes, seconds] = m.slice(1).map((part) => Number(part ?? 0))
   if (month < 1 || month > 12 || day < 1 || day > 31 || hours > 23 || minutes > 59) return null
-  return new Date(year, month - 1, day, hours, minutes)
+  return new Date(year, month - 1, day, hours, minutes, seconds)
 }
 
 const capitalized = (s: string) => s.charAt(0).toLocaleUpperCase() + s.slice(1)
@@ -80,10 +81,10 @@ export function formatDay(s: string, currentYear?: number): string {
   return capitalized(dateTimeFormat(when.getFullYear() === currentYear ? 'weekday' : 'weekdayYear').format(when))
 }
 
-/// `9:04 PM`, `21:04` in French.
-export function formatTime(s: string): string {
+/// `9:04 PM`, `21:04` in French; `exact`: with its seconds.
+export function formatTime(s: string, exact = false): string {
   const when = localDate(s)
-  return when ? dateTimeFormat('time').format(when) : s
+  return when ? dateTimeFormat(exact ? 'seconds' : 'time').format(when) : s
 }
 
 /// `2026-12` → `December 2026`, `Décembre 2026`.

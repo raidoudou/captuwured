@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
 
   import { gameLabel } from '../games/tiles'
   import { formatTime } from '../lib/format'
   import { formatNumber, t } from '../lib/i18n.svelte'
+  import Icon from '../lib/Icon.svelte'
   import Select from '../lib/Select.svelte'
   import type { SessionDetail, SessionLook } from '../lib/types'
   import Thumb from '../library/Thumb.svelte'
@@ -11,7 +12,7 @@
   import { filmOf } from './looks/film'
   import { PAPER } from './looks/polaroids'
   import { density } from './looks/story'
-  import { bars, hung, pointLabel, sameEvening } from './sessions'
+  import { bars, hung, localMs, pointLabel, sameEvening, within, zoomTo, type Hung, type Span } from './sessions'
 
   // The timeline of a session: a bar per stretch of a game, a point per
   // media (a number: several), drawn by one of three looks. Film: a strip of
@@ -19,7 +20,8 @@
   // Skyline: a curve, higher where more was captured, a mark on it per media
   // (round: a clip, square: a screenshot). It plays once when a session
   // opens. The mouse or the focus on a point shows its picture and its time; a click
-  // shows its media in the list below. One tab stop, then the arrows.
+  // shows its media in the list below, or goes nearer when they are several
+  // (Escape or the button: the whole session). One tab stop, then the arrows.
   let {
     session,
     look,
@@ -39,15 +41,29 @@
   const TIE = 14
   /// How long it plays, in ms (the last point comes then).
   const PLAY_MS = 2200
+  /// How long the points take to come apart, in ms.
+  const ZOOM_MS = 320
+  /// A part shorter than this is told to the second.
+  const EXACT_MS = 5 * 60_000
 
   let width = $state(0)
   let track = $state<HTMLElement>()
-  let shownBars = $derived(bars(session))
-  let shownPoints = $derived(width ? hung(session, width, look) : [])
+  /// The part of the session shown; `null`: all of it.
+  let zoom = $state.raw<Span | null>(null)
+  /// Where the points come from after a zoom, in pixels; `null` once there.
+  let from = $state<number | null>(null)
+  let view = $derived.by(() => {
+    const part = zoom && within(session, zoom)
+    // Its media may have been deleted since.
+    return part?.media.length ? part : session
+  })
+  let exact = $derived(view !== session && localMs(view.end) - localMs(view.start) < EXACT_MS)
+  let shownBars = $derived(bars(view))
+  let shownPoints = $derived(width ? hung(view, width, look) : [])
   /// The games of the legend, with the colour of their bars.
-  let legend = $derived([...new Map(shownBars.map((bar) => [bar.game, bar.tone]))])
+  let legend = $derived([...new Map(bars(session).map((bar) => [bar.game, bar.tone]))])
 
-  let heights = $derived(look === 'skyline' ? density(session, STEPS) : [])
+  let heights = $derived(look === 'skyline' ? density(view, STEPS) : [])
   let curve = $derived.by(() => {
     const at = (v: number, i: number) => `${((i / (STEPS - 1)) * CURVE.width).toFixed(1)} ${((1 - v) * CURVE.height).toFixed(1)}`
     return `M0 ${CURVE.height}L${heights.map(at).join('L')}L${CURVE.width} ${CURVE.height}Z`
@@ -63,7 +79,10 @@
     untrack(() => {
       const again = opened && sameEvening(opened, next)
       opened = next
-      if (!again) playing = true
+      if (again) return
+      playing = true
+      zoom = null
+      from = null
     })
   })
   $effect(() => {
@@ -78,11 +97,44 @@
   let tipped = $derived(tip === null ? undefined : shownPoints[tip])
   let tabStop = $derived(Math.min(stop, shownPoints.length - 1))
 
+  $effect(() => {
+    if (from === null) return
+    const over = setTimeout(() => (from = null), ZOOM_MS + 50)
+    return () => clearTimeout(over)
+  })
+
+  function open(point: Hung) {
+    const span = point.items.length > 1 ? zoomTo(view, point.items, width, look) : null
+    if (!span) return onpoint(point.items[0].id)
+    void show(span, point.x, point.items[0].id)
+  }
+
+  /// All of the session again, on the point the part shown was in.
+  function whole() {
+    const { id } = view.media[0]
+    const point = hung(session, width, look).find(({ items }) => items.some((item) => item.id === id))
+    void show(null, point?.x ?? width / 2, id)
+  }
+
+  /// The focus goes to the point of the media `id`: the one clicked, or the
+  /// button, may be gone.
+  async function show(span: Span | null, x: number, id: number) {
+    playing = false
+    zoom = span
+    from = x
+    await tick()
+    stop = Math.max(0, shownPoints.findIndex(({ items }) => items.some((item) => item.id === id)))
+    await tick()
+    track?.querySelectorAll<HTMLElement>('.point')[stop]?.focus({ preventScroll: true })
+    tip = null
+  }
+
   function keydown(event: KeyboardEvent) {
-    if (event.key === 'Escape' && tip !== null) {
+    if (event.key === 'Escape' && (tip !== null || view !== session)) {
       event.preventDefault()
       event.stopPropagation()
-      tip = null
+      if (tip !== null) tip = null
+      else whole()
       return
     }
     const last = shownPoints.length - 1
@@ -94,7 +146,7 @@
   }
 </script>
 
-<div class="timeline {look}" class:playing data-part="session-timeline" style:--play="{PLAY_MS}ms" style:--paper={PAPER} style:--film={filmOf('var(--main)')}>
+<div class="timeline {look}" class:playing class:zooming={from !== null} data-part="session-timeline" style:--play="{PLAY_MS}ms" style:--zoom="{ZOOM_MS}ms" style:--paper={PAPER} style:--film={filmOf('var(--main)')}>
   <div class="top" data-part="session-timeline-top">
     {#if legend.length > 1}
       <ul class="legend" data-part="session-legend">
@@ -102,6 +154,9 @@
           <li data-part="session-legend-item"><span class="swatch tone{tone}" data-part="session-legend-colour"></span>{gameLabel(game)}</li>
         {/each}
       </ul>
+    {/if}
+    {#if view !== session}
+      <button class="btn whole" data-part="session-whole" onclick={whole}><Icon name="back" size={14} />{t('sessions.whole')}</button>
     {/if}
     <span class="looks" data-part="session-look">
       <Select label={t('sessions.share.look')} value={look} options={LOOK_NAMES.map((value) => ({ value, label: t(`sessions.look.${value}`) }))} onchange={onlook} />
@@ -140,11 +195,13 @@
         data-part="session-point"
         class:shot={point.items.length === 1 && point.items[0].kind === 'screenshot'}
         class:many={point.items.length > 1}
+        class:nearer={point.items.length > 1 && zoomTo(view, point.items, width, look) !== null}
         style:left="{point.x}px"
         style:--at={point.left / 100}
+        style:--from="{(from ?? point.x) - point.x}px"
         style:--high={heightAt(point.left)}
         style:--tilt="{((point.items[0].id * 37) % 7) - 3}deg"
-        aria-label={pointLabel(point)}
+        aria-label={pointLabel(point, exact)}
         tabindex={i === tabStop ? 0 : -1}
         onmouseenter={() => (tip = i)}
         onmouseleave={() => (tip = null)}
@@ -153,7 +210,7 @@
           tip = i
         }}
         onblur={() => (tip = null)}
-        onclick={() => onpoint(point.items[0].id)}
+        onclick={() => open(point)}
       >
         {#if look !== 'skyline'}
           <span class="frame" data-part="session-frame"><Thumb item={point.items[0]} near icon={16} /></span>
@@ -166,11 +223,11 @@
         {#key tipped.items[0].id}
           <span class="picture" data-part="session-tip-picture"><Thumb item={tipped.items[0]} near /></span>
         {/key}
-        {pointLabel(tipped)}
+        {pointLabel(tipped, exact)}
       </div>
     {/if}
   </div>
-  <div class="ends" data-part="session-ends"><span>{formatTime(session.start)}</span><span>{formatTime(session.end)}</span></div>
+  <div class="ends" data-part="session-ends"><span>{formatTime(view.start, exact)}</span><span>{formatTime(view.end, exact)}</span></div>
 </div>
 
 <style>
@@ -218,8 +275,13 @@
       gap: 6px;
     }
 
-    .looks {
+    .looks,
+    .whole {
       margin-left: auto;
+    }
+
+    .whole + .looks {
+      margin-left: 0;
     }
 
     .swatch {
@@ -267,6 +329,10 @@
       padding: 0;
       border: 0;
       cursor: pointer;
+    }
+
+    .point.nearer {
+      cursor: zoom-in;
     }
 
     .point:hover,
@@ -489,6 +555,17 @@
       .playing .ties path {
         animation: appear 300ms ease calc(var(--at) * var(--play) * .8) backwards;
       }
+
+      /* Nearer: the media come apart from the point they were. */
+      .zooming .point {
+        animation: apart var(--zoom) cubic-bezier(.2, .8, .3, 1) backwards;
+      }
+
+      .zooming .ties,
+      .zooming .bar,
+      .zooming .curve {
+        animation: appear var(--zoom) ease backwards;
+      }
     }
 
     @keyframes unroll {
@@ -505,6 +582,14 @@
       from {
         opacity: 0;
         translate: 0 -10px;
+        scale: .8;
+      }
+    }
+
+    @keyframes apart {
+      from {
+        opacity: 0;
+        translate: var(--from) 0;
         scale: .8;
       }
     }

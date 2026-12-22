@@ -512,6 +512,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `session-tip-picture` | sessions/SessionTimeline (`span`) | — |
 | `session-title` | sessions/SessionHead (`h1`) | — |
 | `session-track` | sessions/SessionTimeline (`div`) | — |
+| `session-whole` | sessions/SessionTimeline (`button`) | — |
 | `sessions-list` | sessions/SessionsPage (`ul`) | — |
 | `sessions-list-item` | sessions/SessionsPage (`li`) | — |
 | `sessions-message` | sessions/SessionsPage (`p`) | — |
