@@ -33,6 +33,17 @@ pub enum Voices {
     With,
 }
 
+impl Voices {
+    /// The title of a track made with them: what reads the file later trusts
+    /// it to know whether voices are in it.
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Voices::Without => "Game",
+            Voices::With => "Mix",
+        }
+    }
+}
+
 /// Bitrate of the sound of the preview.
 const PREVIEW_BPS: u64 = 128_000;
 
@@ -97,9 +108,9 @@ pub fn recap_sound(
 }
 
 /// Writes `samples` (interleaved stereo at 48 kHz) as the M4A `out`: what the
-/// page plays with the preview.
-pub fn sound_file(samples: &[f32], out: &Path) -> Result<PathBuf, EditError> {
-    let (stream, packets) = aac_track(samples, PREVIEW_BPS)?;
+/// page plays with the preview. `voices`: those of `samples`.
+pub fn sound_file(samples: &[f32], voices: Voices, out: &Path) -> Result<PathBuf, EditError> {
+    let (stream, packets) = aac_track(samples, voices.title(), PREVIEW_BPS)?;
     let mut writer = Writer::create(out, &[stream], Container::M4a, true)?;
     Sound::new(std::slice::from_ref(&packets), 0).write_until(&mut writer, i64::MAX)?;
     writer.finish()

@@ -212,7 +212,7 @@ pub(crate) fn recap_sound_impl(
         let samples = render_sound(&parts, voices_of(voices), total_us, &GO_ON)?;
         std::fs::create_dir_all(&state.recap_dir)?;
         let path = state.recap_dir.join(format!("{}.m4a", new_token()));
-        let path = sound_file(&samples, &path)?;
+        let path = sound_file(&samples, voices_of(voices), &path)?;
         let bytes = std::fs::read(&path);
         if let Err(e) = std::fs::remove_file(&path) {
             tracing::warn!("{} not deleted: {e}", path.display());

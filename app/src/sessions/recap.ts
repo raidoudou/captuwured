@@ -22,6 +22,17 @@ const QUALITY = 0.92
 /// `recap.rs`).
 const AFTER_MS = 2000
 
+/// Runs what is given one at a time. What is no longer `wanted` when its turn
+/// comes is not run: it answers `null`.
+export function inTurn() {
+  let last: Promise<unknown> = Promise.resolve()
+  return <T>(work: () => Promise<T>, wanted: () => boolean): Promise<T | null> => {
+    const mine = last.then(() => (wanted() ? work() : null))
+    last = mine.catch(() => {})
+    return mine
+  }
+}
+
 /// Waits for the pictures of `scene` at `t`.
 export async function ready(scene: Scene, t: number): Promise<void> {
   await Promise.all(scene.shown.map((shown, i) => shown.ready?.(atOf(scene, i, t))))

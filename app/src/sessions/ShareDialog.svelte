@@ -31,7 +31,7 @@
   import { drawStill, LOOK_NAMES, LOOKS, type Look } from './looks'
   import { timing, type Scene } from './looks/story'
   import { PICTURE, proposed, readTheme, toggled, type Loaded } from './picture'
-  import { defaultStart, FORMATS, frameCount, kept, moving, ready, sendFrames, soundParts } from './recap'
+  import { defaultStart, FORMATS, frameCount, inTurn, kept, moving, ready, sendFrames, soundParts } from './recap'
 
   // « Share the evening »: the session told by one of the three looks, as an
   // image, a video or a GIF. What plays here is what is made. The file is
@@ -134,7 +134,13 @@
     return start === undefined ? null : Math.min(start, Math.max(0, (item.duration_ms ?? Infinity) - turnMs))
   }
 
-  type Extract = { key: string; frames: Promise<Blob[]> }
+  /// The app reads one clip at a time: what is no longer wanted is not asked
+  /// (an arrow held on the slider, the dialog closed, a game started).
+  const inOrder = inTurn()
+  /// `null`: not read, no longer wanted.
+  type Extract = { key: string; frames: Promise<Blob[] | null> }
+  /// Those of the file being made, wanted even if the choices change.
+  const needed = new Set<Extract>()
   /// Of the clips chosen; the one before plays until the new one is read.
   const extracts = new Map<number, Extract>()
   const players = new Map<number, ReturnType<typeof moving>>()
@@ -146,14 +152,24 @@
     const known = extracts.get(item.id)
     if (known?.key === key) return known
     const { fps, width } = FORMATS[of]
-    const extract: Extract = { key, frames: recapExtract(item.id, start, turnMs, fps, width) }
+    const length = turnMs
+    const extract: Extract = {
+      key,
+      frames: inOrder(
+        () => recapExtract(item.id, start, length, fps, width),
+        () => !gaming && (extracts.get(item.id) === extract || needed.has(extract)),
+      ),
+    }
     extracts.set(item.id, extract)
     // Asked by an effect too, which must not follow it.
     untrack(() => reading++)
     extract.frames
       .then(
         (frames) => {
-          if (extracts.get(item.id) !== extract || !frames.length) return
+          if (extracts.get(item.id) !== extract) return
+          // Read again once the game is over.
+          if (!frames) return void extracts.delete(item.id)
+          if (!frames.length) return
           players.get(item.id)?.close()
           players.set(item.id, moving(frames, fps))
           came++
@@ -178,7 +194,7 @@
   $effect(() => {
     const wanted = kind === 'image' ? [] : clips
     for (const id of [...extracts.keys()]) if (!wanted.some((item) => item.id === id)) forget(id)
-    if (kind !== 'image') for (const item of wanted) extractOf(item, kind)
+    if (kind !== 'image' && !gaming) for (const item of wanted) extractOf(item, kind)
   })
 
   $effect(() => {
@@ -272,7 +288,7 @@
 
   let hearing = $state(false)
   let audio: AudioContext | null = null
-  let track: { key: string; buffer: Promise<AudioBuffer> } | null = null
+  let track: { key: string; buffer: Promise<AudioBuffer | null> } | null = null
   let parts = $derived(soundParts(items.map((item) => ({ item, startMs: startOf(item) })), pace))
   let heard = $derived(kind === 'video' && sound && parts.length > 0)
 
@@ -284,14 +300,17 @@
     audio ??= new AudioContext()
     const out = audio
     if (track?.key !== key) {
-      const buffer = recapSound(asks, withVoices, Math.round(end * 1000)).then((bytes) => out.decodeAudioData(bytes))
+      const buffer = inOrder(
+        () => recapSound(asks, withVoices, Math.round(end * 1000)),
+        () => track?.key === key && out.state !== 'closed',
+      ).then((bytes) => bytes && out.decodeAudioData(bytes))
       track = { key, buffer }
     }
     let source: AudioBufferSourceNode | null = null
     let over = false
     track.buffer.then(
       (buffer) => {
-        if (over) return
+        if (over || !buffer) return
         source = out.createBufferSource()
         source.buffer = buffer
         source.loop = !calm
@@ -393,7 +412,11 @@
       const read = Promise.all(
         items.map(async (item) => {
           if (item.kind === 'clip') {
-            const player = moving(await extractOf(item, of).frames, fps)
+            const extract = extractOf(item, of)
+            needed.add(extract)
+            const frames = await extract.frames
+            if (!frames) throw t('error.recap.game')
+            const player = moving(frames, fps)
             own.push(player)
             return { item, ...player }
           }
@@ -405,6 +428,8 @@
       await Promise.race([read, ended])
       if (mine.cancelled) return null
       told.shown = await read
+      // The app drops the file made before.
+      made = null
       const starting = recapStart(of, frameCount(told, fps), asks, withVoices, session.start.slice(0, 10)).then((token) => {
         mine.token = token
         if (mine.cancelled) void recapCancel(token).catch(() => {})
@@ -432,6 +457,7 @@
       throw mine.event?.error ?? e
     } finally {
       for (const player of own) player.close()
+      needed.clear()
       task = null
       job = null
     }

@@ -4,7 +4,7 @@ import type { MediaItem, SessionDetail } from '../lib/types'
 import { FakeContext } from './looks/fakeCanvas'
 import { timing, type Scene } from './looks/story'
 import type { PictureTheme } from './picture'
-import { defaultStart, kept, moving, sendFrames, soundParts } from './recap'
+import { defaultStart, inTurn, kept, moving, sendFrames, soundParts } from './recap'
 
 const item = (id: number, kind: 'clip' | 'screenshot' = 'clip', duration_ms: number | null = 60_000): MediaItem =>
   ({ id, kind, taken_at: `2026-12-20 21:0${id}:00`, game: 'Hades', name: 'x', duration_ms }) as MediaItem
@@ -191,6 +191,38 @@ describe('the pictures of an extract', () => {
     m.close()
     expect(closed).toEqual([0, 2])
     expect(m.image()).toBeNull()
+  })
+})
+
+describe('what is read of the clips', () => {
+  it('is read one at a time, without what is no longer wanted', async () => {
+    const read = inTurn()
+    const begun: number[] = []
+    let free: () => void = () => {}
+    let wanted = 0
+    const ask = (n: number) => {
+      wanted = n
+      return read(() => (begun.push(n), new Promise<number>((resolve) => (free = () => resolve(n)))), () => wanted === n)
+    }
+    // An arrow held on the slider.
+    const all = [1, 2, 3, 4, 5].map(ask)
+    wanted = 1
+    await settle()
+    wanted = 5
+    expect(begun).toEqual([1])
+    free()
+    await settle()
+    expect(begun).toEqual([1, 5])
+    free()
+    expect(await Promise.all(all)).toEqual([1, null, null, null, 5])
+  })
+
+  it('goes on after one that failed', async () => {
+    const read = inTurn()
+    const failed = read(() => Promise.reject(new Error('gone')), () => true)
+    const next = read(async () => 2, () => true)
+    await expect(failed).rejects.toThrow('gone')
+    expect(await next).toBe(2)
   })
 })
 

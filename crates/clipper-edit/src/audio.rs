@@ -311,15 +311,16 @@ pub(crate) fn loudness_gain(interleaved: &[f32]) -> Result<f32, EditError> {
     Ok(10f64.powf(db / 20.0) as f32)
 }
 
-/// `interleaved` as the only AAC track of a file.
+/// `interleaved` as the only AAC track of a file, named `title`.
 pub(crate) fn aac_track(
     interleaved: &[f32],
+    title: &str,
     bitrate_bps: u64,
 ) -> Result<(StreamParams, Vec<AudioPacket>), EditError> {
     let mut encoder = AacEncoder::new(0, bitrate_bps, 0)?;
     let mut packets = whole(encoder.push(interleaved)?);
     packets.extend(whole(encoder.flush()?));
-    Ok((encoder.stream_params("Game", true), packets))
+    Ok((encoder.stream_params(title, true), packets))
 }
 
 /// What a rendering of the sound of a copy is for.

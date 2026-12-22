@@ -154,6 +154,21 @@ fn a_part_past_the_end_of_its_clip_is_silent() {
     assert!(left(&sound, 0.6, 0.4).iter().all(|&s| s == 0.0));
 }
 
+#[test]
+fn a_sound_with_the_voices_is_not_taken_for_the_game_alone_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = clip(dir.path(), "a.mp4", &TRACKS, 0.2);
+    for (voices, game) in [(Voices::With, false), (Voices::Without, true)] {
+        let sound = recap_sound(&[part(&a, 0)], voices, 1_000_000, &GO).unwrap();
+        let made = sound_file(&sound, voices, &dir.path().join(format!("{game}.m4a"))).unwrap();
+        assert_eq!(has_game_sound(&made).unwrap(), game, "{voices:?}");
+        let mut again = part(&made, 0);
+        again.start_us = 0;
+        let heard = recap_sound(&[again], Voices::Without, 1_000_000, &GO).unwrap();
+        assert_eq!(heard.iter().any(|&s| s != 0.0), game, "{voices:?}");
+    }
+}
+
 /// `count` drawn frames of `size`.
 fn frames(dir: &Path, count: usize, size: &str) -> Vec<PathBuf> {
     let out = Command::new("ffmpeg")
@@ -193,6 +208,7 @@ fn gif(frames: Vec<PathBuf>, out: &Path, max_bytes: u64) -> RecapJob {
         fps: (25, 2),
         kind: RecapKind::Gif,
         sound: None,
+        voices: Voices::Without,
         max_bytes,
         out: out.to_owned(),
     }
@@ -291,6 +307,7 @@ fn frames_and_sound_become_a_video() {
             bitrate_bps: 8_000_000,
         },
         sound: Some(tone),
+        voices: Voices::With,
         max_bytes: 20 << 20,
         out: out.clone(),
     };
@@ -308,6 +325,8 @@ fn frames_and_sound_become_a_video() {
         (1280, 720)
     );
     assert_eq!(pictures(&out), 60);
+    // Its voices are not taken for the sound of a game later.
+    assert!(!has_game_sound(&out).unwrap());
     for stream in &probe.streams {
         assert!(
             (stream.duration_s - 2.0).abs() < 0.025,
@@ -336,7 +355,10 @@ fn frames_and_sound_become_a_video() {
 fn a_sound_becomes_a_file_a_page_can_play() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("sound.m4a");
-    assert_eq!(sound_file(&vec![0.1; 2 * RATE], &out).unwrap(), out);
+    assert_eq!(
+        sound_file(&vec![0.1; 2 * RATE], Voices::Without, &out).unwrap(),
+        out
+    );
     let probe = ffprobe(&out);
     assert_eq!(probe.streams.len(), 1);
     assert_eq!(probe.streams[0].codec_name, "aac");

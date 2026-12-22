@@ -6,7 +6,7 @@
   import { t } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
   import type { Config, SessionDetail, SessionLook } from '../lib/types'
-  import { countsText, dayText, playedText, timesText } from './sessions'
+  import { countsText, dayText, playedText, sameEvening, timesText } from './sessions'
   import SessionTimeline from './SessionTimeline.svelte'
   import ShareDialog from './ShareDialog.svelte'
 
@@ -26,6 +26,13 @@
   /// « Share the evening » is open.
   let sharing = $state(false)
   let shareButton = $state<HTMLButtonElement>()
+  /// Another evening is opened (from a notification) while it is: what was
+  /// chosen there, the voices first, is not for this one.
+  let before = (() => session)()
+  $effect(() => {
+    if (!sameEvening(before, session)) sharing = false
+    before = session
+  })
 
   /// The look of the sessions, and whether their video has sound.
   type Told = Pick<Config['sessions'], 'look' | 'recap_sound'>

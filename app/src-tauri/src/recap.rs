@@ -321,6 +321,7 @@ pub(crate) fn finish(
             let job = RecapJob {
                 frames: (0..frames).map(|index| frame_path(&dir, index)).collect(),
                 fps: kind.fps(),
+                voices,
                 kind: match kind {
                     FileKind::Video => RecapKind::Video {
                         bitrate_bps: VIDEO_BPS,

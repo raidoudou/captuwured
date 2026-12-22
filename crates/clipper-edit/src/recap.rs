@@ -16,6 +16,7 @@ use crate::encode::AmfSoftEncoder;
 use crate::export::cancelled;
 use crate::filters::even;
 use crate::image::{Encoded, ImageFormat, encode_yuv};
+use crate::recap_audio::Voices;
 use crate::source::invalid;
 use crate::video::{DrawnAs, Filter, Reader, encode_drawn};
 
@@ -166,6 +167,8 @@ pub struct RecapJob {
     pub kind: RecapKind,
     /// [`crate::recap_sound`]; not in a GIF.
     pub sound: Option<Vec<f32>>,
+    /// Those of `sound`.
+    pub voices: Voices,
     /// The file is made again lighter while it is larger; the last try is
     /// kept.
     pub max_bytes: u64,
@@ -201,7 +204,9 @@ pub fn encode_recap(
         .first()
         .ok_or_else(|| invalid("no drawn frame"))?;
     let sound = match (&job.sound, job.kind) {
-        (Some(samples), RecapKind::Video { .. }) => Some(aac_track(samples, SOUND_BPS)?),
+        (Some(samples), RecapKind::Video { .. }) => {
+            Some(aac_track(samples, job.voices.title(), SOUND_BPS)?)
+        }
         _ => None,
     };
     let (width, height) =
