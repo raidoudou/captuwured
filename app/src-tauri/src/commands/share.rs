@@ -52,7 +52,7 @@ fn read_failed() -> String {
 fn not_cleared() -> String {
     tr("error.share.not_cleared", &[])
 }
-fn not_saved() -> String {
+pub(crate) fn not_saved() -> String {
     tr("error.share.not_saved", &[])
 }
 fn not_imported() -> String {
@@ -510,7 +510,7 @@ fn saved_uploader(state: &AppState, name: &str) -> Option<Uploader> {
     })
 }
 
-fn config_of(state: &AppState) -> Result<Config, String> {
+pub(crate) fn config_of(state: &AppState) -> Result<Config, String> {
     lock(&state.config).clone().map_err(|_| config_unreadable())
 }
 

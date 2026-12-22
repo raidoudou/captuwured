@@ -225,7 +225,7 @@ fn media(state: &AppState, id: i64) -> Result<MediaItem, String> {
 }
 
 /// The clip `id` of the index; a screenshot is refused.
-fn clip(state: &AppState, id: i64) -> Result<MediaItem, String> {
+pub(crate) fn clip(state: &AppState, id: i64) -> Result<MediaItem, String> {
     let item = media(state, id)?;
     if item.kind != MediaKind::Clip {
         return Err(only_clips());

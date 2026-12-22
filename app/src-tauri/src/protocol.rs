@@ -33,9 +33,9 @@ pub const SCHEME: &str = "thumb";
 /// Threads that serve the thumbnails.
 const WORKERS: usize = 2;
 
-/// Width of `/picture/`: the widest frame of the picture of a session is
-/// about as wide (`AREA` of `picture.ts`).
-const PICTURE_WIDTH: u32 = 960;
+/// Width of `/picture/`: a look may fill the picture of a session with one
+/// media (`PICTURE` of `picture.ts`).
+const PICTURE_WIDTH: u32 = 1600;
 
 /// Requests waiting for a thread, at most.
 const QUEUE: usize = 512;

@@ -429,11 +429,25 @@ pub struct SessionsConfig {
     pub play_time: bool,
     /// Announce the session a little after the game, when it holds media.
     pub notify: bool,
+    /// How its timeline is drawn, and what is made of it to share.
+    pub look: SessionLook,
+    /// Whether the video of a session has the sound of its clips.
+    pub recap_sound: bool,
+}
+
+/// How a session is told (`app/src/sessions/looks`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionLook {
+    #[default]
+    Film,
+    Skyline,
+    Polaroids,
 }
 
 impl Default for SessionsConfig {
     fn default() -> Self {
-        SessionsConfig { play_time: true, notify: true }
+        SessionsConfig { play_time: true, notify: true, look: SessionLook::Film, recap_sound: true }
     }
 }
 
@@ -1111,16 +1125,31 @@ mod tests {
     fn the_sessions_settings_are_on_by_default() {
         let (_temp, paths) = temp_paths();
         let config = load_config(&paths).unwrap();
-        assert_eq!(config.sessions, SessionsConfig { play_time: true, notify: true });
+        assert_eq!(
+            config.sessions,
+            SessionsConfig { play_time: true, notify: true, look: SessionLook::Film, recap_sound: true }
+        );
         // A file of an earlier version, then one that sets a key.
         write_config(&paths, "[ui]\nonboarded = true\n");
         assert_eq!(load_config(&paths).unwrap().sessions, SessionsConfig::default());
         write_config(&paths, "[sessions]\nplay_time = false\n");
         let mut config = load_config(&paths).unwrap();
-        assert_eq!(config.sessions, SessionsConfig { play_time: false, notify: true });
+        assert_eq!(config.sessions, SessionsConfig { play_time: false, ..SessionsConfig::default() });
         config.sessions.notify = false;
+        config.sessions.look = SessionLook::Polaroids;
+        config.sessions.recap_sound = false;
         edit::save_config(&paths, &config).unwrap();
         assert_eq!(load_config(&paths).unwrap(), config);
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(text.contains("look = \"polaroids\"\nrecap_sound = false\n"), "{text}");
+    }
+
+    #[test]
+    fn an_unknown_look_of_the_sessions_is_refused_with_its_line() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[sessions]\nlook = \"cinema\"\n");
+        let error = load_config(&paths).unwrap_err().to_string();
+        assert!(error.contains("line 2") && error.contains("cinema"), "{error}");
     }
 
     #[test]

@@ -38,8 +38,10 @@
       "clipboard": false
     },
     "sessions": {
+      "look": "film",
       "notify": true,
-      "play_time": true
+      "play_time": true,
+      "recap_sound": true
     },
     "share": {
       "default_destination": "fireshare",

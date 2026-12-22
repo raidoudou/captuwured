@@ -177,6 +177,9 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| titled(&i18n::tr("fatal.editor_folder", &[]), e))?;
     // What an editor that was not closed (crash, power cut) left behind.
     editor::clean_leftovers(&editor_dir);
+    // The evenings made to be shared: kept until now for a paste to come.
+    let recap_dir = editor_dir.with_file_name("recap");
+    editor::clean_leftovers(&recap_dir);
     let shares_dir = shares::default_shares_dir()
         .map_err(|e| titled(&i18n::tr("fatal.shares_folder", &[]), e))?;
     // Only what can be read again: a temporary folder will do.
@@ -194,6 +197,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         saving: Default::default(),
         editor: Default::default(),
         editor_dir,
+        recap_dir,
         exports: Default::default(),
         shares: shares::ShareQueue::new(shares_dir),
         library_select: Default::default(),
@@ -389,6 +393,10 @@ pub fn run() {
             commands::sessions::session_pending,
             commands::sessions::session_picture_copy,
             commands::sessions::session_picture_save,
+            commands::recap::session_recap_set,
+            commands::recap::recap_extract,
+            commands::recap::recap_sound,
+            commands::recap::recap_voices,
             commands::library::library_set_cover,
             commands::library::library_clear_cover,
             commands::library::library_reveal,

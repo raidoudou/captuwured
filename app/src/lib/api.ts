@@ -12,6 +12,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 
 // `i18n.svelte` imports this module too: `t` is only called inside
 // functions, never while the modules load.
+import { framesOf } from './frames'
 import { t } from './i18n.svelte'
 
 import type {
@@ -23,6 +24,7 @@ import type {
   InstalledView,
   StoreView,
   ThemeChoice,
+  SoundAsk,
   StyleChoice,
   StyleCssView,
   ThemeTokensView,
@@ -66,6 +68,7 @@ import type {
   ProxyProgress,
   RunningProgram,
   SessionDetail,
+  SessionLook,
   SessionSelect,
   SessionSummary,
   SecretKey,
@@ -255,6 +258,17 @@ export const sessionPictureCopy = (png: Uint8Array) => call<void>('session_pictu
 /// proposed. Resolves to its path, `null` when cancelled.
 export const sessionPictureSave = (png: Uint8Array, day: string) =>
   call<string | null>('session_picture_save', png, { 'session-day': day })
+/// Keeps the look of the sessions and whether their video has sound.
+export const sessionRecapSet = (look: SessionLook, sound: boolean) => call<void>('session_recap_set', { look, sound })
+/// The frames of an extract of a clip (JPEG), `startMs` `null`: where it
+/// starts by default.
+export const recapExtract = async (id: number, startMs: number | null, lengthMs: number, fps: [number, number], width: number) =>
+  framesOf(await call<ArrayBuffer>('recap_extract', { id, startMs, lengthMs, fps, width }))
+/// The sound of an evening (M4A), for its preview.
+export const recapSound = (parts: SoundAsk[], voices: boolean, totalMs: number) =>
+  call<ArrayBuffer>('recap_sound', { parts, voices, totalMs })
+/// The clips of `ids` without a Game track: silent without the voices.
+export const recapVoices = (ids: number[]) => call<number[]>('recap_voices', { ids })
 /// Erases the time played recorded so far (the media stay).
 export const playsErase = () => call<void>('plays_erase')
 export const libraryRename = (id: number, name: string) => call<MediaItem>('library_rename', { id, name })

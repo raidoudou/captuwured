@@ -10,6 +10,7 @@ import enCatalog from '../../locales/en.json'
 import frCatalog from '../../locales/fr.json'
 import { keptMs, keptRanges, pieces, speedOf } from '../editor/edit'
 import { isNeutral } from '../editor/look'
+import { packed } from './frames'
 import type { Backend, InvokeArgs, Unlisten } from './api'
 import addonFilePreviewFixture from './fixtures/addon_file_preview.json'
 import addonsInstalledFixture from './fixtures/addons_installed.json'
@@ -73,6 +74,7 @@ import type {
   ProfilesView,
   RunningProgram,
   SessionDetail,
+  SessionLook,
   SessionSummary,
   SettingsView,
   ShareConfig,
@@ -83,6 +85,7 @@ import type {
   ShareSettingsView,
   ShareStage,
   ShareStartResult,
+  SoundAsk,
   ShownToast,
   Style,
   SxcuPreview,
@@ -790,6 +793,20 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   session_show: () => undefined,
   session_pending: () => null,
+  session_recap_set: (args) => {
+    if (!settings.config) return
+    settings.config.sessions = { ...settings.config.sessions, look: args.look as SessionLook, recap_sound: args.sound === true }
+    emit('config-changed', settings.config)
+  },
+  recap_extract: async (args): Promise<ArrayBuffer> => {
+    const clip = media.find((item) => item.id === args.id)
+    if (!clip) throw 'This media is no longer in the library'
+    const [num, den] = args.fps as [number, number]
+    const count = Math.ceil((Number(args.lengthMs) * num) / den / 1000)
+    return packed(await Promise.all(Array.from({ length: count }, (_, i) => mockFrame(clip, i / count, Number(args.width)))))
+  },
+  recap_sound: (args): ArrayBuffer => mockSound(args.parts as SoundAsk[], Number(args.totalMs)),
+  recap_voices: (args): number[] => (args.ids as number[]).filter((id) => id % 3 === 0),
   session_picture_copy: () => undefined,
   session_picture_save: () => 'C:\\Users\\Example\\Pictures\\Session 2026-12-11.png',
   plays_erase: () => {
@@ -1891,6 +1908,49 @@ function mockThumbUrl(item: MediaItem): string {
     `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270">` +
     `<rect width="480" height="270" fill="hsl(${hue} 40% ${light}%)"/></svg>`
   return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+
+/// A frame of an extract, `done` of it gone (0 to 1): a light that crosses the
+/// colour of the clip.
+async function mockFrame(clip: MediaItem, done: number, width: number): Promise<Uint8Array> {
+  const canvas = new OffscreenCanvas(width, Math.round((width * 9) / 32) * 2)
+  const g = canvas.getContext('2d')!
+  const hue = (GAMES.indexOf(clip.game) * 67 + 200) % 360
+  g.fillStyle = `hsl(${hue} 40% ${30 + (clip.id % 5) * 6}%)`
+  g.fillRect(0, 0, canvas.width, canvas.height)
+  g.fillStyle = `hsl(${hue} 60% 75%)`
+  g.beginPath()
+  g.arc(canvas.width * done, canvas.height * (0.5 + 0.3 * Math.sin(done * 9)), canvas.height / 8, 0, 7)
+  g.fill()
+  const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.9 })
+  return new Uint8Array(await blob.arrayBuffer())
+}
+
+/// A quiet note per part, as a WAV (mono, 8 kHz).
+function mockSound(parts: SoundAsk[], totalMs: number): ArrayBuffer {
+  const rate = 8000
+  const samples = Math.floor((totalMs * rate) / 1000)
+  const view = new DataView(new ArrayBuffer(44 + samples * 2))
+  const word = (at: number, text: string) => [...text].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
+  word(0, 'RIFF')
+  view.setUint32(4, 36 + samples * 2, true)
+  word(8, 'WAVEfmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, rate, true)
+  view.setUint32(28, rate * 2, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  word(36, 'data')
+  view.setUint32(40, samples * 2, true)
+  for (const [i, part] of parts.entries()) {
+    for (let n = 0; n < (part.length_ms * rate) / 1000; n++) {
+      const at = Math.floor((part.at_ms * rate) / 1000) + n
+      if (at < samples) view.setInt16(44 + at * 2, 2000 * Math.sin((2 * Math.PI * (220 + 55 * i) * n) / rate), true)
+    }
+  }
+  return view.buffer as ArrayBuffer
 }
 
 export const mockBackend: Backend = {

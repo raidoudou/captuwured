@@ -70,6 +70,8 @@ onboarded = false        # the welcome screens were seen (false: shown when the 
 [sessions]
 play_time = true         # keep when games run (on this PC only)
 notify = true            # announce the session 2 minutes after the game
+look = "film"            # film, skyline, polaroids: the timeline, and what is made of it to share
+recap_sound = true       # the sound of the clips in the video of a session
 
 # Add-ons (Add-ons in the app). The installed ones are in the add-ons folder
 # next to this file.

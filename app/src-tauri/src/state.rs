@@ -76,6 +76,9 @@ pub struct AppState {
     /// Where the editing sessions keep their temporary files, one folder
     /// each (`%LOCALAPPDATA%\Captuwured\editor`).
     pub editor_dir: PathBuf,
+    /// Where the evenings to share are made
+    /// (`%LOCALAPPDATA%\Captuwured\recap`).
+    pub recap_dir: PathBuf,
     /// The exports of the editor and the share copies that run or wait:
     /// see [`crate::exports`].
     pub exports: ExportJobs,
@@ -268,6 +271,7 @@ impl AppState {
             saving: Mutex::default(),
             editor: Mutex::default(),
             editor_dir: dir.join("editor"),
+            recap_dir: dir.join("recap"),
             exports: ExportJobs::default(),
             shares: ShareQueue::new(dir.join("shares")),
             library_select: Mutex::default(),
@@ -294,6 +298,7 @@ mod tests {
             host: EngineHost::default(),
             library: Mutex::new(library),
             editor_dir: thumbs.with_file_name("editor"),
+            recap_dir: thumbs.with_file_name("recap"),
             shares: ShareQueue::new(thumbs.with_file_name("shares")),
             thumbs: Thumbnailer::new(thumbs),
             moving: Arc::default(),

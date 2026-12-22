@@ -155,6 +155,18 @@ export interface SessionGame {
   icon: ExeIcon | null
 }
 
+/// `SessionLook`: how a session is told.
+export type SessionLook = 'film' | 'skyline' | 'polaroids'
+
+/// `SoundAsk`: a clip in the sound of an evening, `length_ms` of it from
+/// `start_ms` (`null`: where its extract starts by default), at `at_ms`.
+export interface SoundAsk {
+  id: number
+  start_ms: number | null
+  length_ms: number
+  at_ms: number
+}
+
 /// `SessionSummary`: an evening of play in the list of the page Sessions.
 /// Times are local, `YYYY-MM-DD HH:MM:SS`.
 export interface SessionSummary {
@@ -343,8 +355,9 @@ export interface Config {
   /// window opens on them).
   ui: { theme: Theme; style: Style; language: string; onboarded: boolean }
   /// `play_time`: keep when games run; `notify`: announce the session
-  /// after the game.
-  sessions: { play_time: boolean; notify: boolean }
+  /// after the game; `look`: how a session is told; `recap_sound`: whether
+  /// its video has the sound of the clips.
+  sessions: { play_time: boolean; notify: boolean; look: SessionLook; recap_sound: boolean }
   /// `[addons]`: `catalogue` (a local folder read instead of the store) and
   /// `last_check` (`YYYY-MM-DD`) only when set.
   addons: { check_updates: boolean; catalogue?: string; last_check?: string }

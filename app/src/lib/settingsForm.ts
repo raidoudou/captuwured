@@ -200,7 +200,7 @@ export function fromForm(form: SettingsForm, base: Config): Config {
     hotkeys: { ...form.hotkeys },
     screenshots: { ...base.screenshots, clipboard: form.clipboard },
     detection: { ...base.detection, exclude: [...form.exclude] },
-    sessions: { play_time: form.playTime, notify: form.sessionNotify },
+    sessions: { ...base.sessions, play_time: form.playTime, notify: form.sessionNotify },
     ui: { ...base.ui, theme: form.theme, style: form.style, language: form.language },
     addons: { ...base.addons, check_updates: form.checkUpdates },
   }
