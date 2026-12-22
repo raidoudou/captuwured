@@ -76,6 +76,24 @@ afterEach(() => {
   speak('en')
 })
 
+describe('the end of the film', () => {
+  it('writes its words once the picture has left them room', () => {
+    for (const pace of ['video', 'gif'] as const) {
+      const s = scene({ pace })
+      let said = 0
+      for (let t = end(s) - timing(6, pace).outro; t <= end(s); t += 0.02) {
+        const { drawn } = painted('film', s, t)
+        const pictures = drawn.filter((d) => d.op === 'drawImage' && (d.args[6] as number) < 400)
+        const right = Math.max(...pictures.map((d) => (d.args[5] as number) + (d.args[7] as number)))
+        const words = drawn.filter((d) => d.op === 'fillText' && d.alpha > 0 && (d.args[1] as number) > 600 && (d.args[2] as number) < 400)
+        said += words.length
+        for (const word of words) expect(word.args[1] as number).toBeGreaterThan(right)
+      }
+      expect(said).toBeGreaterThan(0)
+    }
+  })
+})
+
 describe('the timing', () => {
   it('follows the number of media', () => {
     expect(timing(1, 'video').length).toBeCloseTo(5.7)

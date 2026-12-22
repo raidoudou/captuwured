@@ -63,6 +63,15 @@ pub(crate) fn invalid() -> String {
     tr("error.recap.invalid", &[])
 }
 
+/// The clip `id`, its file still there.
+fn present(state: &AppState, id: i64) -> Result<MediaItem, String> {
+    let clip = clip(state, id)?;
+    if !clip.path.is_file() {
+        return Err(tr("error.recap.missing", &[]));
+    }
+    Ok(clip)
+}
+
 /// Where the extract of `clip` starts by default. The index does not know
 /// the length of every clip.
 fn start_of(clip: &MediaItem, length_ms: u64) -> Result<u64, EditError> {
@@ -127,7 +136,7 @@ pub(crate) fn recap_extract_impl(
     {
         return Err(invalid());
     }
-    let clip = clip(state, id)?;
+    let clip = present(state, id)?;
     let frames = read(&tr("error.recap.extract", &[]), || {
         let start_ms = match start_ms {
             Some(start_ms) => start_ms,
@@ -162,7 +171,7 @@ pub(crate) fn sound_parts(
     }
     asks.iter()
         .map(|ask| {
-            let clip = clip(state, ask.id)?;
+            let clip = present(state, ask.id)?;
             let start_ms = match ask.start_ms {
                 Some(start_ms) => start_ms,
                 None => start_of(&clip, ask.length_ms)
@@ -489,17 +498,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_clip_whose_file_is_gone_is_an_error_with_a_title() {
+    fn a_clip_whose_file_is_gone_is_told_without_its_path() {
         let temp = tempfile::tempdir().unwrap();
         let (state, [clip, ..]) = library(temp.path());
         std::fs::remove_file(temp.path().join("lib").join("Game").join("a.mp4")).unwrap();
         let extract = recap_extract_impl(&state, clip, Some(0), 200, (30, 1), 160).unwrap_err();
-        assert!(
-            extract.starts_with(&tr("error.recap.extract", &[])),
-            "{extract}"
-        );
+        assert_eq!(extract, tr("error.recap.missing", &[]));
         let sound = recap_sound_impl(&state, &[ask(clip, 0)], false, 1_000).unwrap_err();
-        assert!(sound.starts_with(&tr("error.recap.sound", &[])), "{sound}");
+        assert_eq!(sound, tr("error.recap.missing", &[]));
         // It does not hide the voices of the others.
         assert_eq!(recap_voices_impl(&state, &[clip]), vec![clip]);
     }

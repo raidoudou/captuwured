@@ -398,7 +398,7 @@
             return { item, ...player }
           }
           const still = await load(item)
-          if (!still) throw t('sessions.share.missing')
+          if (!still) throw t('error.recap.missing')
           return { item, image: () => still }
         }),
       )
@@ -457,7 +457,7 @@
 
   async function still(): Promise<Uint8Array> {
     const loaded = await Promise.all(items.map(load))
-    if (loaded.includes(null)) throw t('sessions.share.missing')
+    if (loaded.includes(null)) throw t('error.recap.missing')
     return drawStill(look, { ...scene, theme: readTheme(), shown: stillsOf(items) })
   }
 

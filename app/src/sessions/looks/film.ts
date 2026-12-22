@@ -49,8 +49,10 @@ export function paint(g: Context, scene: Scene, t: number): void {
       write(g, scene, timesText(session), WIDE / 2, 254, { size: 26, colour: theme.muted, align: 'center' })
       g.globalAlpha = 1
     }
-    if (end > 0) {
-      g.globalAlpha = end
+    // Not before the picture has left them their room.
+    const told = clamp((end - 0.9) / (1 - 0.9))
+    if (told > 0) {
+      g.globalAlpha = told
       const x = mix(690, 640, end)
       const width = 952 - 640
       g.font = `700 40px ${theme.display}`
@@ -61,7 +63,7 @@ export function paint(g: Context, scene: Scene, t: number): void {
       }
       write(g, scene, timesText(session), x, y - 10, { size: 18, colour: theme.muted, width })
       y += 40
-      numbers(session, end).forEach((text, i) => {
+      numbers(session, told).forEach((text, i) => {
         write(g, scene, text, x, y, { size: i ? 24 : 28, colour: i ? theme.text : theme.tones[0], weight: 700, width })
         y += 36
       })
