@@ -21,6 +21,7 @@ mod mux;
 mod opus;
 mod plan;
 mod presets;
+mod recap;
 mod share;
 mod source;
 mod video;
@@ -57,6 +58,7 @@ pub use presets::{
     DISCORD_SIZE_MB, MAX_PRESET_BYTES, Preset, PresetAudio, PresetCodec, PresetError, builtin_preset,
     builtin_presets, import_preset, load_presets, parse_preset,
 };
+pub use recap::{Extract, default_start_ms, extract_frames};
 pub use share::{ShareAudio, ShareCopy, ShareRefusal, fits_as_is, share_plan};
 pub use source::{analyze, extract_track, filmstrip, waveform};
 pub use video::make_proxy;

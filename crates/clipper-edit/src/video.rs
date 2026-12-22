@@ -88,7 +88,7 @@ fn graph_spec(filter: &str) -> String {
 }
 
 /// The pictures of a clip, decoded in display order.
-struct Reader {
+pub(crate) struct Reader {
     input: Input,
     video: VideoStream,
     decoder: ff::decoder::Video,
@@ -98,7 +98,7 @@ struct Reader {
 }
 
 impl Reader {
-    fn open(path: &Path) -> Result<Reader, EditError> {
+    pub(crate) fn open(path: &Path) -> Result<Reader, EditError> {
         let mut input = open(path)?;
         let video = video_stream(&input)?;
         let mut context = codec::Context::from_parameters(video.parameters.clone())
@@ -122,7 +122,7 @@ impl Reader {
     }
 
     /// Moves the reading to the keyframe at `at_us`, or the one before.
-    fn seek(&mut self, at_us: i64) -> Result<(), EditError> {
+    pub(crate) fn seek(&mut self, at_us: i64) -> Result<(), EditError> {
         let stream =
             c_int::try_from(self.video.index).map_err(|_| invalid("stream index out of range"))?;
         let timestamp = seek_timestamp(at_us, self.video.time_base);
@@ -148,7 +148,7 @@ impl Reader {
     /// decoder refuses (damaged) is skipped, and so is a picture without a
     /// timestamp. Once the file is read to its end, an error of the decoder
     /// is returned: the pictures it still held are not silently left out.
-    fn read(&mut self, picture: &mut frame::Video) -> Result<Option<i64>, EditError> {
+    pub(crate) fn read(&mut self, picture: &mut frame::Video) -> Result<Option<i64>, EditError> {
         loop {
             match self.decoder.receive_frame(picture) {
                 Ok(()) => {

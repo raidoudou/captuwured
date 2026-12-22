@@ -152,7 +152,7 @@ pub(crate) fn encode_picture(
 }
 
 /// Encodes in `format` the 4:2:0 `picture` ([`yuv420_of`]) of its range.
-fn encode_yuv(mut picture: frame::Video, format: ImageFormat) -> Result<Encoded, EditError> {
+pub(crate) fn encode_yuv(mut picture: frame::Video, format: ImageFormat) -> Result<Encoded, EditError> {
     let (name, what) = match format {
         ImageFormat::Jpeg => ("mjpeg", "cannot encode the JPEG"),
         ImageFormat::Webp => ("libwebp", "cannot encode the WebP"),
