@@ -288,6 +288,9 @@ export const recapSave = (token: string) => call<string | null>('recap_save', { 
 /// Erases the time played recorded so far (the media stay).
 export const playsErase = () => call<void>('plays_erase')
 export const libraryRename = (id: number, name: string) => call<MediaItem>('library_rename', { id, name })
+/// Puts `ids` in the favourites, or takes them out (`on` false): those found,
+/// as they are now (also told by `library-changed`).
+export const librarySetFavourite = (ids: number[], on: boolean) => call<MediaItem[]>('library_set_favourite', { ids, on })
 /// To the recycle bin, never deleted for good.
 export const libraryDelete = (ids: number[]) => call<DeleteResult>('library_delete', { ids })
 /// « Attribuer à un jeu » (moved to its folder; see `AssignResult`).

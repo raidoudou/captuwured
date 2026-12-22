@@ -31,6 +31,7 @@
     onfold,
     onpick,
     ontoggle,
+    onfavourite,
     onopen,
     onmenu,
     onkey,
@@ -53,6 +54,7 @@
     onfold: (game: string) => void
     onpick: (item: MediaItem, event: MouseEvent) => void
     ontoggle: (item: MediaItem) => void
+    onfavourite: (item: MediaItem) => void
     onopen: (item: MediaItem) => void
     onmenu: (item: MediaItem, x: number, y: number) => void
     onkey: (item: MediaItem, event: KeyboardEvent) => void
@@ -147,7 +149,7 @@
           <span class="head opt" data-part="media-column">{column.label}</span>
         {/if}
       {/each}
-      <span></span>
+      <span></span><span></span>
     </div>
   {/if}
   {#each groups as group (group.game)}
@@ -178,6 +180,7 @@
                 tabbable={item.id === tabStop}
                 onpick={(event) => onpick(item, event)}
                 ontoggle={() => ontoggle(item)}
+                onfavourite={() => onfavourite(item)}
                 onopen={() => onopen(item)}
                 onmenu={(x, y) => onmenu(item, x, y)}
                 onkey={(event) => onkey(item, event)}
@@ -195,6 +198,7 @@
                 tabbable={item.id === tabStop}
                 onpick={(event) => onpick(item, event)}
                 ontoggle={() => ontoggle(item)}
+                onfavourite={() => onfavourite(item)}
                 onopen={() => onopen(item)}
                 onmenu={(x, y) => onmenu(item, x, y)}
                 onkey={(event) => onkey(item, event)}
@@ -292,13 +296,13 @@
     .heads,
     .rows {
       --details-columns: 28px 48px minmax(160px, 1fr) minmax(0, 150px) minmax(0, 64px) minmax(0, 92px) minmax(0, 80px)
-        minmax(0, 96px) 36px;
+        minmax(0, 96px) 28px 36px;
     }
 
     @container (max-width: 760px) {
       .heads,
       .rows {
-        --details-columns: 28px 48px minmax(100px, 1fr) minmax(0, 140px) minmax(0, 56px) minmax(0, 72px) 36px;
+        --details-columns: 28px 48px minmax(100px, 1fr) minmax(0, 140px) minmax(0, 56px) minmax(0, 72px) 28px 36px;
       }
 
       .heads .opt,

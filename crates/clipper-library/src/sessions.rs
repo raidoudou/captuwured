@@ -303,6 +303,7 @@ mod tests {
             upload_status: UploadStatus::None,
             share_url: None,
             mtime_ms: id,
+            favourite: false,
         }
     }
 

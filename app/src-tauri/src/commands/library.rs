@@ -222,6 +222,30 @@ pub(crate) fn library_rename_impl(
         })
 }
 
+/// Puts the media `ids` in the favourites, or takes them out: those found,
+/// as indexed now, also sent to the windows as updated.
+pub(crate) fn library_set_favourite_impl(
+    state: &AppState,
+    events: &dyn Events,
+    ids: &[i64],
+    on: bool,
+) -> Result<Vec<MediaItem>, String> {
+    let updated = state
+        .with_library(|library| library.set_favourite(ids, on))?
+        .map_err(|e| titled(&tr("error.library.favourite", &[]), e))?;
+    if !updated.is_empty() {
+        let change = LibraryChange {
+            added: Vec::new(),
+            updated: updated.clone(),
+            removed: Vec::new(),
+            reset: false,
+            root_missing: None,
+        };
+        send(events, LIBRARY_CHANGED, &change);
+    }
+    Ok(updated)
+}
+
 /// Sends the files of `ids` to the recycle bin (never deleted for good):
 /// those that went leave the index and their thumbnails are deleted; the
 /// others stay, listed with the reason. The library lock is not held while
@@ -535,6 +559,18 @@ pub async fn library_clear_cover(app: AppHandle, game: String) -> Result<(), Str
 pub async fn library_rename(app: AppHandle, id: i64, name: String) -> Result<MediaItem, String> {
     blocking(app, move |app| {
         library_rename_impl(&app.state::<AppState>(), id, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn library_set_favourite(
+    app: AppHandle,
+    ids: Vec<i64>,
+    on: bool,
+) -> Result<Vec<MediaItem>, String> {
+    blocking(app, move |app| {
+        library_set_favourite_impl(&app.state::<AppState>(), app, &ids, on)
     })
     .await
 }
@@ -1131,6 +1167,30 @@ mod tests {
         assert_eq!(taken, "Ce nom est déjà pris : b.png");
         let gone = library_rename_impl(&state, 999, "x").unwrap_err();
         assert_eq!(gone, "Ce média n'est plus dans la bibliothèque");
+    }
+
+    #[test]
+    fn favourites_are_set_and_told_to_the_windows() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        write_png(&root.join("Bureau").join("a.png"));
+        write_png(&root.join("Bureau").join("b.png"));
+        let state = state_with_library(temp.path(), &root);
+        let a = indexed(&state).remove(0);
+        let events = Recorder::default();
+
+        let set = library_set_favourite_impl(&state, &events, &[a.id, 999], true).unwrap();
+        assert_eq!(set.len(), 1);
+        assert!(set[0].favourite);
+        assert_eq!(events.names(), [LIBRARY_CHANGED]);
+        let change = &events.payloads(LIBRARY_CHANGED)[0];
+        assert_eq!(change["updated"][0]["favourite"], true);
+        assert_eq!(change["reset"], false);
+        let query = LibraryQuery {
+            favourites: true,
+            ..LibraryQuery::default()
+        };
+        assert_eq!(library_list_impl(&state, &query).unwrap(), set);
     }
 
     #[test]

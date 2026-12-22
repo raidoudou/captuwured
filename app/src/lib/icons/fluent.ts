@@ -44,6 +44,12 @@ export const FLUENT = {
     },
     c: { hue: 'blue', hue2: 'sky', m: '<rect class="p" x="2" y="2" width="7" height="7" rx="2"/><rect class="s" x="11" y="2" width="7" height="7" rx="2"/><rect class="s" x="2" y="11" width="7" height="7" rx="2"/><rect class="p" x="11" y="11" width="7" height="7" rx="2"/>' },
   },
+  // Five-pointed star (favourites).
+  star: {
+    r: '<path d="M10 2.7L12.2 7.57L17.51 8.16L13.57 11.76L14.64 16.99L10 14.35L5.36 16.99L6.43 11.76L2.49 8.16L7.8 7.57z"/>',
+    f: { solid: '<path d="M10 2.7L12.2 7.57L17.51 8.16L13.57 11.76L14.64 16.99L10 14.35L5.36 16.99L6.43 11.76L2.49 8.16L7.8 7.57z"/>' },
+    c: { hue: 'yellow', hue2: 'orange', m: '<path class="p" d="M10 2.7L12.2 7.57L17.51 8.16L13.57 11.76L14.64 16.99L10 14.35L5.36 16.99L6.43 11.76L2.49 8.16L7.8 7.57z"/>' },
+  },
   // Scissors over a dashed cut line.
   scissors: {
     r: '<circle cx="5" cy="4.75" r="2"/><circle cx="5" cy="10.75" r="2"/><path d="M6.8 5.7 17 11.2M6.8 9.8 17 4.3M2.5 16h2.5M8.75 16h2.5M14.5 16h3"/>',

@@ -17,6 +17,7 @@
     libraryRescan,
     libraryReveal,
     libraryRevealPath,
+    librarySetFavourite,
     onConfigChanged,
     onEngineStatus,
     onLibraryChanged,
@@ -69,7 +70,7 @@
     ShareBatch,
     ShareItem,
   } from '../lib/types'
-  import { actionsFor, editShortcut, editTarget, type Action } from './actions'
+  import { actionsFor, editShortcut, editTarget, favouriteAsk, favouriteShortcut, type Action } from './actions'
   import ConfirmDelete from './ConfirmDelete.svelte'
   import ConfirmPublic from './ConfirmPublic.svelte'
   import SharesPanel from './SharesPanel.svelte'
@@ -158,13 +159,14 @@
   } = $props()
 
   /// « Bibliothèque » in the column: the whole library again, without the
-  /// filters Jeu, Type and Date (the search and the sort stay).
+  /// filters Jeu, Type, Date and Favoris (the search and the sort stay).
   export function resetFilters() {
     filters.game = null
     filters.kind = null
     filters.date = 'all'
     filters.from = undefined
     filters.to = undefined
+    filters.favourites = false
   }
 
   // The list, as `library_list` answers it (most recent first), and how it
@@ -355,7 +357,7 @@
   function absorb(change: LibraryChange) {
     items = applyChange(items, change, query)
     pending?.push(change)
-    if (change.removed.length) pruneSelection()
+    if (change.removed.length || change.updated.length) pruneSelection()
   }
 
   function changed(change: LibraryChange) {
@@ -630,6 +632,22 @@
     })
   }
 
+  /// The star, `F` or the menu: in the favourites or out of them. Among the
+  /// favourites alone, those taken out leave the list, as deleted ones do.
+  async function favourite({ ids, on }: { ids: number[]; on: boolean }) {
+    const shown = order
+    await attempt(async () => {
+      const updated = await librarySetFavourite(ids, on)
+      const next = nextAfterRemoval(shown, new Set(ids), focused)
+      absorb({ added: [], updated, removed: [], reset: false, root_missing: null })
+      onedited?.()
+      if (focused !== null && !byId.has(focused)) {
+        focused = next
+        await restoreFocus()
+      }
+    })
+  }
+
   /// « Attribuer à un jeu » : the media moved are shown in their game (its
   /// group unfolded), the selection and the focus stay on them. Rejects with
   /// the message of the core (the dialog shows it).
@@ -789,10 +807,20 @@
     if (!sel.ids.has(item.id)) sel = { ids: new Set([item.id]), anchor: item.id }
     focused = item.id
     const targets = selectedIn(sel, order)
+    const media = targets.flatMap((id) => byId.get(id) ?? [])
+    const asked = favouriteAsk(media)
     const shareTo: MenuEntry = { label: t('library.action.share_to'), icon: 'share', submenu: null }
     const entry: Record<Action, MenuEntry[]> = {
       open: [{ label: t('library.action.open'), icon: 'open', shortcut: t('common.key.enter'), run: () => open(item) }],
       edit: [{ label: t('library.action.edit'), icon: 'scissors', shortcut: 'E', run: () => edit(item.id) }],
+      favourite: [
+        {
+          label: asked.on ? t('library.action.favourite') : t('library.action.unfavourite'),
+          icon: 'star',
+          shortcut: 'F',
+          run: () => void favourite(asked),
+        },
+      ],
       share:
         targets.length > 1
           ? [
@@ -831,7 +859,6 @@
         { label: t('library.action.delete'), icon: 'trash', shortcut: t('common.key.delete'), danger: true, run: () => askDelete(targets) },
       ],
     }
-    const media = targets.flatMap((id) => byId.get(id) ?? [])
     const actions = actionsFor(media)
     menu = { x, y, entries: actions.flatMap((action) => entry[action]) }
     // Through the state of the menu, so that the submenu shows once read.
@@ -872,6 +899,7 @@
     if (target.closest('input, select, textarea, .shares-panel')) return
     const toEdit = editShortcut(event, selection)
     const toShare = shareShortcut(event, selection)
+    const toStar = favouriteShortcut(event, selection)
     if (toEdit !== null) {
       event.preventDefault()
       focused = toEdit
@@ -880,6 +908,9 @@
       event.preventDefault()
       if (toShare.length === 1) focused = toShare[0]
       void startShareMany(toShare, null)
+    } else if (toStar) {
+      event.preventDefault()
+      void favourite(toStar)
     } else if (event.key === 'Escape' && panelOpen) {
       panelOpen = false
     } else if (event.key === 'F2' && selection.length === 1) {
@@ -1006,6 +1037,8 @@
          height, the grid does not move. -->
     {#snippet selectionActions()}
           {@const toEdit = editTarget(selection)}
+          {@const toStar = favouriteAsk(selection)}
+          {@const starLabel = toStar.on ? t('library.action.favourite') : t('library.action.unfavourite')}
           <span class="picked" data-part="library-selection-count">{tn('library.selected', selection.length)}</span>
           <button
             class="btn icon"
@@ -1014,6 +1047,13 @@
             aria-label={t('library.action.edit')}
             disabled={toEdit === null}
             onclick={() => toEdit !== null && void edit(toEdit)}><Icon name="scissors" size={14} /></button
+          >
+          <button
+            class="btn icon"
+            data-part="library-selection-action"
+            title={t('common.with_shortcut', { label: starLabel, shortcut: 'F' })}
+            aria-label={starLabel}
+            onclick={() => void favourite(toStar)}><Icon name="star" size={14} /></button
           >
           <button
             class="btn icon"
@@ -1073,6 +1113,7 @@
         onfold={fold}
         onpick={cardPicked}
         ontoggle={cardToggled}
+        onfavourite={(item) => void favourite(favouriteAsk([item]))}
         onopen={open}
         onmenu={showMenu}
         onkey={cardKey}

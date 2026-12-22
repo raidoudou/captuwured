@@ -8,7 +8,7 @@
   import { gameLabel } from '../games/tiles'
   import type { GameCount, MediaKind } from '../lib/types'
 
-  // The command bar (mockup B): Jeu, Type, Date, Tri, and `end` on the
+  // The command bar (mockup B): Jeu, Type, Date, Favoris, Tri, and `end` on the
   // right (the count, the view). While media are selected, their actions
   // (`selection`) take the place of the lists, as in the Explorer of
   // Windows: the bar keeps one line, the grid under it does not move. Each
@@ -93,6 +93,13 @@
     <span class="to" data-part="filter-date-separator">{t('library.filter.date.to')}</span>
     <input class="day" data-part="filter-date-input" type="date" bind:value={filters.to} min={filters.from || undefined} aria-label={t('library.filter.date.until')} />
   {/if}
+  <button
+    class="btn"
+    data-part="filter-favourites"
+    class:on={filters.favourites}
+    aria-pressed={filters.favourites}
+    onclick={() => (filters.favourites = !filters.favourites)}><Icon name="star" size={14} />{t('library.filter.favourites')}</button
+  >
   <Select label={t('library.sort')} bind:value={sort} options={sorts}>
     {#snippet lead()}<Icon name="sort" size={14} />{/snippet}
   </Select>
@@ -112,6 +119,10 @@
 
     .lbl {
       color: var(--mut);
+    }
+
+    .btn.on {
+      background: var(--sub);
     }
 
     .day {

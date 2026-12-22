@@ -7,7 +7,8 @@
 //! or moved, removed with its row. So are its shares ([`Share`],
 //! [`Library::add_share`]): at most one open or done per media and
 //! destination. The upload status and link of a media are written only by
-//! [`Library::set_upload_state`].
+//! [`Library::set_upload_state`], and whether it is a favourite by
+//! [`Library::set_favourite`].
 //!
 //! Rescan rules ([`Library::rescan`]):
 //! - missing root (unplugged disk…): `root_missing`, **no** row removed;

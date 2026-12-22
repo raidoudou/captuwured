@@ -52,6 +52,8 @@ export interface MediaItem {
   share_url: string | null
   /// Modification time, ms since the Unix epoch (key of the thumbnail).
   mtime_ms: number
+  /// Starred by the user.
+  favourite: boolean
 }
 
 /// `LibraryQuery`: every field left out (or `null`) matches everything.
@@ -64,6 +66,8 @@ export interface LibraryQuery {
   to?: string | null
   /// Part of the file name, case ignored.
   search?: string | null
+  /// The favourites alone.
+  favourites?: boolean
 }
 
 /// `GameCount`.

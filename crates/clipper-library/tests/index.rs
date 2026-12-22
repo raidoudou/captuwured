@@ -420,6 +420,39 @@ fn queries_filter_by_game_kind_dates_and_name() {
 }
 
 #[test]
+fn a_favourite_is_filtered_and_follows_its_file() {
+    let (_dir, root, mut lib) = dated_root();
+    let id_of = |lib: &Library, name: &str| {
+        let all = lib.list(&LibraryQuery::default()).unwrap();
+        all.iter().find(|i| i.name.starts_with(name)).unwrap().id
+    };
+    let only = LibraryQuery {
+        favourites: true,
+        ..Default::default()
+    };
+    assert!(names(&lib, only.clone()).is_empty());
+    let (elite, remise) = (id_of(&lib, "Elite"), id_of(&lib, "Remise"));
+    // Unknown media are left out, the others set.
+    let set = lib.set_favourite(&[elite, 999, remise], true).unwrap();
+    assert_eq!(
+        set.iter().map(|i| i.id).collect::<Vec<_>>(),
+        [elite, remise]
+    );
+    assert!(set.iter().all(|i| i.favourite));
+    assert!(!lib.set_favourite(&[remise], false).unwrap()[0].favourite);
+    assert_eq!(names(&lib, only.clone()), ["Elite 2026-03-09 11-00-00.png"]);
+
+    // Renamed by the app, then moved by hand: still a favourite.
+    let renamed = lib.rename(elite, "Victoire").unwrap();
+    assert!(renamed.favourite);
+    std::fs::create_dir_all(root.join("Ailleurs")).unwrap();
+    std::fs::rename(&renamed.path, root.join("Ailleurs").join("Victoire.png")).unwrap();
+    let report = lib.rescan().unwrap();
+    assert!(report.updated.iter().any(|i| i.id == elite && i.favourite));
+    assert_eq!(names(&lib, only), ["Victoire.png"]);
+}
+
+#[test]
 fn games_are_counted_by_name() {
     let (_dir, _root, lib) = dated_root();
     let games: Vec<(String, u64)> = lib

@@ -188,6 +188,8 @@ pub struct MediaItem {
     pub share_url: Option<String>,
     /// Modification time, milliseconds since the Unix epoch.
     pub mtime_ms: i64,
+    /// Starred by the user; written only by [`crate::Library::set_favourite`].
+    pub favourite: bool,
 }
 
 /// Filter of [`crate::Library::list`]; every `None` field matches everything.
@@ -202,6 +204,8 @@ pub struct LibraryQuery {
     pub to: Option<String>,
     /// Part of the file name, case ignored.
     pub search: Option<String>,
+    /// The favourites alone.
+    pub favourites: bool,
 }
 
 /// Number of indexed files of a game.

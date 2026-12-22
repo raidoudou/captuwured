@@ -18,7 +18,8 @@
   // date and size. On hover: the box to
   // select it and the « … » button of its menu (mouse only: the keyboard
   // has Space and the menu key). The whole card is one button, the one
-  // focus stop of the grid when `tabbable` (roving tabindex).
+  // focus stop of the grid when `tabbable` (roving tabindex). The star of a
+  // favourite always shows; the others have theirs on hover (keyboard: F).
   let {
     item,
     badge,
@@ -26,6 +27,7 @@
     tabbable,
     onpick,
     ontoggle,
+    onfavourite,
     onopen,
     onmenu,
     onkey,
@@ -39,6 +41,8 @@
     onpick: (event: MouseEvent) => void
     /// The box: adds or takes it out of the selection.
     ontoggle: () => void
+    /// The star: puts it in the favourites or takes it out.
+    onfavourite: () => void
     onopen: () => void
     /// Its menu, at a point of the window.
     onmenu: (x: number, y: number) => void
@@ -70,7 +74,7 @@
     data-part="media-hit"
     tabindex={tabbable ? 0 : -1}
     aria-pressed={selected}
-    aria-label="{stem(item.name)}, {date}"
+    aria-label={item.favourite ? t('library.item.favourite', { name: stem(item.name), date }) : `${stem(item.name)}, ${date}`}
     onclick={onpick}
     ondblclick={onopen}
     oncontextmenu={(e) => {
@@ -92,6 +96,16 @@
       </span>
     {/if}
     <span class="pill" data-part="media-duration">{item.kind === 'clip' && item.duration_ms !== null ? formatDuration(item.duration_ms) : item.kind === 'clip' ? 'MP4' : 'PNG'}</span>
+    <button
+      class="fav"
+      data-part="media-favourite"
+      tabindex="-1"
+      aria-pressed={item.favourite}
+      aria-label={item.favourite ? t('library.action.unfavourite') : t('library.action.favourite')}
+      title={t('common.with_shortcut', { label: item.favourite ? t('library.action.unfavourite') : t('library.action.favourite'), shortcut: 'F' })}
+      onclick={onfavourite}
+      ondblclick={(e) => e.stopPropagation()}><Icon name="star" size={14} exact /></button
+    >
     <button
       class="ck"
       data-part="media-check"
@@ -239,6 +253,25 @@
       border: 1px solid var(--mut);
     }
 
+    .fav {
+      position: absolute;
+      z-index: 2;
+      left: 6px;
+      bottom: 6px;
+      display: none;
+      place-items: center;
+      width: 22px;
+      height: 22px;
+      border-radius: var(--radius-ctl);
+      background: var(--scrim);
+      color: var(--on-scrim);
+    }
+
+    .fav[aria-pressed='true'] {
+      display: grid;
+      color: var(--ic-yellow-a);
+    }
+
     .more {
       right: 6px;
       width: 28px;
@@ -250,6 +283,8 @@
     .card:hover .ck,
     .card:has(.hit:focus-visible) .ck,
     .card.sel .ck,
+    .card:hover .fav,
+    .card:has(.hit:focus-visible) .fav,
     .card:hover .more,
     .card:has(.hit:focus-visible) .more {
       display: grid;

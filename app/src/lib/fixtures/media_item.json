@@ -1,6 +1,7 @@
 {
   "bytes": 742000000,
   "duration_ms": 120000,
+  "favourite": false,
   "game": "Star Citizen",
   "hdr": false,
   "height": 1440,

@@ -3,6 +3,7 @@
     {
       "bytes": 3400000,
       "duration_ms": null,
+      "favourite": true,
       "game": "Bureau",
       "hdr": false,
       "height": 1440,

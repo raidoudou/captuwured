@@ -32,6 +32,7 @@ function media(id: number, fields: Partial<MediaItem> = {}): MediaItem {
     upload_status: 'none',
     share_url: null,
     mtime_ms: 0,
+    favourite: false,
     ...fields,
   }
 }
@@ -84,6 +85,10 @@ describe('toQuery', () => {
     expect(toQuery(filters({ date: 'all', from: '2026-11-01', to: '2026-11-30' }), TODAY)).toEqual({})
   })
 
+  it('asks for the favourites alone', () => {
+    expect(toQuery(filters({ favourites: true }), TODAY)).toEqual({ favourites: true })
+  })
+
   it('trims the search, and leaves out a blank one', () => {
     expect(toQuery(filters({ search: '  citizen ' }), TODAY)).toEqual({ search: 'citizen' })
     expect(toQuery(filters({ search: '  ' }), TODAY)).toEqual({})
@@ -100,6 +105,7 @@ describe('isFiltered', () => {
     expect(isFiltered(filters({ game: 'Bureau' }))).toBe(true)
     expect(isFiltered(filters({ kind: 'clip' }))).toBe(true)
     expect(isFiltered(filters({ date: '7d' }))).toBe(true)
+    expect(isFiltered(filters({ favourites: true }))).toBe(true)
     expect(isFiltered(filters({ search: 'x' }))).toBe(true)
   })
 })
@@ -142,6 +148,12 @@ describe('matchesQuery', () => {
     expect(ids({ game: 'Star Citizen', kind: 'screenshot', search: 'CITIZEN' })).toEqual([2])
   })
 
+  it('keeps the favourites alone', () => {
+    const [one, two] = [media(1, { favourite: true }), media(2)]
+    expect([one, two].filter((item) => matchesQuery(item, { favourites: true }))).toEqual([one])
+    expect([one, two].filter((item) => matchesQuery(item, { favourites: false }))).toEqual([one, two])
+  })
+
   it('matches everything with null fields', () => {
     expect(ids({ game: null, kind: null, from: null, to: null, search: null })).toEqual([1, 2, 3, 4])
   })
@@ -160,6 +172,11 @@ describe('applyChange', () => {
   it('puts a new clip that passes the filter first', () => {
     const clip = media(3, { taken_at: '2026-12-12 10:00:00' })
     expect(applyChange(list, change({ added: [clip] }), { game: 'Star Citizen' }).map((i) => i.id)).toEqual([3, 2, 1])
+  })
+
+  it('a media that is no favourite any more leaves the favourites', () => {
+    const starred = list.map((item) => ({ ...item, favourite: true }))
+    expect(applyChange(starred, change({ updated: [older] }), { favourites: true }).map((i) => i.id)).toEqual([2])
   })
 
   it('puts an added media at its place in the order', () => {

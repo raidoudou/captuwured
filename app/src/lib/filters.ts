@@ -16,17 +16,19 @@ export type FilterState = {
   from?: string
   to?: string
   search: string
+  /// The favourites alone.
+  favourites: boolean
 }
 
 /// The order of the grid, done on the loaded list.
 export type SortKey = 'newest' | 'oldest' | 'largest' | 'smallest' | 'name' | 'name-desc' | 'longest' | 'shortest'
 
-export const NO_FILTERS: FilterState = { game: null, kind: null, date: 'all', search: '' }
+export const NO_FILTERS: FilterState = { game: null, kind: null, date: 'all', search: '', favourites: false }
 
 /// Whether any filter narrows the list (an empty list is then "no result",
 /// not "empty library").
 export function isFiltered(state: FilterState): boolean {
-  return state.game !== null || state.kind !== null || state.date !== 'all' || state.search.trim() !== ''
+  return state.game !== null || state.kind !== null || state.date !== 'all' || state.search.trim() !== '' || state.favourites
 }
 
 /// Days back from today (included) of each rolling preset.
@@ -61,6 +63,7 @@ export function toQuery(state: FilterState, today: string): LibraryQuery {
   }
   const search = state.search.trim()
   if (search) query.search = search
+  if (state.favourites) query.favourites = true
   return query
 }
 
@@ -72,7 +75,8 @@ const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase())
 /// `filters.test.ts`: game equal with the case of ASCII ignored (NOCASE),
 /// same kind, `from` / `to`
 /// included on the day of `taken_at` (its first 10 characters), search
-/// contained in the name with case ignored (no wildcard).
+/// contained in the name with case ignored (no wildcard), favourites alone
+/// when asked.
 export function matchesQuery(item: MediaItem, query: LibraryQuery): boolean {
   const day = item.taken_at.slice(0, 10)
   const search = query.search?.toLowerCase()
@@ -81,7 +85,8 @@ export function matchesQuery(item: MediaItem, query: LibraryQuery): boolean {
     (!query.kind || item.kind === query.kind) &&
     (!query.from || day >= query.from) &&
     (!query.to || day <= query.to) &&
-    (!search || item.name.toLowerCase().includes(search))
+    (!search || item.name.toLowerCase().includes(search)) &&
+    (!query.favourites || item.favourite)
   )
 }
 

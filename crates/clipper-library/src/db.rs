@@ -15,7 +15,7 @@ use crate::scan::{self, DiskFile, game_of, path_key};
 use crate::sessions::Play;
 
 /// Schema version (`PRAGMA user_version`).
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 
 /// Schema 1, as the first version created it (frozen: a new index runs it,
 /// then the migrations).
@@ -94,6 +94,12 @@ CREATE INDEX plays_started_at ON plays (started_at);
 PRAGMA user_version = 4;
 ";
 
+/// Schema 5: the favourites.
+const MIGRATE_V5: &str = "
+ALTER TABLE media ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0;
+PRAGMA user_version = 5;
+";
+
 const SHARE_COLUMNS: &str = "id, media_id, destination, settings, manual, stage, progress, error, \
                              attempts, next_try_ms, chunks_confirmed, chunk_key, copy_path, \
                              remote_id, url, note, created_ms, updated_ms";
@@ -102,7 +108,7 @@ const SHARE_COLUMNS: &str = "id, media_id, destination, settings, manual, stage,
 const OPEN_STAGES: &str = "'pending', 'copying', 'uploading', 'linking', 'publishing'";
 
 const COLUMNS: &str = "id, path, game, kind, taken_at, duration_ms, bytes, width, height, hdr, \
-                       upload_status, share_url, mtime_ms";
+                       upload_status, share_url, mtime_ms, favourite";
 
 /// The media index: one row per clip or screenshot of `<root>\<folder>\`.
 pub struct Library {
@@ -415,6 +421,9 @@ impl Library {
         if let Some(to) = &query.to {
             arg(&mut sql, " AND substr(taken_at, 1, 10) <= ?", to);
         }
+        if query.favourites {
+            sql.push_str(" AND favourite");
+        }
         sql.push_str(" ORDER BY taken_at DESC, id DESC");
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(&args), read_row)?;
@@ -463,6 +472,24 @@ impl Library {
             )
             .optional()?
             .ok_or(LibraryError::NotFound(id))
+    }
+
+    /// Puts the media `ids` in the favourites, or takes them out (`on`
+    /// false): those found, as indexed now, in the order of `ids`.
+    pub fn set_favourite(&mut self, ids: &[i64], on: bool) -> Result<Vec<MediaItem>, LibraryError> {
+        let tx = self.conn.transaction()?;
+        let mut found = Vec::new();
+        for &id in ids {
+            if tx.execute(
+                "UPDATE media SET favourite = ?1 WHERE id = ?2",
+                params![on, id],
+            )? > 0
+            {
+                found.push(id);
+            }
+        }
+        tx.commit()?;
+        found.into_iter().map(|id| self.get(id)).collect()
     }
 
     /// Renames the file to `new_name` (cleaned) with its own extension, in
@@ -888,6 +915,9 @@ fn open_conn(db: &Path) -> rusqlite::Result<Connection> {
         if version < 4 {
             tx.execute_batch(MIGRATE_V4)?;
         }
+        if version < 5 {
+            tx.execute_batch(MIGRATE_V5)?;
+        }
         tx.commit()?;
     }
     // Detects a damaged file that still has a valid header.
@@ -958,6 +988,7 @@ fn read_row(r: &Row<'_>) -> rusqlite::Result<MediaItem> {
         upload_status: UploadStatus::parse(&status),
         share_url: r.get(11)?,
         mtime_ms: r.get(12)?,
+        favourite: r.get(13)?,
     }))
 }
 
@@ -1076,10 +1107,12 @@ fn insert_row(
         upload_status: UploadStatus::None,
         share_url: None,
         mtime_ms: file.mtime_ms,
+        favourite: false,
     }))
 }
 
-/// Writes every field of `item` but the upload status and link.
+/// Writes every field of `item` but the upload status and link, and whether
+/// it is a favourite.
 fn update_row(conn: &Connection, item: &MediaItem) -> Result<(), LibraryError> {
     conn.execute(
         "UPDATE media SET path = ?1, game = ?2, kind = ?3, taken_at = ?4, duration_ms = ?5, \
@@ -1384,7 +1417,7 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, SCHEMA_VERSION);
-        assert_eq!(v, 4);
+        assert_eq!(v, 5);
         assert_eq!(lib.edit(items[0].id).unwrap(), None);
         assert!(lib.shares_of(items[0].id).unwrap().is_empty());
         let fk: i32 = lib
@@ -1393,7 +1426,7 @@ mod tests {
             .unwrap();
         assert_eq!(fk, 1);
         drop(lib);
-        // Opened again: already at 4, nothing to do.
+        // Opened again: already at 5, nothing to do.
         let lib = Library::open(&db, dir.path().join("Lib")).unwrap();
         assert_eq!(lib.list(&LibraryQuery::default()).unwrap().len(), 1);
     }
@@ -1432,7 +1465,7 @@ mod tests {
             assert_eq!(shares, 0);
         }
         let mut lib = Library::open(&db, dir.path().join("Lib")).unwrap();
-        assert_eq!(user_version(&lib.conn).unwrap(), 4);
+        assert_eq!(user_version(&lib.conn).unwrap(), 5);
         let item = lib.get(1).unwrap();
         assert_eq!(item.path, path);
         assert_eq!(item.upload_status, UploadStatus::Done);
@@ -1485,9 +1518,9 @@ mod tests {
         lib.forget(&[1]).unwrap();
         assert!(lib.open_shares().unwrap().is_empty());
         drop(lib);
-        // Opened again: already at 4.
+        // Opened again: already at 5.
         let lib = Library::open(&db, dir.path().join("Lib")).unwrap();
-        assert_eq!(user_version(&lib.conn).unwrap(), 4);
+        assert_eq!(user_version(&lib.conn).unwrap(), 5);
     }
 
     #[test]
@@ -1519,7 +1552,7 @@ mod tests {
             .unwrap();
         }
         let mut lib = Library::open(&db, dir.path().join("Lib")).unwrap();
-        assert_eq!(user_version(&lib.conn).unwrap(), 4);
+        assert_eq!(user_version(&lib.conn).unwrap(), 5);
         assert_eq!(lib.get(1).unwrap().path, path);
         assert_eq!(lib.edit(1).unwrap().as_deref(), Some("{\"a\":1}"));
         assert_eq!(lib.shares_of(1).unwrap().len(), 1);
@@ -1527,6 +1560,32 @@ mod tests {
         lib.start_play("G1", "g1.exe", "2026-12-20 21:00:00")
             .unwrap();
         assert_eq!(lib.plays().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn schema_4_gains_the_favourites() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        let path = dir.path().join("Lib").join("G1").join("a.mp4");
+        {
+            let conn = Connection::open(&db).unwrap();
+            for step in [SCHEMA_V1, MIGRATE_V2, MIGRATE_V3, MIGRATE_V4] {
+                conn.execute_batch(step).unwrap();
+            }
+            conn.execute(
+                "INSERT INTO media (path, game, kind, taken_at, bytes, mtime_ms) \
+                 VALUES (?1, 'G1', 'clip', '2026-12-12 21:14:03', 10, 5)",
+                [path.to_str().unwrap()],
+            )
+            .unwrap();
+        }
+        let mut lib = Library::open(&db, dir.path().join("Lib")).unwrap();
+        assert_eq!(user_version(&lib.conn).unwrap(), 5);
+        assert!(!lib.get(1).unwrap().favourite);
+        assert!(lib.set_favourite(&[1], true).unwrap()[0].favourite);
+        drop(lib);
+        let lib = Library::open(&db, dir.path().join("Lib")).unwrap();
+        assert!(lib.get(1).unwrap().favourite);
     }
 
     #[test]

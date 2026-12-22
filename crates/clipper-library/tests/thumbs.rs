@@ -85,6 +85,7 @@ fn loose_item(id: i64, path: &Path, kind: MediaKind) -> MediaItem {
         upload_status: UploadStatus::None,
         share_url: None,
         mtime_ms: 1_700_000_000_000 + id,
+        favourite: false,
     }
 }
 

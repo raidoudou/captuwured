@@ -13,6 +13,13 @@ describe('the media proposed', () => {
     expect(proposed([])).toEqual([])
   })
 
+  it('the favourites are among them, in the order of the evening', () => {
+    const starred = (id: number, on: number[]) => ({ ...media(id), favourite: on.includes(id) })
+    const eleven = (on: number[]) => Array.from({ length: 11 }, (_, n) => starred(n, on))
+    expect(proposed(eleven([1, 2]))).toEqual([0, 1, 2, 4, 7, 10])
+    expect(proposed(eleven([0, 1, 2, 3, 4, 5, 6]))).toEqual([0, 1, 2, 3, 4, 6])
+  })
+
   it('a seventh is refused, one chosen can be taken out', () => {
     expect(toggled([1, 2, 3, 4, 5], 6)).toEqual([1, 2, 3, 4, 5, 6])
     expect(toggled([1, 2, 3, 4, 5, 6], 7)).toBeNull()

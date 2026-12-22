@@ -223,6 +223,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `game-exclusion` | games/GamePage (`button`) | `:disabled` |
 | `filter-date-input` | library/Filters (`input`) | — |
 | `filter-date-separator` | library/Filters (`span`) | — |
+| `filter-favourites` | library/Filters (`button`) | `aria-pressed` |
 | `filter-label` | library/Filters (`span`) | — |
 | `format-option` | editor/Toolbar (`label`) | `:has(input:checked)` |
 | `format-picker` | editor/Toolbar (`div`) | — |
@@ -354,6 +355,8 @@ page has its own header part (`library-header`, `settings-header`,
 | `media-columns` | library/Grid (`div`) | — |
 | `media-date` | library/MediaCard, library/MediaRow (`span`) | — |
 | `media-duration` | library/MediaCard, library/MediaRow (`span`) | — |
+| `media-favourite` | library/MediaCard, library/MediaRow (`button`) | `aria-pressed` |
+| `media-favourite-cell` | library/MediaRow (`span`) | — |
 | `media-grid` | library/Grid (`div`) | — |
 | `media-group` | library/Grid (`section`) | — |
 | `media-group-header` | library/Grid (`h2`) | — |

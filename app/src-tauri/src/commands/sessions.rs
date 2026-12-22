@@ -115,13 +115,24 @@ impl Icons {
     }
 }
 
-/// Up to [`COVERS`] of `media`, from the first to the last, evenly apart.
+/// Up to [`COVERS`] of `media`, in their order: the favourites, then others
+/// evenly apart (`proposed` of the page does the same).
 fn spread(media: &[MediaItem]) -> Vec<MediaItem> {
-    if media.len() <= COVERS {
-        return media.to_vec();
+    let (starred, others): (Vec<usize>, Vec<usize>) =
+        (0..media.len()).partition(|&i| media[i].favourite);
+    let mut picked = apart(&starred, COVERS);
+    picked.extend(apart(&others, COVERS - picked.len()));
+    picked.sort_unstable();
+    picked.into_iter().map(|i| media[i].clone()).collect()
+}
+
+/// Up to `count` of `list`, from the first to the last, evenly apart.
+fn apart(list: &[usize], count: usize) -> Vec<usize> {
+    if list.len() <= count {
+        return list.to_vec();
     }
-    (0..COVERS)
-        .map(|i| media[i * (media.len() - 1) / (COVERS - 1)].clone())
+    (0..count)
+        .map(|i| list[i * (list.len() - 1) / (count - 1).max(1)])
         .collect()
 }
 
@@ -499,6 +510,30 @@ mod tests {
         assert_eq!(picked(10), [0, 3, 6, 9]);
         assert_eq!(picked(5), [0, 1, 2, 4]);
         assert_eq!(picked(3), [0, 1, 2]);
+    }
+
+    #[test]
+    fn the_favourites_are_among_the_covers() {
+        let temp = tempfile::tempdir().unwrap();
+        let times: Vec<String> = (0..10)
+            .map(|i| format!("2026-12-20 21-{i:02}-00"))
+            .collect();
+        let times: Vec<&str> = times.iter().map(String::as_str).collect();
+        let state = state(temp.path(), "A", &times);
+        let mut media = all_sessions(&state).unwrap()[0].media.clone();
+        let picked = |media: &[MediaItem]| -> Vec<usize> {
+            spread(media)
+                .iter()
+                .map(|m| media.iter().position(|x| x.id == m.id).unwrap())
+                .collect()
+        };
+        media[4].favourite = true;
+        // The others stay spread over the evening, all in its order.
+        assert_eq!(picked(&media), [0, 4, 5, 9]);
+        for item in &mut media[..6] {
+            item.favourite = true;
+        }
+        assert_eq!(picked(&media), [0, 1, 3, 5]);
     }
 
     #[test]

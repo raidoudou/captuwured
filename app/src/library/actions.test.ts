@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
-import { actionsFor, editShortcut, editTarget } from './actions'
+import { actionsFor, editShortcut, editTarget, favouriteAsk, favouriteShortcut } from './actions'
 
 const clip = (id: number) => ({ id, kind: 'clip' as const })
 const shot = (id: number) => ({ id, kind: 'screenshot' as const })
 
 describe('actions of the selection', () => {
   it('a clip alone can be opened, edited, shared, renamed, revealed and deleted', () => {
-    expect(actionsFor([clip(1)])).toEqual(['open', 'edit', 'share', 'rename', 'assign', 'reveal', 'delete'])
+    expect(actionsFor([clip(1)])).toEqual(['open', 'edit', 'favourite', 'share', 'rename', 'assign', 'reveal', 'delete'])
   })
 
   it('a screenshot is edited too, shared, and exported in another format after « Ouvrir le dossier »', () => {
-    expect(actionsFor([shot(2)])).toEqual(['open', 'edit', 'share', 'rename', 'assign', 'reveal', 'export', 'delete'])
+    expect(actionsFor([shot(2)])).toEqual(['open', 'edit', 'favourite', 'share', 'rename', 'assign', 'reveal', 'export', 'delete'])
   })
 
   it('« Exporter en… » is for a screenshot alone', () => {
@@ -20,8 +20,8 @@ describe('actions of the selection', () => {
   })
 
   it('two media, clips or not, are shared together, given to a game, revealed or deleted', () => {
-    expect(actionsFor([clip(1), clip(3)])).toEqual(['share', 'assign', 'reveal', 'delete'])
-    expect(actionsFor([clip(1), shot(2)])).toEqual(['share', 'assign', 'reveal', 'delete'])
+    expect(actionsFor([clip(1), clip(3)])).toEqual(['favourite', 'share', 'assign', 'reveal', 'delete'])
+    expect(actionsFor([clip(1), shot(2)])).toEqual(['favourite', 'share', 'assign', 'reveal', 'delete'])
   })
 
   it('nothing selected: nothing to do', () => {
@@ -70,5 +70,37 @@ describe('E', () => {
     expect(editShortcut(key('e', { altKey: true }), [clip(4)])).toBeNull()
     expect(editShortcut(key('e', { metaKey: true }), [clip(4)])).toBeNull()
     expect(editShortcut(key('r'), [clip(4)])).toBeNull()
+  })
+})
+
+describe('favourites', () => {
+  const starred = (id: number, favourite: boolean) => ({ ...clip(id), favourite })
+  const key = (k: string, mods: Partial<Record<'ctrlKey' | 'altKey' | 'metaKey' | 'repeat', boolean>> = {}) => ({
+    key: k,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    repeat: false,
+    ...mods,
+  })
+
+  it('one is put in, or taken out when it is one', () => {
+    expect(favouriteAsk([starred(1, false)])).toEqual({ ids: [1], on: true })
+    expect(favouriteAsk([starred(1, true)])).toEqual({ ids: [1], on: false })
+  })
+
+  it('several are all put in, unless they all are already', () => {
+    expect(favouriteAsk([starred(1, true), starred(2, false)])).toEqual({ ids: [2], on: true })
+    expect(favouriteAsk([starred(1, true), starred(2, true)])).toEqual({ ids: [1, 2], on: false })
+  })
+
+  it('F does it for the selection, once, and leaves Ctrl+F alone', () => {
+    const media = [starred(4, false)]
+    expect(favouriteShortcut(key('f'), media)).toEqual({ ids: [4], on: true })
+    expect(favouriteShortcut(key('F'), media)).toEqual({ ids: [4], on: true })
+    expect(favouriteShortcut(key('f', { repeat: true }), media)).toBeNull()
+    expect(favouriteShortcut(key('f', { ctrlKey: true }), media)).toBeNull()
+    expect(favouriteShortcut(key('g'), media)).toBeNull()
+    expect(favouriteShortcut(key('f'), [])).toBeNull()
   })
 })

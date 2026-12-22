@@ -25,6 +25,7 @@
     tabbable,
     onpick,
     ontoggle,
+    onfavourite,
     onopen,
     onmenu,
     onkey,
@@ -37,6 +38,7 @@
     tabbable: boolean
     onpick: (event: MouseEvent) => void
     ontoggle: () => void
+    onfavourite: () => void
     onopen: () => void
     onmenu: (x: number, y: number) => void
     onkey: (event: KeyboardEvent) => void
@@ -71,7 +73,9 @@
     data-part="media-hit"
     tabindex={tabbable ? 0 : -1}
     aria-pressed={selected}
-    aria-label="{stem(item.name)}, {formatTakenAt(item.taken_at)}"
+    aria-label={item.favourite
+      ? t('library.item.favourite', { name: stem(item.name), date: formatTakenAt(item.taken_at) })
+      : `${stem(item.name)}, ${formatTakenAt(item.taken_at)}`}
     onclick={onpick}
     ondblclick={onopen}
     oncontextmenu={(e) => {
@@ -105,6 +109,18 @@
     </span>
     <span class="cell share" data-part="media-share-cell">{#if badge}<span class="badge {badge.tone}" data-part="share-badge">{badge.label}</span>{/if}</span>
   {/if}
+  <span class="cell end" data-part="media-favourite-cell">
+    <button
+      class="fav"
+      data-part="media-favourite"
+      tabindex="-1"
+      aria-pressed={item.favourite}
+      aria-label={item.favourite ? t('library.action.unfavourite') : t('library.action.favourite')}
+      title={t('common.with_shortcut', { label: item.favourite ? t('library.action.unfavourite') : t('library.action.favourite'), shortcut: 'F' })}
+      onclick={onfavourite}
+      ondblclick={(e) => e.stopPropagation()}><Icon name="star" size={14} exact /></button
+    >
+  </span>
   <span class="cell end" data-part="media-more-cell">
     <button class="more" data-part="media-more" tabindex="-1" aria-label={t('library.item.actions')} onclick={more} ondblclick={(e) => e.stopPropagation()}
       ><Icon name="more" /></button
@@ -128,7 +144,7 @@
   @layer windows11 {
     .row {
       display: grid;
-      grid-template-columns: 28px 72px minmax(0, 1fr) auto 36px;
+      grid-template-columns: 28px 72px minmax(0, 1fr) auto 28px 36px;
       align-items: center;
       gap: 0 10px;
       height: 52px;
@@ -187,6 +203,7 @@
     }
 
     .ck,
+    .fav,
     .more {
       position: relative;
       z-index: 2;
@@ -204,12 +221,19 @@
       background: var(--card);
     }
 
+    .fav,
     .more {
       width: 28px;
       height: 28px;
       border-radius: 5px;
     }
 
+    .fav[aria-pressed='true'] {
+      visibility: visible;
+      color: var(--ic-yellow-b);
+    }
+
+    .fav:hover,
     .more:hover {
       background: var(--sub);
     }
@@ -217,6 +241,8 @@
     .row:hover .ck,
     .row:has(.hit:focus-visible) .ck,
     .row.sel .ck,
+    .row:hover .fav,
+    .row:has(.hit:focus-visible) .fav,
     .row:hover .more,
     .row:has(.hit:focus-visible) .more {
       visibility: visible;

@@ -139,6 +139,7 @@ export function generateMedia(count: number): MediaItem[] {
       upload_status: shared ? 'done' : 'none',
       share_url: shared ? `https://clips.example.com/s/${count - i}` : null,
       mtime_ms: date.getTime(),
+      favourite: i % 9 === 2,
     })
   }
   return items
@@ -153,7 +154,8 @@ function matches(item: MediaItem, query: LibraryQuery): boolean {
     (!query.kind || item.kind === query.kind) &&
     (!query.from || day >= query.from) &&
     (!query.to || day <= query.to) &&
-    (!search || item.name.toLowerCase().includes(search))
+    (!search || item.name.toLowerCase().includes(search)) &&
+    (!query.favourites || item.favourite)
   )
 }
 
@@ -866,6 +868,17 @@ const commands: Record<string, (args: Args) => unknown> = {
     item.name = name + ext
     item.path = item.path.slice(0, item.path.lastIndexOf('\\') + 1) + item.name
     return item
+  },
+  library_set_favourite: (args): MediaItem[] => {
+    const updated: MediaItem[] = []
+    for (const id of args.ids as number[]) {
+      const at = media.findIndex((m) => m.id === id)
+      if (at < 0) continue
+      media[at] = { ...media[at], favourite: args.on as boolean }
+      updated.push(media[at])
+    }
+    if (updated.length) emit('library-changed', { added: [], updated, removed: [], reset: false, root_missing: null })
+    return updated
   },
   library_delete: (args): DeleteResult => {
     const ids = args.ids as number[]

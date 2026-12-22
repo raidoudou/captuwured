@@ -23,10 +23,19 @@ export type Loaded = { source: CanvasImageSource; width: number; height: number 
 
 export type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 
-/// The media proposed: up to six, spread over the evening.
+/// The media proposed: up to six, the favourites, then others spread over the
+/// evening (`spread` of the app does the same for the covers).
 export function proposed(media: MediaItem[]): number[] {
-  const count = Math.min(MAX_MEDIA, media.length)
-  return Array.from({ length: count }, (_, i) => media[Math.floor((i * (media.length - 1)) / Math.max(1, count - 1))].id)
+  const starred = apart(media.filter((item) => item.favourite), MAX_MEDIA)
+  const others = apart(media.filter((item) => !item.favourite), MAX_MEDIA - starred.length)
+  const picked = new Set([...starred, ...others])
+  return media.filter((item) => picked.has(item)).map((item) => item.id)
+}
+
+/// Up to `most` of `media`, from the first to the last, evenly apart.
+function apart(media: MediaItem[], most: number): MediaItem[] {
+  const count = Math.min(most, media.length)
+  return Array.from({ length: count }, (_, i) => media[Math.floor((i * (media.length - 1)) / Math.max(1, count - 1))])
 }
 
 /// `ids` with `id` put in or taken out; `null`: there are six already.

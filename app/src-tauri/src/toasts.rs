@@ -976,6 +976,7 @@ mod tests {
             upload_status: Default::default(),
             share_url: None,
             mtime_ms: 1,
+            favourite: false,
         };
         assert!(!list.attach(Path::new(r"X:\other.mp4"), &item));
         assert!(list.attach(path, &item));

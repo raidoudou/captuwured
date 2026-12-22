@@ -308,6 +308,7 @@ function expectMedia(item: Loose<MediaItem>): void {
     upload_status: true,
     share_url: true,
     mtime_ms: true,
+    favourite: true,
   })
   expect(MEDIA_KINDS).toContain(item.kind)
   expect(UPLOAD_STATUSES).toContain(item.upload_status)

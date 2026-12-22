@@ -74,6 +74,7 @@ fn clip() -> MediaItem {
         upload_status: UploadStatus::None,
         share_url: None,
         mtime_ms: 1_765_569_873_000,
+        favourite: false,
     }
 }
 
@@ -93,6 +94,7 @@ fn screenshot() -> MediaItem {
         upload_status: UploadStatus::Done,
         share_url: Some("https://clips.example.com/s/abc".into()),
         mtime_ms: 1_765_570_202_000,
+        favourite: true,
     }
 }
 
