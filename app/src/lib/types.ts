@@ -413,6 +413,27 @@ export interface HotkeyConfig {
   hotsample_x4: string
 }
 
+/// `[cleaning]`: what the cleaning assistant proposes to remove. `old_months`
+/// and `large_mb` (10^6 bytes): 0 when age, or size, does not count.
+export interface CleaningRules {
+  duplicates: boolean
+  poor: boolean
+  old_months: number
+  large_mb: number
+}
+
+/// `Reason`: why a media is proposed. The first three are duplicates, and
+/// `tiny`, `short` and `blank` poor ones.
+export type CleaningReason = 'same_file' | 'same_moment' | 'alike' | 'old' | 'tiny' | 'short' | 'blank' | 'large'
+
+/// `Suggestion` of `cleaning_find`.
+export interface CleaningSuggestion {
+  item: MediaItem
+  reasons: CleaningReason[]
+  /// The one to keep, of a duplicate.
+  same_as: MediaItem | null
+}
+
 /// `Config`: `config.toml`. Payload of `config-changed`.
 export interface Config {
   /// `null`: the default folder.
@@ -433,6 +454,7 @@ export interface Config {
   /// after the game; `look`: how a session is told; `recap_sound`: whether
   /// its video has the sound of the clips.
   sessions: { play_time: boolean; notify: boolean; look: SessionLook; recap_sound: boolean }
+  cleaning: CleaningRules
   /// `[addons]`: `catalogue` (a local folder read instead of the store) and
   /// `last_check` (`YYYY-MM-DD`) only when set.
   addons: { check_updates: boolean; catalogue?: string; last_check?: string }

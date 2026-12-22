@@ -26,6 +26,7 @@ use clipper_core::ffmpeg_next::{
 };
 
 use crate::LibraryError;
+use crate::cleaning::{LOOK_HEIGHT, LOOK_WIDTH, Look};
 use crate::model::{MediaItem, MediaKind};
 
 /// Width of a thumbnail, in pixels; the height keeps the aspect ratio.
@@ -200,16 +201,36 @@ impl Thumbnailer {
     /// enlarged), made now and not kept: it waits for a free slot, as the
     /// thumbnails do. A failure is not remembered.
     pub fn picture(&self, item: &MediaItem, width: u32) -> Result<Vec<u8>, LibraryError> {
+        let _slot = self.wait_slot(item.id);
+        self.jpeg(item, Width::AtMost(width))
+            .map_err(|failure| LibraryError::Thumbnail(failure.message))
+    }
+
+    /// `item` seen from afar, for the cleaning assistant: read on its
+    /// thumbnail, made if needed (it is about to be shown).
+    pub fn look(&self, item: &MediaItem) -> Result<Look, LibraryError> {
+        let thumb = self.get(item)?;
+        let _slot = self.wait_slot(item.id);
+        self.work(item, move |_, _, deadline| {
+            clipper_core::init().map_err(|e| e.to_string())?;
+            let picture = decode_frame(&thumb, MediaKind::Screenshot, deadline)?;
+            let small = scale(&picture, LOOK_WIDTH as u32, LOOK_HEIGHT as u32)?;
+            let rows = small.data(0).chunks(small.stride(0)).take(LOOK_HEIGHT);
+            Ok(rows.flat_map(|row| &row[..LOOK_WIDTH]).copied().collect())
+        })
+        .map_err(|failure| LibraryError::Thumbnail(failure.message))
+    }
+
+    /// Waits for a free slot for the item `id`.
+    fn wait_slot(&self, id: i64) -> Slot<'_> {
         let mut state = self.lock();
-        while state.running >= MAX_GENERATIONS || state.in_flight.contains(&item.id) {
+        while state.running >= MAX_GENERATIONS || state.in_flight.contains(&id) {
             state = self
                 .generation_ended
                 .wait(state)
                 .unwrap_or_else(PoisonError::into_inner);
         }
-        let _slot = self.take_slot(state, item.id);
-        self.jpeg(item, Width::AtMost(width))
-            .map_err(|failure| LibraryError::Thumbnail(failure.message))
+        self.take_slot(state, id)
     }
 
     /// Takes a free slot for the item `id`, until it is dropped.
@@ -254,9 +275,20 @@ impl Thumbnailer {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The JPEG of `item`, made on a low-priority thread of its own: a panic
-    /// in there is an error here.
+    /// The JPEG of `item`.
     fn jpeg(&self, item: &MediaItem, width: Width) -> Result<Vec<u8>, Failure> {
+        self.work(item, move |path, kind, deadline| {
+            render(path, kind, width, deadline)
+        })
+    }
+
+    /// What `make` gives of the file of `item`, on a low-priority thread of
+    /// its own: a panic in there is an error here.
+    fn work<T: Send + 'static>(
+        &self,
+        item: &MediaItem,
+        make: impl FnOnce(&Path, MediaKind, Instant) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, Failure> {
         self.opens.fetch_add(1, Ordering::SeqCst);
         let (path, kind) = (item.path.clone(), item.kind);
         let (time_limit, deadline) = (self.time_limit, Instant::now() + self.time_limit);
@@ -264,7 +296,7 @@ impl Thumbnailer {
             .name("clipper-thumb".into())
             .spawn(move || {
                 lower_thread_priority();
-                render(&path, kind, width, deadline).map_err(|e| {
+                make(&path, kind, deadline).map_err(|e| {
                     if Instant::now() >= deadline {
                         Failure::transient(format!("timed out after {time_limit:?} ({e})"))
                     } else {

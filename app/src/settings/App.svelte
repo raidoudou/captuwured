@@ -34,6 +34,7 @@
     Theme,
   } from '../lib/types'
   import Appearance from './Appearance.svelte'
+  import Cleaning from './Cleaning.svelte'
   import ConfigError from './ConfigError.svelte'
   import Detection from './Detection.svelte'
   import General from './General.svelte'
@@ -110,6 +111,13 @@
       },
       get note() {
         return t('settings.section.games.note')
+      },
+    },
+    {
+      id: 'cleaning',
+      icon: 'trash',
+      get label() {
+        return t('settings.section.cleaning')
       },
     },
     {
@@ -467,6 +475,8 @@
               <Recording bind:form {saved} {errors} {estimate} />
             {:else if section.id === 'games'}
               <Profiles base={view.config?.profile ?? {}} ondefault={() => void goTo('recording')} />
+            {:else if section.id === 'cleaning'}
+              <Cleaning bind:rules={form.cleaning} />
             {:else if section.id === 'detection'}
               <Detection bind:exclude={form.exclude} />
             {:else}

@@ -2,6 +2,12 @@
   "addons": {
     "check_updates": true
   },
+  "cleaning": {
+    "duplicates": true,
+    "large_mb": 500,
+    "old_months": 12,
+    "poor": true
+  },
   "detection": {
     "exclude": [
       "obs64.exe"

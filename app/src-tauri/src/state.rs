@@ -33,7 +33,7 @@
 //!   for a few statements.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clipper_addons::AddonStore;
@@ -94,6 +94,9 @@ pub struct AppState {
     /// The session `session_show` last asked the window to show, as
     /// `library_select`.
     pub session_select: Mutex<Option<String>>,
+    /// Goes up with each search of the cleaning assistant, and when it is
+    /// closed: the searches before end.
+    pub cleaning: AtomicU64,
     /// The play in progress, and the sessions announced: see
     /// [`crate::plays`].
     pub plays: PlayRecorder,
@@ -280,6 +283,7 @@ impl AppState {
             shares: ShareQueue::new(dir.join("shares")),
             library_select: Mutex::default(),
             session_select: Mutex::default(),
+            cleaning: AtomicU64::default(),
             plays: PlayRecorder::default(),
             teller: Teller::default(),
             pending_page: Mutex::default(),
@@ -312,6 +316,7 @@ mod tests {
             exports: ExportJobs::default(),
             library_select: Mutex::default(),
             session_select: Mutex::default(),
+            cleaning: AtomicU64::default(),
             plays: PlayRecorder::default(),
             teller: Teller::default(),
             pending_page: Mutex::default(),

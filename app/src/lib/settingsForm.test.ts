@@ -247,6 +247,8 @@ describe('rebase', () => {
       look: 'polaroids',
       recap_sound: false,
     })
+    next.cleaning.old_months = 6
+    expect(fromForm(next, changed).cleaning).toEqual({ ...changed.cleaning, old_months: 6 })
     expect(next.buffer_seconds).toBe(300)
     expect(next.theme).toBe('system-dark')
     expect(isDirty(next, after)).toBe(true)

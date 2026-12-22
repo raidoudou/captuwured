@@ -5,7 +5,8 @@
 
 import { formatNumber, t } from './i18n.svelte'
 import { applyShareForm, rebaseShare, toShareForm, validateShare, type ShareForm } from './shareForm'
-import type { Codec, Config, HotkeyConfig, ProfileOverrides, Resolution, Style, Theme, Track } from './types'
+import type {   CleaningRules,
+Codec, Config, HotkeyConfig, ProfileOverrides, Resolution, Style, Theme, Track } from './types'
 
 /// A track and its title in the language in use (a getter: it follows a
 /// change of language).
@@ -115,6 +116,8 @@ export interface SettingsForm {
   /// `[sessions]`: keep the play time, announce the session.
   playTime: boolean
   sessionNotify: boolean
+  /// `[cleaning]`: what the assistant looks for.
+  cleaning: CleaningRules
   /// `[addons] check_updates`: the store read once a day at start.
   checkUpdates: boolean
   hotkeys: HotkeyConfig
@@ -150,6 +153,7 @@ export function toForm(config: Config, autostart = false): SettingsForm {
     clipboard: config.screenshots.clipboard,
     playTime: config.sessions.play_time,
     sessionNotify: config.sessions.notify,
+    cleaning: { ...config.cleaning },
     checkUpdates: config.addons.check_updates,
     hotkeys: { ...config.hotkeys },
     auto_buffer: p.auto_buffer,
@@ -201,6 +205,7 @@ export function fromForm(form: SettingsForm, base: Config): Config {
     screenshots: { ...base.screenshots, clipboard: form.clipboard },
     detection: { ...base.detection, exclude: [...form.exclude] },
     sessions: { ...base.sessions, play_time: form.playTime, notify: form.sessionNotify },
+    cleaning: { ...form.cleaning },
     ui: { ...base.ui, theme: form.theme, style: form.style, language: form.language },
     addons: { ...base.addons, check_updates: form.checkUpdates },
   }

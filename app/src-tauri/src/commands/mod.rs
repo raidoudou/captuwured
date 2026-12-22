@@ -14,6 +14,7 @@
 //! step (`app/src/lib/fixtures/`).
 
 pub mod addons;
+pub mod cleaning;
 pub mod editor;
 pub mod engine;
 pub mod library;

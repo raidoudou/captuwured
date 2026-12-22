@@ -36,6 +36,7 @@ import profilesView from './fixtures/profiles_view.json'
 import libraryRescan from './fixtures/library_rescan.json'
 import looksView from './fixtures/looks_view.json'
 import recapEvent from './fixtures/recap_event.json'
+import cleaning from './fixtures/cleaning.json'
 import periodRecap from './fixtures/period_recap.json'
 import session from './fixtures/session.json'
 import sessions from './fixtures/sessions.json'
@@ -97,6 +98,8 @@ import type {
   LibraryRescan,
   RunningProgram,
   RecapEvent,
+  CleaningRules,
+  CleaningSuggestion,
   PeriodBucket,
   PeriodGame,
   PeriodRecap,
@@ -148,6 +151,7 @@ const fixtures = {
   editState: editState satisfies Loose<EditState>,
   editorView: editorView satisfies Loose<EditorView>,
   gameTiles: gameTiles satisfies Loose<GameTile[]>,
+  cleaning: cleaning satisfies Loose<CleaningSuggestion[]>,
   periodRecap: periodRecap satisfies Loose<PeriodRecap>,
   session: session satisfies Loose<SessionDetail>,
   sessions: sessions satisfies Loose<SessionSummary[]>,
@@ -373,8 +377,10 @@ describe('fixtures of the core', () => {
       share: true,
       ui: true,
       sessions: true,
+      cleaning: true,
       addons: true,
     })
+    expectKeys<CleaningRules>(fixtures.config.cleaning, { duplicates: true, poor: true, old_months: true, large_mb: true })
     expect(fixtures.config.addons).toEqual({ check_updates: true })
     expectKeys<ShareConfig>(fixtures.config.share, {
       default_destination: true,
@@ -486,6 +492,14 @@ describe('fixtures of the sessions', () => {
     expectKeys<SessionDetail>(fixtures.session, { ...summary, stretches: true, media: true, copies: true })
     expectKeys<SessionStretch>(fixtures.session.stretches[0], { game: true, start: true, end: true, recorded: true })
     fixtures.session.media.forEach(expectMedia)
+  })
+
+  it('what the cleaning assistant proposes', () => {
+    for (const s of fixtures.cleaning) {
+      expectKeys<CleaningSuggestion>(s, { item: true, reasons: true, same_as: true })
+      expectMedia(s.item)
+      expectMedia(s.same_as)
+    }
   })
 
   it('the recap of a period', () => {

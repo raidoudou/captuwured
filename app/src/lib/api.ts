@@ -64,6 +64,8 @@ import type {
   MoveReport,
   OverlayImage,
   Page,
+  CleaningRules,
+  CleaningSuggestion,
   PeriodKind,
   PeriodRecap,
   Preset,
@@ -297,6 +299,12 @@ export const libraryRename = (id: number, name: string) => call<MediaItem>('libr
 /// as they are now (also told by `library-changed`).
 export const librarySetFavourite = (ids: number[], on: boolean) => call<MediaItem[]>('library_set_favourite', { ids, on })
 /// To the recycle bin, never deleted for good.
+/// What `rules` propose to remove, the heaviest first; nothing when
+/// `cleaningStop` came meanwhile.
+export const cleaningFind = (rules: CleaningRules) => call<CleaningSuggestion[]>('cleaning_find', { rules })
+export const cleaningStop = () => call<void>('cleaning_stop')
+/// To the recycle bin, but the favourites and what is being shared.
+export const cleaningRemove = (ids: number[]) => call<DeleteResult>('cleaning_remove', { ids })
 export const libraryDelete = (ids: number[]) => call<DeleteResult>('library_delete', { ids })
 /// « Attribuer à un jeu » (moved to its folder; see `AssignResult`).
 export const libraryAssignGame = (ids: number[], game: string) =>

@@ -564,6 +564,17 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
             }),
         ),
         (
+            "cleaning",
+            json(vec![clipper_library::cleaning::Suggestion {
+                item: clip(),
+                reasons: vec![
+                    clipper_library::cleaning::Reason::SameMoment,
+                    clipper_library::cleaning::Reason::Large,
+                ],
+                same_as: Some(clip()),
+            }]),
+        ),
+        (
             "delete_result",
             json(DeleteResult {
                 deleted: vec![42],

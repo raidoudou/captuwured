@@ -76,6 +76,7 @@ pub struct Config {
     pub share: ShareConfig,
     pub ui: UiConfig,
     pub sessions: SessionsConfig,
+    pub cleaning: CleaningConfig,
     pub addons: AddonsConfig,
 }
 
@@ -451,6 +452,26 @@ impl Default for SessionsConfig {
     }
 }
 
+/// `[cleaning]`: what the cleaning assistant proposes to remove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CleaningConfig {
+    /// The same file twice, clips of the same moment, screenshots alike.
+    pub duplicates: bool,
+    /// Tiny, very short, or without a picture.
+    pub poor: bool,
+    /// Taken more than this many months ago; 0: age does not count.
+    pub old_months: u32,
+    /// This many MB (10^6 bytes) or more; 0: size does not count.
+    pub large_mb: u32,
+}
+
+impl Default for CleaningConfig {
+    fn default() -> Self {
+        CleaningConfig { duplicates: true, poor: true, old_months: 12, large_mb: 500 }
+    }
+}
+
 /// `[addons]`: the store of add-ons.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -716,6 +737,7 @@ impl Default for Config {
             share: ShareConfig::default(),
             ui: UiConfig::default(),
             sessions: SessionsConfig::default(),
+            cleaning: CleaningConfig::default(),
             addons: AddonsConfig::default(),
         }
     }
@@ -785,6 +807,7 @@ struct ConfigFile {
     share: ShareConfig,
     ui: UiConfig,
     sessions: SessionsConfig,
+    cleaning: CleaningConfig,
     addons: AddonsConfig,
 }
 
@@ -800,6 +823,7 @@ impl Default for ConfigFile {
             share,
             ui,
             sessions,
+            cleaning,
             addons,
         } = Config::default();
         ConfigFile {
@@ -812,6 +836,7 @@ impl Default for ConfigFile {
             share,
             ui,
             sessions,
+            cleaning,
             addons,
         }
     }
@@ -837,6 +862,7 @@ impl From<ConfigFile> for Config {
             share: file.share,
             ui: file.ui,
             sessions: file.sessions,
+            cleaning: file.cleaning,
             addons: file.addons,
         }
     }
@@ -1012,6 +1038,17 @@ mod tests {
             load_config(&paths).unwrap().ui.theme,
             Theme::CaptuwuredLight
         );
+    }
+
+    #[test]
+    fn the_cleaning_rules_round_trip() {
+        let (_temp, paths) = temp_paths();
+        write_config(&paths, "[cleaning]\nold_months = 0\n");
+        let mut config = load_config(&paths).unwrap();
+        assert_eq!(config.cleaning, CleaningConfig { old_months: 0, ..CleaningConfig::default() });
+        config.cleaning.large_mb = 2000;
+        edit::save_config(&paths, &config).unwrap();
+        assert_eq!(load_config(&paths).unwrap(), config);
     }
 
     #[test]

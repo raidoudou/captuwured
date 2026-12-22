@@ -151,6 +151,23 @@ page has its own header part (`library-header`, `settings-header`,
 | `blur-zone-delete` | image-editor/BlurZones (`button`) | — |
 | `blur-zone-draft` | image-editor/BlurZones (`div`) | — |
 | `blur-zones` | image-editor/BlurZones (`div`) | — |
+| `cleaning-bar` | settings/CleaningAssistant (`div`) | — |
+| `cleaning-check` | settings/CleaningAssistant (`input`) | — |
+| `cleaning-check-all` | settings/CleaningAssistant (`button`) | — |
+| `cleaning-item` | settings/CleaningAssistant (`li`) | — |
+| `cleaning-kept` | settings/CleaningAssistant (`span`) | — |
+| `cleaning-list` | settings/CleaningAssistant (`ul`) | — |
+| `cleaning-name` | settings/CleaningAssistant (`span`) | — |
+| `cleaning-open` | settings/CleaningAssistant (`button`) | — |
+| `cleaning-remove` | settings/CleaningAssistant (`button`) | — |
+| `cleaning-size` | settings/CleaningAssistant (`span`) | — |
+| `cleaning-state` | settings/CleaningAssistant (`div`) | — |
+| `cleaning-state-text` | settings/CleaningAssistant (`p`) | — |
+| `cleaning-state-title` | settings/CleaningAssistant (`h3`) | — |
+| `cleaning-status` | settings/CleaningAssistant (`div`) | — |
+| `cleaning-status-line` | settings/CleaningAssistant (`p`) | — |
+| `cleaning-text` | settings/CleaningAssistant (`label`) | — |
+| `cleaning-why` | settings/CleaningAssistant (`span`) | — |
 | `config-error` | settings/ConfigError (`section`) | `aria-busy` |
 | `config-error-actions` | settings/ConfigError (`div`) | — |
 | `config-error-detail` | settings/ConfigError (`pre`) | — |
@@ -171,16 +188,16 @@ page has its own header part (`library-header`, `settings-header`,
 | `crop-third` | editor/FrameOverlay (`span`) | — |
 | `default-profile` | settings/Profiles (`div`) | — |
 | `default-profile-badge` | settings/Profiles (`span`) | — |
-| `dialog` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/ShareDialog, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`dialog`) | — |
-| `dialog-actions` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/ShareDialog, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`div`) | — |
+| `dialog` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/ShareDialog, settings/CleaningAssistant, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`dialog`) | — |
+| `dialog-actions` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/ShareDialog, settings/CleaningAssistant, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`div`) | — |
 | `dialog-error` | library/AssignGameDialog, library/RenameDialog (`p`) | — |
 | `dialog-field` | library/AssignGameDialog, library/RenameDialog (`div`) | — |
 | `dialog-form` | library/AssignGameDialog, library/RenameDialog (`form`) | — |
 | `dialog-hint` | library/AssignGameDialog, library/RenameDialog (`p`) | — |
 | `dialog-input` | library/AssignGameDialog, library/RenameDialog (`input`) | `aria-invalid` |
 | `dialog-input-suffix` | library/RenameDialog (`span`) | — |
-| `dialog-text` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, main/LeaveSettings, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`div`, `p`) | — |
-| `dialog-title` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/ShareDialog, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`h2`) | — |
+| `dialog-text` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, main/LeaveSettings, settings/CleaningAssistant, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`div`, `p`) | — |
+| `dialog-title` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/ShareDialog, settings/CleaningAssistant, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`h2`) | — |
 | `editor` | editor/App (`div`) | — |
 | `editor-body` | editor/App (`div`) | — |
 | `editor-empty` | editor/App (`div`) | — |
@@ -572,6 +589,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `setting-text` | settings/Row (`div`) | — |
 | `setting-title` | settings/Row (`label`) | — |
 | `settings` | settings/App (`div`) | — |
+| `settings-cleaning-open` | settings/Cleaning (`button`) | — |
 | `settings-crumb` | settings/App (`span`) | — |
 | `settings-crumb-sep` | settings/App (`span`) | — |
 | `settings-discard` | settings/App (`button`) | `disabled` |

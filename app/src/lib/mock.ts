@@ -69,6 +69,9 @@ import type {
   MoveReport,
   OverlayImage,
   Page,
+  CleaningReason,
+  CleaningRules,
+  CleaningSuggestion,
   PeriodBucket,
   PeriodGame,
   PeriodKind,
@@ -958,6 +961,32 @@ const commands: Record<string, (args: Args) => unknown> = {
     }
     if (updated.length) emit('library-changed', { added: [], updated, removed: [], reset: false, root_missing: null })
     return updated
+  },
+  cleaning_find: async (args): Promise<CleaningSuggestion[]> => {
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const rules = args.rules as CleaningRules
+    const before = stamps(new Date(new Date(media[0]?.taken_at.replace(' ', 'T')).setMonth(new Date().getMonth() - rules.old_months)))[0]
+    return media
+      .flatMap((item, i): CleaningSuggestion[] => {
+        if (item.favourite) return []
+        const clip = item.kind === 'clip'
+        const twin = rules.duplicates && i % 40 === 5 ? (media[i + 1] ?? null) : null
+        const reasons: CleaningReason[] = twin ? [clip ? 'same_moment' : i % 80 === 5 ? 'same_file' : 'alike'] : []
+        if (rules.old_months && item.taken_at < before) reasons.push('old')
+        if (rules.poor && i % 70 === 3) reasons.push(clip ? 'short' : i % 140 === 3 ? 'tiny' : 'blank')
+        if (rules.large_mb && item.bytes >= rules.large_mb * 1e6) reasons.push('large')
+        return reasons.length ? [{ item: clone(item), reasons, same_as: twin && clone(twin) }] : []
+      })
+      .sort((a, b) => b.item.bytes - a.item.bytes)
+  },
+  cleaning_stop: () => undefined,
+  cleaning_remove: (args): DeleteResult => {
+    // The first one is open in a player.
+    const [held, ...ids] = args.ids as number[]
+    const deleted = ids.length ? ids : [held]
+    for (const id of deleted) media.splice(media.findIndex((m) => m.id === id), 1)
+    emit('library-changed', { added: [], updated: [], removed: deleted, reset: false, root_missing: null })
+    return { deleted, kept: ids.length ? [{ id: held, reason: 'the file is open in another program' }] : [] }
   },
   library_delete: (args): DeleteResult => {
     const ids = args.ids as number[]
