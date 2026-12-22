@@ -59,8 +59,8 @@ count, names read aloud ("Clip, 21:40"). New: it plays once, in about two
 seconds, when a session opens; not when it is only refreshed. With "reduce
 motion" on in Windows, it is drawn at once.
 
-Film and Polaroids need room: when there are more media than fit, neighbours
-merge into one frame with a count. Skyline shows them all.
+Neighbours too close merge with a count in the three looks; Film and Polaroids
+need more room, so they merge sooner. The curve of Skyline counts every media.
 
 ## Sharing the evening
 
@@ -84,21 +84,32 @@ Extract of the clip selected:  ──●────────  0:18 → 0:20
 - **Image**: the last scene, PNG of 1600 × 900. Copy and Save as today.
 - **Video**: MP4 (H.264), 1280 × 720, 30 images a second, about 12 s, with
   sound.
-- **GIF**: the same story without sound, 640 × 360, 12.5 images a second,
-  about 6 s, looping.
+- **GIF**: the same story told faster, without sound, 640 × 360, 12.5 images a
+  second, 4 to 7 s, looping. Each turn lasts 0.8 s instead of 1.5.
 - Copy puts the file itself on the clipboard for the video and the GIF: it is
   pasted in Discord like a file copied in the Explorer. Save asks where, in
   Videos by default for both.
-- Neither is added to the library: it would count as a capture.
+- Neither is added to the library: it would count as a capture. One the user
+  saves inside the library folder is indexed like any clip put there.
 
 ### What appears
 
-- Up to 6 media, spread over the evening, proposed as today; 4 at most for the
-  image of Film, which shows the first ones chosen.
+- Up to 6 media, spread over the evening, proposed as today. The last scene of
+  each look shows them all (Film: one large, all in the strip), so the image is
+  the end of the video, not another layout.
 - Each has its turn, about 1.5 s; a screenshot moves slowly (zoom). The length
   follows the number: from 6 s with one to about 13 s with six.
 - The **extract** of a clip is by default the 1.5 s that end 2 s before its
   end: a clip is saved just after what it is about. A slider moves it.
+
+### The preview
+
+- It moves at once with still pictures; the extracts replace them as they are
+  read, only once Video or GIF is chosen. Moving the slider reads that clip
+  again, when released.
+- It is silent at first, with a button to hear it: the app makes the sound track
+  of the video, the page plays it with the animation. One can thus check that no
+  voice is in it before posting.
 
 ### Sound
 
@@ -106,6 +117,10 @@ Extract of the clip selected:  ──●────────  0:18 → 0:20
 - "With the voices" is off by default: it takes the Mix, with the friends and
   the microphone. A clip recorded without separate tracks is silent unless it
   is on, and the dialog says so.
+- **Limit**: the voice chat built in a game is part of the sound of the game and
+  cannot be taken out. The dialog says it in one line; the sound can be turned
+  off, and the choice is remembered.
+- The clips are brought to the same loudness, so that none jumps out.
 - No music: nothing free of rights is shipped.
 
 ### Size
@@ -117,8 +132,17 @@ second); if it is still over, it is kept and the dialog says it.
 ### While it is made
 
 Progress and Cancel in the dialog. Closing the dialog cancels. A failure says
-why and leaves no file. It takes its turn in the queue of the exports; while a
-game runs, the buffer is treated as for any export.
+why and leaves no file.
+
+**While a game runs, no video nor GIF is made**: both buttons say to come back
+after the game. Drawing hundreds of frames is work the low priority of the
+exports does not cover. The image is still possible. A game started during an
+export does not stop it.
+
+The frames are first all collected in a temporary folder; only the encoding then
+takes its turn in the queue of the exports, after what the user asked for
+elsewhere. A page that stops drawing thus blocks nothing: after 10 s without a
+frame the export fails and the folder is emptied. The image does not queue.
 
 ## Approaches
 
@@ -148,8 +172,11 @@ These are the builder's calls; the user left the how to us.
 - The timeline of the page stays HTML (points are buttons), one component per
   look over the same data; only the curve is an SVG.
 - `clipper-edit` gains a module that receives frames (JPEG or PNG) and writes
-  an MP4 or a GIF, reusing `AmfSoftEncoder`, `GifEncoder`, `Writer` and the
-  mixing of `audio.rs`; and one that reads the frames of an extract.
+  an MP4 or a GIF, reusing `AmfSoftEncoder`, `GifEncoder` and `Writer`; one that
+  reads the frames of an extract. The sound of several clips one after the other,
+  each with its fades, is new: `render_audio` takes one clip. It reuses its
+  decoding, its encoder and its measure of loudness, and leaves it as it is.
+- `/picture/` serves 1600 pixels for the media that fill the frame (960 today).
 - Commands: prepare the extracts, start, add a frame, finish, cancel. A frame
   is a raw body, checked: size, order, number expected. Only one at a time. The
   page never gives a path: the clips are named by their id, the file by a
