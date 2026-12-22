@@ -147,6 +147,7 @@ pub fn share_plan(
         fade_out_ms: 0,
         normalize: false,
         speeds: vec![1.0],
+        moves: Vec::new(),
         overlay: None,
         audio: source
             .map(|index| OutTrack {

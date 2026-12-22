@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '../lib/i18n.svelte'
-  import type { EditState } from '../lib/types'
+  import type { EditState, FrameKey } from '../lib/types'
+  import { NEAR_MS } from './moves'
   import { pieceAt, pieces, speedOf, speedText } from './edit'
   import { formatClock, gaps, msToX, rulerTicks, xToMs, type Ranges } from './timeline'
 
@@ -18,6 +19,8 @@
     filmstrip,
     position,
     selected,
+    keys = [],
+    onkeyremove,
     onseek,
     onselect,
     onstart,
@@ -29,6 +32,10 @@
     filmstrip: string
     position: number
     selected: number | null
+    /// The positions of a vertical frame that moves: a click goes to one,
+    /// Delete removes it.
+    keys?: readonly FrameKey[]
+    onkeyremove?: (at_ms: number) => void
     onseek: (ms: number) => void
     onselect: (piece: number | null) => void
     /// Moves the start (or the end); gives where it is now (the model may
@@ -184,6 +191,24 @@
         {#if speed !== 1 && !piece.removed}<span class="speed" data-part="timeline-piece-speed" aria-hidden="true">{speedText(speed)}</span>{/if}
       </button>
     {/each}
+    {#each keys as key (key.at_ms)}
+      <button
+        class="key"
+        data-part="timeline-key"
+        class:on={Math.abs(key.at_ms - position) <= NEAR_MS}
+        style:left={pct(key.at_ms)}
+        aria-label={t('editor.moves.key', { at: formatClock(key.at_ms) })}
+        title={t('editor.moves.key_hint')}
+        onpointerdown={(e) => e.stopPropagation()}
+        onclick={() => onseek(key.at_ms)}
+        onkeydown={(e) => {
+          if (e.key !== 'Delete') return
+          e.preventDefault()
+          e.stopPropagation()
+          onkeyremove?.(key.at_ms)
+        }}
+      ></button>
+    {/each}
     <div
       class="handle start"
       data-part="timeline-start-handle"
@@ -261,7 +286,8 @@
       pointer-events: none !important;
     }
 
-    .handle {
+    .handle,
+    .key {
       position: absolute !important;
     }
 
@@ -354,6 +380,29 @@
 
     .piece:focus-visible {
       outline-offset: -2px;
+    }
+
+    /* A position of the vertical frame: a diamond at the foot. */
+    .key {
+      bottom: -5px;
+      width: 12px;
+      height: 12px;
+      margin-left: -6px;
+      transform: rotate(45deg);
+      border: 2px solid var(--stage);
+      border-radius: 3px;
+      background: var(--on-stage);
+      z-index: 4;
+    }
+
+    .key:hover,
+    .key.on {
+      background: var(--acc);
+    }
+
+    .key:focus-visible {
+      outline: 2px solid var(--acc);
+      outline-offset: 1px;
     }
 
     .handle {

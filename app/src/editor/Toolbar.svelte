@@ -16,6 +16,11 @@
     height,
     cropping,
     ratio,
+    movable,
+    keys,
+    atKey,
+    onkey,
+    onhold,
     canUndo,
     canRedo,
     exportOpen,
@@ -41,6 +46,13 @@
     height: number
     cropping: boolean
     ratio: number | null
+    /// The vertical frame can move; how many positions it has, whether the
+    /// playhead is on one, and its two buttons.
+    movable: boolean
+    keys: number
+    atKey: boolean
+    onkey: () => void
+    onhold: () => void
     canUndo: boolean
     canRedo: boolean
     exportOpen: boolean
@@ -122,6 +134,14 @@
     </div>
     {#if kind === 'original'}
       <button class="btn sm" onclick={oncrop}><Icon name="crop" size={14} />{t('editor.crop.open')}</button>
+    {/if}
+    {#if movable}
+      <button class="btn sm" data-part="frame-key" title={t('editor.moves.hint')} onclick={onkey}>
+        <Icon name={atKey ? 'x' : 'plus'} size={14} />{atKey ? t('editor.moves.remove') : keys ? t('editor.moves.add') : t('editor.moves.start')}
+      </button>
+      {#if keys > 0}
+        <button class="btn sm" data-part="frame-hold" title={t('editor.moves.hold_hint')} onclick={onhold}>{t('editor.moves.hold')}</button>
+      {/if}
     {/if}
     <button class="btn sm" data-part="look-toggle" class:on={lookOpen} aria-pressed={lookOpen} onclick={onlook}>
       <Icon name="palette" size={14} />{t('editor.look.open')}

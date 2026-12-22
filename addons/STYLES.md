@@ -235,6 +235,8 @@ page has its own header part (`library-header`, `settings-header`,
 | `filter-bar` | library/Filters (`div`) | — |
 | `filter-bar-end` | library/Filters (`span`) | — |
 | `filter-bar-selection` | library/Filters (`span`) | — |
+| `frame-hold` | editor/Toolbar (`button`) | — |
+| `frame-key` | editor/Toolbar (`button`) | — |
 | `game-error` | games/GamePage (`p`) | — |
 | `game-excluded` | games/GamePage (`span`) | — |
 | `game-exclusion` | games/GamePage (`button`) | `:disabled` |
@@ -681,6 +683,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `timeline` | editor/Timeline (`div`) | — |
 | `timeline-end-handle` | editor/Timeline (`div`) | — |
 | `timeline-filmstrip` | editor/Timeline (`img`) | — |
+| `timeline-key` | editor/Timeline (`button`) | — |
 | `timeline-piece` | editor/Timeline (`button`) | `aria-pressed` |
 | `timeline-piece-speed` | editor/Timeline (`span`) | — |
 | `timeline-row` | editor/App (`div`) | — |

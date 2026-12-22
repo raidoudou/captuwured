@@ -26,6 +26,16 @@
     "center_x": 0.625,
     "kind": "vertical_crop"
   },
+  "frame_keys": [
+    {
+      "at_ms": 14000,
+      "center_x": 0.625
+    },
+    {
+      "at_ms": 70000,
+      "center_x": 0.3
+    }
+  ],
   "look": {
     "contrast": 0.15,
     "exposure": 0.0,

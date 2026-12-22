@@ -258,7 +258,9 @@ function expectEditState(state: Loose<EditState>): void {
     normalize: true,
     speeds: true,
     overlays: true,
+    frame_keys: true,
   })
+  for (const key of state.frame_keys) expectKeys<EditState['frame_keys'][number]>(key, { at_ms: true, center_x: true })
   expectKeys<EditState['look']>(state.look, {
     exposure: true,
     contrast: true,

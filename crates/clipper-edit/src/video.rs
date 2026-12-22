@@ -35,11 +35,12 @@ use crate::encode::{AmfSoftEncoder, GifEncoder};
 use crate::export::{Sound, cancelled, out_path};
 use crate::filters::{
     GIF_PALETTE_INPUT, OVERLAY_INPUT, gif_filter_over, gif_palette_filter_over, overlaid,
-    proxy_filter,
+    proxy_filter, vertical_frame,
 };
 #[cfg(test)]
 use crate::filters::{gif_filter_at, gif_palette_filter_at};
-use crate::model::Container;
+use crate::model::{Container, Rect};
+use crate::moves::{FrameKey, center_at};
 use crate::mux::Writer;
 use crate::source::{
     MICROS, VideoStream, failed, invalid, keep_only, next_packet, open, video_stream,
@@ -310,6 +311,12 @@ fn decode_parts(
             }
         }
         if let Some(slot) = placed.slot {
+            // At the time of the picture itself, not of its slot: a frame
+            // that jumps with a cut jumps on the right picture.
+            if let Some(center) = center_at(job.moves, pts_us as f64 / 1000.0) {
+                let area = vertical_frame(center, picture.width(), picture.height());
+                cut_to(&mut picture, area)?;
+            }
             held = if speed < 1.0 {
                 let end_us = offset_us.saturating_add(copy_length(to_us - from_us, speed));
                 Some((same_picture(&picture)?, end_us))
@@ -344,6 +351,30 @@ fn copy_length(length_us: i64, speed: f64) -> i64 {
         // `as` stops at the largest number.
         (length_us as f64 / speed).round() as i64
     }
+}
+
+/// Leaves only `area` of `picture`, inside it and on even coordinates: no
+/// sample is copied.
+fn cut_to(picture: &mut frame::Video, area: Rect) -> Result<(), EditError> {
+    let (width, height) = (picture.width(), picture.height());
+    if area.x + area.w > width || area.y + area.h > height {
+        return Err(EditError::Invalid(format!(
+            "cannot cut {area:?} out of a {width}x{height} picture"
+        )));
+    }
+    // SAFETY: `picture` holds a valid frame, and the area is inside it.
+    let done = unsafe {
+        let raw = picture.as_mut_ptr();
+        (*raw).crop_left = area.x as usize;
+        (*raw).crop_right = (width - area.x - area.w) as usize;
+        (*raw).crop_top = area.y as usize;
+        (*raw).crop_bottom = (height - area.y - area.h) as usize;
+        ffi::av_frame_apply_cropping(raw, ffi::AV_FRAME_CROP_UNALIGNED as c_int)
+    };
+    if done < 0 {
+        return Err(failed("cannot cut a picture")(ff::Error::from(done)));
+    }
+    Ok(())
 }
 
 /// `picture` once more: another frame for the same samples (none is
@@ -849,6 +880,9 @@ struct Job<'a> {
     segments: &'a [(i64, i64)],
     /// The speed of each part; 1 for a part that has none here.
     speeds: &'a [f64],
+    /// The positions of a vertical frame that moves, at moments of the clip:
+    /// each picture is cut there before the graph. Empty: none is.
+    moves: &'a [FrameKey],
     /// See [`graph_spec`]; of a GIF, [`gif_palette_filter_at`] then
     /// [`gif_filter_at`].
     spec: String,
@@ -1323,6 +1357,7 @@ pub(crate) fn encode_drawn(
         fps,
         segments: &segments,
         speeds: &[],
+        moves: &[],
         spec: String::new(),
         coding: Coding::Gif,
         size: None,
@@ -1431,6 +1466,7 @@ pub(crate) fn export_precise(
         fps: plan.fps,
         segments: &plan.segments_us,
         speeds: &plan.speeds,
+        moves: &plan.moves,
         spec: if gif {
             gif_filter_over(&plan.video_filter, plan.width, plan.height, plan.fps, over)
         } else if over {
@@ -1563,6 +1599,7 @@ pub fn make_proxy(
         // All of it, on its own clock.
         segments: &[(0, i64::MAX)],
         speeds: &[],
+        moves: &[],
         spec: graph_spec(&proxy_filter(info.width)),
         coding: Coding::Amf {
             codec: Codec::H264,
@@ -1599,7 +1636,7 @@ pub fn make_proxy(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Format, Rect};
+    use crate::model::Format;
     use crate::video_filter;
 
     /// A picture of one colour, in a planar 4:2:0 format.
@@ -1662,6 +1699,38 @@ mod tests {
 
     /// The blurred vertical layout, really run: the options of `avgblur`,
     /// `overlay` and the others are read by FFmpeg, not only compared.
+    #[test]
+    fn a_picture_is_cut_without_moving_its_colours() {
+        for format in [Pixel::NV12, Pixel::YUV420P, Pixel::P010LE] {
+            let mut picture = frame::Video::new(format, 640, 360);
+            let wide = if format == Pixel::P010LE { 2 } else { 1 };
+            for plane in 0..picture.planes() {
+                let stride = picture.stride(plane);
+                for (i, byte) in picture.data_mut(plane).iter_mut().enumerate() {
+                    *byte = ((i % stride) / wide / 4) as u8;
+                }
+            }
+            let area = vertical_frame(0.7, 640, 360);
+            cut_to(&mut picture, area).unwrap();
+            assert_eq!((picture.width(), picture.height()), (area.w, area.h));
+            assert_eq!(picture.data(0)[0], (area.x / 4) as u8, "{format:?}");
+            let chroma = if picture.planes() == 3 {
+                area.x / 2
+            } else {
+                area.x
+            };
+            assert_eq!(picture.data(1)[0], (chroma / 4) as u8, "{format:?}");
+        }
+        let mut small = frame::Video::new(Pixel::NV12, 64, 64);
+        let area = Rect {
+            x: 40,
+            y: 0,
+            w: 36,
+            h: 64,
+        };
+        assert!(cut_to(&mut small, area).is_err());
+    }
+
     #[test]
     fn the_vertical_blur_graph_runs() {
         // Wide, ultrawide, and taller than 9:16 (the image over the blur is

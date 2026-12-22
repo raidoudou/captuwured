@@ -64,6 +64,13 @@ pub fn video_filter_to(format: &Format, width: u32, height: u32, vertical: (u32,
     }
 }
 
+/// The filter of a vertical frame that moves, `vertical` as in
+/// [`video_filter_to`]: each picture comes already cut (`ExportPlan::moves`).
+pub fn moving_filter(vertical: (u32, u32)) -> String {
+    let (out_w, out_h) = (even(vertical.0).max(2), even(vertical.1).max(2));
+    format!("scale={out_w}:{out_h},{TAIL}")
+}
+
 /// `filter` (one of [`video_filter_to`]'s) giving `width` × `height`
 /// pictures: a scale goes before its SAR and pixel-format tail. Nothing
 /// changes when its pictures already have that size (`from`).
@@ -393,7 +400,7 @@ pub fn fit_crop(crop: Rect, width: u32, height: u32) -> Rect {
 /// The fixed 9:16 frame of [`Format::VerticalCrop`]: the full height, centred
 /// on `center_x` (0 to 1) across the width and kept inside the image. On an
 /// image narrower than 9:16, the full width, centred vertically.
-fn vertical_frame(center_x: f64, width: u32, height: u32) -> Rect {
+pub(crate) fn vertical_frame(center_x: f64, width: u32, height: u32) -> Rect {
     let (width, height) = (even(width).max(2), even(height).max(2));
     let w = even((u64::from(height) * 9 / 16) as u32).max(2);
     if w > width {

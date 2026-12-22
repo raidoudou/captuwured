@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::EditError;
 use crate::look::{LookValues, MAX_LOOK_NAME};
+use crate::moves::{self, FrameKey, MAX_FRAME_KEYS};
 
 /// Current version of the JSON of [`EditState`].
 pub const EDIT_STATE_VERSION: u32 = 1;
@@ -82,6 +83,10 @@ pub struct EditState {
     /// Texts and images drawn over the pictures, at most [`MAX_OVERLAYS`].
     #[serde(default)]
     pub overlays: Vec<Overlay>,
+    /// The positions of a moving vertical frame, sorted; none: it stays at
+    /// the `center_x` of the format. Kept with the other formats, unused.
+    #[serde(default)]
+    pub frame_keys: Vec<FrameKey>,
 }
 
 /// The speed of one piece: `start_ms` is the start of the piece (`start_ms`
@@ -396,6 +401,7 @@ impl EditState {
             normalize: false,
             speeds: Vec::new(),
             overlays: Vec::new(),
+            frame_keys: Vec::new(),
         }
     }
 
@@ -594,6 +600,13 @@ impl EditState {
         for overlay in &self.overlays {
             overlay.validate()?;
         }
+        moves::tidy(&mut self.frame_keys, self.source.duration_ms);
+        if self.frame_keys.len() > MAX_FRAME_KEYS {
+            return Err(EditError::Invalid(format!(
+                "{} positions of the frame, at most {MAX_FRAME_KEYS}",
+                self.frame_keys.len()
+            )));
+        }
         Ok(self)
     }
 
@@ -613,6 +626,7 @@ impl EditState {
         }
         self.tidy_cuts();
         self.tidy_speeds();
+        moves::tidy(&mut self.frame_keys, duration);
         let moved = (
             self.start_ms,
             self.end_ms,
@@ -825,6 +839,16 @@ pub(crate) mod tests {
                 opacity: 0.6,
             },
         ];
+        state.frame_keys = vec![
+            FrameKey {
+                at_ms: 14_000,
+                center_x: 0.625,
+            },
+            FrameKey {
+                at_ms: 70_000,
+                center_x: 0.3,
+            },
+        ];
         state
     }
 
@@ -889,10 +913,43 @@ pub(crate) mod tests {
                 serde_json::json!({ "state": state, "kept": kept })
             })
             .collect();
+        let keys: Vec<FrameKey> = [
+            (1_000, 0.2),
+            (2_000, 0.5),
+            (4_000, 0.9),
+            (4_100, 0.1),
+            (6_000, 0.1),
+        ]
+        .into_iter()
+        .map(|(at_ms, center_x)| FrameKey { at_ms, center_x })
+        .collect();
+        let centers: Vec<(u64, Option<f64>)> = (0..=7_000)
+            .step_by(130)
+            .map(|ms| (ms, moves::center_at(&keys, ms as f64)))
+            .collect();
         vec![
+            (
+                "frame-moves",
+                serde_json::json!({ "keys": keys, "centers": centers }),
+            ),
             ("edit-state", serde_json::to_value(fixture_state()).unwrap()),
             ("kept-ranges", serde_json::Value::Array(kept)),
         ]
+    }
+
+    #[test]
+    fn the_positions_of_the_frame_follow_the_clip() {
+        let key = |at_ms, center_x| FrameKey { at_ms, center_x };
+        let mut state = maquette();
+        state.frame_keys = vec![key(90_000, 0.9), key(10_000, 1.2)];
+        let state = state.validate().unwrap();
+        // One before the start stays: the start may move back.
+        assert_eq!(state.frame_keys, [key(10_000, 1.0), key(90_000, 0.9)]);
+        let (shorter, _) = state.clone().fit(stamp(80_000));
+        assert_eq!(shorter.frame_keys, [key(10_000, 1.0)]);
+        let mut many = state;
+        many.frame_keys = (0..=MAX_FRAME_KEYS as u64).map(|i| key(i, 0.5)).collect();
+        assert!(matches!(many.validate(), Err(EditError::Invalid(_))));
     }
 
     #[test]

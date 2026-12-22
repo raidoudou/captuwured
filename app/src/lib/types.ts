@@ -702,6 +702,16 @@ export interface EditState {
   speeds: PieceSpeed[]
   /// At most 8.
   overlays: Overlay[]
+  /// The positions of a vertical frame that moves, sorted by `at_ms`, at
+  /// most 200; none: it stays at the `center_x` of the format.
+  frame_keys: FrameKey[]
+}
+
+/// `FrameKey`: the centre of the vertical frame (0 to 1 across the width)
+/// at a moment of the clip.
+export interface FrameKey {
+  at_ms: number
+  center_x: number
 }
 
 /// `Container` of an exported copy: `mp4` (the default, the only one the

@@ -84,7 +84,7 @@
   import ExportPanel from './ExportPanel.svelte'
   import ExportStatus from './ExportStatus.svelte'
   import { ExportEvents, extension, followShare, refusal, sameCuts, shareAnswer, shareOffer } from './exporting'
-  import { aspectCrop, cropOrNull } from './frame'
+  import { aspectCrop, cropOrNull, verticalFrame } from './frame'
   import FrameOverlay from './FrameOverlay.svelte'
   import { editorKey } from './keys'
   import FadeSelect from './FadeSelect.svelte'
@@ -92,6 +92,7 @@
   import { cssPreview, isNeutral, lookGone, sameValues, withoutLookName } from './look'
   import LookPanel from './LookPanel.svelte'
   import { leaving } from './leaving'
+  import { fixFrame, frameAt, keyAt, placeKey, removeKey } from './moves'
   import OverlayLayer from './OverlayLayer.svelte'
   import OverlayPanel from './OverlayPanel.svelte'
   import {
@@ -236,6 +237,15 @@
   /// The kept piece under the playhead (its speed is set in the play bar;
   /// none on a removed piece).
   let headFrom = $derived(edit ? speedPieceAt(edit, position) : null)
+  /// The format with its vertical frame where it is at the playhead.
+  let shownFormat = $derived(edit ? frameAt(edit, position) : null)
+  /// The vertical frame can move (a clip narrower than 9:16 leaves it no
+  /// room), the positions it goes through, and the one under the playhead.
+  let movable = $derived(
+    !!view && edit?.format.kind === 'vertical_crop' && verticalFrame(0.5, view.width, view.height).w < view.width - 1,
+  )
+  let frameKeys = $derived(movable && edit ? edit.frame_keys : [])
+  let frameKey = $derived(movable && edit ? keyAt(edit, position) : null)
   let speeds = $derived(SPEEDS.map((value) => ({ value, label: speedText(value) })))
   let selected = $derived.by(() => {
     const i = edit && selectedFrom !== null ? pieces(edit).findIndex((p) => p.from === selectedFrom) : -1
@@ -457,8 +467,44 @@
 
   function moveFrame(center: number, merge?: string): void {
     if (!edit) return
+    // A frame that moves: where it is put is its position at this moment.
+    // The clip waits there: arrows held while it plays would leave a trail.
+    if (frameKeys.length > 0) {
+      holdHere()
+      return commit(placeKey(edit, position, center), merge)
+    }
     memory.center = center
     commit(setFormat(edit, { kind: 'vertical_crop', center_x: center }), merge)
+  }
+
+  /// Stops the clip on the very picture shown: a pause alone lets it run a
+  /// little further, off the position being set.
+  function holdHere(): void {
+    if (!player?.playing) return
+    player.pause()
+    player.seek(position)
+  }
+
+  /// The vertical frame is being dragged: a frame that moves is held on the
+  /// picture it is placed for.
+  function slideFrame(center: number | null): void {
+    if (center !== null && slidingCenter === null && frameKeys.length > 0) holdHere()
+    slidingCenter = center
+  }
+
+  /// « Ajouter une position » (the frame as it is at the playhead), or
+  /// « Retirer la position » on one.
+  function toggleFrameKey(): void {
+    if (!edit || shownFormat?.kind !== 'vertical_crop') return
+    commit(frameKey ? removeKey(edit, frameKey.at_ms) : placeKey(edit, position, shownFormat.center_x))
+    remember(edit.format)
+  }
+
+  /// « Cadre fixe »: the frame stands still where it is.
+  function holdFrame(): void {
+    if (!edit) return
+    commit(fixFrame(edit, position))
+    remember(edit.format)
   }
 
   const whole = (): Rect => ({ x: 0, y: 0, w: view?.width ?? 0, h: view?.height ?? 0 })
@@ -895,6 +941,11 @@
         height={shown.height}
         cropping={draft !== null}
         {ratio}
+        {movable}
+        keys={frameKeys.length}
+        atKey={frameKey !== null}
+        onkey={toggleFrameKey}
+        onhold={holdFrame}
         {canUndo}
         {canRedo}
         {exportOpen}
@@ -980,19 +1031,19 @@
                   {width}
                   {height}
                   {video}
-                  format={state.format}
+                  format={shownFormat ?? state.format}
                   source={{ width: shown.width, height: shown.height }}
                   {draft}
                   {ratio}
                   oncenter={moveFrame}
-                  onslide={(center) => (slidingCenter = center)}
+                  onslide={slideFrame}
                   ondraft={(crop) => (draft = crop)}
                 />
               {/snippet}
               {#snippet above(box)}
                 {#if !draft && state.overlays.length > 0}
                   <OverlayLayer
-                    frame={outputFrame(whileSliding(state.format, slidingCenter), shown.width, shown.height, box)}
+                    frame={outputFrame(whileSliding(shownFormat ?? state.format, slidingCenter), shown.width, shown.height, box)}
                     overlays={state.overlays}
                     env={overlayEnv}
                     selected={chosenOverlay}
@@ -1102,6 +1153,8 @@
           filmstrip={shown.filmstrip_url}
           {position}
           {selected}
+          keys={frameKeys}
+          onkeyremove={(at) => edit && commit(removeKey(edit, at))}
           onseek={(ms) => player?.seek(ms)}
           onselect={(i) => (selectedFrom = i !== null && edit ? (pieces(edit)[i]?.from ?? null) : null)}
           onstart={moveStart}

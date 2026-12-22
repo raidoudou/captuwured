@@ -121,6 +121,7 @@
       "crop": null,
       "kind": "original"
     },
+    "frame_keys": [],
     "look": {
       "contrast": 0.0,
       "exposure": 0.0,

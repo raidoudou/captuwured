@@ -1011,6 +1011,7 @@ fn an_edit_state_with_every_new_field_round_trips() {
         "normalize",
         "speeds",
         "overlays",
+        "frame_keys",
     ] {
         assert!(
             json.get(field).is_some(),
@@ -1025,6 +1026,7 @@ fn an_edit_state_with_every_new_field_round_trips() {
     assert!(state.normalize);
     assert_eq!(state.speeds.len(), 1);
     assert_eq!(state.overlays.len(), 3);
+    assert_eq!(state.frame_keys.len(), 2);
     // As the window sends it back: the same once made consistent.
     assert_eq!(state.clone().validate().unwrap(), state);
 }

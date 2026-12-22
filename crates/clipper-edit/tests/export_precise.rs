@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use clipper_edit::{
-    Container, EditError, EditState, ExportPlan, Format, FormatKind, PieceSpeed, Preset, Quality,
-    Rect, SourceInfo, SourceStamp, analyze, builtin_preset, builtin_presets, export, make_proxy,
-    plan_export,
+    Container, EditError, EditState, ExportPlan, Format, FormatKind, FrameKey, PieceSpeed, Preset,
+    Quality, Rect, SourceInfo, SourceStamp, analyze, builtin_preset, builtin_presets, export,
+    make_proxy, plan_export,
 };
 use common::{ClipSpec, ffprobe, is_faststart, make_clip, tmp};
 
@@ -244,6 +244,68 @@ fn vertical_crop_is_1080x1920_h264_one_track_faststart() {
     state.format = Format::VerticalCrop { center_x: 0.5 };
     let copy = run(&source, &state, "vertical crop of the 8 s 1280x720 clip");
     assert_vertical(&source, &copy);
+}
+
+/// The mean brightness of each picture of the file at `path`.
+fn brightness(path: &Path) -> Vec<f64> {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args([
+            "-vf",
+            "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+        ])
+        .args(["-an", "-f", "null", "-"])
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix("lavfi.signalstats.YAVG="))
+        .map(|value| value.parse().unwrap())
+        .collect()
+}
+
+#[test]
+#[ignore = "needs AMD GPU"]
+fn a_moving_frame_slides_then_jumps_with_the_cut() {
+    // Black on the left half, white on the right one, 4 s.
+    let source = tmp("moving-frame").join(format!("{STEM}.mp4"));
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("color=black:s=1280x720:r=30:d=4,drawbox=x=640:w=640:h=720:c=white:t=fill")
+        .args([
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "30", "-bf", "0",
+        ])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let info = analyze(&source).unwrap();
+    let mut state = raw(&info);
+    state.format = Format::VerticalCrop { center_x: 0.5 };
+    // Slides to the right during the first second; the cut takes out its way
+    // back, which must not be seen.
+    state.frame_keys = [(0, 0.0), (1_000, 1.0), (2_010, 1.0), (2_990, 0.0)]
+        .into_iter()
+        .map(|(at_ms, center_x)| FrameKey { at_ms, center_x })
+        .collect();
+    state.splits_ms = vec![2_005, 3_000];
+    state.removed_ms = vec![2_005];
+    let copy = run(&source, &state, "a moving frame");
+    let seen = brightness(&copy);
+    assert!((90..=92).contains(&seen.len()), "{}", seen.len());
+    assert!(seen[0] < 25.0 && seen[30] > 225.0, "{seen:?}");
+    // In between: gently, one way.
+    assert!((100.0..160.0).contains(&seen[15]), "{}", seen[15]);
+    assert!(
+        seen[..31].windows(2).all(|w| w[1] >= w[0] - 1.0),
+        "{seen:?}"
+    );
+    // Then white up to the cut, black from it: no picture in between.
+    let jump = seen.iter().rposition(|&y| y > 225.0).unwrap();
+    assert!((59..=61).contains(&jump), "{jump}");
+    assert!(seen[31..=jump].iter().all(|&y| y > 225.0), "{seen:?}");
+    assert!(seen[jump + 1..].iter().all(|&y| y < 25.0), "{seen:?}");
 }
 
 #[test]

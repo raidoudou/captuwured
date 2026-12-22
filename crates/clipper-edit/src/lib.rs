@@ -17,6 +17,7 @@ mod image_edit;
 mod look;
 mod looks;
 mod model;
+mod moves;
 mod mux;
 mod opus;
 mod plan;
@@ -50,6 +51,7 @@ pub use model::{
     MAX_OVERLAY_TEXT, MAX_OVERLAYS, MIN_KEPT_MS, OVERLAY_FONTS, Overlay, OverlayContent,
     PieceSpeed, Quality, Rect, SPEEDS, SourceStamp, TrackGain, tidy_saved,
 };
+pub use moves::{FrameKey, MAX_FRAME_KEYS, center_at};
 pub use mux::Writer;
 pub use plan::{
     AudioCodec, DISCORD, ExportPlan, GIF_FPS, GIF_MAX_HEIGHT, GIF_WARN_S, OutTrack, PlanWarning,

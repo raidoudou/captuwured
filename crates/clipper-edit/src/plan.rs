@@ -11,10 +11,11 @@ use serde::Serialize;
 use crate::EditError;
 use crate::filters::{
     Finish, VERTICAL_HEIGHT, VERTICAL_WIDTH, even, finished, fit_crop, lanczos_scaled_to,
-    scaled_to, video_filter_to,
+    moving_filter, scaled_to, vertical_frame, video_filter_to,
 };
 use crate::look::look_filter;
 use crate::model::{AudioMode, Container, EditState, Format, FormatKind, Quality, Rect};
+use crate::moves::FrameKey;
 use crate::presets::{Preset, PresetAudio, PresetCodec};
 
 /// Tallest animated GIF, in pixels: a taller image is scaled down.
@@ -117,6 +118,11 @@ pub struct ExportPlan {
     /// front.
     #[serde(skip)]
     pub speeds: Vec<f64>,
+    /// The positions of the vertical frame, at moments of the source, when
+    /// it moves: each picture is cut there before `video_filter`. Empty
+    /// otherwise. Not shown to the front.
+    #[serde(skip)]
+    pub moves: Vec<FrameKey>,
     /// The picture drawn over those of the copy (a transparent PNG of the
     /// size of the copy); `None`: nothing is drawn. Not shown to the front.
     #[serde(skip)]
@@ -385,10 +391,23 @@ pub fn plan_export(
         duration_ms,
         fps,
     };
+    // An image narrower than the frame has no room for it to move.
+    let moves = if has_video
+        && kind == FormatKind::VerticalCrop
+        && vertical_frame(0.5, info.width, info.height).w < even(info.width)
+    {
+        state.frame_keys.clone()
+    } else {
+        Vec::new()
+    };
     let video_filter = if fast || !has_video {
         String::new()
     } else {
-        let filter = video_filter_to(&state.format, info.width, info.height, (width, height));
+        let filter = if moves.is_empty() {
+            video_filter_to(&state.format, info.width, info.height, (width, height))
+        } else {
+            moving_filter((width, height))
+        };
         let sized = match container {
             // The original image (cropped or not) scaled to the AV1 size.
             Container::Webm if !vertical => scaled_to(&filter, unaligned, width, height),
@@ -436,6 +455,7 @@ pub fn plan_export(
         fade_out_ms: state.fade_out_ms,
         normalize: state.normalize && !audio.is_empty(),
         speeds,
+        moves,
         // Drawn by the page, once the size of the copy is known: given to
         // the export, never planned.
         overlay: None,
@@ -753,6 +773,27 @@ mod tests {
             .iter()
             .map(|t| (t.title.as_str(), t.sources.clone(), t.default))
             .collect()
+    }
+
+    #[test]
+    fn a_moving_frame_is_cut_picture_by_picture() {
+        let mut state = cuts(Quality::Precise);
+        let key = FrameKey {
+            at_ms: 20_000,
+            center_x: 0.3,
+        };
+        state.frame_keys = vec![key];
+        // Only the cut-out vertical format has a frame.
+        assert!(plan(&state, &info()).moves.is_empty());
+        state.format = Format::VerticalCrop { center_x: 0.5 };
+        let moving = plan(&state, &info());
+        assert_eq!(moving.moves, [key]);
+        assert_eq!(moving.video_filter, "scale=1080:1920,setsar=1,format=nv12");
+        let mut narrow = info();
+        (narrow.width, narrow.height) = (720, 1600);
+        let still = plan(&state, &narrow);
+        assert!(still.moves.is_empty());
+        assert!(still.video_filter.starts_with("crop="));
     }
 
     #[test]
