@@ -2,10 +2,10 @@
   import { onMount } from 'svelte'
 
   import { gameLabel } from '../games/tiles'
-  import { onConfigChanged, settingsGet } from '../lib/api'
+  import { onConfigChanged, sessionRecapSet, settingsGet } from '../lib/api'
   import { t } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
-  import type { Config, SessionDetail } from '../lib/types'
+  import type { Config, SessionDetail, SessionLook } from '../lib/types'
   import { countsText, dayText, playedText, timesText } from './sessions'
   import SessionTimeline from './SessionTimeline.svelte'
   import ShareDialog from './ShareDialog.svelte'
@@ -28,13 +28,29 @@
   let shareButton = $state<HTMLButtonElement>()
 
   /// The look of the sessions, and whether their video has sound.
-  let told = $state<Pick<Config['sessions'], 'look' | 'recap_sound'>>({ look: 'film', recap_sound: true })
+  type Told = Pick<Config['sessions'], 'look' | 'recap_sound'>
+  const DEFAULTS: Told = { look: 'film', recap_sound: true }
+  /// `null` until they are read: the timeline plays once, in its look.
+  let told = $state<Told | null>(null)
+  let error = $state<string | null>(null)
+
+  async function setLook(look: SessionLook) {
+    const { recap_sound } = told ?? DEFAULTS
+    told = { look, recap_sound }
+    error = null
+    try {
+      await sessionRecapSet(look, recap_sound)
+    } catch (e) {
+      // Shown all the same, but not kept.
+      error = String(e)
+    }
+  }
   onMount(() => {
     const changed = onConfigChanged((config) => (told = config.sessions))
     settingsGet().then(
-      ({ config }) => config && (told = config.sessions),
       // An unreadable `config.toml`: the defaults.
-      () => {},
+      ({ config }) => (told ??= config?.sessions ?? DEFAULTS),
+      () => (told ??= DEFAULTS),
     )
     return () => void changed.then((stop) => stop())
   })
@@ -63,10 +79,13 @@
       ><Icon name="share" size={14} />{t('sessions.share.open')}</button
     >
   </div>
-  <SessionTimeline {session} {onpoint} />
+  {#if told}
+    <SessionTimeline {session} look={told.look} onlook={(look) => void setLook(look)} {onpoint} />
+  {/if}
+  {#if error}<p class="error" data-part="session-look-error" role="alert">{error}</p>{/if}
 </div>
 
-{#if sharing}
+{#if sharing && told}
   <ShareDialog
     {session}
     look={told.look}
@@ -120,6 +139,12 @@
       margin: 0;
       font-size: 28px;
       line-height: 36px;
+    }
+
+    .error {
+      margin: 6px 0 0;
+      color: var(--danger);
+      font-size: 13px;
     }
 
     .meta {

@@ -7,6 +7,9 @@ import { timing, type Scene } from './story'
 /// `config.sessions.look`.
 export type Look = 'film' | 'skyline' | 'polaroids'
 
+/// In the order they are proposed.
+export const LOOK_NAMES: readonly Look[] = ['film', 'skyline', 'polaroids']
+
 /// Draws a scene at `t` seconds: the same picture each time for the same
 /// `t`.
 export const LOOKS: Record<Look, (g: Context, scene: Scene, t: number) => void> = { film, skyline, polaroids }

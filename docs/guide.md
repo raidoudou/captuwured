@@ -461,7 +461,8 @@ image is reduced to 900 pixels high, aspect ratio kept, and never enlarged (a sm
 
 Library › Sessions keeps one page per evening of play that has at least two clips or screenshots, the old ones included.
 A session ends when nothing was played or captured for 90 minutes: it may hold several games, and go past midnight. Its
-timeline shows when each clip and screenshot was taken; a click on a point finds it in the list below. Edited copies are
+timeline shows when each clip and screenshot was taken, in one of three looks (Film, Skyline, Polaroids) you choose at its
+right; a click on a point finds it in the list below. Edited copies are
 listed with the others but not counted.
 
 "Share the evening" tells it with up to six clips and screenshots you choose, in one of three looks (Film, Skyline,

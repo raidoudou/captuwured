@@ -28,7 +28,7 @@
   import { nearScreen } from '../library/nearScreen'
   import Thumb from '../library/Thumb.svelte'
   import Segmented from '../settings/Segmented.svelte'
-  import { drawStill, LOOKS, type Look } from './looks'
+  import { drawStill, LOOK_NAMES, LOOKS, type Look } from './looks'
   import { timing, type Scene } from './looks/story'
   import { PICTURE, proposed, readTheme, toggled, type Loaded } from './picture'
   import { defaultStart, FORMATS, frameCount, kept, moving, ready, sendFrames, soundParts } from './recap'
@@ -50,7 +50,6 @@
   } = $props()
 
   type Kind = 'image' | RecapKind
-  const LOOK_NAMES: Look[] = ['film', 'skyline', 'polaroids']
   /// Of the whole work, how much is drawing; the app makes the file then.
   const DRAWING = 0.7
 

@@ -8,7 +8,7 @@ import { box, clamp, ease, ending, HIGH, legend, mix, numbers, picture, signatur
 
 /// The white of the paper and its ink: the one thing the theme does not
 /// colour.
-const PAPER = '#fbf6ee'
+export const PAPER = '#fbf6ee'
 const INK = '#4a3b36'
 const FAINT = '#80695f'
 

@@ -7,6 +7,8 @@ import { box, clamp, ease, ending, gameNames, lines, mix, numbers, picture, pop,
 // Film: the media fill the frame one after the other while a film strip
 // fills below; at the end the last one makes room for the numbers.
 
+/// The film itself: the back of the theme, darker.
+export const filmOf = (back: string): string => `color-mix(in srgb, ${back} 45%, #000)`
 const STRIP = { x: 48, y: 414, w: 904, h: 104 }
 const TOP = 40
 const TALL = 352
@@ -82,7 +84,7 @@ export function paint(g: Context, scene: Scene, t: number): void {
 function strip(g: Context, scene: Scene, t: number): void {
   const { theme, shown } = scene
   const main = theme.back[theme.back.length - 1]
-  box(g, STRIP, 8, `color-mix(in srgb, ${main} 45%, #000)`)
+  box(g, STRIP, 8, filmOf(main))
   for (let x = STRIP.x + 10; x < STRIP.x + STRIP.w - 14; x += 16) {
     box(g, { x, y: STRIP.y + 5, w: 8, h: 6 }, 2, main)
     box(g, { x, y: STRIP.y + STRIP.h - 11, w: 8, h: 6 }, 2, main)

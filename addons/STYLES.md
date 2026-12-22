@@ -469,12 +469,17 @@ page has its own header part (`library-header`, `settings-header`,
 | `session-card-games` | sessions/SessionsPage (`span`) | — |
 | `session-card-meta` | sessions/SessionsPage (`span`) | — |
 | `session-card-text` | sessions/SessionsPage (`span`) | — |
+| `session-count` | sessions/SessionTimeline (`span`) | — |
+| `session-curve` | sessions/SessionTimeline (`svg`) | — |
 | `session-ends` | sessions/SessionTimeline (`div`) | — |
+| `session-frame` | sessions/SessionTimeline (`span`) | — |
 | `session-heading` | sessions/SessionHead (`div`) | — |
 | `session-identity` | sessions/SessionHead (`div`) | — |
 | `session-legend` | sessions/SessionTimeline (`ul`) | — |
 | `session-legend-colour` | sessions/SessionTimeline (`span`) | — |
 | `session-legend-item` | sessions/SessionTimeline (`li`) | — |
+| `session-look` | sessions/SessionTimeline (`span`) | — |
+| `session-look-error` | sessions/SessionHead (`p`) | — |
 | `session-meta` | sessions/SessionHead (`p`) | — |
 | `session-page` | sessions/SessionHead (`div`) | — |
 | `session-picture` | sessions/ShareDialog (`canvas`) | — |
@@ -499,7 +504,10 @@ page has its own header part (`library-header`, `settings-header`,
 | `session-share-slider` | sessions/ShareDialog (`input`) | — |
 | `session-share-switch` | sessions/ShareDialog (`label`, `div`) | — |
 | `session-share-tools` | sessions/ShareDialog (`div`) | — |
+| `session-strip` | sessions/SessionTimeline (`span`) | — |
+| `session-ties` | sessions/SessionTimeline (`svg`) | — |
 | `session-timeline` | sessions/SessionTimeline (`div`) | — |
+| `session-timeline-top` | sessions/SessionTimeline (`div`) | — |
 | `session-tip` | sessions/SessionTimeline (`div`) | — |
 | `session-tip-picture` | sessions/SessionTimeline (`span`) | — |
 | `session-title` | sessions/SessionHead (`h1`) | — |

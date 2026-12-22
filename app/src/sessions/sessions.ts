@@ -3,10 +3,19 @@
 
 import { formatDay, formatTime } from '../lib/format'
 import { formatNumber, t, tn } from '../lib/i18n.svelte'
-import type { MediaItem, SessionDetail, SessionSummary } from '../lib/types'
+import type { MediaItem, SessionDetail, SessionLook, SessionSummary } from '../lib/types'
+import { spread } from './looks/story'
 
 /// Points of the timeline closer than this are one, in pixels.
 export const MERGE_PX = 14
+
+/// How far apart the points of a look are, at least, and how wide the room
+/// of each one is (its picture and what is around it), in pixels.
+export const SLOTS: Record<SessionLook, { merge: number; slot: number }> = {
+  film: { merge: 96, slot: 86 },
+  skyline: { merge: MERGE_PX, slot: 0 },
+  polaroids: { merge: 84, slot: 76 },
+}
 
 /// Colours of the games of a timeline; the fifth takes the first again.
 const TONES = 4
@@ -70,16 +79,38 @@ export function place(session: SessionSummary, text: string): number {
 /// `left` in %, that of the first.
 export type Point = { left: number; items: MediaItem[] }
 
-/// The points of the timeline drawn `widthPx` wide.
-export function points(session: SessionDetail, widthPx: number): Point[] {
+/// The points of the timeline drawn `widthPx` wide, those closer than
+/// `mergePx` made one.
+export function points(session: SessionDetail, widthPx: number, mergePx = MERGE_PX): Point[] {
   const out: Point[] = []
   for (const item of session.media) {
     const left = place(session, item.taken_at)
     const last = out[out.length - 1]
-    if (last && ((left - last.left) / 100) * widthPx < MERGE_PX) last.items.push(item)
+    if (last && ((left - last.left) / 100) * widthPx < mergePx) last.items.push(item)
     else out.push({ left, items: [item] })
   }
   return out
+}
+
+/// A point of a look: `x`, where its middle is drawn, in pixels. Its
+/// picture may be pushed aside by its neighbours, or by an end.
+export type Hung = Point & { x: number }
+
+export function hung(session: SessionDetail, widthPx: number, look: SessionLook): Hung[] {
+  const { merge, slot } = SLOTS[look]
+  let shown = points(session, widthPx, merge)
+  // In a narrow track they would not all fit side by side.
+  for (let apart = merge; shown.length * slot > widthPx && apart < widthPx; apart += 8) shown = points(session, widthPx, apart)
+  const places = shown.map((point) => (point.left / 100) * widthPx)
+  const middles = slot ? spread(places, slot, 0, widthPx) : places
+  return shown.map((point, i) => ({ ...point, x: middles[i] }))
+}
+
+/// Whether `b` is `a` read again: its id changes when its first media is
+/// deleted, what is left of it does not.
+export function sameEvening(a: SessionDetail, b: SessionDetail): boolean {
+  const ids = new Set(a.media.map((item) => item.id))
+  return b.media.some((item) => ids.has(item.id))
 }
 
 /// `Clip, 21:40`, `3 items, 21:40`.

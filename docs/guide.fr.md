@@ -455,7 +455,8 @@ telle quelle).
 
 Bibliothèque › Sessions garde une page par soirée de jeu qui a au moins deux clips ou captures, les anciennes comprises.
 Une session se termine quand rien n'a été joué ni capturé pendant 90 minutes : elle peut réunir plusieurs jeux et passer
-minuit. Son déroulé montre quand chaque clip et chaque capture a été pris ; un clic sur un point le retrouve dans la
+minuit. Son déroulé montre quand chaque clip et chaque capture a été pris, dans l'un des trois styles
+(Pellicule, Relief, Polaroids) à choisir à sa droite ; un clic sur un point le retrouve dans la
 liste en dessous. Les copies modifiées sont dans la liste mais ne sont pas comptées.
 
 « Partager la soirée » la raconte avec six clips et captures au plus, à votre choix, dans l'un des trois styles
