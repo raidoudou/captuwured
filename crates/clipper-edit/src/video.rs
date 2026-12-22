@@ -30,7 +30,7 @@ use ffmpeg_next::{
     self as ff, Packet, Rational, Rescale, codec, ffi, filter, frame, picture, threading,
 };
 
-use crate::audio::{audio_streams, render_audio_with};
+use crate::audio::{AudioPacket, audio_streams, render_audio_with};
 use crate::encode::{AmfSoftEncoder, GifEncoder};
 use crate::export::{Sound, cancelled, out_path};
 use crate::filters::{
@@ -208,6 +208,14 @@ fn seek_timestamp(at_us: i64, time_base: Rational) -> i64 {
 /// to wait for each other for long, few enough to hold little memory (a
 /// 3440 × 1440 picture is 7 MB).
 const QUEUE: usize = 4;
+
+/// Where the pictures of a copy come from.
+enum Pictures<'a> {
+    /// The parts of a clip its job keeps.
+    Clip(Reader),
+    /// Frames drawn by the page: JPEG files, one per slot.
+    Drawn(&'a [PathBuf]),
+}
 
 /// What the decoding thread gives: a picture and its slot in the copy.
 type Decoded = Result<(frame::Video, i64), EditError>;
@@ -1108,12 +1116,12 @@ fn job_slots_us(job: &Job) -> i64 {
         })
 }
 
-/// Decodes the pictures of the parts `job` keeps of the clip of `reader` on
+/// Decodes the pictures of `from` (of a clip, those of the parts `job` keeps) on
 /// a thread of ours, at the lowest priority (the decoder starts none of its
 /// own), and has `consume` take them, with their slots, on this one. At most
 /// [`QUEUE`] pictures wait between the two.
 fn with_pictures<T>(
-    reader: Reader,
+    from: Pictures,
     job: &Job,
     fps: Rational,
     cancel: &AtomicBool,
@@ -1125,7 +1133,11 @@ fn with_pictures<T>(
             .name("clipper-edit-decode".into())
             .spawn_scoped(scope, move || {
                 lower_thread_priority();
-                if let Err(e) = decode_parts(reader, job, fps, cancel, &sender) {
+                let decoded = match from {
+                    Pictures::Clip(reader) => decode_parts(reader, job, fps, cancel, &sender),
+                    Pictures::Drawn(frames) => decode_drawn(frames, cancel, &sender),
+                };
+                if let Err(e) = decoded {
                     let _ = sender.send(Err(e));
                 }
             })?;
@@ -1135,8 +1147,8 @@ fn with_pictures<T>(
     })
 }
 
-/// The first pass of a GIF: decodes the pictures of the parts `job` keeps of
-/// the clip of `reader` and has the graph of `job` ([`gif_palette_filter_at`])
+/// The first pass of a GIF: decodes the pictures of `from` (of a clip, those
+/// of the parts `job` keeps) and has the graph of `job` ([`gif_palette_filter_at`])
 /// count their colours. Returns the palette of the whole GIF.
 ///
 /// No picture is kept: each one is filtered as soon as it is decoded, and
@@ -1144,14 +1156,14 @@ fn with_pictures<T>(
 /// told how much of the pass is done (0 to 1, never going back); `cancel` is
 /// checked at every picture.
 fn gif_palette(
-    reader: Reader,
+    from: Pictures,
     job: &Job,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<frame::Video, EditError> {
     let fps = job_fps(job)?;
     let total_us = job_length_us(job);
-    with_pictures(reader, job, fps, cancel, |pictures| {
+    with_pictures(from, job, fps, cancel, |pictures| {
         let nothing = || invalid("no picture in the kept parts of the clip");
         let mut filter: Option<Filter> = None;
         let mut palette = frame::Video::empty();
@@ -1189,12 +1201,12 @@ fn gif_palette(
     })
 }
 
-/// Decodes the pictures of the parts `job` keeps of the clip of `reader`,
+/// Decodes the pictures of `from` (of a clip, those of the parts `job` keeps),
 /// filters them (of a GIF: with `palette`, see [`gif_palette`]), encodes
 /// them and writes them to the stream 0 of the file `create` starts. Returns
 /// the file, to be finished.
 fn encode_video(
-    reader: Reader,
+    from: Pictures,
     job: &Job,
     palette: Option<frame::Video>,
     cancel: &AtomicBool,
@@ -1218,7 +1230,7 @@ fn encode_video(
     };
 
     // Two threads: one decodes; this one filters, encodes and writes.
-    with_pictures(reader, job, fps, cancel, |pictures| {
+    with_pictures(from, job, fps, cancel, |pictures| {
         encode_pictures(pictures, pipeline, cancel)
     })
 }
@@ -1237,6 +1249,144 @@ fn encode_pictures(
     }
     cancelled(cancel)?;
     pipeline.finish()
+}
+
+/// The decoding thread of drawn frames: sends each with its slot, then an
+/// error if there is one.
+fn decode_drawn(
+    frames: &[PathBuf],
+    cancel: &AtomicBool,
+    pictures: &SyncSender<Decoded>,
+) -> Result<(), EditError> {
+    let codec = ff::decoder::find(codec::Id::MJPEG)
+        .ok_or_else(|| EditError::Ffmpeg("no JPEG decoder in FFmpeg".into()))?;
+    let mut decoder = codec::Context::new_with_codec(codec)
+        .decoder()
+        .video()
+        .map_err(failed("cannot open the JPEG decoder"))?;
+    for (slot, path) in frames.iter().enumerate() {
+        cancelled(cancel)?;
+        let mut picture = frame::Video::empty();
+        decoder
+            .send_packet(&Packet::copy(&std::fs::read(path)?))
+            .and_then(|()| decoder.receive_frame(&mut picture))
+            .map_err(failed("cannot read a drawn frame"))?;
+        if pictures.send(Ok((picture, slot as i64))).is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// How drawn frames are encoded.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum DrawnAs {
+    /// An MP4 of the size of the frames.
+    Video { bitrate_bps: u64 },
+    /// A GIF of `size` at `fps`.
+    Gif { size: (u32, u32), fps: (i32, i32) },
+}
+
+/// Makes the file `out` of `frames` (JPEG files of one size, `fps` of them a
+/// second) and, in a video, of `sound` (its stream and its packets).
+pub(crate) fn encode_drawn(
+    frames: &[PathBuf],
+    fps: (i32, i32),
+    sound: Option<&(StreamParams, Vec<AudioPacket>)>,
+    kind: DrawnAs,
+    out: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<PathBuf, EditError> {
+    clipper_core::init()?;
+    let rate = Rational(fps.0, fps.1);
+    if frames.is_empty() || rate.numerator() <= 0 || rate.denominator() <= 0 {
+        return Err(invalid("no drawn frame, or an invalid frame rate"));
+    }
+    let total_us = (frames.len() as i64).rescale(rate.invert(), MICROS);
+    // What the pictures are counted against; nothing of a clip is read.
+    let info = SourceInfo {
+        duration_us: total_us,
+        width: 0,
+        height: 0,
+        fps,
+        codec: None,
+        video_bitrate_bps: 0,
+        has_b_frames: false,
+        keyframes_us: Vec::new(),
+        tracks: Vec::new(),
+        gvm_stream: None,
+    };
+    let segments = [(0, total_us)];
+    let job = Job {
+        info: &info,
+        fps,
+        segments: &segments,
+        speeds: &[],
+        spec: String::new(),
+        coding: Coding::Gif,
+        size: None,
+        overlay: None,
+    };
+    let done = match kind {
+        DrawnAs::Video { bitrate_bps } => {
+            let job = Job {
+                spec: graph_spec(""),
+                coding: Coding::Amf {
+                    codec: Codec::H264,
+                    bitrate_bps,
+                },
+                ..job
+            };
+            let tracks = sound.map(|(_, packets)| std::slice::from_ref(packets));
+            let mut sound_of = Sound::new(tracks.unwrap_or_default(), 1);
+            let mut writer = encode_video(
+                Pictures::Drawn(frames),
+                &job,
+                None,
+                cancel,
+                &mut |video| {
+                    let mut streams = vec![video];
+                    streams.extend(sound.map(|(stream, _)| stream.clone()));
+                    Writer::create(out, &streams, Container::Mp4, true)
+                },
+                &mut |writer, dts_us, done| {
+                    sound_of.write_until(writer, dts_us)?;
+                    progress(done);
+                    Ok(())
+                },
+            )?;
+            sound_of.write_until(&mut writer, i64::MAX)?;
+            writer
+        }
+        DrawnAs::Gif { size, fps: rate } => {
+            let colours = Job {
+                spec: gif_palette_filter_over("", size.0, size.1, rate, false),
+                ..job
+            };
+            let palette = gif_palette(Pictures::Drawn(frames), &colours, cancel, &mut |done| {
+                progress(GIF_PALETTE_SHARE * done)
+            })?;
+            let pictures = Job {
+                spec: gif_filter_over("", size.0, size.1, rate, false),
+                size: Some(size),
+                ..job
+            };
+            encode_video(
+                Pictures::Drawn(frames),
+                &pictures,
+                Some(palette),
+                cancel,
+                &mut |video| Writer::create(out, &[video], Container::Gif, false),
+                &mut |_, _, done| {
+                    progress(GIF_PALETTE_SHARE + (1.0 - GIF_PALETTE_SHARE) * done);
+                    Ok(())
+                },
+            )?
+        }
+    };
+    cancelled(cancel)?;
+    done.finish()
 }
 
 /// The precise export: see [`crate::export`].
@@ -1314,7 +1464,7 @@ pub(crate) fn export_precise(
             ),
             ..job
         };
-        let palette = gif_palette(reader, &colours, cancel, &mut |done| {
+        let palette = gif_palette(Pictures::Clip(reader), &colours, cancel, &mut |done| {
             progress(audio_share + video_share * GIF_PALETTE_SHARE * done)
         })?;
         cancelled(cancel)?;
@@ -1326,7 +1476,7 @@ pub(crate) fn export_precise(
     };
     let path = out_path(out_dir, plan);
     let mut writer = encode_video(
-        reader,
+        Pictures::Clip(reader),
         &job,
         palette,
         cancel,
@@ -1422,7 +1572,7 @@ pub fn make_proxy(
         overlay: None,
     };
     let writer = encode_video(
-        reader,
+        Pictures::Clip(reader),
         &job,
         None,
         cancel,

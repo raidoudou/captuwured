@@ -260,6 +260,68 @@ pub(crate) fn render_audio_with(
         .collect()
 }
 
+/// The sound of the audio stream `stream` of the clip at `path`, `length_us`
+/// long from `from_us`: interleaved stereo at 48 kHz, silent where the track
+/// has nothing.
+pub(crate) fn samples_of(
+    path: &Path,
+    stream: usize,
+    from_us: i64,
+    length_us: i64,
+    cancel: &AtomicBool,
+) -> Result<Vec<f32>, EditError> {
+    let from = from_us.rescale(MICROS, SAMPLES);
+    let Some(part) = Part::new(from, from + length_us.rescale(MICROS, SAMPLES), 1.0) else {
+        return Ok(Vec::new());
+    };
+    let mut input = open(path)?;
+    let mut sources = [Source::open(&input, stream)?];
+    keep_only(&mut input, &[stream]);
+    let mut outs = [Out {
+        sink: Sink::Keep(Vec::with_capacity(part.length * CHANNELS)),
+        inputs: vec![(0, 1.0)],
+        packets: Vec::new(),
+    }];
+    let total = part.length as i64;
+    let mut render = Render {
+        total,
+        done: 0,
+        fades: Fades::new(0, 0, (0, 0), total),
+        mix: Vec::with_capacity(CHUNK * CHANNELS),
+        progress: &mut |_| {},
+    };
+    render.part(&mut input, &mut sources, &mut outs, part, cancel)?;
+    let [out] = outs;
+    match out.sink {
+        Sink::Keep(samples) => Ok(samples),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// The gain that brings `interleaved` to the loudness of a normalised copy
+/// ([`loudness_gain_db`]).
+pub(crate) fn loudness_gain(interleaved: &[f32]) -> Result<f32, EditError> {
+    let mut meter = Meter::new()?;
+    for chunk in interleaved.chunks(CHUNK * CHANNELS) {
+        meter.push(chunk)?;
+    }
+    let db = meter
+        .finish()?
+        .map_or(0.0, |(integrated, peak)| loudness_gain_db(integrated, peak));
+    Ok(10f64.powf(db / 20.0) as f32)
+}
+
+/// `interleaved` as the only AAC track of a file.
+pub(crate) fn aac_track(
+    interleaved: &[f32],
+    bitrate_bps: u64,
+) -> Result<(StreamParams, Vec<AudioPacket>), EditError> {
+    let mut encoder = AacEncoder::new(0, bitrate_bps, 0)?;
+    let mut packets = whole(encoder.push(interleaved)?);
+    packets.extend(whole(encoder.flush()?));
+    Ok((encoder.stream_params("Game", true), packets))
+}
+
 /// What a rendering of the sound of a copy is for.
 #[derive(Debug, Clone, Copy)]
 enum Pass {
@@ -715,6 +777,8 @@ fn keep_only(input: &mut Input, keep: &[usize]) {
 enum Sink {
     Encode(Encoder),
     Measure(Meter),
+    /// Kept as they are ([`samples_of`]).
+    Keep(Vec<f32>),
 }
 
 /// One track of the copy being rendered.
@@ -845,7 +909,7 @@ impl Render<'_> {
                 .collect();
             match out.sink {
                 Sink::Encode(_) => mix_into(&mut self.mix, &inputs),
-                Sink::Measure(_) => sum_into(&mut self.mix, &inputs),
+                Sink::Measure(_) | Sink::Keep(_) => sum_into(&mut self.mix, &inputs),
             }
             if !self.fades.is_none() {
                 self.fades.apply(self.done, &mut self.mix);
@@ -853,6 +917,7 @@ impl Render<'_> {
             match &mut out.sink {
                 Sink::Encode(encoder) => out.packets.extend(encoder.push(&self.mix)?),
                 Sink::Measure(meter) => meter.push(&self.mix)?,
+                Sink::Keep(samples) => samples.extend_from_slice(&self.mix),
             }
         }
         for source in sources.iter_mut() {

@@ -22,6 +22,7 @@ mod opus;
 mod plan;
 mod presets;
 mod recap;
+mod recap_audio;
 mod share;
 mod source;
 mod video;
@@ -58,7 +59,10 @@ pub use presets::{
     DISCORD_SIZE_MB, MAX_PRESET_BYTES, Preset, PresetAudio, PresetCodec, PresetError, builtin_preset,
     builtin_presets, import_preset, load_presets, parse_preset,
 };
-pub use recap::{Extract, default_start_ms, extract_frames};
+pub use recap::{
+    Extract, RecapDone, RecapJob, RecapKind, default_start_ms, encode_recap, extract_frames, jpeg_size,
+};
+pub use recap_audio::{SoundPart, Voices, has_game_sound, recap_sound, sound_file};
 pub use share::{ShareAudio, ShareCopy, ShareRefusal, fits_as_is, share_plan};
 pub use source::{analyze, extract_track, filmstrip, waveform};
 pub use video::make_proxy;

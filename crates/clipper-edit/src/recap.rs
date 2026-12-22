@@ -2,7 +2,7 @@
 //! page that draws the story, then the frames it drew (and the sound of the
 //! clips, [`crate::recap_audio`]) made a video or a GIF.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use ffmpeg_next::format::Pixel;
@@ -10,15 +10,23 @@ use ffmpeg_next::util::color;
 use ffmpeg_next::{Rational, frame, picture};
 
 use crate::EditError;
+use crate::audio::aac_track;
 use crate::export::cancelled;
 use crate::filters::even;
 use crate::image::{Encoded, ImageFormat, encode_yuv};
 use crate::source::invalid;
-use crate::video::{Filter, Reader};
+use crate::video::{DrawnAs, Filter, Reader, encode_drawn};
 
 /// What an extract leaves after it by default: a clip is saved just after
 /// what it is about.
 const AFTER_MS: u64 = 2_000;
+
+/// Bitrate of the sound of a video.
+const SOUND_BPS: u64 = 192_000;
+
+/// The tries of a file that is to fit in a size: how far the progress is
+/// after each.
+const TRIES: [f32; 3] = [0.9, 0.97, 1.0];
 
 /// A part of a clip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,15 +145,136 @@ impl JpegOf {
         }
     }
 }
+/// What the drawn frames become.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecapKind {
+    /// An MP4: H.264 by AMF, AAC.
+    Video { bitrate_bps: u64 },
+    /// An animated GIF that loops, without sound.
+    Gif,
+}
+
+/// The frames the page drew, and what to make of them.
+#[derive(Debug, Clone)]
+pub struct RecapJob {
+    /// JPEG files of one size, in order.
+    pub frames: Vec<PathBuf>,
+    /// Frames a second, `(numerator, denominator)`.
+    pub fps: (i32, i32),
+    pub kind: RecapKind,
+    /// [`crate::recap_sound`]; not in a GIF.
+    pub sound: Option<Vec<f32>>,
+    /// The file is made again lighter while it is larger; the last try is
+    /// kept.
+    pub max_bytes: u64,
+    pub out: PathBuf,
+}
+
+/// The file made of a [`RecapJob`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecapDone {
+    pub path: PathBuf,
+    pub bytes: u64,
+    /// Whether it is no larger than asked.
+    pub fits: bool,
+}
+
+/// Makes the video or the GIF `job` describes. An error or a cancel leaves
+/// no file. `progress` goes from 0 to 1.
+pub fn encode_recap(
+    job: &RecapJob,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<RecapDone, EditError> {
+    cancelled(cancel)?;
+    let first = job
+        .frames
+        .first()
+        .ok_or_else(|| invalid("no drawn frame"))?;
+    let sound = match (&job.sound, job.kind) {
+        (Some(samples), RecapKind::Video { .. }) => Some(aac_track(samples, SOUND_BPS)?),
+        _ => None,
+    };
+    let (width, height) =
+        jpeg_size(&std::fs::read(first)?).ok_or_else(|| invalid("a drawn frame is not a JPEG"))?;
+    let smaller = (even(width * 3 / 4), even(height * 3 / 4));
+    let slower = if i64::from(job.fps.0) > 10 * i64::from(job.fps.1) {
+        (10, 1)
+    } else {
+        job.fps
+    };
+    let mut bitrate_bps = match job.kind {
+        RecapKind::Video { bitrate_bps } => bitrate_bps,
+        RecapKind::Gif => 0,
+    };
+    let mut from = 0.0;
+    for (index, to) in TRIES.into_iter().enumerate() {
+        let kind = match (job.kind, index) {
+            (RecapKind::Video { .. }, _) => DrawnAs::Video { bitrate_bps },
+            (RecapKind::Gif, 0) => DrawnAs::Gif {
+                size: (even(width), even(height)),
+                fps: job.fps,
+            },
+            (RecapKind::Gif, 1) => DrawnAs::Gif {
+                size: smaller,
+                fps: job.fps,
+            },
+            (RecapKind::Gif, _) => DrawnAs::Gif {
+                size: smaller,
+                fps: slower,
+            },
+        };
+        let path = encode_drawn(
+            &job.frames,
+            job.fps,
+            sound.as_ref(),
+            kind,
+            &job.out,
+            cancel,
+            &mut |done| progress(from + done * (to - from)),
+        )?;
+        let bytes = std::fs::metadata(&path)?.len();
+        let fits = bytes <= job.max_bytes;
+        if fits || index + 1 == TRIES.len() {
+            progress(1.0);
+            return Ok(RecapDone { path, bytes, fits });
+        }
+        std::fs::remove_file(&path)?;
+        bitrate_bps =
+            ((bitrate_bps as f64 * job.max_bytes as f64 / bytes as f64 * 0.95) as u64).max(100_000);
+        from = to;
+    }
+    unreachable!("the last try returns")
+}
+
+/// `(width, height)` of the JPEG `bytes`, from its header; `None`: it is not
+/// one.
+pub fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut rest = bytes.strip_prefix(&[0xFF, 0xD8])?;
+    loop {
+        let &[0xFF, marker, high, low, ..] = rest else {
+            return None;
+        };
+        let length = usize::from(u16::from_be_bytes([high, low]));
+        // The start of a frame, but for the tables that share its numbers.
+        if (0xC0..=0xCF).contains(&marker) && ![0xC4, 0xC8, 0xCC].contains(&marker) {
+            let &[h1, h0, w1, w0] = rest.get(5..9)? else {
+                return None;
+            };
+            let side = |a, b| u32::from(u16::from_be_bytes([a, b]));
+            return Some((side(w1, w0), side(h1, h0)));
+        }
+        rest = rest.get(2 + length..)?;
+    }
+}
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::process::Command;
     use std::sync::atomic::Ordering;
 
     use super::*;
 
-    const GO: AtomicBool = AtomicBool::new(false);
+    static GO: AtomicBool = AtomicBool::new(false);
 
     /// A clip whose brightness rises by 60 a second, from 16.
     fn rising(dir: &Path, seconds: &str, size: &str) -> PathBuf {
@@ -264,6 +393,22 @@ mod tests {
         };
         let frames = extract_frames(&clip, extract, (30, 1), 1280, &GO).unwrap();
         assert_eq!(seen(dir.path(), &frames[0]).0, "mjpeg,322,182");
+    }
+
+    #[test]
+    fn the_size_of_a_jpeg_is_in_its_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = rising(dir.path(), "1", "322x182");
+        let extract = Extract {
+            start_ms: 0,
+            length_ms: 34,
+        };
+        let frames = extract_frames(&clip, extract, (30, 1), 1280, &GO).unwrap();
+        assert_eq!(jpeg_size(&frames[0]), Some((322, 182)));
+        for cut in [0, 2, 4, 20] {
+            assert_eq!(jpeg_size(&frames[0][..cut]), None, "{cut}");
+        }
+        assert_eq!(jpeg_size(b"\x89PNG\r\n\x1a\n"), None);
     }
 
     #[test]

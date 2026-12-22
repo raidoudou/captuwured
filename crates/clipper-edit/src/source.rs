@@ -268,7 +268,7 @@ fn file_bitrate(path: &Path, duration_us: i64) -> Result<u64, EditError> {
 /// The audio tracks of the clip the editor knows: see [`analyze`]. A track
 /// FFmpeg has no decoder for is left out. Also the stream of the first
 /// `Jeu + Voix + Micro` track.
-fn tracks(input: &Input) -> (Vec<SourceTrack>, Option<usize>) {
+pub(crate) fn tracks(input: &Input) -> (Vec<SourceTrack>, Option<usize>) {
     const KNOWN: [Track; 4] = [Track::Mix, Track::Game, Track::Voice, Track::Mic];
     let mut first_audio = None;
     let mut gvm = None;
