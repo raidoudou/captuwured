@@ -11,6 +11,7 @@ use clipper_core::config::profile::{
 use clipper_core::game::GameLists;
 use clipper_core::library::sanitize_name;
 use clipper_core::screenshot::{BgraImage, decode_png, png_size};
+use clipper_library::periods::{Bucket, GameShare, PeriodKind, recap};
 use clipper_library::sessions::{Play, Session, Stretch, find, sessions};
 use clipper_library::{LibraryError, LibraryQuery, MediaItem, MediaKind};
 use serde::Serialize;
@@ -77,13 +78,19 @@ fn name_plays(plays: &mut [Play], profiles: &[GameProfile]) {
     }
 }
 
-/// Every session, most recent first.
-pub(crate) fn all_sessions(state: &AppState) -> Result<Vec<Session>, String> {
+/// The plays, named as their games now, and the media of the index.
+fn known(state: &AppState) -> Result<(Vec<Play>, Vec<MediaItem>), String> {
     let (mut plays, media) = state
         .with_library(|library| Ok((library.plays()?, library.list(&LibraryQuery::default())?)))?
         .map_err(read_failed)?;
     let (profiles, _) = load_game_profiles(&state.paths);
     name_plays(&mut plays, &profiles);
+    Ok((plays, media))
+}
+
+/// Every session, most recent first.
+pub(crate) fn all_sessions(state: &AppState) -> Result<Vec<Session>, String> {
+    let (plays, media) = known(state)?;
     Ok(sessions(&plays, &media))
 }
 
@@ -115,13 +122,13 @@ impl Icons {
     }
 }
 
-/// Up to [`COVERS`] of `media`, in their order: the favourites, then others
+/// Up to `count` of `media`, in their order: the favourites, then others
 /// evenly apart (`proposed` of the page does the same).
-fn spread(media: &[MediaItem]) -> Vec<MediaItem> {
+fn spread(media: &[MediaItem], count: usize) -> Vec<MediaItem> {
     let (starred, others): (Vec<usize>, Vec<usize>) =
         (0..media.len()).partition(|&i| media[i].favourite);
-    let mut picked = apart(&starred, COVERS);
-    picked.extend(apart(&others, COVERS - picked.len()));
+    let mut picked = apart(&starred, count);
+    picked.extend(apart(&others, count - picked.len()));
     picked.sort_unstable();
     picked.into_iter().map(|i| media[i].clone()).collect()
 }
@@ -158,8 +165,84 @@ fn summary(session: &Session, icons: &Icons) -> SessionSummary {
         games,
         clips: of(MediaKind::Clip),
         screenshots: of(MediaKind::Screenshot),
-        covers: spread(&session.media),
+        covers: spread(&session.media, COVERS),
     }
+}
+
+/// Captures of a period its page gets, at most.
+const PERIOD_MEDIA: usize = 60;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PeriodGame {
+    #[serde(flatten)]
+    pub share: GameShare,
+    pub icon: Option<ExeIcon>,
+}
+
+/// The recap of a week, a month or a year ([`clipper_library::periods`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PeriodRecap {
+    pub kind: PeriodKind,
+    pub from: String,
+    pub to: String,
+    pub previous: Option<String>,
+    pub next: Option<String>,
+    pub seconds: Option<u64>,
+    pub played_since: Option<String>,
+    pub days: u32,
+    pub games: Vec<PeriodGame>,
+    pub clips: u32,
+    pub screenshots: u32,
+    pub favourites: u32,
+    pub hour: Option<u8>,
+    pub chart: Vec<Bucket>,
+    /// The session most played (else with the most captures).
+    pub biggest: Option<SessionSummary>,
+    /// Up to 60 of its captures, oldest first: the favourites, then others
+    /// spread over it.
+    pub media: Vec<MediaItem>,
+}
+
+pub(crate) fn period_recap_impl(
+    state: &AppState,
+    kind: PeriodKind,
+    day: Option<&str>,
+) -> Result<Option<PeriodRecap>, String> {
+    let (plays, media) = known(state)?;
+    let Some(found) = recap(&plays, &media, kind, day) else {
+        return Ok(None);
+    };
+    let icons = Icons::new(state);
+    let list = sessions(&plays, &media);
+    let biggest = list
+        .iter()
+        .filter(|s| found.from.as_str() <= &s.start[..10] && &s.start[..10] <= found.to.as_str())
+        .max_by_key(|s| (s.seconds, s.media.len()));
+    Ok(Some(PeriodRecap {
+        kind,
+        biggest: biggest.map(|session| summary(session, &icons)),
+        games: found
+            .games
+            .into_iter()
+            .map(|share| PeriodGame {
+                icon: icons.of(&share.game),
+                share,
+            })
+            .collect(),
+        media: spread(&found.media, PERIOD_MEDIA),
+        from: found.from,
+        to: found.to,
+        previous: found.previous,
+        next: found.next,
+        seconds: found.seconds,
+        played_since: found.played_since,
+        days: found.days,
+        clips: found.clips,
+        screenshots: found.screenshots,
+        favourites: found.favourites,
+        hour: found.hour,
+        chart: found.chart,
+    }))
 }
 
 /// `session` as the list shows it.
@@ -227,6 +310,20 @@ pub async fn sessions_list(app: AppHandle) -> Result<Vec<SessionSummary>, String
     blocking(app, |app| sessions_list_impl(&app.state::<AppState>())).await
 }
 
+/// The recap of the week, the month or the year of `day` (none: the last
+/// one); of the nearest one when it is empty.
+#[tauri::command]
+pub async fn period_recap(
+    app: AppHandle,
+    kind: PeriodKind,
+    day: Option<String>,
+) -> Result<Option<PeriodRecap>, String> {
+    blocking(app, move |app| {
+        period_recap_impl(&app.state::<AppState>(), kind, day.as_deref())
+    })
+    .await
+}
+
 /// The session `id`, or the one around it when its start has changed;
 /// `end`: its end when the page read it (see `find`).
 #[tauri::command]
@@ -280,14 +377,23 @@ fn checked_picture(png: &[u8]) -> Result<BgraImage, String> {
 }
 
 /// The name proposed for the picture of the session of `day`
-/// (`YYYY-MM-DD`); `None` when it is not a day.
+/// (`YYYY-MM-DD`), or of a period: a year (`YYYY`), a month (`YYYY-MM`), a
+/// week (its two days, `_` between them); `None` for anything else.
 pub(super) fn picture_name(day: &str) -> Option<String> {
-    let shape = day.len() == 10
-        && day.bytes().enumerate().all(|(i, b)| match i {
-            4 | 7 => b == b'-',
-            _ => b.is_ascii_digit(),
-        });
-    shape.then(|| tr("sessions.picture.file", &[("day", &day)]))
+    let shaped = |shape: &str| {
+        day.len() == shape.len()
+            && day.bytes().zip(shape.bytes()).all(|(b, s)| match s {
+                b'0' => b.is_ascii_digit(),
+                _ => b == s,
+            })
+    };
+    if shaped("0000-00-00") {
+        return Some(tr("sessions.picture.file", &[("day", &day)]));
+    }
+    ["0000", "0000-00", "0000-00-00_0000-00-00"]
+        .into_iter()
+        .any(shaped)
+        .then(|| tr("sessions.period.file", &[("period", &day)]))
 }
 
 /// The raw body of `request` (a `Uint8Array` on the page side).
@@ -502,7 +608,7 @@ mod tests {
         let session = &all_sessions(&state).unwrap()[0];
         let picked = |n: usize| -> Vec<usize> {
             let media = &session.media[..n];
-            spread(media)
+            spread(media, COVERS)
                 .iter()
                 .map(|m| media.iter().position(|x| x.id == m.id).unwrap())
                 .collect()
@@ -522,7 +628,7 @@ mod tests {
         let state = state(temp.path(), "A", &times);
         let mut media = all_sessions(&state).unwrap()[0].media.clone();
         let picked = |media: &[MediaItem]| -> Vec<usize> {
-            spread(media)
+            spread(media, COVERS)
                 .iter()
                 .map(|m| media.iter().position(|x| x.id == m.id).unwrap())
                 .collect()
@@ -534,6 +640,27 @@ mod tests {
             item.favourite = true;
         }
         assert_eq!(picked(&media), [0, 1, 3, 5]);
+    }
+
+    #[test]
+    fn a_period_with_its_biggest_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state(temp.path(), "A", &TIMES);
+        add_play(
+            &state,
+            "A",
+            "a.exe",
+            "2026-12-20 21:00:00",
+            "2026-12-20 22:00:00",
+        );
+        let of = |day| period_recap_impl(&state, PeriodKind::Month, day).unwrap();
+        let recap = of(None).unwrap();
+        assert_eq!(recap.from, "2026-12-01");
+        assert_eq!(recap.seconds, Some(3600));
+        assert_eq!(recap.screenshots as usize, recap.media.len());
+        let list = sessions_list_impl(&state).unwrap();
+        assert_eq!(recap.biggest.as_ref(), Some(&list[0]));
+        assert_eq!(of(Some("2020-01-01")), Some(recap));
     }
 
     #[test]
@@ -613,6 +740,12 @@ mod tests {
             picture_name("2026-12-20").unwrap(),
             "Session 2026-12-20.png"
         );
+        for period in ["2026", "2026-12", "2026-12-14_2026-12-20"] {
+            assert_eq!(
+                picture_name(period).unwrap(),
+                format!("Recap {period}.png")
+            );
+        }
         for bad in ["", "2026-12-2", "..\\..\\evil", "2026-12-20x", "2026/12/20"] {
             assert_eq!(picture_name(bad), None, "{bad}");
         }

@@ -1,7 +1,6 @@
 import { gameLabel } from '../../games/tiles'
-import { formatTime } from '../../lib/format'
 import type { Context } from '../picture'
-import { dayText, timesText } from '../sessions'
+import { momentOf, titleOf, underOf } from '../period'
 import { box, clamp, ease, ending, HIGH, legend, mix, numbers, picture, signature, since, stage, timing, WIDE, write, type Scene } from './story'
 
 // Polaroids: photos fall on the table one by one, each with its time.
@@ -46,7 +45,7 @@ export function paint(g: Context, scene: Scene, t: number): void {
       box(g, { x: -113, y: -83, w: 232, h: 182 }, 5, 'rgba(0, 0, 0, .3)')
       box(g, { x: -118, y: -90, w: 236, h: 184 }, 5, PAPER)
       picture(g, scene, i, t, { x: -107, y: -79, w: 214, h: 134 }, 2)
-      const time = write(g, scene, formatTime(item.taken_at), -105, 81, { size: 17, colour: INK, weight: 600 })
+      const time = write(g, scene, momentOf(session, item), -105, 81, { size: 17, colour: INK, weight: 600 })
       write(g, scene, gameLabel(item.game), 105, 81, { size: 14, colour: FAINT, align: 'right', width: 198 - time })
       g.restore()
     })
@@ -56,8 +55,8 @@ export function paint(g: Context, scene: Scene, t: number): void {
     g.fillStyle = theme.back[theme.back.length - 1]
     g.fillRect(0, BAND, WIDE, HIGH - BAND + 1)
     g.globalAlpha = come
-    write(g, scene, dayText(session), 40, 512, { size: 32, colour: theme.text, weight: 700, width: 480, font: theme.display })
-    const times = write(g, scene, timesText(session), 40, 541, { size: 17, colour: theme.muted })
+    write(g, scene, titleOf(session), 40, 512, { size: 32, colour: theme.text, weight: 700, width: 480, font: theme.display })
+    const times = write(g, scene, underOf(session), 40, 541, { size: 17, colour: theme.muted })
     legend(g, scene, 40 + times + 24, 541, 15, 760 - times)
     g.globalAlpha = end
     let right = 952

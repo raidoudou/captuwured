@@ -391,6 +391,7 @@ pub fn run() {
             commands::library::library_game_tiles,
             commands::sessions::sessions_list,
             commands::sessions::session_get,
+            commands::sessions::period_recap,
             commands::sessions::plays_erase,
             commands::sessions::session_show,
             commands::sessions::session_pending,

@@ -36,7 +36,7 @@ use super::editor::{
 };
 use super::engine::RunningProgram;
 use super::library::{AssignResult, DeleteResult, GameTile, KeptMedia, LibraryRescan};
-use super::sessions::{SessionDetail, SessionGame, SessionSummary};
+use super::sessions::{PeriodGame, PeriodRecap, SessionDetail, SessionGame, SessionSummary};
 use super::settings::{ProfilesView, SettingsView};
 use super::update::{AppUpdate, UpdateProgress};
 use super::share::{
@@ -138,6 +138,43 @@ fn session() -> SessionSummary {
         clips: 1,
         screenshots: 1,
         covers: vec![clip(), screenshot()],
+    }
+}
+
+/// The week of [`session`].
+fn period_recap() -> PeriodRecap {
+    PeriodRecap {
+        kind: clipper_library::periods::PeriodKind::Week,
+        from: "2026-12-07".into(),
+        to: "2026-12-13".into(),
+        previous: Some("2026-12-05".into()),
+        next: None,
+        seconds: Some(9_780),
+        played_since: Some("2026-12-08".into()),
+        days: 1,
+        games: vec![PeriodGame {
+            share: clipper_library::periods::GameShare {
+                game: "Star Citizen".into(),
+                seconds: Some(9_780),
+                clips: 1,
+                screenshots: 0,
+                new: true,
+            },
+            icon: None,
+        }],
+        clips: 1,
+        screenshots: 0,
+        favourites: 0,
+        hour: Some(21),
+        chart: vec![clipper_library::periods::Bucket {
+            start: "2026-12-12".into(),
+            end: "2026-12-12".into(),
+            seconds: 9_780,
+            captures: 1,
+            game: Some("Star Citizen".into()),
+        }],
+        biggest: Some(session()),
+        media: vec![clip()],
     }
 }
 
@@ -546,6 +583,7 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
                 }],
             }),
         ),
+        ("period_recap", json(period_recap())),
         ("session", json(session_detail())),
         ("sessions", json(vec![session()])),
         (

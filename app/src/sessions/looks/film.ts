@@ -1,7 +1,6 @@
 import { gameLabel } from '../../games/tiles'
-import { formatTime } from '../../lib/format'
 import type { Context } from '../picture'
-import { dayText, timesText } from '../sessions'
+import { momentOf, titleOf, underOf } from '../period'
 import { box, clamp, ease, ending, gameNames, lines, mix, numbers, picture, pop, signature, since, stage, timing, toneOf, turnAt, WIDE, write, type Scene } from './story'
 
 // Film: the media fill the frame one after the other while a film strip
@@ -30,7 +29,7 @@ export function paint(g: Context, scene: Scene, t: number): void {
       g.globalAlpha = 1
       if (end < 1) {
         const { item } = shown[index]
-        const said = `${gameLabel(item.game)} · ${formatTime(item.taken_at)}`
+        const said = `${gameLabel(item.game)} · ${momentOf(session, item)}`
         g.globalAlpha = arrived * (1 - end)
         g.font = `600 17px ${theme.font}`
         const width = Math.min(520, g.measureText(said).width)
@@ -45,8 +44,8 @@ export function paint(g: Context, scene: Scene, t: number): void {
     if (gone > 0) {
       const come = ease(t / Math.min(0.9, intro * 0.75))
       g.globalAlpha = gone * come
-      write(g, scene, dayText(session), WIDE / 2, mix(236, 210, come), { size: 56, colour: theme.text, weight: 700, align: 'center', width: 904, font: theme.display })
-      write(g, scene, timesText(session), WIDE / 2, 254, { size: 26, colour: theme.muted, align: 'center' })
+      write(g, scene, titleOf(session), WIDE / 2, mix(236, 210, come), { size: 56, colour: theme.text, weight: 700, align: 'center', width: 904, font: theme.display })
+      write(g, scene, underOf(session), WIDE / 2, 254, { size: 26, colour: theme.muted, align: 'center' })
       g.globalAlpha = 1
     }
     // Not before the picture has left them their room.
@@ -57,17 +56,17 @@ export function paint(g: Context, scene: Scene, t: number): void {
       const width = 952 - 640
       g.font = `700 40px ${theme.display}`
       let y = TOP + 36
-      for (const line of lines(g, dayText(session), width)) {
+      for (const line of lines(g, titleOf(session), width)) {
         write(g, scene, line, x, y, { size: 40, colour: theme.text, weight: 700, width, font: theme.display })
         y += 44
       }
-      write(g, scene, timesText(session), x, y - 10, { size: 18, colour: theme.muted, width })
+      write(g, scene, underOf(session), x, y - 10, { size: 18, colour: theme.muted, width })
       y += 40
       numbers(session, told).forEach((text, i) => {
         write(g, scene, text, x, y, { size: i ? 24 : 28, colour: i ? theme.text : theme.tones[0], weight: 700, width })
         y += 36
       })
-      const names = gameNames(scene)
+      const names = gameNames(scene, true)
       y = TOP + TALL - (names.length - 1) * 24 - 6
       for (const { name, tone } of names) {
         if (tone) box(g, { x, y: y - 12, w: 12, h: 12 }, 3, tone)

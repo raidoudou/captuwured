@@ -419,6 +419,42 @@ page has its own header part (`library-header`, `settings-header`,
 | `overlay-toggle` | editor/Toolbar, image-editor/ImageToolbar (`button`) | `aria-pressed` |
 | `page` | lib/AppFrame (`main`) | — |
 | `page-error` | main/Shell (`p`) | — |
+| `period-bar` | sessions/PeriodView (`span`) | — |
+| `period-bar-room` | sessions/PeriodView (`span`) | — |
+| `period-biggest` | sessions/PeriodView (`button`) | — |
+| `period-biggest-day` | sessions/PeriodView (`span`) | — |
+| `period-biggest-meta` | sessions/PeriodView (`span`) | — |
+| `period-bucket` | sessions/PeriodView (`li`) | — |
+| `period-chart` | sessions/PeriodView (`ol`) | — |
+| `period-columns` | sessions/PeriodView (`div`) | — |
+| `period-error` | sessions/PeriodView (`p`) | — |
+| `period-fact` | sessions/PeriodView (`div`) | — |
+| `period-fact-name` | sessions/PeriodView (`dt`) | — |
+| `period-fact-value` | sessions/PeriodView (`dd`) | — |
+| `period-facts` | sessions/PeriodView (`dl`) | — |
+| `period-game` | sessions/PeriodView (`li`) | — |
+| `period-game-gauge` | sessions/PeriodView (`span`) | — |
+| `period-game-label` | sessions/PeriodView (`span`) | — |
+| `period-game-name` | sessions/PeriodView (`span`) | — |
+| `period-game-new` | sessions/PeriodView (`span`) | — |
+| `period-game-share` | sessions/PeriodView (`span`) | — |
+| `period-game-text` | sessions/PeriodView (`span`) | — |
+| `period-game-time` | sessions/PeriodView (`span`) | — |
+| `period-games` | sessions/PeriodView (`section`) | — |
+| `period-games-list` | sessions/PeriodView (`ol`) | — |
+| `period-heading` | sessions/PeriodView (`div`) | — |
+| `period-meta` | sessions/PeriodView (`p`) | — |
+| `period-moment` | sessions/PeriodView (`li`) | — |
+| `period-moment-day` | sessions/PeriodView (`span`) | — |
+| `period-moment-open` | sessions/PeriodView (`button`) | — |
+| `period-moments` | sessions/PeriodView (`section`) | — |
+| `period-moments-list` | sessions/PeriodView (`ul`) | — |
+| `period-previous` | sessions/PeriodView (`span`) | — |
+| `period-section` | sessions/PeriodView (`h3`) | — |
+| `period-since` | sessions/PeriodView (`p`) | — |
+| `period-tick` | sessions/PeriodView (`span`) | — |
+| `period-title` | sessions/PeriodView (`h2`) | — |
+| `period-top` | sessions/PeriodView (`div`) | — |
 | `piece-action` | editor/App (`button`) | — |
 | `play-bar` | editor/App (`div`) | — |
 | `play-button` | editor/App (`button`) | — |
@@ -494,7 +530,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `session-picture-status` | sessions/ShareDialog (`p`) | — |
 | `session-point` | sessions/SessionTimeline (`button`) | — |
 | `session-share-body` | sessions/ShareDialog (`div`) | — |
-| `session-share-button` | sessions/SessionHead (`button`) | — |
+| `session-share-button` | sessions/PeriodView, sessions/SessionHead (`button`) | — |
 | `session-share-extract` | sessions/ShareDialog (`div`) | — |
 | `session-share-field` | sessions/ShareDialog (`div`) | — |
 | `session-share-look` | sessions/ShareDialog (`label`) | `:has(input:checked)` |
@@ -516,15 +552,16 @@ page has its own header part (`library-header`, `settings-header`,
 | `session-title` | sessions/SessionHead (`h1`) | — |
 | `session-track` | sessions/SessionTimeline (`div`) | — |
 | `session-whole` | sessions/SessionTimeline (`button`) | — |
+| `sessions-head` | sessions/SessionsPage (`div`) | — |
 | `sessions-list` | sessions/SessionsPage (`ul`) | — |
 | `sessions-list-item` | sessions/SessionsPage (`li`) | — |
-| `sessions-message` | sessions/SessionsPage (`p`) | — |
+| `sessions-message` | sessions/PeriodView, sessions/SessionsPage (`p`) | — |
 | `sessions-month` | sessions/SessionsPage (`h2`) | — |
 | `sessions-page` | sessions/SessionsPage (`div`) | — |
 | `sessions-scroll` | sessions/SessionsPage (`div`) | — |
-| `sessions-state` | sessions/SessionsPage (`div`) | — |
-| `sessions-state-text` | sessions/SessionsPage (`p`) | — |
-| `sessions-state-title` | sessions/SessionsPage (`h2`) | — |
+| `sessions-state` | sessions/PeriodView, sessions/SessionsPage (`div`) | — |
+| `sessions-state-text` | sessions/PeriodView, sessions/SessionsPage (`p`) | — |
+| `sessions-state-title` | sessions/PeriodView, sessions/SessionsPage (`h2`) | — |
 | `sessions-title` | sessions/SessionsPage (`h1`) | — |
 | `setting-below` | settings/Row (`div`) | — |
 | `setting-control` | settings/Row (`div`) | — |

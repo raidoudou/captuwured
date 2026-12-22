@@ -36,6 +36,7 @@ import profilesView from './fixtures/profiles_view.json'
 import libraryRescan from './fixtures/library_rescan.json'
 import looksView from './fixtures/looks_view.json'
 import recapEvent from './fixtures/recap_event.json'
+import periodRecap from './fixtures/period_recap.json'
 import session from './fixtures/session.json'
 import sessions from './fixtures/sessions.json'
 import settingsView from './fixtures/settings_view.json'
@@ -96,6 +97,9 @@ import type {
   LibraryRescan,
   RunningProgram,
   RecapEvent,
+  PeriodBucket,
+  PeriodGame,
+  PeriodRecap,
   SessionDetail,
   SessionGame,
   SessionStretch,
@@ -144,6 +148,7 @@ const fixtures = {
   editState: editState satisfies Loose<EditState>,
   editorView: editorView satisfies Loose<EditorView>,
   gameTiles: gameTiles satisfies Loose<GameTile[]>,
+  periodRecap: periodRecap satisfies Loose<PeriodRecap>,
   session: session satisfies Loose<SessionDetail>,
   sessions: sessions satisfies Loose<SessionSummary[]>,
   recap_event: recapEvent satisfies Loose<RecapEvent>,
@@ -482,6 +487,32 @@ describe('fixtures of the sessions', () => {
     expectKeys<SessionStretch>(fixtures.session.stretches[0], { game: true, start: true, end: true, recorded: true })
     fixtures.session.media.forEach(expectMedia)
   })
+
+  it('the recap of a period', () => {
+    const recap = fixtures.periodRecap
+    expectKeys<PeriodRecap>(recap, {
+      kind: true,
+      from: true,
+      to: true,
+      previous: true,
+      next: true,
+      seconds: true,
+      played_since: true,
+      days: true,
+      games: true,
+      clips: true,
+      screenshots: true,
+      favourites: true,
+      hour: true,
+      chart: true,
+      biggest: true,
+      media: true,
+    })
+    expectKeys<PeriodGame>(recap.games[0], { game: true, seconds: true, clips: true, screenshots: true, new: true, icon: true })
+    expectKeys<PeriodBucket>(recap.chart[0], { start: true, end: true, seconds: true, captures: true, game: true })
+    expectKeys<SessionSummary>(recap.biggest, summary)
+    recap.media.forEach(expectMedia)
+  })
 })
 
 describe('fixtures of the shares', () => {
@@ -751,6 +782,12 @@ describe('outside Tauri, the fake backend answers', () => {
     expect(detail.media).toHaveLength(list[0].clips + list[0].screenshots)
     expect(detail.media.map((m) => m.taken_at)).toEqual(detail.media.map((m) => m.taken_at).sort())
     expect(await api.sessionGet('2020-01-01 00:00:00')).toBeNull()
+    for (const [kind, bars] of [['week', 7], ['month', 31], ['year', 12]] as const) {
+      const recap = (await api.periodRecap(kind, null))!
+      expect(recap.chart).toHaveLength(bars)
+      expect(recap.next).toBeNull()
+      if (recap.previous) expect((await api.periodRecap(kind, recap.previous))!.to < recap.from).toBe(true)
+    }
   })
 
   it('with the fixtures for the settings and their events', async () => {

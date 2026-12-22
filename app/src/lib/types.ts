@@ -223,6 +223,61 @@ export interface SessionDetail extends SessionSummary {
   copies: number[]
 }
 
+/// `PeriodKind`: a week goes from Monday to Sunday.
+export type PeriodKind = 'week' | 'month' | 'year'
+
+/// `PeriodGame`: what was done of one game in a period.
+export interface PeriodGame {
+  game: string
+  /// `null`: none of its time was recorded.
+  seconds: number | null
+  clips: number
+  screenshots: number
+  /// Never seen before, while other games were.
+  new: boolean
+  icon: ExeIcon | null
+}
+
+/// `Bucket`: a bar of the chart of a period, a day or a month of a year.
+export interface PeriodBucket {
+  /// First and last day, `YYYY-MM-DD`.
+  start: string
+  end: string
+  seconds: number
+  captures: number
+  /// The game most played in it.
+  game: string | null
+}
+
+/// `PeriodRecap`: the recap of a week, a month or a year.
+export interface PeriodRecap {
+  kind: PeriodKind
+  /// First and last day, `YYYY-MM-DD`.
+  from: string
+  to: string
+  /// The nearest day with something in it before and after it.
+  previous: string | null
+  next: string | null
+  /// Time played; `null` when none was recorded.
+  seconds: number | null
+  /// The first day whose time was recorded, when it is after `from`.
+  played_since: string | null
+  /// Days with a play or a capture.
+  days: number
+  /// The most played first.
+  games: PeriodGame[]
+  clips: number
+  screenshots: number
+  favourites: number
+  /// The hour of the day most played.
+  hour: number | null
+  chart: PeriodBucket[]
+  /// Its session most played.
+  biggest: SessionSummary | null
+  /// Up to 60 of its captures, oldest first, the favourites among them.
+  media: MediaItem[]
+}
+
 /// `AppUpdate` of `app_update_get` / `app_update_check` and of the event
 /// `app-update`: a newer version of the app, announced by its latest release.
 export interface AppUpdate {

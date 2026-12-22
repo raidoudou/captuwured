@@ -4,9 +4,10 @@
 
 import { gameLabel } from '../../games/tiles'
 import { tn, t } from '../../lib/i18n.svelte'
-import type { MediaItem, Rect, SessionDetail } from '../../lib/types'
+import type { MediaItem, Rect } from '../../lib/types'
+import { weight, type Told } from '../period'
 import type { Context, Loaded, PictureTheme } from '../picture'
-import { bars, place, playedText } from '../sessions'
+import { bars, place, playedText, toneIndex } from '../sessions'
 
 /// A GIF tells the same faster: it is heavy.
 export type Pace = 'video' | 'gif'
@@ -27,7 +28,7 @@ export const HIGH = 562.5
 export type Shown = { item: MediaItem; image: (at: number) => Loaded | null; ready?: (at: number) => Promise<void> }
 
 export type Scene = {
-  session: SessionDetail
+  session: Told
   /// In the order of the evening.
   shown: Shown[]
   theme: PictureTheme
@@ -91,16 +92,21 @@ export function spread(centres: number[], size: number, from: number, to: number
   return out
 }
 
-/// How much was captured along the evening: `steps` values from 0 to 1,
-/// 0 where nothing was played.
-export function density(session: SessionDetail, steps: number): number[] {
+/// How much was captured along the evening, or played along the period:
+/// `steps` values from 0 to 1, 0 where nothing was played.
+export function density(session: Told, steps: number): number[] {
   const at = Array.from({ length: steps }, (_, i) => (i / Math.max(1, steps - 1)) * 100)
-  const places = session.media.map((item) => place(session, item.taken_at))
+  const chart = session.period?.chart
+  // Where each hump is, how high, how wide.
+  const humps = chart
+    ? chart.map((bucket, i) => ({ p: ((i + 0.5) / chart.length) * 100, high: weight(bucket), wide: 60 / chart.length }))
+    : session.media.map((item) => ({ p: place(session, item.taken_at), high: 1, wide: 3.5 }))
+  const least = chart ? 0.04 * Math.max(...humps.map((hump) => hump.high)) : 0.15
   const stretches = bars(session)
   const half = 100 / steps
   const raw = at.map((x) => {
     if (!stretches.some((bar) => x >= bar.left - half && x <= bar.left + bar.width + half)) return 0
-    return places.reduce((sum, p) => sum + Math.exp(-Math.pow((x - p) / 3.5, 2)), 0.15)
+    return humps.reduce((sum, { p, high, wide }) => sum + high * Math.exp(-Math.pow((x - p) / wide, 2)), least)
   })
   const top = Math.max(...raw)
   return top > 0 ? raw.map((v) => v / top) : raw
@@ -108,13 +114,12 @@ export function density(session: SessionDetail, steps: number): number[] {
 
 /// The colour of a game, that of its bars.
 export function toneOf(scene: Scene, game: string): string {
-  const bar = bars(scene.session).find((b) => b.game === game)
-  return scene.theme.tones[bar?.tone ?? 0]
+  return scene.theme.tones[toneIndex(scene.session, game)]
 }
 
 /// `2 h 43 min played`, `8 clips`, `2 screenshots`; `k` under 1: still
 /// counting up.
-export function numbers(session: SessionDetail, k = 1): string[] {
+export function numbers(session: Told, k = 1): string[] {
   const played = session.seconds === null ? null : playedText(session.seconds * k)
   return [
     played && t('sessions.time_played', { time: played }),
@@ -123,10 +128,14 @@ export function numbers(session: SessionDetail, k = 1): string[] {
   ].filter((text) => !!text) as string[]
 }
 
-/// The games to name, and `+2` for the others.
-export function gameNames(scene: Scene): { name: string; tone: string | null }[] {
-  const { games } = scene.session
-  const named = games.slice(0, GAMES_NAMED).map(({ game }) => ({ name: gameLabel(game), tone: toneOf(scene, game) as string | null }))
+/// The games to name, and `+2` for the others; `timed`: with their time in a
+/// period.
+export function gameNames(scene: Scene, timed = false): { name: string; tone: string | null }[] {
+  const { games, period } = scene.session
+  const named = games.slice(0, GAMES_NAMED).map(({ game }, i) => {
+    const time = timed && period ? playedText(period.games[i].seconds) : null
+    return { name: [gameLabel(game), time].filter(Boolean).join(' · '), tone: toneOf(scene, game) as string | null }
+  })
   if (games.length > GAMES_NAMED) named.push({ name: `+${games.length - GAMES_NAMED}`, tone: null })
   return named
 }

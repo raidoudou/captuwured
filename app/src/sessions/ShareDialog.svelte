@@ -20,21 +20,22 @@
     sessionPictureSave,
     sessionRecapSet,
   } from '../lib/api'
-  import { formatBytes, formatDuration, formatTime } from '../lib/format'
+  import { formatBytes, formatDuration, formatTakenAt, formatTime } from '../lib/format'
   import { language, t, tn } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
   import { onMinimized } from '../lib/minimized'
   import Select from '../lib/Select.svelte'
-  import type { MediaItem, RecapEvent, RecapKind, SessionDetail } from '../lib/types'
+  import type { MediaItem, RecapEvent, RecapKind } from '../lib/types'
   import { nearScreen } from '../library/nearScreen'
   import Thumb from '../library/Thumb.svelte'
   import Segmented from '../settings/Segmented.svelte'
   import { drawStill, LOOK_NAMES, LOOKS, type Look } from './looks'
   import { timing, type Scene } from './looks/story'
+  import { fileOf, momentOf, titleOf, underOf, type Told } from './period'
   import { PICTURE, proposed, readTheme, toggled, type Loaded } from './picture'
   import { defaultStart, FORMATS, frameCount, inTurn, kept, moving, ready, sendFrames, soundParts } from './recap'
 
-  // « Share the evening »: the session told by one of the three looks, as an
+  // « Share the evening », or the recap of a period: the session told by one of the three looks, as an
   // image, a video or a GIF. What plays here is what is made. The file is
   // made once: Copy then Save share it, until something is changed.
   let {
@@ -43,7 +44,7 @@
     sound: savedSound,
     onclose,
   }: {
-    session: SessionDetail
+    session: Told
     /// Those of `config.toml`.
     look: Look
     sound: boolean
@@ -396,7 +397,7 @@
   async function file(of: RecapKind): Promise<Made | null> {
     const asks = of === 'video' && sound ? parts : []
     const { id, end, seconds, clips: clipCount, screenshots } = session
-    const facts = [id, end, seconds, clipCount, screenshots, language().code]
+    const facts = [id, end, seconds, clipCount, screenshots, titleOf(session), underOf(session), session.period?.chart, session.period?.games, language().code]
     const media = items.map((item) => [item.id, item.mtime_ms, item.kind === 'clip' ? startOf(item) : null])
     const key = JSON.stringify([look, of, media, asks, asks.length > 0 && voices, readTheme(), facts])
     if (made?.key === key) return made
@@ -433,7 +434,7 @@
       told.shown = await read
       // The app drops the file made before.
       made = null
-      const starting = recapStart(of, frameCount(told, fps), asks, withVoices, session.start.slice(0, 10)).then((token) => {
+      const starting = recapStart(of, frameCount(told, fps), asks, withVoices, fileOf(session)).then((token) => {
         mine.token = token
         if (mine.cancelled) void recapCancel(token).catch(() => {})
         return token
@@ -512,7 +513,7 @@
     run(async () => {
       const done = kind === 'image' ? null : await file(kind)
       if (kind !== 'image' && !done) return null
-      const path = done ? await gone(recapSave(done.token)) : await sessionPictureSave(await still(), session.start.slice(0, 10))
+      const path = done ? await gone(recapSave(done.token)) : await sessionPictureSave(await still(), fileOf(session))
       if (path === null) return null
       const name = path.slice(path.lastIndexOf('\\') + 1)
       const text = () => t('sessions.share.saved', { name })
@@ -550,7 +551,7 @@
   })
 
   const label = (item: MediaItem) => {
-    const time = formatTime(item.taken_at)
+    const time = momentOf(session, item)
     return item.kind === 'clip' ? t('sessions.point.clip', { time }) : t('sessions.point.screenshot', { time })
   }
 
@@ -566,7 +567,7 @@
 </script>
 
 <dialog data-part="dialog" bind:this={dialog} {onclose} aria-labelledby="share-title">
-  <h2 data-part="dialog-title" id="share-title" class="display">{t('sessions.share.title')}</h2>
+  <h2 data-part="dialog-title" id="share-title" class="display">{session.period ? t('sessions.period.share') : t('sessions.share.title')}</h2>
   <div class="body" data-part="session-share-body">
     <div class="left" data-part="session-share-preview">
       <canvas
@@ -660,7 +661,7 @@
             <Select
               labelledby="share-extract-t"
               value={moved.id}
-              options={clips.map((item) => ({ value: item.id, label: formatTime(item.taken_at) }))}
+              options={clips.map((item) => ({ value: item.id, label: session.period ? formatTakenAt(item.taken_at, new Date().getFullYear()) : formatTime(item.taken_at) }))}
               onchange={pick}
             />
           </div>

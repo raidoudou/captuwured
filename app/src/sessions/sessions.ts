@@ -5,6 +5,7 @@ import { formatDay, formatTime } from '../lib/format'
 import { formatNumber, t, tn } from '../lib/i18n.svelte'
 import type { MediaItem, SessionDetail, SessionLook, SessionSummary } from '../lib/types'
 import { spread } from './looks/story'
+import type { Told } from './period'
 
 /// Points of the timeline closer than this are one, in pixels.
 export const MERGE_PX = 14
@@ -151,8 +152,18 @@ export function pointLabel(point: Point, exact = false): string {
 /// A bar of the timeline: a stretch of one game, `left` and `width` in %.
 export type Bar = { game: string; left: number; width: number; tone: number; recorded: boolean }
 
-export function bars(session: SessionDetail): Bar[] {
+/// The colour of `game`. In a period, the games most played have theirs, and
+/// the others share the last one.
+export function toneIndex(session: Told, game: string): number {
+  if (session.period) {
+    const rank = session.games.findIndex((g) => g.game === game)
+    return rank < 0 ? TONES - 1 : Math.min(rank, TONES - 1)
+  }
   const games = [...new Set(session.stretches.map((s) => s.game))]
+  return Math.max(0, games.indexOf(game)) % TONES
+}
+
+export function bars(session: Told): Bar[] {
   const [from, to] = [localMs(session.start), localMs(session.end)]
   const span = to > from
   // Those of a part of a session only (`within`).
@@ -160,6 +171,6 @@ export function bars(session: SessionDetail): Bar[] {
   return shown.map(({ game, start, end, recorded }) => {
     const left = span ? place(session, start) : 0
     const right = span ? place(session, end) : 100
-    return { game, left, width: right - left, tone: games.indexOf(game) % TONES, recorded }
+    return { game, left, width: right - left, tone: toneIndex(session, game), recorded }
   })
 }

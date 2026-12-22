@@ -34,11 +34,13 @@
 //! - new file: added.
 //!
 //! The index also keeps the plays of the games ([`Library::start_play`]),
-//! tied to no media; with them, [`sessions`] makes the evenings of play.
+//! tied to no media; with them, [`sessions`] makes the evenings of play, and
+//! [`periods`] the recap of a week, a month or a year.
 
 mod assign;
 mod db;
 mod model;
+pub mod periods;
 mod probe;
 mod recycle;
 mod relocate;

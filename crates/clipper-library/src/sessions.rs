@@ -230,7 +230,7 @@ fn session_of(events: &[(i64, i64, Event)]) -> Option<Session> {
 
 /// The captures, and the copies made of them. A copy has the time of its
 /// original; without it (deleted), the first of the copies is the capture.
-fn split_copies<'a>(
+pub(crate) fn split_copies<'a>(
     items: impl Iterator<Item = &'a MediaItem> + Clone,
 ) -> (Vec<MediaItem>, Vec<MediaItem>) {
     let key = |item: &MediaItem| (item.game.to_lowercase(), item.taken_at.clone());

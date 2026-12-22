@@ -1,3 +1,10 @@
+<script lang="ts" module>
+  import type { PeriodKind } from '../lib/types'
+
+  /// What the page shows; kept when it is left for a session and back.
+  let shown = $state<'evenings' | PeriodKind>('evenings')
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
@@ -11,10 +18,12 @@
   import type { SessionSummary } from '../lib/types'
   import { nearScreen } from '../library/nearScreen'
   import Thumb from '../library/Thumb.svelte'
+  import Segmented from '../settings/Segmented.svelte'
+  import PeriodView from './PeriodView.svelte'
   import { byMonth, countsText, dayText, playedText, timesText } from './sessions'
 
-  // The page Sessions: the evenings of play, most recent first, by month.
-  // A card opens the page of its session.
+  // The page Sessions: the evenings of play, most recent first, by month (a
+  // card opens the page of its session), or the recap of a period.
   let { onopen }: { onopen: (id: string) => void } = $props()
 
   /// Wait after the last change of the library before reading the list.
@@ -62,9 +71,24 @@
 </script>
 
 <div class="page" data-part="sessions-page">
-  <h1 class="display" data-part="sessions-title">{t('sessions.title')}</h1>
+  <div class="head" data-part="sessions-head">
+    <h1 class="display" data-part="sessions-title">{t('sessions.title')}</h1>
+    <span class="visually-hidden" id="sessions-shown-t">{t('sessions.period.kind')}</span>
+    <Segmented
+      id="sessions-shown"
+      bind:value={shown}
+      options={[
+        { value: 'evenings', label: t('sessions.period.evenings') },
+        { value: 'week', label: t('sessions.period.week') },
+        { value: 'month', label: t('sessions.period.month') },
+        { value: 'year', label: t('sessions.period.year') },
+      ]}
+    />
+  </div>
   <div class="scroll" data-part="sessions-scroll" data-near-root>
-    {#if loading}
+    {#if shown !== 'evenings'}
+      <PeriodView kind={shown} {onopen} />
+    {:else if loading}
       <p class="muted" data-part="sessions-message" role="status">{t('sessions.loading')}</p>
     {:else if failure}
       <div class="state" data-part="sessions-state">
@@ -119,9 +143,17 @@
       flex-direction: column;
     }
 
+    .head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+      padding: 22px 32px 0;
+    }
+
     h1 {
       margin: 0;
-      padding: 22px 32px 0;
       font-size: 28px;
       line-height: 36px;
     }

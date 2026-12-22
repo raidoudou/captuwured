@@ -40,7 +40,7 @@ export function formatBytes(n: number): string {
 /// costly to build, and a grid has thousands of cards).
 const dateTimeFormats = new Map<string, Intl.DateTimeFormat>()
 
-type Shape = 'day' | 'dayYear' | 'time' | 'seconds' | 'weekday' | 'weekdayYear' | 'month'
+type Shape = 'day' | 'dayYear' | 'time' | 'seconds' | 'weekday' | 'weekdayShort' | 'weekdayYear' | 'month' | 'monthShort' | 'days'
 
 const SHAPES: Record<Shape, Intl.DateTimeFormatOptions> = {
   day: { day: 'numeric', month: 'short' },
@@ -49,7 +49,10 @@ const SHAPES: Record<Shape, Intl.DateTimeFormatOptions> = {
   seconds: { timeStyle: 'medium' },
   weekday: { weekday: 'long', day: 'numeric', month: 'long' },
   weekdayYear: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' },
+  weekdayShort: { weekday: 'short' },
   month: { month: 'long', year: 'numeric' },
+  monthShort: { month: 'short' },
+  days: { day: 'numeric', month: 'long', year: 'numeric' },
 }
 
 function dateTimeFormat(shape: Shape): Intl.DateTimeFormat {
@@ -91,6 +94,21 @@ export function formatTime(s: string, exact = false): string {
 export function formatMonth(month: string): string {
   const when = localDate(`${month}-01 00:00`)
   return when ? capitalized(dateTimeFormat('month').format(when)) : month
+}
+
+/// `Dec 12`, `Mon` and `Dec` of a day or a time.
+const written = (shape: Shape) => (s: string) => {
+  const when = localDate(`${s.slice(0, 10)} 00:00`)
+  return when ? dateTimeFormat(shape).format(when) : s
+}
+export const formatDateShort = written('day')
+export const formatWeekday = written('weekdayShort')
+export const formatMonthShort = written('monthShort')
+
+/// `December 14 – 20, 2026`; a single day when they are the same.
+export function formatDays(from: string, to: string): string {
+  const [first, last] = [localDate(`${from} 00:00`), localDate(`${to} 00:00`)]
+  return first && last ? dateTimeFormat('days').formatRange(first, last) : from
 }
 
 /// `"2026-12-12 21:04:33"` → `Dec 12, 2026 · 9:04 PM` (`12 déc. 2026 ·

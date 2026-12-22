@@ -69,6 +69,10 @@ import type {
   MoveReport,
   OverlayImage,
   Page,
+  PeriodBucket,
+  PeriodGame,
+  PeriodKind,
+  PeriodRecap,
   Preset,
   ProfileOverrides,
   ProfilesView,
@@ -255,6 +259,80 @@ function sessionDetails(): SessionDetail[] {
     }
   })
 }
+/// The recap of the period of `day`, as the app computes it, near enough: the
+/// time played is that of the evenings.
+function periodRecapOf(kind: PeriodKind, day: string | null): PeriodRecap | null {
+  const text = (when: Date) => stamps(when)[0].slice(0, 10)
+  const bounds = (of: string): [string, string] => {
+    const [y, m, d] = of.split('-').map(Number)
+    if (kind === 'year') return [`${y}-01-01`, `${y}-12-31`]
+    if (kind === 'month') return [text(new Date(y, m - 1, 1)), text(new Date(y, m, 0))]
+    const monday = d - ((new Date(y, m - 1, d).getDay() + 6) % 7)
+    return [text(new Date(y, m - 1, monday)), text(new Date(y, m - 1, monday + 6))]
+  }
+  const all = media.filter((m) => m.game !== 'Bureau' && !m.name.includes(' (edited)')).reverse()
+  const known = [...new Set(all.map((m) => m.taken_at.slice(0, 10)))].sort()
+  if (!known.length) return null
+  const until = day ? bounds(day)[1] : known[known.length - 1]
+  const [from, to] = bounds(known.filter((d) => d <= until).pop() ?? known[0])
+  const within = (at: string) => at.slice(0, 10) >= from && at.slice(0, 10) <= to
+  const items = all.filter((m) => within(m.taken_at))
+  const evenings = sessionDetails()
+  const plays = evenings.flatMap((s) => s.stretches).filter((s) => s.recorded)
+  const length = (s: { start: string; end: string }) => (Date.parse(s.end.replace(' ', 'T')) - Date.parse(s.start.replace(' ', 'T'))) / 1000
+  const sum = (list: typeof plays) => (list.length ? list.reduce((total, s) => total + length(s), 0) : null)
+  const played = plays.filter((s) => within(s.start))
+  const seen = new Set(all.filter((m) => m.taken_at.slice(0, 10) < from).map((m) => m.game))
+  const games = [...new Set(items.map((m) => m.game))].map((game): PeriodGame => {
+    const exe = profileOfGame(game)?.exe
+    const own = items.filter((m) => m.game === game)
+    const clips = own.filter((m) => m.kind === 'clip').length
+    return {
+      game,
+      seconds: sum(played.filter((s) => s.game === game)),
+      clips,
+      screenshots: own.length - clips,
+      new: seen.size > 0 && !seen.has(game),
+      icon: exe ? exeIconOf(exe) : null,
+    }
+  })
+  games.sort((a, b) => (b.seconds ?? 0) - (a.seconds ?? 0) || b.clips + b.screenshots - a.clips - a.screenshots)
+  const [y, m, d] = from.split('-').map(Number)
+  const count = kind === 'year' ? 12 : kind === 'week' ? 7 : Number(to.slice(8))
+  const chart = Array.from({ length: count }, (_, i): PeriodBucket => {
+    const start = text(kind === 'year' ? new Date(y, i, 1) : new Date(y, m - 1, d + i))
+    const end = kind === 'year' ? text(new Date(y, i + 1, 0)) : start
+    const inside = (at: string) => at.slice(0, 10) >= start && at.slice(0, 10) <= end
+    const own = items.filter((item) => inside(item.taken_at))
+    const time = played.filter((s) => inside(s.start))
+    const top = games.find((g) => time.some((s) => s.game === g.game) || own.some((item) => item.game === g.game))
+    return { start, end, seconds: sum(time) ?? 0, captures: own.length, game: top?.game ?? null }
+  })
+  const since = plays.map((s) => s.start.slice(0, 10)).sort()[0]
+  const biggest = evenings.filter((s) => within(s.start)).sort((a, b) => (b.seconds ?? 0) - (a.seconds ?? 0))[0]
+  const starred = items.filter((item) => item.favourite)
+  const clips = items.filter((item) => item.kind === 'clip').length
+  const { stretches: _stretches, media: _media, copies: _copies, ...summary } = biggest ?? {}
+  return {
+    kind,
+    from,
+    to,
+    previous: known.filter((k) => k < from).pop() ?? null,
+    next: known.find((k) => k > to) ?? null,
+    seconds: sum(played),
+    played_since: since && since > from ? since : null,
+    days: new Set(items.map((item) => item.taken_at.slice(0, 10))).size,
+    games,
+    clips,
+    screenshots: items.length - clips,
+    favourites: starred.length,
+    hour: 21,
+    chart,
+    biggest: biggest ? (summary as SessionSummary) : null,
+    media: clone((starred.length ? starred : items).slice(-60)),
+  }
+}
+
 // For the visual review, from the address of the page:
 // `?theme=system-light|system-dark|captuwured-light|captuwured-dark|auto`
 // the theme of `config.toml`, `?lang=en|fr`
@@ -796,6 +874,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     const left = (s: SessionDetail) => ms(s.start) - 90 * 60_000 <= until && ms(id) <= ms(s.end) + 90 * 60_000
     return list.find((s) => s.id === id) ?? list.find(left) ?? null
   },
+  period_recap: (args): PeriodRecap | null => periodRecapOf(args.kind as PeriodKind, args.day ? String(args.day) : null),
   session_show: () => undefined,
   session_pending: () => null,
   session_recap_set: (args) => {

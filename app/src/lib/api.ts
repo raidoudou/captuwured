@@ -64,6 +64,8 @@ import type {
   MoveReport,
   OverlayImage,
   Page,
+  PeriodKind,
+  PeriodRecap,
   Preset,
   ProfileOverrides,
   ProfilesView,
@@ -250,6 +252,9 @@ export const sessionsList = () => call<SessionSummary[]>('sessions_list')
 /// it after its first media are deleted.
 export const sessionGet = (id: string, end?: string) =>
   call<SessionDetail | null>('session_get', { id, end: end ?? null })
+/// The recap of the period of `day` (`YYYY-MM-DD`; none: the last one), of
+/// the nearest one when it is empty; `null`: nothing was ever played.
+export const periodRecap = (kind: PeriodKind, day: string | null) => call<PeriodRecap | null>('period_recap', { kind, day })
 /// Shows the window on the session `id` (`onSessionSelect`).
 export const sessionShow = (id: string) => call<void>('session_show', { id })
 /// For the window when it mounts: the session `sessionShow` asked it to show (once), else `null`.

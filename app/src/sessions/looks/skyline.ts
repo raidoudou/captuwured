@@ -1,6 +1,6 @@
-import { formatTime } from '../../lib/format'
 import type { Context } from '../picture'
-import { bars, dayText, place, timesText } from '../sessions'
+import { endsOf, titleOf, underOf } from '../period'
+import { bars, place } from '../sessions'
 import { box, clamp, density, ease, ending, legend, mix, numbers, picture, pop, signature, since, spread, stage, timing, toneOf, write, type Scene } from './story'
 
 // Skyline: a curve draws itself in the colours of the games, higher where
@@ -48,8 +48,8 @@ export function paint(g: Context, scene: Scene, t: number): void {
     }
 
     g.globalAlpha = come
-    write(g, scene, dayText(session), LEFT, mix(92, 80, come), { size: 44, colour: theme.text, weight: 700, width: 620, font: theme.display })
-    write(g, scene, timesText(session), LEFT, 110, { size: 20, colour: theme.muted })
+    write(g, scene, titleOf(session), LEFT, mix(92, 80, come), { size: 44, colour: theme.text, weight: 700, width: 620, font: theme.display })
+    write(g, scene, underOf(session), LEFT, 110, { size: 20, colour: theme.muted })
     legend(g, scene, LEFT, 142, 17, 620)
     g.globalAlpha = end
     numbers(session, end).forEach((text, i) =>
@@ -62,7 +62,8 @@ export function paint(g: Context, scene: Scene, t: number): void {
       if (to <= bar.left && !(head >= 100)) continue
       hill(g, bar.left, Math.max(to, bar.left + 0.4), theme.tones[bar.tone], bar.recorded ? 1 : 0.6, x, y)
     }
-    for (const item of session.media) {
+    // Those of a period are too many, and not all here.
+    for (const item of session.period ? [] : session.media) {
       const at = place(session, item.taken_at)
       if (at > head) continue
       g.fillStyle = theme.text
@@ -107,8 +108,9 @@ export function paint(g: Context, scene: Scene, t: number): void {
       g.lineTo(x(head), FLOOR + 4)
       g.stroke()
     }
-    write(g, scene, formatTime(session.start), LEFT, 520, { size: 16, colour: theme.muted })
-    write(g, scene, formatTime(session.end), 952, 520, { size: 16, colour: theme.muted, align: 'right' })
+    const [first, last] = endsOf(session)
+    write(g, scene, first, LEFT, 520, { size: 16, colour: theme.muted })
+    write(g, scene, last, 952, 520, { size: 16, colour: theme.muted, align: 'right' })
     signature(g, scene, 548)
   })
 }
