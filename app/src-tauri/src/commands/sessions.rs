@@ -332,6 +332,20 @@ pub async fn session_picture_save(
     .await
 }
 
+/// Has `write` write the file `path`, in place only once whole: what fails
+/// leaves nothing, and a file already there as it was.
+fn write_whole(
+    path: &Path,
+    write: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let part = path.with_file_name(format!("{}.part", crate::editor::new_token()));
+    write(&part)
+        .and_then(|()| std::fs::rename(&part, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&part);
+        })
+}
+
 /// Asks where to save the file proposed as `name`, in `dir` at first, and
 /// has `write` write it there. Answers its path, `None` when cancelled.
 pub(super) fn save_as(
@@ -359,7 +373,7 @@ pub(super) fn save_as(
     };
     let not_saved = |why: String| titled(&tr("error.sessions.picture_not_saved", &[]), why);
     let path = file.into_path().map_err(|e| not_saved(e.to_string()))?;
-    write(&path).map_err(|e| {
+    write_whole(&path, write).map_err(|e| {
         tracing::warn!("{} not written: {e}", path.display());
         not_saved(crate::words::io(e.kind()))
     })?;
@@ -370,6 +384,30 @@ pub(super) fn save_as(
 mod tests {
     use super::*;
     use crate::commands::testing::{Recorder, state_with_library, write_png};
+
+    #[test]
+    fn a_save_that_fails_leaves_what_was_there() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("Session.mp4");
+        let names = || {
+            let files = std::fs::read_dir(temp.path()).unwrap();
+            files.map(|f| f.unwrap().file_name()).collect::<Vec<_>>()
+        };
+        let cut = |path: &Path| {
+            std::fs::write(path, b"ha")?;
+            Err(std::io::ErrorKind::StorageFull.into())
+        };
+        let error = write_whole(&path, cut).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+        assert!(names().is_empty(), "{:?}", names());
+
+        write_whole(&path, |path| std::fs::write(path, b"first")).unwrap();
+        write_whole(&path, cut).unwrap_err();
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
+        write_whole(&path, |path| std::fs::write(path, b"second")).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"second");
+        assert_eq!(names(), ["Session.mp4"]);
+    }
 
     /// A library with one screenshot of `game` at each of `times`
     /// (`2026-12-20 21-00-00`).

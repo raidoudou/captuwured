@@ -127,6 +127,25 @@ describe('the frames sent', () => {
     expect(made).toBeLessThanOrEqual(5)
   })
 
+  it('leave when it is over, even if a drawing never ends', async () => {
+    let end: () => void = () => {}
+    let over = false
+    const all = sendFrames({
+      look: 'film',
+      scene: scene([{ ...still(1), ready: () => new Promise(() => {}) }]),
+      fps: [25, 2],
+      send: async () => {},
+      cancelled: () => over,
+      ended: new Promise<void>((resolve) => (end = resolve)),
+      progress: () => {},
+    }).then(() => 'left')
+    await settle()
+    over = true
+    end()
+    await settle()
+    expect(await Promise.race([all, settle().then(() => 'stuck')])).toBe('left')
+  })
+
   it('stop on the first the app refuses', async () => {
     const all = sendFrames({
       look: 'film',

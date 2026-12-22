@@ -40,16 +40,22 @@ export async function ready(scene: Scene, t: number): Promise<void> {
 
 /// Draws every frame of `scene` and sends it, one after the other (the app
 /// takes them in their order only); the next one is drawn meanwhile. No
-/// clock of the page: they stop in a window that is minimised. `progress`:
-/// from 0 to 1.
-export async function sendFrames(o: {
+/// clock of the page: they stop in a window that is minimised. `ended`: it
+/// is over, whatever a drawing that never comes back. `progress`: from 0 to 1.
+export async function sendFrames(o: Sending & { ended?: Promise<unknown> }): Promise<void> {
+  await Promise.race([sendAll(o), o.ended ?? new Promise(() => {})])
+}
+
+type Sending = {
   look: Look
   scene: Scene
   fps: Fps
   send: (index: number, jpeg: Uint8Array) => Promise<void>
   cancelled: () => boolean
   progress: (done: number) => void
-}): Promise<void> {
+}
+
+async function sendAll(o: Sending): Promise<void> {
   const { look, scene, fps } = o
   const count = frameCount(scene, fps)
   const canvas = new OffscreenCanvas(scene.width, scene.height)

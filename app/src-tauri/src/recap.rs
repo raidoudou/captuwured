@@ -14,7 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use clipper_edit::{
@@ -22,7 +22,7 @@ use clipper_edit::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::commands::recap::{MAX_TOTAL_MS, invalid};
+use crate::commands::recap::{MAX_TOTAL_MS, invalid, missing};
 use crate::commands::{send, titled};
 use crate::editor::{clean_leftovers, new_token};
 use crate::exports::{ExportEnv, JobEnd, JobId, RecapWork, enqueue_recap};
@@ -305,8 +305,11 @@ pub(crate) fn finish(
     };
     tell(&*env, &event(token, RecapPhase::Waiting));
     let max_bytes = discord_limit(&lock(&state.config).clone().unwrap_or_default().share);
+    // Why it failed, when a clip was deleted meanwhile.
+    let gone = Arc::new(OnceLock::new());
     let run = {
         let (env, dir, token) = (Arc::clone(&env), dir.clone(), token.to_owned());
+        let gone = Arc::clone(&gone);
         let out = dir.join(&name);
         move |cancel: &AtomicBool| {
             let mut event = event(&token, RecapPhase::Running);
@@ -314,7 +317,12 @@ pub(crate) fn finish(
             let total_us = total_ms(kind, frames) as i64 * 1_000;
             let sound = match kind {
                 FileKind::Video if !parts.is_empty() => {
-                    Some(recap_sound(&parts, voices, total_us, cancel)?)
+                    let sound = recap_sound(&parts, voices, total_us, cancel);
+                    Some(sound.inspect_err(|_| {
+                        if let Some(part) = parts.iter().find(|part| !part.clip.is_file()) {
+                            let _ = gone.set(missing(&part.clip));
+                        }
+                    })?)
                 }
                 _ => None,
             };
@@ -348,7 +356,7 @@ pub(crate) fn finish(
     };
     let on_end = {
         let (env, dir, token) = (Arc::clone(&env), dir.clone(), token.to_owned());
-        move |end| ended(&*env, &token, &dir, max_bytes, end)
+        move |end| ended(&*env, &token, &dir, max_bytes, end, gone.get())
     };
     let work = RecapWork {
         name,
@@ -378,8 +386,16 @@ pub(crate) fn finish(
     Ok(())
 }
 
-/// The job of the evening `token` ended.
-fn ended(env: &dyn ExportEnv, token: &str, dir: &Path, max_bytes: u64, end: JobEnd) {
+/// The job of the evening `token` ended; `gone`: what to say of a failure
+/// instead of its error.
+fn ended(
+    env: &dyn ExportEnv,
+    token: &str,
+    dir: &Path,
+    max_bytes: u64,
+    end: JobEnd,
+    gone: Option<&String>,
+) {
     let state = env.app_state();
     let mut last = event(token, RecapPhase::Cancelled);
     if let JobEnd::Done(file) = &end {
@@ -402,7 +418,7 @@ fn ended(env: &dyn ExportEnv, token: &str, dir: &Path, max_bytes: u64, end: JobE
     clean_leftovers(dir);
     if let JobEnd::Failed(why) = end {
         last.phase = RecapPhase::Failed;
-        last.error = Some(failed(why));
+        last.error = Some(gone.cloned().unwrap_or_else(|| failed(why)));
     }
     tell(env, &last);
 }
@@ -755,6 +771,29 @@ mod tests {
             assert!(error.contains("no room"), "{error}");
             assert_eq!(env.files(), [""; 0]);
         }
+    }
+
+    #[test]
+    fn a_clip_deleted_while_it_was_drawn_is_named() {
+        clipper_core::init().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let env = Env::new(temp.path());
+        let clip = temp.path().join("Hades 21-40.mp4");
+        let mut ask = ask(FileKind::Video, 1);
+        ask.sound = vec![SoundPart {
+            clip: clip.clone(),
+            start_us: 0,
+            length_us: 33_000,
+            at_us: 0,
+        }];
+        let token = start(&*env, false, &|| true, ask, Instant::now()).unwrap();
+        frame(&env.state, &token, 0, &jpeg(1280, 720, 9), Instant::now()).unwrap();
+        finish(env.clone(), quick(), &token).unwrap();
+        env.state.exports.join();
+        let last = env.told().pop().unwrap();
+        assert_eq!(last["phase"], "failed");
+        assert_eq!(last["error"], missing(&clip));
+        assert_eq!(env.files(), [""; 0]);
     }
 
     #[test]

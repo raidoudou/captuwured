@@ -2,6 +2,7 @@
 //! draw it (the frames of an extract, the sound), and the setting of its
 //! look.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -63,11 +64,17 @@ pub(crate) fn invalid() -> String {
     tr("error.recap.invalid", &[])
 }
 
+/// The media of the file `path` is gone: told by its name alone.
+pub(crate) fn missing(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    tr("error.recap.missing", &[("name", &name)])
+}
+
 /// The clip `id`, its file still there.
 fn present(state: &AppState, id: i64) -> Result<MediaItem, String> {
     let clip = clip(state, id)?;
     if !clip.path.is_file() {
-        return Err(tr("error.recap.missing", &[]));
+        return Err(missing(&clip.path));
     }
     Ok(clip)
 }
@@ -416,7 +423,6 @@ pub async fn recap_save(app: AppHandle, token: String) -> Result<Option<String>,
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::path::Path;
     use std::process::Command;
 
     use super::*;
@@ -503,9 +509,10 @@ pub(crate) mod tests {
         let (state, [clip, ..]) = library(temp.path());
         std::fs::remove_file(temp.path().join("lib").join("Game").join("a.mp4")).unwrap();
         let extract = recap_extract_impl(&state, clip, Some(0), 200, (30, 1), 160).unwrap_err();
-        assert_eq!(extract, tr("error.recap.missing", &[]));
+        assert_eq!(extract, missing(Path::new("a.mp4")));
         let sound = recap_sound_impl(&state, &[ask(clip, 0)], false, 1_000).unwrap_err();
-        assert_eq!(sound, tr("error.recap.missing", &[]));
+        assert_eq!(sound, extract);
+        assert!(sound.contains("a.mp4") && !sound.contains("lib"), "{sound}");
         // It does not hide the voices of the others.
         assert_eq!(recap_voices_impl(&state, &[clip]), vec![clip]);
     }

@@ -9,7 +9,7 @@
   "error.recap.game": "Un jeu est en cours : revenez après la partie",
   "error.recap.gone": "Ce fichier n'est plus là : recréez-le",
   "error.recap.invalid": "Cette session ne peut pas être partagée ainsi",
-  "error.recap.missing": "Un clip ou une capture choisi n'est plus dans son dossier : retirez-le.",
+  "error.recap.missing": "{name} n'est plus dans son dossier : retirez-le.",
   "error.recap.no_encoder": "Créer une vidéo demande une carte graphique AMD. L'image et le GIF fonctionnent sans.",
   "error.recap.sound": "Le son des clips n'a pas pu être lu",
   "error.recap.stalled": "Le dessin s'est arrêté. Réessayez avec la fenêtre ouverte.",

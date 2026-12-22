@@ -450,6 +450,8 @@ mod tests {
             "core:window:allow-toggle-maximize",
             "core:window:allow-internal-toggle-maximize",
             "core:window:allow-is-maximized",
+            // The preview of an evening waits, silent, while it is.
+            "core:window:allow-is-minimized",
             "core:window:allow-start-dragging",
             "core:window:allow-close",
         ] {

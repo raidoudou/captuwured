@@ -23,6 +23,7 @@
   import { formatBytes, formatDuration, formatTime } from '../lib/format'
   import { language, t, tn } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
+  import { onMinimized } from '../lib/minimized'
   import Select from '../lib/Select.svelte'
   import type { MediaItem, RecapEvent, RecapKind, SessionDetail } from '../lib/types'
   import { nearScreen } from '../library/nearScreen'
@@ -205,6 +206,8 @@
 
   const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
   let playing = $state(!calm)
+  /// The window is minimised: the preview waits, and its sound with it.
+  let away = $state(false)
   /// Seconds of the story.
   let at = 0
 
@@ -237,7 +240,7 @@
       return () => (over = true)
     }
     // While the file is made, the preview waits where it is.
-    if (making) {
+    if (making || away) {
       draw(at)
       return
     }
@@ -294,7 +297,7 @@
 
   $effect(() => {
     void jumps
-    if (!hearing || !heard || !playing || making) return
+    if (!hearing || !heard || !playing || making || away) return
     const [asks, withVoices, end] = [parts, voices, length]
     const key = JSON.stringify([asks, withVoices, end])
     audio ??= new AudioContext()
@@ -421,7 +424,7 @@
             return { item, ...player }
           }
           const still = await load(item)
-          if (!still) throw t('error.recap.missing')
+          if (!still) throw t('error.recap.missing', { name: item.name })
           return { item, image: () => still }
         }),
       )
@@ -444,6 +447,7 @@
         fps,
         send: (index, jpeg) => recapFrame(token, index, jpeg),
         cancelled: () => mine.cancelled || mine.event !== null,
+        ended,
         progress: (done) => job && (job = { ...job, progress: DRAWING * done }),
       })
       if (!mine.cancelled && !mine.event) await recapFinish(token)
@@ -483,7 +487,8 @@
 
   async function still(): Promise<Uint8Array> {
     const loaded = await Promise.all(items.map(load))
-    if (loaded.includes(null)) throw t('error.recap.missing')
+    const gone = items[loaded.indexOf(null)]
+    if (gone) throw t('error.recap.missing', { name: gone.name })
     return drawStill(look, { ...scene, theme: readTheme(), shown: stillsOf(items) })
   }
 
@@ -528,6 +533,7 @@
     dialog.showModal()
     copyButton?.focus()
     const events = onSessionRecap(heardOf)
+    const minimized = onMinimized((now) => (away = now))
     const status = onEngineStatus((next) => (gaming = next.game !== null))
     engineStatus().then(
       (now) => (gaming = now.game !== null),
@@ -537,6 +543,7 @@
       cancel()
       for (const id of [...extracts.keys(), ...players.keys()]) forget(id)
       void audio?.close()
+      minimized()
       void events.then((stop) => stop())
       void status.then((stop) => stop())
     }
