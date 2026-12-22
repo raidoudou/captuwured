@@ -262,6 +262,7 @@ function sessionDetails(): SessionDetail[] {
 // The settings page: `?config=broken` an unreadable `config.toml` (fixed by
 // « Recharger » or « Réinitialiser »), `?config=stale` a `config.toml`
 // changed outside the app (saving is refused until « Recharger »),
+// `?game=none` no game is running,
 // `?save=refused` a save the engine refuses (hotkey taken by another
 // program), `?delete=refused` a profile the recycle bin does not take.
 // The editor page: `?id=N` the clip it was opened for (the URLs of its
@@ -314,6 +315,7 @@ profiles.profiles.push({
   file: 'C:\\Users\\Example\\AppData\\Roaming\\Captuwured\\profiles\\Hades.toml',
 })
 const status = clone(engineStatusFixture as EngineStatus)
+if (params.get('game') === 'none') status.game = status.game_exe = null
 
 /// The executables whose icon was extracted (lower case); the others show
 /// their initials.

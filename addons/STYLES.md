@@ -171,8 +171,8 @@ page has its own header part (`library-header`, `settings-header`,
 | `crop-third` | editor/FrameOverlay (`span`) | — |
 | `default-profile` | settings/Profiles (`div`) | — |
 | `default-profile-badge` | settings/Profiles (`span`) | — |
-| `dialog` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/PictureDialog, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`dialog`) | — |
-| `dialog-actions` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/PictureDialog, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`div`) | — |
+| `dialog` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/ShareDialog, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`dialog`) | — |
+| `dialog-actions` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/ShareDialog, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`div`) | — |
 | `dialog-error` | library/AssignGameDialog, library/RenameDialog (`p`) | — |
 | `dialog-field` | library/AssignGameDialog, library/RenameDialog (`div`) | — |
 | `dialog-form` | library/AssignGameDialog, library/RenameDialog (`form`) | — |
@@ -180,7 +180,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `dialog-input` | library/AssignGameDialog, library/RenameDialog (`input`) | `aria-invalid` |
 | `dialog-input-suffix` | library/RenameDialog (`span`) | — |
 | `dialog-text` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, main/LeaveSettings, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`div`, `p`) | — |
-| `dialog-title` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/PictureDialog, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`h2`) | — |
+| `dialog-title` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/ShareDialog, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`h2`) | — |
 | `editor` | editor/App (`div`) | — |
 | `editor-body` | editor/App (`div`) | — |
 | `editor-empty` | editor/App (`div`) | — |
@@ -454,7 +454,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `secret-saved` | settings/SecretField (`span`) | — |
 | `secret-unset` | settings/SecretField (`span`) | — |
 | `segmented` | settings/Segmented (`div`) | — |
-| `segmented-option` | settings/Segmented (`label`) | `:has(input:checked)` |
+| `segmented-option` | settings/Segmented (`label`) | `:has(input:checked)`, `:has(input:disabled)` |
 | `select` | lib/Select (`button`) | `aria-expanded`, `disabled` |
 | `select-menu` | lib/Select (`div`) | — |
 | `select-option` | lib/Select (`div`) | `aria-selected` |
@@ -477,15 +477,28 @@ page has its own header part (`library-header`, `settings-header`,
 | `session-legend-item` | sessions/SessionTimeline (`li`) | — |
 | `session-meta` | sessions/SessionHead (`p`) | — |
 | `session-page` | sessions/SessionHead (`div`) | — |
-| `session-picture` | sessions/PictureDialog (`canvas`) | — |
-| `session-picture-button` | sessions/SessionHead (`button`) | — |
-| `session-picture-choice` | sessions/PictureDialog (`button`) | `aria-pressed` |
-| `session-picture-hint` | sessions/PictureDialog (`p`) | — |
-| `session-picture-item` | sessions/PictureDialog (`li`) | — |
-| `session-picture-mark` | sessions/PictureDialog (`span`) | — |
-| `session-picture-media` | sessions/PictureDialog (`ul`) | — |
-| `session-picture-status` | sessions/PictureDialog (`p`) | — |
+| `session-picture` | sessions/ShareDialog (`canvas`) | — |
+| `session-picture-choice` | sessions/ShareDialog (`button`) | `aria-pressed` |
+| `session-picture-hint` | sessions/ShareDialog (`p`) | — |
+| `session-picture-item` | sessions/ShareDialog (`li`) | — |
+| `session-picture-mark` | sessions/ShareDialog (`span`) | — |
+| `session-picture-media` | sessions/ShareDialog (`ul`) | — |
+| `session-picture-status` | sessions/ShareDialog (`p`) | — |
 | `session-point` | sessions/SessionTimeline (`button`) | — |
+| `session-share-body` | sessions/ShareDialog (`div`) | — |
+| `session-share-button` | sessions/SessionHead (`button`) | — |
+| `session-share-extract` | sessions/ShareDialog (`div`) | — |
+| `session-share-field` | sessions/ShareDialog (`div`) | — |
+| `session-share-look` | sessions/ShareDialog (`label`) | `:has(input:checked)` |
+| `session-share-look-picture` | sessions/ShareDialog (`canvas`) | — |
+| `session-share-looks` | sessions/ShareDialog (`div`) | — |
+| `session-share-note` | sessions/ShareDialog (`p`, `span`) | — |
+| `session-share-options` | sessions/ShareDialog (`div`) | `inert` |
+| `session-share-preview` | sessions/ShareDialog (`div`) | — |
+| `session-share-progress` | sessions/ShareDialog (`progress`) | — |
+| `session-share-slider` | sessions/ShareDialog (`input`) | — |
+| `session-share-switch` | sessions/ShareDialog (`label`, `div`) | — |
+| `session-share-tools` | sessions/ShareDialog (`div`) | — |
 | `session-timeline` | sessions/SessionTimeline (`div`) | — |
 | `session-tip` | sessions/SessionTimeline (`div`) | — |
 | `session-tip-picture` | sessions/SessionTimeline (`span`) | — |
@@ -629,7 +642,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `toast-timer` | toast/ToastCard (`div`) | — |
 | `toast-timer-bar` | toast/ToastCard (`div`) | — |
 | `toast-title` | toast/ToastCard (`strong`) | — |
-| `toggle` | settings/Toggle (`input`) | `:checked`, `disabled` |
+| `toggle` | sessions/ShareDialog, settings/Toggle (`input`) | `:checked`, `disabled` |
 | `toggle-state` | settings/Toggle (`span`) | — |
 | `toolbar-hint` | editor/Toolbar, image-editor/ImageToolbar (`span`) | — |
 | `toolbar-label` | editor/Toolbar, image-editor/ImageToolbar (`span`) | — |

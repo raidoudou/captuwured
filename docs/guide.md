@@ -464,17 +464,28 @@ A session ends when nothing was played or captured for 90 minutes: it may hold s
 timeline shows when each clip and screenshot was taken; a click on a point finds it in the list below. Edited copies are
 listed with the others but not counted.
 
-"Create a picture" makes one image of the evening (1600 × 900, in the colours of the theme): the day, the games, the time
-played, the counts, the timeline and up to four pictures you choose. **Copy** puts it on the clipboard, to paste in
-Discord; **Save…** writes a PNG where you say. It shows no file name and no folder, and is not added to the library.
+"Share the evening" tells it with up to six clips and screenshots you choose, in one of three looks (Film, Skyline,
+Polaroids) and in the colours of the theme:
 
-The time played is recorded from this version on (older evenings show none), on this PC only. Two switches in Settings ›
-General, or in `config.toml`:
+- **Image**: a PNG of 1600 × 900.
+- **Video**: an MP4 of 1280 × 720, 6 to 13 seconds, with an extract of each clip and its sound. It needs an AMD graphics
+  card, as the exports of the editor.
+- **GIF**: the same told faster, without sound, 640 × 360. It is made smaller when it is over your Discord limit.
+
+The extract of a clip is taken near its end; the slider moves it. The video has the sound of the game only: "With the
+voices" adds your friends and your microphone. A voice chat built into a game is part of its sound: "Hear the sound"
+plays what will be posted. **Copy** puts the result on the clipboard, to paste in Discord; **Save…** writes it where you
+say. It shows no file name and no folder, and is not added to the library. While a game runs, only the image can be made.
+
+The time played is recorded from this version on (older evenings show none), on this PC only. The first two are switches
+in Settings › General, all are in `config.toml`:
 
 | Key in `[sessions]` | Default | Effect |
 |---|---|---|
 | `play_time` | `true` | Keep the time played. "Erase the play time…" removes what was kept; the clips stay |
 | `notify` | `true` | Show the session two minutes after the game, when it has at least two clips or screenshots |
+| `look` | `"film"` | Look of the evening: `film`, `skyline` or `polaroids` |
+| `recap_sound` | `true` | The video has the sound of the game |
 
 ## Editor
 

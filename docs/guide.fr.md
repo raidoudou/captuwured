@@ -458,18 +458,29 @@ Une session se termine quand rien n'a été joué ni capturé pendant 90 minutes
 minuit. Son déroulé montre quand chaque clip et chaque capture a été pris ; un clic sur un point le retrouve dans la
 liste en dessous. Les copies modifiées sont dans la liste mais ne sont pas comptées.
 
-« Créer une image » fait une seule image de la soirée (1600 × 900, aux couleurs du thème) : le jour, les jeux, le temps
-de jeu, les nombres, le déroulé et jusqu'à quatre images au choix. **Copier** la met dans le presse-papier, à coller dans
-Discord ; **Enregistrer…** écrit un PNG où vous voulez. Elle ne montre aucun nom de fichier ni de dossier, et n'est pas
-ajoutée à la bibliothèque.
+« Partager la soirée » la raconte avec six clips et captures au plus, à votre choix, dans l'un des trois styles
+(Pellicule, Relief, Polaroids) et aux couleurs du thème :
+
+- **Image** : un PNG de 1600 × 900.
+- **Vidéo** : un MP4 de 1280 × 720, de 6 à 13 secondes, avec un extrait de chaque clip et son son. Il faut une carte
+  graphique AMD, comme pour les exports de l'éditeur.
+- **GIF** : la même chose en plus rapide, sans son, en 640 × 360. Il est réduit s'il dépasse votre limite Discord.
+
+L'extrait d'un clip est pris vers sa fin ; le curseur le déplace. La vidéo n'a que le son du jeu : « Avec les voix »
+ajoute vos amis et votre micro. Un chat vocal intégré au jeu fait partie du son du jeu : « Écouter le son » joue ce qui
+sera publié. **Copier** met le résultat dans le presse-papier, à coller dans Discord ; **Enregistrer…** l'écrit où vous
+voulez. Il ne montre aucun nom de fichier ni de dossier, et n'est pas ajouté à la bibliothèque. Pendant un jeu, seule
+l'image peut être créée.
 
 Le temps de jeu est enregistré à partir de cette version (les soirées plus anciennes n'en montrent pas), sur ce PC
-seulement. Deux interrupteurs dans Réglages › Général, ou dans `config.toml` :
+seulement. Les deux premiers sont des interrupteurs dans Réglages › Général, tous sont dans `config.toml` :
 
 | Clé dans `[sessions]` | Défaut | Effet |
 |---|---|---|
 | `play_time` | `true` | Garder le temps de jeu. « Effacer le temps de jeu… » retire ce qui a été gardé ; les clips restent |
 | `notify` | `true` | Montrer la session deux minutes après le jeu, si elle a au moins deux clips ou captures |
+| `look` | `"film"` | Style de la soirée : `film` (Pellicule), `skyline` (Relief) ou `polaroids` |
+| `recap_sound` | `true` | La vidéo a le son du jeu |
 
 ## Éditeur
 

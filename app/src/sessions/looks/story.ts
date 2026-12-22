@@ -22,8 +22,9 @@ export const WIDE = 1000
 export const HIGH = 562.5
 
 /// A media of the story; `image`: what it shows `at` seconds of its turn
-/// (its last picture once the turn is over).
-export type Shown = { item: MediaItem; image: (at: number) => Loaded | null }
+/// (its last picture once the turn is over); `ready`: waits until `image`
+/// has it (an extract is decoded as it goes).
+export type Shown = { item: MediaItem; image: (at: number) => Loaded | null; ready?: (at: number) => Promise<void> }
 
 export type Scene = {
   session: SessionDetail
@@ -57,6 +58,12 @@ export function turnAt(scene: Scene, t: number): { index: number; at: number } |
 export function since(scene: Scene, index: number, t: number): number {
   const { intro, turn } = timing(scene.shown.length, scene.pace)
   return t - intro - index * turn
+}
+
+/// The second of its turn the media `index` shows at `t`: the first one
+/// before its turn, the last one after.
+export function atOf(scene: Scene, index: number, t: number): number {
+  return clamp(since(scene, index, t), 0, timing(scene.shown.length, scene.pace).turn)
 }
 
 export const clamp = (x: number, low = 0, high = 1): number => Math.max(low, Math.min(high, x))
@@ -188,7 +195,7 @@ export function picture(g: Context, scene: Scene, index: number, t: number, fram
   box(g, frame, radius, scene.theme.surface)
   const { item, image } = scene.shown[index]
   const { turn } = timing(scene.shown.length, scene.pace)
-  const at = clamp(since(scene, index, t), 0, turn)
+  const at = atOf(scene, index, t)
   const loaded = image(at)
   if (!loaded || !loaded.width || !loaded.height || frame.w <= 0 || frame.h <= 0) return
   const zoom = item.kind === 'screenshot' ? 1 + 0.08 * (at / turn) : 1

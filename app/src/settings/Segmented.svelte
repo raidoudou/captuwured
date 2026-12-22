@@ -9,7 +9,7 @@
   }: {
     id: string
     value: T
-    options: readonly { value: T; label: string }[]
+    options: readonly { value: T; label: string; disabled?: boolean }[]
     /// Default: `<id>-d <id>-e` (those of its `Row`).
     describedby?: string
   } = $props()
@@ -25,7 +25,7 @@
 >
   {#each options as option (option.value)}
     <label class:on={value === option.value} data-part="segmented-option">
-      <input class="visually-hidden" type="radio" name={id} value={option.value} bind:group={value} />{option.label}
+      <input class="visually-hidden" type="radio" name={id} value={option.value} disabled={option.disabled} bind:group={value} />{option.label}
     </label>
   {/each}
 </div>
@@ -58,6 +58,11 @@
       color: var(--tx);
       box-shadow: var(--shadow);
       font-weight: 600;
+    }
+
+    label:has(input:disabled) {
+      opacity: .45;
+      cursor: default;
     }
 
     label:has(input:focus-visible) {

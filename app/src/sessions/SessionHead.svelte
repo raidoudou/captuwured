@@ -1,11 +1,14 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
+
   import { gameLabel } from '../games/tiles'
+  import { onConfigChanged, settingsGet } from '../lib/api'
   import { t } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
-  import type { SessionDetail } from '../lib/types'
-  import PictureDialog from './PictureDialog.svelte'
+  import type { Config, SessionDetail } from '../lib/types'
   import { countsText, dayText, playedText, timesText } from './sessions'
   import SessionTimeline from './SessionTimeline.svelte'
+  import ShareDialog from './ShareDialog.svelte'
 
   // The head of the page of a session, over the library locked on its
   // media: « Sessions » to go back, its day, what it holds, its timeline.
@@ -20,9 +23,22 @@
     onpoint: (id: number) => void
   } = $props()
 
-  /// « Create a picture » is open.
-  let picturing = $state(false)
-  let pictureButton = $state<HTMLButtonElement>()
+  /// « Share the evening » is open.
+  let sharing = $state(false)
+  let shareButton = $state<HTMLButtonElement>()
+
+  /// The look of the sessions, and whether their video has sound.
+  let told = $state<Pick<Config['sessions'], 'look' | 'recap_sound'>>({ look: 'film', recap_sound: true })
+  onMount(() => {
+    const changed = onConfigChanged((config) => (told = config.sessions))
+    settingsGet().then(
+      ({ config }) => config && (told = config.sessions),
+      // An unreadable `config.toml`: the defaults.
+      () => {},
+    )
+    return () => void changed.then((stop) => stop())
+  })
+
   let played = $derived(playedText(session.seconds))
   let meta = $derived(
     [
@@ -43,19 +59,21 @@
       <h1 class="display" data-part="session-title">{dayText(session)}</h1>
       <p class="meta" data-part="session-meta">{meta}</p>
     </div>
-    <button class="btn" data-part="session-picture-button" bind:this={pictureButton} onclick={() => (picturing = true)}
-      ><Icon name="image" size={14} />{t('sessions.picture.create')}</button
+    <button class="btn" data-part="session-share-button" bind:this={shareButton} onclick={() => (sharing = true)}
+      ><Icon name="share" size={14} />{t('sessions.share.open')}</button
     >
   </div>
   <SessionTimeline {session} {onpoint} />
 </div>
 
-{#if picturing}
-  <PictureDialog
+{#if sharing}
+  <ShareDialog
     {session}
+    look={told.look}
+    sound={told.recap_sound}
     onclose={() => {
-      picturing = false
-      pictureButton?.focus()
+      sharing = false
+      shareButton?.focus()
     }}
   />
 {/if}
