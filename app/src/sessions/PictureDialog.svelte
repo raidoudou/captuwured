@@ -9,7 +9,9 @@
   import type { MediaItem, SessionDetail } from '../lib/types'
   import { nearScreen } from '../library/nearScreen'
   import Thumb from '../library/Thumb.svelte'
-  import { drawPicture, loadPictures, paint, PICTURE, proposed, readTheme, toggled, type Loaded } from './picture'
+  import { drawStill, LOOKS } from './looks'
+  import { timing, type Scene } from './looks/story'
+  import { PICTURE, proposed, readTheme, toggled, type Loaded } from './picture'
 
   // « Create a picture »: the picture of the session as it will be, the
   // media to choose for it, then Copy (to paste in Discord) or Save.
@@ -48,14 +50,20 @@
     return loading
   }
 
+  async function scene(shown: SessionDetail, ids: number[]): Promise<Scene> {
+    const items = shown.media.filter((item) => ids.includes(item.id))
+    const loaded = await Promise.all(items.map(load))
+    return { session: shown, shown: items.map((item, i) => ({ item, image: () => loaded[i] })), theme: readTheme(), pace: 'video', ...PICTURE }
+  }
+
   // The preview; the last choice wins.
   let drawing = 0
   $effect(() => {
     const [shown, ids] = [session, chosen]
     const call = ++drawing
-    void loadPictures(shown, ids, load).then((loaded) => {
+    void scene(shown, ids).then((made) => {
       const g = canvas?.getContext('2d')
-      if (g && call === drawing) paint(g, shown, loaded, readTheme())
+      if (g && call === drawing) LOOKS.film(g, made, timing(made.shown.length, made.pace).length)
     })
   })
 
@@ -78,7 +86,7 @@
     said = null
     full = false
     try {
-      const done = await action(await drawPicture(session, chosen, readTheme(), load))
+      const done = await action(await drawStill('film', await scene(session, chosen)))
       if (done) said = { error: false, text: done }
     } catch (e) {
       const text = String(e)

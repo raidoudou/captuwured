@@ -59,7 +59,7 @@ export function countsText(session: SessionSummary): string {
 export const dayText = (session: SessionSummary): string => formatDay(session.start, new Date().getFullYear())
 
 /// Where `text` is in the session, in %.
-function place(session: SessionSummary, text: string): number {
+export function place(session: SessionSummary, text: string): number {
   const start = localMs(session.start)
   const span = localMs(session.end) - start
   if (!(span > 0)) return 50
