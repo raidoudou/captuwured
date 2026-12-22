@@ -5,12 +5,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+use clipper_core::settings::Codec;
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::util::color;
 use ffmpeg_next::{Rational, frame, picture};
 
 use crate::EditError;
 use crate::audio::aac_track;
+use crate::encode::AmfSoftEncoder;
 use crate::export::cancelled;
 use crate::filters::even;
 use crate::image::{Encoded, ImageFormat, encode_yuv};
@@ -177,6 +179,13 @@ pub struct RecapDone {
     pub bytes: u64,
     /// Whether it is no larger than asked.
     pub fits: bool,
+}
+
+/// Opens the encoder of the video of an evening, for its error: whether this
+/// machine can make one.
+pub fn try_video_encoder() -> Result<(), EditError> {
+    let fps = Rational(30, 1);
+    AmfSoftEncoder::new(Codec::H264, 1280, 720, fps, 8_000_000).map(drop)
 }
 
 /// Makes the video or the GIF `job` describes. An error or a cancel leaves

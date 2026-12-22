@@ -79,6 +79,9 @@ pub struct AppState {
     /// Where the evenings to share are made
     /// (`%LOCALAPPDATA%\Captuwured\recap`).
     pub recap_dir: PathBuf,
+    /// The evening being made into a video or a GIF: see [`crate::recap`].
+    /// Its lock is held alone, as the slot of the editor.
+    pub recap: crate::recap::RecapSlot,
     /// The exports of the editor and the share copies that run or wait:
     /// see [`crate::exports`].
     pub exports: ExportJobs,
@@ -272,6 +275,7 @@ impl AppState {
             editor: Mutex::default(),
             editor_dir: dir.join("editor"),
             recap_dir: dir.join("recap"),
+            recap: Mutex::default(),
             exports: ExportJobs::default(),
             shares: ShareQueue::new(dir.join("shares")),
             library_select: Mutex::default(),
@@ -299,6 +303,7 @@ mod tests {
             library: Mutex::new(library),
             editor_dir: thumbs.with_file_name("editor"),
             recap_dir: thumbs.with_file_name("recap"),
+            recap: Mutex::default(),
             shares: ShareQueue::new(thumbs.with_file_name("shares")),
             thumbs: Thumbnailer::new(thumbs),
             moving: Arc::default(),

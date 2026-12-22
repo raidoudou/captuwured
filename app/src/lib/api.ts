@@ -24,6 +24,8 @@ import type {
   InstalledView,
   StoreView,
   ThemeChoice,
+  RecapEvent,
+  RecapKind,
   SoundAsk,
   StyleChoice,
   StyleCssView,
@@ -269,6 +271,20 @@ export const recapSound = (parts: SoundAsk[], voices: boolean, totalMs: number) 
   call<ArrayBuffer>('recap_sound', { parts, voices, totalMs })
 /// The clips of `ids` without a Game track: silent without the voices.
 export const recapVoices = (ids: number[]) => call<number[]>('recap_voices', { ids })
+/// Starts the file of an evening: `frames` frames (JPEG, 1280 x 720 at 30/s
+/// for a video, 640 x 360 at 12.5/s for a GIF) are to be sent in order. Resolves
+/// to its token.
+export const recapStart = (kind: RecapKind, frames: number, sound: SoundAsk[], voices: boolean, day: string) =>
+  call<string>('recap_start', { kind, frames, sound, voices, day })
+export const recapFrame = (token: string, index: number, jpeg: Uint8Array) =>
+  call<void>('recap_frame', jpeg, { 'recap-token': token, 'recap-index': String(index) })
+/// Every frame is sent: the file is made (`onSessionRecap`).
+export const recapFinish = (token: string) => call<void>('recap_finish', { token })
+export const recapCancel = (token: string) => call<void>('recap_cancel', { token })
+/// The file on the clipboard.
+export const recapCopy = (token: string) => call<void>('recap_copy', { token })
+/// The file where the user says. Resolves to its path, `null` when cancelled.
+export const recapSave = (token: string) => call<string | null>('recap_save', { token })
 /// Erases the time played recorded so far (the media stay).
 export const playsErase = () => call<void>('plays_erase')
 export const libraryRename = (id: number, name: string) => call<MediaItem>('library_rename', { id, name })
@@ -581,6 +597,8 @@ export const onLibrarySelect = (callback: (select: LibrarySelect) => void) =>
   on<LibrarySelect>('library-select', callback)
 export const onSessionSelect = (callback: (select: SessionSelect) => void) =>
   on<SessionSelect>('session-select', callback)
+/// Where the file of an evening is.
+export const onSessionRecap = (callback: (event: RecapEvent) => void) => on<RecapEvent>('session-recap', callback)
 /// A share changed (asked, progress, stage, done…).
 export const onShareChanged = (callback: (item: ShareItem) => void) => on<ShareItem>('share-changed', callback)
 /// A batch of shares is over (« Partager (n) »).

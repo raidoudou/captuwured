@@ -35,6 +35,7 @@ import runningPrograms from './fixtures/running_programs.json'
 import profilesView from './fixtures/profiles_view.json'
 import libraryRescan from './fixtures/library_rescan.json'
 import looksView from './fixtures/looks_view.json'
+import recapEvent from './fixtures/recap_event.json'
 import session from './fixtures/session.json'
 import sessions from './fixtures/sessions.json'
 import settingsView from './fixtures/settings_view.json'
@@ -94,6 +95,7 @@ import type {
   Resolution,
   LibraryRescan,
   RunningProgram,
+  RecapEvent,
   SessionDetail,
   SessionGame,
   SessionStretch,
@@ -144,6 +146,7 @@ const fixtures = {
   gameTiles: gameTiles satisfies Loose<GameTile[]>,
   session: session satisfies Loose<SessionDetail>,
   sessions: sessions satisfies Loose<SessionSummary[]>,
+  recap_event: recapEvent satisfies Loose<RecapEvent>,
   exportPlan: exportPlan satisfies Loose<ExportPlan>,
   engineStatus: engineStatus satisfies Loose<EngineStatus>,
   gameCount: gameCount satisfies Loose<GameCount[]>,

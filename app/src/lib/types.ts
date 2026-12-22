@@ -167,6 +167,22 @@ export interface SoundAsk {
   at_ms: number
 }
 
+/// `FileKind`: what an evening is made into, besides an image.
+export type RecapKind = 'video' | 'gif'
+
+/// `RecapEvent`, the event `session-recap`: where the file of an evening is.
+export interface RecapEvent {
+  token: string
+  phase: 'waiting' | 'running' | 'done' | 'failed' | 'cancelled'
+  /// Of the encoding, from 0 to 1.
+  progress: number
+  /// Size of the file, once done.
+  bytes: number | null
+  /// Whether it is under the limit of Discord, once done.
+  fits: boolean | null
+  error: string | null
+}
+
 /// `SessionSummary`: an evening of play in the list of the page Sessions.
 /// Times are local, `YYYY-MM-DD HH:MM:SS`.
 export interface SessionSummary {

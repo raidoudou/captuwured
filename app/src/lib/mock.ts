@@ -85,6 +85,7 @@ import type {
   ShareSettingsView,
   ShareStage,
   ShareStartResult,
+  RecapEvent,
   SoundAsk,
   ShownToast,
   Style,
@@ -806,6 +807,37 @@ const commands: Record<string, (args: Args) => unknown> = {
     return packed(await Promise.all(Array.from({ length: count }, (_, i) => mockFrame(clip, i / count, Number(args.width)))))
   },
   recap_sound: (args): ArrayBuffer => mockSound(args.parts as SoundAsk[], Number(args.totalMs)),
+  recap_start: (args): string => {
+    if (status.game) throw 'A game is running: come back after your game'
+    mockRecap = { token: `recap-${++mockRecaps}`, kind: String(args.kind), frames: Number(args.frames), received: 0, bytes: 0 }
+    return mockRecap.token
+  },
+  recap_frame: (args) => {
+    if (!mockRecap) throw "This session can't be shared this way"
+    mockRecap.received++
+    mockRecap.bytes += (args as unknown as Uint8Array).length
+  },
+  recap_finish: () => {
+    const recap = mockRecap
+    if (!recap || recap.received !== recap.frames) throw "This session can't be shared this way"
+    const tell = (event: Partial<RecapEvent>) =>
+      emit('session-recap', { token: recap.token, phase: 'running', progress: 0, bytes: null, fits: null, error: null, ...event })
+    let step = 0
+    const timer = setInterval(() => {
+      if (mockRecap !== recap) return clearInterval(timer)
+      step++
+      if (step < 10) return tell({ progress: step / 10 })
+      clearInterval(timer)
+      tell({ phase: 'done', progress: 1, bytes: recap.bytes, fits: recap.bytes < 20 * 1024 * 1024 })
+    }, 120)
+  },
+  recap_cancel: (args) => {
+    if (mockRecap?.token !== args.token) return
+    mockRecap = null
+    emit('session-recap', { token: args.token, phase: 'cancelled', progress: 0, bytes: null, fits: null, error: null })
+  },
+  recap_copy: () => undefined,
+  recap_save: () => `C:\\Users\\Example\\Videos\\Session 2026-12-11.${mockRecap?.kind === 'gif' ? 'gif' : 'mp4'}`,
   recap_voices: (args): number[] => (args.ids as number[]).filter((id) => id % 3 === 0),
   session_picture_copy: () => undefined,
   session_picture_save: () => 'C:\\Users\\Example\\Pictures\\Session 2026-12-11.png',
@@ -1909,6 +1941,10 @@ function mockThumbUrl(item: MediaItem): string {
     `<rect width="480" height="270" fill="hsl(${hue} 40% ${light}%)"/></svg>`
   return `data:image/svg+xml,${encodeURIComponent(svg)}`
 }
+
+/// The evening being made into a file.
+let mockRecap: { token: string; kind: string; frames: number; received: number; bytes: number } | null = null
+let mockRecaps = 0
 
 /// A frame of an extract, `done` of it gone (0 to 1): a light that crosses the
 /// colour of the clip.

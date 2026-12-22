@@ -19,6 +19,7 @@ pub mod icons;
 pub mod logging;
 pub mod plays;
 pub mod protocol;
+pub mod recap;
 pub mod shares;
 pub mod shortcuts;
 pub mod state;
@@ -198,6 +199,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         editor: Default::default(),
         editor_dir,
         recap_dir,
+        recap: Default::default(),
         exports: Default::default(),
         shares: shares::ShareQueue::new(shares_dir),
         library_select: Default::default(),
@@ -397,6 +399,12 @@ pub fn run() {
             commands::recap::recap_extract,
             commands::recap::recap_sound,
             commands::recap::recap_voices,
+            commands::recap::recap_start,
+            commands::recap::recap_frame,
+            commands::recap::recap_finish,
+            commands::recap::recap_cancel,
+            commands::recap::recap_copy,
+            commands::recap::recap_save,
             commands::library::library_set_cover,
             commands::library::library_clear_cover,
             commands::library::library_reveal,

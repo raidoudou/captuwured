@@ -547,6 +547,17 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
         ("session", json(session_detail())),
         ("sessions", json(vec![session()])),
         (
+            "recap_event",
+            json(crate::recap::RecapEvent {
+                token: "0123456789abcdef".into(),
+                phase: crate::recap::RecapPhase::Done,
+                progress: 1.0,
+                bytes: Some(9_800_000),
+                fits: Some(true),
+                error: None,
+            }),
+        ),
+        (
             "game_tiles",
             json(vec![
                 GameTile {

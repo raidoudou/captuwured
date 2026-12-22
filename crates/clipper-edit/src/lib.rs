@@ -61,6 +61,7 @@ pub use presets::{
 };
 pub use recap::{
     Extract, RecapDone, RecapJob, RecapKind, default_start_ms, encode_recap, extract_frames, jpeg_size,
+    try_video_encoder,
 };
 pub use recap_audio::{SoundPart, Voices, has_game_sound, recap_sound, sound_file};
 pub use share::{ShareAudio, ShareCopy, ShareRefusal, fits_as_is, share_plan};

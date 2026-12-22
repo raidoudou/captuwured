@@ -1,5 +1,6 @@
 //! The exports of the app, in the background ([`ExportJobs`]): those of the
-//! editor and the share copies, in one queue ([`enqueue`]).
+//! editor, the share copies and the files of an evening ([`crate::recap`]),
+//! in one queue ([`enqueue`], [`enqueue_recap`]).
 //!
 //! One export runs at a time, the others wait: the job of the highest
 //! [`Priority`] is taken first, in the order asked within a priority, and
@@ -205,6 +206,8 @@ pub enum Priority {
     Editor,
     /// The copy of a share asked by hand.
     ManualShare,
+    /// An evening made into a video or a GIF ([`crate::recap`]).
+    Recap,
     /// The copy of a share sent on its own.
     AutoShare,
 }
@@ -223,6 +226,26 @@ pub(crate) enum JobEnd {
 
 /// Told the end of a job ([`ExportJob::on_end`]).
 pub(crate) type OnEnd = Box<dyn FnOnce(JobEnd) + Send>;
+
+/// The file of an evening, made in the queue as the copies are
+/// ([`enqueue_recap`]). It tells its own progress; no event nor toast of
+/// the queue.
+pub(crate) struct RecapWork {
+    /// The name of its file, for the log.
+    pub name: String,
+    /// Whether it opens an AMF session.
+    pub encodes: bool,
+    #[allow(clippy::type_complexity)]
+    pub run: Box<dyn FnOnce(&AtomicBool) -> Result<PathBuf, EditError> + Send>,
+    /// As [`ExportJob::on_end`].
+    pub on_end: OnEnd,
+}
+
+/// Puts `work` in the queue, after the copies the user waits for and before
+/// those sent on their own. Refused as [`enqueue`] refuses.
+pub(crate) fn enqueue_recap(env: Arc<dyn ExportEnv>, work: RecapWork) -> Result<JobId, String> {
+    push(env, Task::Recap(work))
+}
 
 /// The exports of the app: the one that runs and those that wait.
 pub struct ExportJobs {
@@ -251,8 +274,22 @@ struct Queue {
 struct Pending {
     id: JobId,
     env: Arc<dyn ExportEnv>,
-    exporter: Arc<dyn Exporter>,
-    job: ExportJob,
+    task: Task,
+}
+
+/// What a job makes.
+enum Task {
+    Copy(Arc<dyn Exporter>, Box<ExportJob>),
+    Recap(RecapWork),
+}
+
+impl Task {
+    fn priority(&self) -> Priority {
+        match self {
+            Task::Copy(_, job) => job.priority,
+            Task::Recap(_) => Priority::Recap,
+        }
+    }
 }
 
 /// The job that runs.
@@ -270,7 +307,7 @@ impl Queue {
             || self
                 .pending
                 .iter()
-                .any(|pending| pending.job.priority == Priority::Editor)
+                .any(|pending| pending.task.priority() == Priority::Editor)
     }
 
     /// Takes the job to run now: of the highest priority, the first asked.
@@ -279,7 +316,7 @@ impl Queue {
             .pending
             .iter()
             .enumerate()
-            .min_by_key(|(_, pending)| (pending.job.priority, pending.id))
+            .min_by_key(|(_, pending)| (pending.task.priority(), pending.id))
             .map(|(at, _)| at)?;
         Some(self.pending.remove(first))
     }
@@ -288,12 +325,20 @@ impl Queue {
 impl Pending {
     /// Taken out of the queue before it ran: told cancelled.
     fn cancelled(self) {
-        if self.job.priority == Priority::Editor {
+        let job = match self.task {
+            Task::Copy(_, job) => *job,
+            Task::Recap(work) => {
+                tracing::info!("export of {} cancelled", work.name);
+                tell_end(work.on_end, JobEnd::Cancelled);
+                return;
+            }
+        };
+        if job.priority == Priority::Editor {
             send(
                 self.env.events(),
                 EDITOR_EXPORT,
                 &ExportEvent {
-                    media_id: self.job.media_id,
+                    media_id: job.media_id,
                     phase: ExportPhase::Cancelled,
                     progress: 0.0,
                     path: None,
@@ -302,8 +347,8 @@ impl Pending {
                 },
             );
         }
-        tracing::info!("export of {}.mp4 cancelled", self.job.plan.file_stem);
-        if let Some(on_end) = self.job.on_end {
+        tracing::info!("export of {}.mp4 cancelled", job.plan.file_stem);
+        if let Some(on_end) = job.on_end {
             tell_end(on_end, JobEnd::Cancelled);
         }
     }
@@ -392,7 +437,7 @@ impl ExportJobs {
             }
             let (removed, kept) = std::mem::take(&mut queue.pending)
                 .into_iter()
-                .partition(|pending| which(pending.id, pending.job.priority));
+                .partition(|pending| which(pending.id, pending.task.priority()));
             queue.pending = kept;
             removed
         };
@@ -493,14 +538,19 @@ impl Finish<'_> {
         }
     }
 
-    /// Frees the place, then tells `end`; for an export of the editor,
-    /// sends `last` and shows `toast`.
-    fn end(mut self, end: JobEnd, last: &ExportEvent, toast: Option<Toast>) {
+    /// Frees the place, then tells `end` to the one that asked.
+    fn over(&mut self, end: JobEnd) {
         self.ended = true;
         self.free();
         if let Some(on_end) = self.on_end.take() {
             tell_end(on_end, end);
         }
+    }
+
+    /// Frees the place, then tells `end`; for an export of the editor,
+    /// sends `last` and shows `toast`.
+    fn end(mut self, end: JobEnd, last: &ExportEvent, toast: Option<Toast>) {
+        self.over(end);
         if !self.editor {
             return;
         }
@@ -557,13 +607,22 @@ pub(crate) fn enqueue(
     exporter: Arc<dyn Exporter>,
     job: ExportJob,
 ) -> Result<JobId, String> {
+    push(env, Task::Copy(exporter, Box::new(job)))
+}
+
+/// [`enqueue`], for any job.
+fn push(env: Arc<dyn ExportEnv>, task: Task) -> Result<JobId, String> {
     let jobs = &env.app_state().exports;
-    let editor = job.priority == Priority::Editor;
+    // The clip of an export of the editor.
+    let editor = match &task {
+        Task::Copy(_, job) if job.priority == Priority::Editor => Some(job.media_id),
+        _ => None,
+    };
     let mut queue = lock(&jobs.queue);
     if queue.closed {
         return Err(closed());
     }
-    if editor && queue.has_editor() {
+    if editor.is_some() && queue.has_editor() {
         return Err(busy());
     }
     if !queue.worker {
@@ -576,13 +635,15 @@ pub(crate) fn enqueue(
         queue.worker = true;
         *lock(&jobs.thread) = Some(thread);
     }
-    if editor && queue.running.is_some() {
+    if let Some(media_id) = editor
+        && queue.running.is_some()
+    {
         // Under the lock: its `running` cannot be sent before.
         send(
             env.events(),
             EDITOR_EXPORT,
             &ExportEvent {
-                media_id: job.media_id,
+                media_id,
                 phase: ExportPhase::Waiting,
                 progress: 0.0,
                 path: None,
@@ -596,8 +657,7 @@ pub(crate) fn enqueue(
     queue.pending.push(Pending {
         id,
         env: Arc::clone(&env),
-        exporter,
-        job,
+        task,
     });
     Ok(id)
 }
@@ -616,7 +676,7 @@ fn work(env: &dyn ExportEnv) {
             let cancel = Arc::new(AtomicBool::new(false));
             queue.running = Some(Running {
                 id: next.id,
-                priority: next.job.priority,
+                priority: next.task.priority(),
                 cancel: Arc::clone(&cancel),
             });
             (next, cancel)
@@ -624,23 +684,33 @@ fn work(env: &dyn ExportEnv) {
         let Pending {
             id,
             env: job_env,
-            exporter,
-            mut job,
+            task,
         } = next;
         // A panic outside the export itself (told by `Finish`) must not end
         // the thread: the jobs that wait would never run.
         let ran = catch_unwind(AssertUnwindSafe(|| {
             crate::editor::set_priority(THREAD_PRIORITY_LOWEST);
-            let finish = Finish {
+            let finish = |media_id, name, editor, on_end| Finish {
                 env: &*job_env,
                 id,
-                media_id: job.media_id,
-                name: format!("{}.mp4", job.plan.file_stem),
-                editor: job.priority == Priority::Editor,
-                on_end: job.on_end.take(),
+                media_id,
+                name,
+                editor,
+                on_end,
                 ended: false,
             };
-            run(&*job_env, &*exporter, job, &cancel, finish);
+            match task {
+                Task::Copy(exporter, mut job) => {
+                    let name = format!("{}.mp4", job.plan.file_stem);
+                    let editor = job.priority == Priority::Editor;
+                    let finish = finish(job.media_id, name, editor, job.on_end.take());
+                    run(&*job_env, &*exporter, *job, &cancel, finish);
+                }
+                Task::Recap(work) => {
+                    let finish = finish(0, work.name, false, Some(work.on_end));
+                    run_recap(&*job_env, work.encodes, work.run, &cancel, finish);
+                }
+            }
         }));
         if ran.is_err() {
             tracing::error!("the export thread goes on after a panic");
@@ -656,6 +726,45 @@ enum Outcome {
     /// The technical reason.
     Failed(String),
     Cancelled,
+}
+
+/// The technical reason of an export that panicked.
+fn panicked(panic: &(dyn std::any::Any + Send)) -> String {
+    let detail = panic
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_owned())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_default();
+    format!("the export panicked: {detail}")
+}
+
+/// Makes the file of an evening, on the export thread.
+fn run_recap(
+    env: &dyn ExportEnv,
+    encodes: bool,
+    make: impl FnOnce(&AtomicBool) -> Result<PathBuf, EditError>,
+    cancel: &AtomicBool,
+    mut finish: Finish,
+) {
+    let jobs = &env.app_state().exports;
+    let ready = if encodes {
+        jobs.wait_for_amf(env.buffer(), cancel, || {})
+    } else {
+        !cancel.load(Ordering::SeqCst)
+    };
+    let end = if !ready {
+        JobEnd::Cancelled
+    } else {
+        match catch_unwind(AssertUnwindSafe(|| make(cancel))) {
+            Ok(Ok(path)) => JobEnd::Done(path),
+            Ok(Err(EditError::Cancelled)) => JobEnd::Cancelled,
+            Ok(Err(e)) => JobEnd::Failed(e.to_string()),
+            Err(panic) => JobEnd::Failed(panicked(&*panic)),
+        }
+    };
+    crate::editor::set_priority(THREAD_PRIORITY_NORMAL);
+    tracing::info!("export of {}: {end:?}", finish.name);
+    finish.over(end);
 }
 
 /// The export `job`, on the export thread; `finish` frees its place and
@@ -720,14 +829,7 @@ fn run(
             Ok(Ok(path)) => Outcome::Done(path),
             Ok(Err(EditError::Cancelled)) => Outcome::Cancelled,
             Ok(Err(e)) => Outcome::Failed(e.to_string()),
-            Err(panic) => {
-                let detail = panic
-                    .downcast_ref::<&str>()
-                    .map(|text| (*text).to_owned())
-                    .or_else(|| panic.downcast_ref::<String>().cloned())
-                    .unwrap_or_default();
-                Outcome::Failed(format!("the export panicked: {detail}"))
-            }
+            Err(panic) => Outcome::Failed(panicked(&*panic)),
         }
     };
     // Nothing is encoded any more: the indexing takes the lock of the
@@ -1030,6 +1132,104 @@ mod tests {
             .collect();
         files.sort();
         files
+    }
+
+    #[test]
+    fn a_recap_runs_between_the_shares_asked_and_those_sent_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        let gate = Arc::new(Gate::default());
+        export_with(&env, gated(Arc::clone(&gate)), clip.id, &edit, "a").unwrap();
+        gate.wait_started();
+        let order: Arc<Mutex<Vec<&str>>> = Arc::default();
+        let (told, tell) = mpsc::channel();
+        for (name, priority) in [
+            ("auto", Priority::AutoShare),
+            ("recap", Priority::Recap),
+            ("hand", Priority::ManualShare),
+        ] {
+            let order = Arc::clone(&order);
+            let app: Arc<dyn ExportEnv> = env.clone();
+            if priority == Priority::Recap {
+                let told = told.clone();
+                let work = RecapWork {
+                    name: name.into(),
+                    encodes: true,
+                    run: Box::new(move |_| {
+                        lock(&order).push(name);
+                        Ok(PathBuf::from("evening.mp4"))
+                    }),
+                    on_end: Box::new(move |end| told.send(end).unwrap()),
+                };
+                enqueue_recap(app, work).unwrap();
+                continue;
+            }
+            let (ended, _) = mpsc::channel();
+            let job = copy_job(&env, &clip, &edit, name, priority, &ended);
+            let run = move |a: &Path,
+                            b: &SourceInfo,
+                            c: &ExportPlan,
+                            d: &Path,
+                            e: &AtomicBool,
+                            f: &mut dyn FnMut(f32)| {
+                lock(&order).push(name);
+                quick(a, b, c, d, e, f)
+            };
+            enqueue(
+                app,
+                Arc::new(run),
+                ExportJob {
+                    on_end: None,
+                    ..job
+                },
+            )
+            .unwrap();
+        }
+        gate.open.store(true, Ordering::SeqCst);
+        env.state.exports.join();
+        assert_eq!(*lock(&order), ["hand", "recap", "auto"]);
+        assert_eq!(
+            tell.try_recv().unwrap(),
+            JobEnd::Done(PathBuf::from("evening.mp4"))
+        );
+        // Nothing of it for the editor.
+        assert_eq!(env.toasts().len(), 1);
+    }
+
+    #[test]
+    fn a_recap_waits_for_the_buffer_and_is_cancelled_as_a_copy_is() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, ..) = setup(temp.path(), false);
+        env.set_buffer(true);
+        let (told, tell) = mpsc::channel();
+        let ask = |encodes| {
+            let told = told.clone();
+            let work = RecapWork {
+                name: "evening".into(),
+                encodes,
+                run: Box::new(|_| Ok(PathBuf::from("evening.gif"))),
+                on_end: Box::new(move |end| told.send(end).unwrap()),
+            };
+            enqueue_recap(env.clone(), work).unwrap()
+        };
+        ask(false);
+        assert!(matches!(
+            tell.recv_timeout(Duration::from_secs(10)).unwrap(),
+            JobEnd::Done(_)
+        ));
+        let running = ask(true);
+        let waiting = ask(true);
+        env.state.exports.cancel_job(waiting);
+        assert_eq!(
+            tell.recv_timeout(Duration::from_secs(10)).unwrap(),
+            JobEnd::Cancelled
+        );
+        env.state.exports.cancel_job(running);
+        assert_eq!(
+            tell.recv_timeout(Duration::from_secs(10)).unwrap(),
+            JobEnd::Cancelled
+        );
+        env.state.exports.join();
     }
 
     #[test]
@@ -1581,7 +1781,8 @@ mod tests {
             assert!(matches!(end, JobEnd::Done(_)), "{end:?}");
         }
         assert!(Priority::Editor < Priority::ManualShare);
-        assert!(Priority::ManualShare < Priority::AutoShare);
+        assert!(Priority::ManualShare < Priority::Recap);
+        assert!(Priority::Recap < Priority::AutoShare);
     }
 
     #[test]

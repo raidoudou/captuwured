@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use clipper_core::config::profile::{
     GameProfile, find_profile, find_profile_by_game, load_game_profiles,
@@ -89,7 +90,7 @@ pub(crate) fn all_sessions(state: &AppState) -> Result<Vec<Session>, String> {
 /// The icons of the games, each looked for once.
 struct Icons {
     profiles: Vec<GameProfile>,
-    dir: std::path::PathBuf,
+    dir: PathBuf,
     seen: RefCell<HashMap<String, Option<ExeIcon>>>,
 }
 
@@ -269,7 +270,7 @@ fn checked_picture(png: &[u8]) -> Result<BgraImage, String> {
 
 /// The name proposed for the picture of the session of `day`
 /// (`YYYY-MM-DD`); `None` when it is not a day.
-fn picture_name(day: &str) -> Option<String> {
+pub(super) fn picture_name(day: &str) -> Option<String> {
     let shape = day.len() == 10
         && day.bytes().enumerate().all(|(i, b)| match i {
             4 | 7 => b == b'-',
@@ -279,7 +280,7 @@ fn picture_name(day: &str) -> Option<String> {
 }
 
 /// The raw body of `request` (a `Uint8Array` on the page side).
-fn png_of(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, String> {
+pub(super) fn body_of(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, String> {
     match request.body() {
         tauri::ipc::InvokeBody::Raw(bytes) => Ok(bytes.clone()),
         // A body sent as JSON: an array of bytes.
@@ -296,7 +297,7 @@ pub async fn session_picture_copy(
     app: AppHandle,
     request: tauri::ipc::Request<'_>,
 ) -> Result<(), String> {
-    let png = png_of(&request)?;
+    let png = body_of(&request)?;
     blocking(app, move |_| {
         let image = checked_picture(&png)?;
         clipper_core::clipboard::copy_image(&image, &png).map_err(|e| {
@@ -315,7 +316,7 @@ pub async fn session_picture_save(
     app: AppHandle,
     request: tauri::ipc::Request<'_>,
 ) -> Result<Option<String>, String> {
-    let png = png_of(&request)?;
+    let png = body_of(&request)?;
     let name = request
         .headers()
         .get("session-day")
@@ -324,36 +325,49 @@ pub async fn session_picture_save(
         .ok_or_else(|| tr("error.sessions.picture_invalid", &[]))?;
     blocking(app, move |app| {
         checked_picture(&png)?;
-        let mut dialog = app
-            .dialog()
-            .file()
-            .set_title(tr("sessions.picture.save_title", &[]))
-            .add_filter("PNG", &["png"])
-            .set_file_name(name);
-        if let Ok(pictures) = app.path().picture_dir() {
-            dialog = dialog.set_directory(pictures);
-        }
-        if let Some(window) = app.get_webview_window(crate::windows::MAIN.label) {
-            dialog = dialog.set_parent(&window);
-        }
-        let Some(file) = dialog.blocking_save_file() else {
-            return Ok(None);
-        };
-        let not_saved = |why: String| titled(&tr("error.sessions.picture_not_saved", &[]), why);
-        let path = file.into_path().map_err(|e| not_saved(e.to_string()))?;
-        std::fs::write(&path, &png).map_err(|e| {
-            tracing::warn!("{} not written: {e}", path.display());
-            not_saved(crate::words::io(e.kind()))
-        })?;
-        Ok(Some(path.display().to_string()))
+        save_as(app, &name, app.path().picture_dir().ok(), |path| {
+            std::fs::write(path, &png)
+        })
     })
     .await
 }
 
+/// Asks where to save the file proposed as `name`, in `dir` at first, and
+/// has `write` write it there. Answers its path, `None` when cancelled.
+pub(super) fn save_as(
+    app: &AppHandle,
+    name: &str,
+    dir: Option<PathBuf>,
+    write: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<Option<String>, String> {
+    let extension = Path::new(name).extension().unwrap_or_default();
+    let extension = extension.to_string_lossy();
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(tr("sessions.share.save_title", &[]))
+        .add_filter(extension.to_uppercase(), &[&*extension])
+        .set_file_name(name);
+    if let Some(dir) = dir {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(window) = app.get_webview_window(crate::windows::MAIN.label) {
+        dialog = dialog.set_parent(&window);
+    }
+    let Some(file) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let not_saved = |why: String| titled(&tr("error.sessions.picture_not_saved", &[]), why);
+    let path = file.into_path().map_err(|e| not_saved(e.to_string()))?;
+    write(&path).map_err(|e| {
+        tracing::warn!("{} not written: {e}", path.display());
+        not_saved(crate::words::io(e.kind()))
+    })?;
+    Ok(Some(path.display().to_string()))
+}
+
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::commands::testing::{Recorder, state_with_library, write_png};
 

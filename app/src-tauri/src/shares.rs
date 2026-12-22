@@ -2690,7 +2690,7 @@ fn megabytes(size: u64, limit: u64) -> String {
 }
 
 /// Discord's file size limit of the settings, in bytes.
-fn discord_limit(share: &ShareConfig) -> u64 {
+pub(crate) fn discord_limit(share: &ShareConfig) -> u64 {
     u64::from(share.discord_limit_mib) * 1024 * 1024
 }
 

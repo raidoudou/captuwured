@@ -2,8 +2,9 @@
 //! draw it (the frames of an extract, the sound), and the setting of its
 //! look.
 
-use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use clipper_core::config::edit::save_config;
 use clipper_core::config::{SessionLook, load_config};
@@ -13,16 +14,18 @@ use clipper_edit::{
 };
 use clipper_library::MediaItem;
 use serde::Deserialize;
-use tauri::ipc::Response;
+use tauri::ipc::{Request, Response};
 use tauri::{AppHandle, Manager};
 use windows::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL;
 
 use super::editor::clip;
+use super::sessions::{body_of, picture_name, save_as};
 use super::settings::config_stale;
 use super::share::{config_of, not_saved};
 use super::{CONFIG_CHANGED, Events, blocking, send, titled};
 use crate::editor::{in_background, new_token};
 use crate::i18n::tr;
+use crate::recap::{self, FileKind};
 use crate::state::{AppState, lock};
 
 /// The longest extract of a clip, in ms.
@@ -270,6 +273,134 @@ pub async fn recap_sound(
 pub async fn recap_voices(app: AppHandle, ids: Vec<i64>) -> Result<Vec<i64>, String> {
     blocking(app, move |app| {
         Ok(recap_voices_impl(&app.state::<AppState>(), &ids))
+    })
+    .await
+}
+
+/// A header of `request`.
+fn header<'a>(request: &'a Request<'_>, name: &str) -> Result<&'a str, String> {
+    let value = request.headers().get(name);
+    value.and_then(|v| v.to_str().ok()).ok_or_else(invalid)
+}
+
+/// Whether the video of an evening can be encoded here. A success is kept;
+/// a failure is tried again the next time.
+fn can_encode() -> bool {
+    static CAN: AtomicBool = AtomicBool::new(false);
+    if !CAN.load(Ordering::Relaxed) {
+        match clipper_edit::try_video_encoder() {
+            Ok(()) => CAN.store(true, Ordering::Relaxed),
+            Err(e) => tracing::warn!("no video of an evening here: {e}"),
+        }
+    }
+    CAN.load(Ordering::Relaxed)
+}
+
+/// Starts the file of an evening: `frames` frames of `kind` will come, with
+/// the `sound` of its clips (a video; empty: silent); `day`: its day, for
+/// the name of the file. Answers its token.
+#[tauri::command]
+pub async fn recap_start(
+    app: AppHandle,
+    kind: FileKind,
+    frames: u32,
+    sound: Vec<SoundAsk>,
+    voices: bool,
+    day: String,
+) -> Result<String, String> {
+    blocking(app, move |app| {
+        let state = app.state::<AppState>();
+        let name = picture_name(&day).ok_or_else(invalid)?;
+        let ask = recap::Ask {
+            kind,
+            frames,
+            sound: sound_parts(&state, &sound, recap::total_ms(kind, frames))?,
+            voices: voices_of(voices),
+            name: name.trim_end_matches(".png").to_owned(),
+        };
+        let game = state.host.status().game.is_some();
+        let token = recap::start(app, game, &can_encode, ask, Instant::now())?;
+        let (app, watched) = (app.clone(), token.clone());
+        std::thread::Builder::new()
+            .name("clipper-app-recap-watch".into())
+            .spawn(move || {
+                while recap::watch(&app, &watched, Instant::now()) {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            })
+            .map_err(|e| titled(&tr("error.recap.failed", &[]), e))?;
+        Ok(token)
+    })
+    .await
+}
+
+/// A frame of an evening (the body: a JPEG); `recap-token` and
+/// `recap-index` (headers): which one.
+#[tauri::command]
+pub async fn recap_frame(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let token = header(&request, "recap-token")?.to_owned();
+    let index = header(&request, "recap-index")?
+        .parse()
+        .map_err(|_| invalid())?;
+    let jpeg = body_of(&request)?;
+    blocking(app, move |app| {
+        recap::frame(
+            &app.state::<AppState>(),
+            &token,
+            index,
+            &jpeg,
+            Instant::now(),
+        )
+    })
+    .await
+}
+
+/// Every frame is sent: the file is made, told by `session-recap` events.
+#[tauri::command]
+pub async fn recap_finish(app: AppHandle, token: String) -> Result<(), String> {
+    blocking(app, move |app| {
+        recap::finish(
+            Arc::new(app.clone()),
+            Arc::new(clipper_edit::encode_recap),
+            &token,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn recap_cancel(app: AppHandle, token: String) -> Result<(), String> {
+    blocking(app, move |app| {
+        recap::cancel(app, &token);
+        Ok(())
+    })
+    .await
+}
+
+/// Puts the file on the clipboard.
+#[tauri::command]
+pub async fn recap_copy(app: AppHandle, token: String) -> Result<(), String> {
+    blocking(app, move |app| {
+        recap::copy(&app.state::<AppState>(), &token, &|files| {
+            clipper_core::clipboard::copy_files(files).map_err(|e| {
+                tracing::warn!("file of an evening not copied: {e}");
+                tr("error.sessions.picture_not_copied", &[])
+            })
+        })
+    })
+    .await
+}
+
+/// Saves the file where the user says, in Videos at first. Answers its path,
+/// `None` when cancelled.
+#[tauri::command]
+pub async fn recap_save(app: AppHandle, token: String) -> Result<Option<String>, String> {
+    blocking(app, move |app| {
+        let file = recap::made(&app.state::<AppState>(), &token)?;
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        save_as(app, &name, app.path().video_dir().ok(), |path| {
+            std::fs::copy(&file, path).map(drop)
+        })
     })
     .await
 }
