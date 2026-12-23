@@ -8,7 +8,7 @@ Licence : GPL-3.0-or-later (voir `LICENSE`). FFmpeg est utilisé en build LGPL p
 
 ## Installer
 
-Lancer `Captuwured_0.1.2_x64-setup.exe` (voir « Compiler l'installeur » pour le produire). L'installation se fait
+Lancer `Captuwured_0.1.3_x64-setup.exe` (voir « Compiler l'installeur » pour le produire). L'installation se fait
 pour l'utilisateur courant, sans droits d'administrateur, dans `%LOCALAPPDATA%\Captuwured\`, avec un raccourci
 dans le menu Démarrer. Si WebView2 manque (Windows 11 l'a toujours), l'installeur télécharge son programme
 d'installation depuis Microsoft. Configuration : Windows 10 22H2 x64 ou Windows 11 x64, GPU AMD, NVIDIA ou Intel.
@@ -194,7 +194,7 @@ et ils doivent se reconnecter tous les 7 jours.
 
 ### Ce que contient l'installeur
 
-Résultat : `target\release\bundle\nsis\Captuwured_0.1.2_x64-setup.exe` (installeur NSIS, anglais et français).
+Résultat : `target\release\bundle\nsis\Captuwured_0.1.3_x64-setup.exe` (installeur NSIS, anglais et français).
 Au premier build, le CLI Tauri télécharge NSIS et ses greffons depuis les dépôts officiels de Tauri
 (`github.com/tauri-apps/binary-releases`) dans `%LOCALAPPDATA%\tauri\NSIS`. L'installeur embarque l'exe, les DLL de
 `third_party\ffmpeg\bin` (à côté de l'exe) et `app\src-tauri\licenses\` (dans `licenses\`) ; la configuration est
@@ -513,6 +513,27 @@ seulement. Les deux premiers sont des interrupteurs dans Réglages › Général
 | `look` | `"film"` | Style de la soirée : `film` (Pellicule), `skyline` (Relief) ou `polaroids` |
 | `recap_sound` | `true` | La vidéo a le son du jeu |
 
+Un **récap** raconte de la même façon une semaine, un mois ou une année : temps joué, heure préférée, plus grosse soirée,
+jeux (les nouveaux sont marqués) et moments, vos favoris d'abord. « Partager le récap » en fait l'image, la vidéo ou le
+GIF. Rien n'en est gardé : il est recalculé à chaque fois à partir du temps de jeu et de la bibliothèque.
+
+### Favoris et nettoyage
+
+Une étoile sur une carte, ou la touche `F` sur la sélection, en fait un favori ; le filtre « Favoris » ne montre qu'eux.
+
+Réglages › Nettoyage › « Ouvrir l'assistant… » propose ce qui pourrait partir, avec la raison, l'image et la taille de
+chacun :
+
+| Clé dans `[cleaning]` | Défaut | Propose |
+|---|---|---|
+| `duplicates` | `true` | un même fichier en double, des clips du même moment, des captures presque identiques ; le meilleur est gardé |
+| `poor` | `true` | plus petit que 720p, plus court que 3 secondes, ou image vide |
+| `old_months` | `12` | plus ancien que cela, en mois (0 : désactivé) |
+| `large_mb` | `500` | de cette taille ou plus, en Mo (0 : désactivé) |
+
+Rien n'est coché au départ et rien ne part tout seul. Ce que vous choisissez va à la Corbeille : la place est libérée
+quand vous la videz. Un favori n'est jamais proposé.
+
 ## Éditeur
 
 L'éditeur coupe un clip, le rogne, en règle le son piste par piste, lui donne un look, des fondus, un niveau de
@@ -536,7 +557,9 @@ l'image.
   (hachuré) puis rétabli. La durée affichée est celle après coupes, et la lecture saute les passages retirés.
 - **Format** :
   - **Original** : l'image telle quelle, ou rognée avec « Rogner… » (proportions libres, 16:9, 4:3 ou 1:1) ;
-  - **Vertical · rognage** : un cadre 9:16 sur toute la hauteur, qu'on déplace horizontalement, fixe sur tout le clip ;
+  - **Vertical · rognage** : un cadre 9:16 sur toute la hauteur, qu'on déplace horizontalement. Il
+    reste fixe sur tout le clip, ou suit l'action : « Suivre l'action », puis placez le cadre à plusieurs moments du
+    clip, et il glisse d'une position à l'autre. « Cadre fixe » retire les positions ;
   - **Vertical · fond flou** : l'image entière, centrée, sur un fond fait de la même image agrandie et floutée.
 - **Son** :
   - **Son d'origine** : le Mix tel quel, un volume et un bouton muet ;

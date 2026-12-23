@@ -119,10 +119,19 @@ upload.
   <img src="docs/assets/screenshots/game-profile.png" alt="A game profile, inheriting the default settings" width="760">
 </p>
 
+Star your best clips with `F` to find them again. When space runs short, the cleaning assistant in Settings › Cleanup
+proposes duplicates, old, poor and large files; you choose, and they go to the Recycle Bin.
+
+### Your evenings, told
+
+Each evening of play gets its page: the time you played, and a timeline of what you captured. Share it as an image, a
+video or a GIF, in one of three looks. The same goes for your week, your month or your year. All of it stays on your PC
+until you share it.
+
 ### An editor that leaves your original alone
 
 Trim, split and drop sections, crop, go vertical (cropped, or on a
-blurred background) for phone-format videos, set each audio track's volume, normalise the loudness, add fades, speed up
+blurred background, with a frame that can follow the action) for phone-format videos, set each audio track's volume, normalise the loudness, add fades, speed up
 or slow down a section, put text, a logo or the game and date on screen. Export to MP4, MKV, WebM (AV1), an animated GIF
 or audio only. Your edits are kept with the clip, and the original file is never touched.
 
@@ -164,6 +173,11 @@ Manager.
 <p align="center">
   <img src="docs/assets/screenshots/share-menu.png" alt="The Share to menu: Fireshare, Copy for Discord, catbox.moe" width="900">
 </p>
+
+### Stream Deck
+
+An experimental plugin puts Captuwured on the keys: save a clip, take a screenshot, start or stop recording, see your
+latest capture. It comes with each [release](https://github.com/raidoudou/captuwured/releases/latest).
 
 ### Add-ons
 

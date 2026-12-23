@@ -6,4 +6,4 @@
 # url: where the archive is published (a GitHub release asset), or "-" while it is not:
 # then build it with scripts/build-ffmpeg.ps1 and install it with setup-ffmpeg.ps1 -Archive.
 # version  url  archive (without .zip)  SHA-256 of the archive
-9.1  -  raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2  39fa05c7ce7c2ba92e16fcc3c8314659b98b620d48a0fc2b40dfab43cbe2c1c3
+9.1  https://github.com/raidoudou/captuwured/releases/download/v0.1.3/raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2.zip  raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2  39fa05c7ce7c2ba92e16fcc3c8314659b98b620d48a0fc2b40dfab43cbe2c1c3

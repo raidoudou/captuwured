@@ -11,6 +11,7 @@
   import type { Config, PeriodBucket, PeriodKind, PeriodRecap } from '../lib/types'
   import { nearScreen } from '../library/nearScreen'
   import Thumb from '../library/Thumb.svelte'
+  import Counted from './Counted.svelte'
   import { hourText, periodTitle, tick, told, weight } from './period'
   import { proposed } from './picture'
   import { countsText, dayText, playedText } from './sessions'
@@ -164,7 +165,7 @@
     {#if playedText(recap.seconds)}
       <div data-part="period-fact">
         <dt data-part="period-fact-name">{t('sessions.period.time')}</dt>
-        <dd class="display" data-part="period-fact-value">{playedText(recap.seconds)}</dd>
+        <dd class="display" data-part="period-fact-value"><Counted value={recap.seconds ?? 0} text={playedText} /></dd>
       </div>
     {/if}
     {#if recap.hour !== null}

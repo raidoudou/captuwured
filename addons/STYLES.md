@@ -428,6 +428,14 @@ page has its own header part (`library-header`, `settings-header`,
 | `onboarding-language` | main/Onboarding (`div`) | — |
 | `onboarding-skip` | main/Onboarding (`button`) | `:disabled` |
 | `onboarding-step` | main/Onboarding (`section`) | — |
+| `opening` | editor/Opening (`div`) | — |
+| `opening-cell` | editor/Opening (`span`) | — |
+| `opening-film` | editor/Opening (`div`) | — |
+| `opening-head` | editor/Opening (`span`) | — |
+| `opening-light` | editor/Opening (`span`) | — |
+| `opening-picture` | editor/Opening (`img`) | — |
+| `opening-stage` | editor/Opening (`div`) | — |
+| `opening-text` | editor/Opening (`p`) | — |
 | `overlay-adds` | editor/OverlayPanel (`div`) | — |
 | `overlay-box` | editor/OverlayLayer (`div`) | `aria-pressed` |
 | `overlay-box-file` | editor/OverlayLayer (`span`) | — |
@@ -747,6 +755,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `view-menu-slider` | library/ViewMenu (`input`) | — |
 | `view-menu-stop` | library/ViewMenu (`button`) | — |
 | `view-menu-stops` | library/ViewMenu (`div`) | — |
+| `waiting-bars` | lib/WaitingBars (`span`) | — |
 | `window-button` | lib/WindowControls (`button`) | `data-state="close"`, `data-state="max"`, `data-state="min"` |
 | `window-controls` | lib/WindowControls (`div`) | — |
 | `youtube-channel` | library/YoutubeDialog (`span`) | — |

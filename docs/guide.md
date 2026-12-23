@@ -11,7 +11,7 @@ Licence: GPL-3.0-or-later (see `LICENSE`). FFmpeg is used as a shared LGPL build
 
 ## Install
 
-Run `Captuwured_0.1.2_x64-setup.exe` (see "Build the installer" to produce it). It installs for the current user,
+Run `Captuwured_0.1.3_x64-setup.exe` (see "Build the installer" to produce it). It installs for the current user,
 without administrator rights, into `%LOCALAPPDATA%\Captuwured\`, with a Start menu shortcut. If WebView2 is missing
 (Windows 11 always has it), the installer downloads its setup program from Microsoft. Requirements: Windows 10 22H2 x64
 or Windows 11 x64, an AMD, NVIDIA or Intel GPU.
@@ -202,7 +202,7 @@ and they have to sign in again every 7 days.
 
 ### What the installer holds
 
-Result: `target\release\bundle\nsis\Captuwured_0.1.2_x64-setup.exe` (NSIS installer, English and French). On the first
+Result: `target\release\bundle\nsis\Captuwured_0.1.3_x64-setup.exe` (NSIS installer, English and French). On the first
 build, the Tauri CLI downloads NSIS and its plug-ins from Tauri's official repositories
 (`github.com/tauri-apps/binary-releases`) into `%LOCALAPPDATA%\tauri\NSIS`. The installer carries the exe, the DLLs of
 `third_party\ffmpeg\bin` (next to the exe) and `app\src-tauri\licenses\` (into `licenses\`); the configuration is in
@@ -518,6 +518,26 @@ in Settings › General, all are in `config.toml`:
 | `look` | `"film"` | Look of the evening: `film`, `skyline` or `polaroids` |
 | `recap_sound` | `true` | The video has the sound of the game |
 
+A **recap** tells a week, a month or a year the same way: time played, favorite hour, biggest evening, games (the new ones
+marked) and moments, your favorites first. "Share the recap" makes its picture, video or GIF. Nothing of it is stored: it
+is worked out from the plays and the library each time.
+
+### Favorites and cleaning
+
+A star on a card, or the `F` key on the selection, makes a favorite; the "Favorites" filter shows only them.
+
+Settings › Cleanup › "Open the assistant…" proposes what could go, with the reason, the picture and the size of each:
+
+| Key in `[cleaning]` | Default | Proposes |
+|---|---|---|
+| `duplicates` | `true` | the same file twice, clips of the same moment, nearly identical screenshots; the best one is kept |
+| `poor` | `true` | smaller than 720p, shorter than 3 seconds, or a blank picture |
+| `old_months` | `12` | older than this, in months (0: off) |
+| `large_mb` | `500` | this heavy or more, in MB (0: off) |
+
+Nothing is checked at first and nothing goes by itself. What you choose goes to the Recycle Bin, so the space is freed
+once you empty it. A favorite is never proposed.
+
 ## Editor
 
 The editor trims a clip, crops it, sets its sound track by track, gives it a look, fades, a loudness level, speeds and
@@ -539,7 +559,9 @@ starts from the original. Each audio track is played separately, with its volume
   restored. The duration shown is the one after cuts, and playback skips the removed sections.
 - **Format**:
   - **Original**: the picture as it is, or cropped with "Crop…" (free proportions, 16:9, 4:3 or 1:1);
-  - **Vertical · crop**: a 9:16 frame over the full height, moved horizontally, fixed over the whole clip;
+  - **Vertical · crop**: a 9:16 frame over the full height, moved horizontally. It stays put over the
+    whole clip, or follows the action: "Follow the action", then place the frame at several moments of the clip, and it
+    glides from one position to the next. "Keep it still" removes the positions;
   - **Vertical · blurred background**: the whole picture, centred, on a background made of the same picture enlarged
     and blurred.
 - **Sound**:

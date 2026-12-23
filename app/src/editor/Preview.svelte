@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte'
 
-  import { editorProxy, onEditorProxyProgress, type Unlisten } from '../lib/api'
+  import { editorProxy, onEditorProxyProgress, thumbUrl, type Unlisten } from '../lib/api'
   import { formatNumber, t } from '../lib/i18n.svelte'
   import type { EditFormat, EditorView } from '../lib/types'
+  import WaitingBars from '../lib/WaitingBars.svelte'
   import { formatTag } from './edit'
   import { vignetteGradient } from './look'
   import type { Player } from './player'
@@ -138,6 +139,7 @@
     style:height={blur ? `${box.height}px` : null}
     style:filter={look.filter === 'none' ? null : look.filter}
     {src}
+    poster={thumbUrl(view.item)}
     muted
     playsinline
     preload="auto"
@@ -180,6 +182,7 @@
     <div class="message" data-part="preview-message" role="alert">{failure}</div>
   {:else if proxy === 'making'}
     <div class="message" data-part="preview-message" role="status">
+      <WaitingBars />
       <span>{t('editor.preview.making')}</span>
       <progress data-part="preview-progress" max="1" value={progress} aria-label={t('editor.preview.proxy')}></progress>
       <span class="pct">{formatNumber(Math.round(progress * 100) / 100, { style: 'percent' })}</span>

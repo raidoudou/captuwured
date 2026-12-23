@@ -1,29 +1,41 @@
-# Captuwured 0.1.2
+# Captuwured 0.1.3
 
 English · [Français](#français)
 
 ## What's new
 
-- **Automatic updates.** From this version on, Captuwured looks for a new version when it starts and shows a bar at
-  the top of the window. "Install and restart" downloads it, checks its signature, installs it and starts the app
-  again: no more installer to download by hand. You can also check in Settings > General, or turn the check off there.
-- **A welcome tour at first launch.** Five short screens: the language, the shortcuts (you can change them right
-  there), where your clips go and how long they are, then a few comfort settings and your theme. You can see it again
-  in Settings > General.
-- **Exclude a program from detection, from the Games page.** Right-click a game tile, or use the button on the page of
-  a game, to stop Captuwured from taking that program for a game. "Undo" brings it back.
-- **A larger window**, 1440 × 900 by default (it still fits smaller screens).
-- **A smooth transition** when you change theme.
-- **Fixes:** the drop-down lists open over their button again (they opened at the top left of the window); selecting
-  a clip no longer pushes the library down.
+- **Your evenings, told.** Library > Sessions gives each evening of play its page: the time played, and a timeline of
+  your clips and screenshots. "Share the evening" makes an image, a video or a GIF of it, in one of three looks.
+- **Recap of the week, the month or the year.** Time played, favorite hour, biggest evening, games and best moments,
+  to share the same way.
+- **Favorites.** Star a clip or a screenshot (key F) and filter the library on them.
+- **Cleaning assistant,** in Settings > Cleanup. It proposes duplicates, old, poor and large files. You choose, they go
+  to the Recycle Bin, and your favorites are never proposed.
+- **A vertical frame that follows the action.** In the editor, place the frame at several moments of the clip: it glides
+  from one position to the next.
+- **Export for Discord.** Presets that aim at your Discord limit, edits included, in one compression.
+- **NVIDIA and Intel graphics cards, experimental.** Captuwured no longer needs an AMD card. It was made on one and has
+  not been tried on a real NVIDIA or Intel card yet: tell us how it goes.
+- **Stream Deck plugin, experimental.** Save a clip, take a screenshot, start or stop recording and see your latest
+  capture from the keys. The file is attached to this release.
+- **Animations** for pages, menus, lists and controls, and while the editor opens. They stay off if Windows is set to reduce them.
+- **Fixes:** screenshot previews are much faster in the editor; the preview of a look is closer to the export; loudness
+  is measured right on clips that were too loud.
+
+The time played is recorded from this version on, on your PC only. You can turn that off, or erase it, in
+Settings > General.
 
 ## Install or update
 
-If you have 0.1.0 or 0.1.1, run `Captuwured_0.1.2_x64-setup.exe` over it one last time: your settings, profiles and
-library are kept. The next versions will install themselves from the app. It installs for your user only, without
-administrator rights, into `%LOCALAPPDATA%\Captuwured\`.
+From 0.1.2, the app offers this version by itself: click "Install and restart". From 0.1.0 or 0.1.1, or for a first
+install, run `Captuwured_0.1.3_x64-setup.exe`. Your settings, profiles and library are kept. It installs for your user
+only, without administrator rights, into `%LOCALAPPDATA%\Captuwured\`.
 
-Requirements are unchanged: Windows 10 22H2 x64 or Windows 11 x64, an **AMD graphics card** (AMF encoders), WebView2.
+You need Windows 10 22H2 x64 or Windows 11 x64, WebView2, and a graphics card from AMD, NVIDIA (experimental) or Intel
+(experimental). If a card gives you trouble, open an issue with the newest file of `%LOCALAPPDATA%\Captuwured\logs\`:
+it names the encoder used. Look through it first, since it also holds the names of your games and folders.
+
+**Stream Deck:** with the Stream Deck software 7.1 or newer, double-click `xyz.raidtech.captuwured.streamDeckPlugin`.
 
 **The installer is not code-signed.** Windows SmartScreen may show "Windows protected your PC": click "More info",
 then "Run anyway". Check your download against the SHA-256 below. The updates the app installs itself are signed with
@@ -31,14 +43,17 @@ the key of the project, and refused if the signature does not match.
 
 ## Licences and sources
 
-Captuwured is under GPL-3.0-or-later. FFmpeg is the same reduced LGPL 9.1 build as in 0.1.0; that build and its
-sources are attached to the [0.1.0 release](https://github.com/raidoudou/captuwured/releases/tag/v0.1.0).
+Captuwured is under GPL-3.0-or-later. This version comes with a new reduced LGPL build of FFmpeg 9.1, which adds the
+NVIDIA and Media Foundation encoders. That build and its sources are attached to this release.
 
 ## Checksums (SHA-256)
 
 | File | SHA-256 |
 |---|---|
-| `Captuwured_0.1.2_x64-setup.exe` | `97cd8f3c99724604706d7bca99b478122a63c0670dbada68debdbce21f6584c7` |
+| `Captuwured_0.1.3_x64-setup.exe` | `TO FILL AFTER THE SIGNED BUILD` |
+| `xyz.raidtech.captuwured.streamDeckPlugin` | `TO FILL AFTER THE SIGNED BUILD` |
+| `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2.zip` | `39fa05c7ce7c2ba92e16fcc3c8314659b98b620d48a0fc2b40dfab43cbe2c1c3` |
+| `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2-sources.tar` | `779a3c29f30d7848781cf962d63f62f48fe02905264c90fdaf92a5b826aaea22` |
 
 ---
 
@@ -46,28 +61,44 @@ sources are attached to the [0.1.0 release](https://github.com/raidoudou/captuwu
 
 ### Nouveautés
 
-- **Mises à jour automatiques.** À partir de cette version, Captuwured cherche une nouvelle version au démarrage et
-  affiche une barre en haut de la fenêtre. « Installer et redémarrer » la télécharge, vérifie sa signature, l'installe
-  et relance l'app : plus besoin de retélécharger l'installateur. Tu peux aussi chercher dans Réglages > Général, ou y
-  désactiver la recherche.
-- **Une visite d'accueil au premier lancement.** Cinq écrans courts : la langue, les raccourcis (modifiables sur
-  place), où vont tes clips et leur durée, puis quelques réglages de confort et ton thème. Tu peux la revoir dans
-  Réglages > Général.
-- **Exclure un programme de la détection, depuis la page Jeux.** Clic droit sur la tuile d'un jeu, ou le bouton de la
-  page d'un jeu, pour que Captuwured ne le prenne plus pour un jeu. « Annuler » le remet.
-- **Une fenêtre plus grande**, 1440 × 900 par défaut (elle s'adapte toujours aux petits écrans).
-- **Une transition douce** quand tu changes de thème.
-- **Corrections :** les listes déroulantes s'ouvrent de nouveau sur leur bouton (elles s'ouvraient en haut à gauche de
-  la fenêtre) ; sélectionner un clip ne décale plus la bibliothèque vers le bas.
+- **Tes soirées, racontées.** Bibliothèque > Sessions donne à chaque soirée de jeu sa page : le temps joué, et le
+  déroulé de tes clips et captures. « Partager la soirée » en fait une image, une vidéo ou un GIF, dans l'un des trois
+  styles.
+- **Le récap de la semaine, du mois ou de l'année.** Temps joué, heure préférée, plus grosse soirée, jeux et meilleurs
+  moments, à partager de la même façon.
+- **Des favoris.** Mets une étoile à un clip ou à une capture (touche F) et filtre la bibliothèque dessus.
+- **Un assistant de nettoyage,** dans Réglages > Nettoyage. Il propose les doublons, les fichiers anciens, de mauvaise
+  qualité ou volumineux. C'est toi qui choisis, ils vont à la Corbeille, et tes favoris ne sont jamais proposés.
+- **Un cadre vertical qui suit l'action.** Dans l'éditeur, place le cadre à plusieurs moments du clip : il glisse d'une
+  position à l'autre.
+- **L'export pour Discord.** Des préréglages qui visent ta limite Discord, retouches comprises, en une seule
+  compression.
+- **Les cartes graphiques NVIDIA et Intel, expérimental.** Captuwured n'a plus besoin d'une carte AMD. Il a été fait sur
+  une AMD et n'a pas encore été essayé sur une vraie carte NVIDIA ou Intel : dis-nous comment ça se passe.
+- **Un plugin Stream Deck, expérimental.** Enregistre un clip, prends un screenshot, démarre ou arrête l'enregistrement
+  et vois ta dernière capture depuis les touches. Le fichier est joint à cette release.
+- **Des animations** pour les pages, les menus, les listes et les boutons, et pendant l'ouverture de l'éditeur. Elles restent coupées si Windows est réglé
+  pour les réduire.
+- **Corrections :** les aperçus de l'éditeur de screenshots sont bien plus rapides ; l'aperçu d'un look est plus proche
+  de l'export ; le volume est bien mesuré sur les clips trop forts.
+
+Le temps joué est enregistré à partir de cette version, sur ton PC seulement. Tu peux couper cet enregistrement, ou
+l'effacer, dans Réglages > Général.
 
 ### Installer ou mettre à jour
 
-Si tu as la 0.1.0 ou la 0.1.1, lance `Captuwured_0.1.2_x64-setup.exe` par-dessus une dernière fois : réglages, profils
-et bibliothèque sont gardés. Les versions suivantes s'installeront depuis l'app. Il installe pour ton utilisateur
-seulement, sans droits administrateur, dans `%LOCALAPPDATA%\Captuwured\`.
+Depuis la 0.1.2, l'app te propose cette version toute seule : clique sur « Installer et redémarrer ». Depuis la 0.1.0 ou
+la 0.1.1, ou pour une première installation, lance `Captuwured_0.1.3_x64-setup.exe`. Réglages, profils et bibliothèque
+sont gardés. Il installe pour ton utilisateur seulement, sans droits administrateur, dans
+`%LOCALAPPDATA%\Captuwured\`.
 
-La configuration requise ne change pas : Windows 10 22H2 x64 ou Windows 11 x64, une **carte graphique AMD**
-(encodeurs AMF), WebView2.
+Il faut Windows 10 22H2 x64 ou Windows 11 x64, WebView2, et une carte graphique AMD, NVIDIA (expérimental) ou Intel
+(expérimental). Si ta carte pose problème, ouvre une issue avec le fichier le plus récent de
+`%LOCALAPPDATA%\Captuwured\logs\` : il nomme l'encodeur utilisé. Relis-le avant, car il contient aussi les noms de tes
+jeux et de tes dossiers.
+
+**Stream Deck :** avec le logiciel Stream Deck 7.1 ou plus récent, double-clique sur
+`xyz.raidtech.captuwured.streamDeckPlugin`.
 
 **L'installateur n'est pas signé.** Windows SmartScreen peut afficher « Windows a protégé votre ordinateur » : clique
 sur « Informations complémentaires », puis « Exécuter quand même ». Vérifie ton téléchargement avec l'empreinte
@@ -76,5 +107,5 @@ refusées si la signature ne correspond pas.
 
 ### Licences et sources
 
-Captuwured est sous GPL-3.0-or-later. FFmpeg est la même version réduite 9.1 sous LGPL qu'en 0.1.0 ; elle et ses
-sources sont jointes à la [release 0.1.0](https://github.com/raidoudou/captuwured/releases/tag/v0.1.0).
+Captuwured est sous GPL-3.0-or-later. Cette version embarque une nouvelle version réduite de FFmpeg 9.1 sous LGPL, qui
+ajoute les encodeurs NVIDIA et Media Foundation. Elle et ses sources sont jointes à cette release.

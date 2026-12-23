@@ -3,6 +3,7 @@
 
   import { addonInstall, addonsStore } from '../lib/api'
   import Icon from '../lib/Icon.svelte'
+  import WaitingBars from '../lib/WaitingBars.svelte'
   import { t } from '../lib/i18n.svelte'
   import type { AddonType, StoreView } from '../lib/types'
   import { STORE_TABS, storeAction, storeError, storeTabContent, typeName } from './addons'
@@ -83,7 +84,7 @@
   </div>
   <div class="scroll" id="store-panel" role="tabpanel" aria-labelledby="store-tab-{tab}" data-part="addons-scroll">
     {#if loading}
-      <p class="state" role="status" data-part="addons-state">{t('addons.store.loading')}</p>
+      <div class="state" role="status" data-part="addons-state"><WaitingBars size={24} />{t('addons.store.loading')}</div>
     {:else if failure}
       <div class="state failed" role="alert" data-part="addons-state">
         <Icon name="cloud" size={48} />
@@ -203,7 +204,8 @@
       text-align: center;
     }
 
-    .state.failed {
+    .state.failed,
+    .state[role='status'] {
       display: flex;
       flex-direction: column;
       align-items: center;
