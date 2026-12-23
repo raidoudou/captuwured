@@ -325,9 +325,16 @@ pub struct ShareItem {
     pub can_cancel: bool,
 }
 
-/// Whether `share` may still be cancelled.
-fn cancellable(share: &Share) -> bool {
-    share.stage.is_open() && !(share.destination == YOUTUBE && share.stage == ShareStage::Linking)
+/// Whether YouTube may have the whole video of `share`, without having said
+/// so.
+fn unconfirmed(share: &Share) -> bool {
+    share.destination == YOUTUBE && share.stage == ShareStage::Linking
+}
+
+/// Whether `share` may still be cancelled; `waits`: it is held until the user
+/// signs in ([`held_by_account`]), which may never come.
+fn cancellable(share: &Share, waits: bool) -> bool {
+    share.stage.is_open() && (waits || !unconfirmed(share))
 }
 
 impl ShareItem {
@@ -364,7 +371,7 @@ impl ShareItem {
             public,
             waits_for_game,
             waits_for_account: false,
-            can_cancel: cancellable(share),
+            can_cancel: cancellable(share, false),
         }
     }
 }
@@ -596,6 +603,8 @@ pub(crate) trait ShareEnv: ExportEnv {
     fn http(&self) -> Arc<dyn Transport>;
     /// The access to the YouTube account.
     fn youtube(&self) -> Box<dyn Access + '_>;
+    /// Whether this version has no YouTube at all.
+    fn youtube_absent(&self) -> bool;
     /// Whether a video could be sent to YouTube now.
     fn youtube_ready(&self) -> bool;
     /// YouTube refuses the access for good: the user is to sign in again.
@@ -661,6 +670,10 @@ impl ShareEnv for AppHandle {
 
     fn youtube(&self) -> Box<dyn Access + '_> {
         Box::new(crate::youtube::Live(self))
+    }
+
+    fn youtube_absent(&self) -> bool {
+        self.app_state().youtube.phase() == crate::youtube::Phase::Absent
     }
 
     fn youtube_ready(&self) -> bool {
@@ -1261,7 +1274,7 @@ impl ShareQueue {
     /// of the queue of the exports (or stopped), its upload stopped (while
     /// its body is sent; a request that waits for its answer ends first),
     /// its copy in the cache deleted. A video YouTube may have whole is left
-    /// alone.
+    /// alone, unless it waits for the account.
     pub fn cancel(&self, share_id: i64) {
         self.close(share_id, false);
     }
@@ -1291,20 +1304,32 @@ impl ShareQueue {
     }
 
     /// Cancels the share `share_id` if it is open, and if it may still be
-    /// (`always`: even if not). Whether it was.
+    /// (`always`: even if not). Whether it was. A video YouTube may have
+    /// whole ends failed: its row says to look before it is sent again.
     fn close(&self, share_id: i64, always: bool) -> bool {
         let Some(env) = self.env() else {
             return false;
         };
         let app = env.app_state();
+        let (signed_out, sending) = {
+            let state = lock(&self.state);
+            let sending = state.sending.as_ref().map(|sending| sending.share_id);
+            (state.signed_out, sending)
+        };
         let cancelled = app.with_library(|library| -> Result<_, LibraryError> {
             let mut share = library.share(share_id)?;
-            if !share.stage.is_open() || !(always || cancellable(&share)) {
+            let waits = held_by_account(&share, signed_out, sending);
+            if !share.stage.is_open() || !(always || cancellable(&share, waits)) {
                 return Ok(None);
             }
-            share.stage = ShareStage::Cancelled;
+            let look = unconfirmed(&share);
+            share.stage = if look {
+                ShareStage::Failed
+            } else {
+                ShareStage::Cancelled
+            };
             share.progress = 0.0;
-            share.error = None;
+            share.error = look.then(look_first);
             share.next_try_ms = None;
             share.copy_path = None;
             forget_session(&mut share);
@@ -1342,7 +1367,12 @@ impl ShareQueue {
             None => self.remove_cache(share_id),
         }
         if share.destination != "discord" {
-            self.settle_media(&*env, share.media_id, UploadStatus::None);
+            let closed = if share.stage == ShareStage::Failed {
+                UploadStatus::Failed
+            } else {
+                UploadStatus::None
+            };
+            self.settle_media(&*env, share.media_id, closed);
         }
         send(env.events(), SHARE_CHANGED, &self.item(&share, &item));
         self.batch_check(&*env);
@@ -1461,8 +1491,10 @@ impl ShareQueue {
             let sending = state.sending.as_ref().map(|sending| sending.share_id);
             (state.game, state.signed_out, sending)
         };
+        let waits_for_account = held_by_account(share, signed_out, sending);
         ShareItem {
-            waits_for_account: held_by_account(share, signed_out, sending),
+            waits_for_account,
+            can_cancel: cancellable(share, waits_for_account),
             ..ShareItem::of(share, item, held_by_game(share, game, sending))
         }
     }
@@ -1724,7 +1756,18 @@ impl ShareQueue {
             // No index (told at startup): nothing is known of the cache.
             Err(_) => return,
         };
+        let no_youtube = env.youtube_absent();
         for share in &open {
+            // Asked with another version: nothing here can end it.
+            if no_youtube && share.destination == YOUTUBE {
+                let why = if unconfirmed(share) {
+                    look_first()
+                } else {
+                    tr("error.youtube.absent", &[])
+                };
+                self.fail(env, share.id, &why, None);
+                continue;
+            }
             let copy_missing = share.copy_path.as_ref().is_none_or(|copy| !copy.is_file());
             let again = match share.stage {
                 ShareStage::Pending => false,
@@ -1732,7 +1775,7 @@ impl ShareQueue {
                 ShareStage::Copying => true,
                 ShareStage::Uploading => copy_missing,
                 // YouTube may have the whole video: never another copy.
-                ShareStage::Linking if share.destination == YOUTUBE => false,
+                ShareStage::Linking if unconfirmed(share) => false,
                 // The file is on the server: only its id is needed.
                 ShareStage::Linking | ShareStage::Publishing => share.remote_id.is_none(),
                 ShareStage::Done | ShareStage::Failed | ShareStage::Cancelled => false,
@@ -2613,6 +2656,7 @@ impl ShareQueue {
         let mut resume = Resume {
             session: share.chunk_key.clone().filter(|key| !key.is_empty()),
             confirmed: u64::from(share.chunks_confirmed) * YOUTUBE_BLOCK,
+            whole: unconfirmed(share),
         };
         let mut known = share.chunks_confirmed;
         let mut on_change = |now: &Resume| {
@@ -2631,7 +2675,10 @@ impl ShareQueue {
         let mut last_rate = Instant::now();
         let mut shown = 0.0f32;
         let mut stage = share.stage;
+        // Bytes left this time; else YouTube was only asked what it has.
+        let mut left = false;
         let mut progress = |sent: u64, total: u64| {
+            left = true;
             if last_rate.elapsed() >= THROTTLE_EVERY {
                 last_rate = Instant::now();
                 self.apply_throttle(env);
@@ -2673,7 +2720,9 @@ impl ShareQueue {
         );
         match sent {
             Ok(video) => {
+                // Not after a disconnection: the name was just forgotten.
                 if let Some(channel) = &video.channel
+                    && self.alive(env, id)
                     && let Err(e) =
                         crate::youtube::set_channel(env.app_state(), env.events(), Some(channel))
                 {
@@ -2686,13 +2735,22 @@ impl ShareQueue {
             }
             // It waits for the account, with its copy and its session.
             Err(UploadError::Permanent(Problem::SignInAgain)) => {
-                tracing::info!("share {id} waits for the YouTube account");
-                env.youtube_ended();
+                // Cancelled by a disconnection: another account may be
+                // signed in by now.
+                if self.alive(env, id) {
+                    tracing::info!("share {id} waits for the YouTube account");
+                    env.youtube_ended();
+                }
                 Ok(false)
             }
-            // Taken, without the id of the video.
-            Err(error @ UploadError::Permanent(Problem::NoLink { .. })) => {
-                Err(Failure::logged(look_first(), error).into())
+            // Taken without the id of the video, or perhaps taken: only a
+            // refusal of the bytes that just left says it was not.
+            Err(UploadError::Permanent(problem))
+                if matches!(problem, Problem::NoLink { .. })
+                    || (stage == ShareStage::Linking
+                        && !(left && matches!(problem, Problem::YouTube(_)))) =>
+            {
+                Err(Failure::logged(look_first(), problem).into())
             }
             Err(error) => Err(error.into()),
         }
@@ -2851,7 +2909,7 @@ impl ShareQueue {
                 let attempts = share.attempts + 1;
                 if attempts >= MAX_ATTEMPTS {
                     self.patch(env, id, |share| share.attempts = attempts);
-                    if share.destination == YOUTUBE && share.stage == ShareStage::Linking {
+                    if unconfirmed(&share) {
                         self.fail(env, id, &look_first(), Some(&message));
                     } else {
                         self.fail(env, id, &message, None);
@@ -2949,7 +3007,15 @@ fn send_share(env: Arc<dyn ShareEnv>, id: i64, cancel: Arc<AtomicBool>) {
     let queue = &env.app_state().shares;
     if catch_unwind(AssertUnwindSafe(|| queue.send(&*env, id, &cancel))).is_err() {
         tracing::error!("the upload of share {id} panicked");
-        queue.fail(&*env, id, &upload_panicked(), None);
+        let look = queue
+            .load(&*env, id)
+            .is_some_and(|(share, _)| unconfirmed(&share));
+        let why = if look {
+            look_first()
+        } else {
+            upload_panicked()
+        };
+        queue.fail(&*env, id, &why, None);
     }
     let mut state = lock(&queue.state);
     state.sending = None;

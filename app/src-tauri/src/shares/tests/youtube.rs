@@ -1,6 +1,8 @@
 //! The videos for YouTube in the queue: the upload itself is faked (it has
 //! its own tests in `clipper-upload`), its session and its access too.
 
+use std::sync::mpsc;
+
 use clipper_core::config::edit::save_config;
 use clipper_core::config::{KeptVisibility, load_config};
 use clipper_upload::youtube::Visibility;
@@ -260,6 +262,7 @@ fn a_try_that_went_forward_does_not_count() {
             *resume = Resume {
                 session: Some(SESSION.into()),
                 confirmed: blocks * YOUTUBE_BLOCK,
+                whole: false,
             };
             on_change(resume);
             Err(transient("busy", None))
@@ -408,6 +411,137 @@ fn eight_tries_without_the_answer_say_to_look_first() {
 }
 
 #[test]
+fn a_video_sent_whole_is_told_so_to_the_next_try() {
+    let app = app();
+    let seen: Arc<Mutex<Vec<bool>>> = Arc::default();
+    for _ in 0..2 {
+        let seen = Arc::clone(&seen);
+        app.next_video(move |resume, _, _| {
+            lock(&seen).push(resume.whole);
+            Err(UploadError::Permanent(Problem::BadRequest))
+        });
+    }
+    for (name, stage) in [
+        ("a.mp4", ShareStage::Uploading),
+        ("b.mp4", ShareStage::Linking),
+    ] {
+        video_left_at(&app, name, stage);
+    }
+    start(&app);
+    wait_until("both are tried", || lock(&seen).len() == 2);
+    assert_eq!(*lock(&seen), [false, true]);
+}
+
+#[test]
+fn a_problem_after_the_last_bytes_says_to_look_first() {
+    let app = app();
+    start(&app);
+    let look = |id: i64| {
+        let error = wait_stage(&app, id, ShareStage::Failed).error.unwrap();
+        error.contains("Look at your channel")
+    };
+    let refused = || UploadError::Permanent(Problem::YouTube(google::YouTubeRefusal::ChannelLimit));
+    // The answer is lost for good.
+    app.next_video(|_, _, ctl| {
+        (ctl.progress)(1000, 1000);
+        Err(UploadError::Permanent(Problem::BadRequest))
+    });
+    assert!(look(app.ask_video("a.mp4")));
+    // So is it when the upload breaks.
+    app.next_video(|_, _, ctl| {
+        (ctl.progress)(1000, 1000);
+        panic!("broken")
+    });
+    assert!(look(app.ask_video("b.mp4")));
+    // Google refuses to say what it has.
+    app.next_video(move |_, _, _| Err(refused()));
+    let left = video_left_at(&app, "c.mp4", ShareStage::Linking);
+    app.queue().wake();
+    assert!(look(left));
+
+    // Google refuses the video itself: it is not there.
+    app.next_video(move |_, _, ctl| {
+        (ctl.progress)(1000, 1000);
+        Err(refused())
+    });
+    assert!(!look(app.ask_video("mix.mp4")));
+}
+
+#[test]
+fn a_whole_video_that_waits_for_the_account_can_be_given_up() {
+    let app = app();
+    app.youtube_ready.store(false, Ordering::SeqCst);
+    let id = video_left_at(&app, "a.mp4", ShareStage::Linking);
+    start(&app);
+    wait_until("it waits", || {
+        app.count("youtube") == 0
+            && app
+                .state
+                .with_library(|library| {
+                    let share = library.share(id).unwrap();
+                    let item = library.get(share.media_id).unwrap();
+                    (share, item)
+                })
+                .is_ok_and(|(share, item)| {
+                    let item = app.queue().item(&share, &item);
+                    item.waits_for_account && item.can_cancel
+                })
+    });
+    app.queue().cancel(id);
+    // YouTube may have it: said, for the day it is sent again.
+    let closed = wait_stage(&app, id, ShareStage::Failed);
+    assert!(closed.error.unwrap().contains("Look at your channel"));
+    assert_eq!(closed.chunk_key, None);
+    assert!(!app.cache(id).exists());
+}
+
+#[test]
+fn a_version_without_youtube_closes_what_was_left() {
+    let app = app();
+    app.youtube_absent.store(true, Ordering::SeqCst);
+    app.youtube_ready.store(false, Ordering::SeqCst);
+    let half = video_left_at(&app, "a.mp4", ShareStage::Uploading);
+    let whole = video_left_at(&app, "b.mp4", ShareStage::Linking);
+    start(&app);
+    let error = |id| wait_stage(&app, id, ShareStage::Failed).error.unwrap();
+    assert_eq!(error(half), "YouTube is not part of this version");
+    assert!(error(whole).contains("Look at your channel"));
+    assert_eq!(app.count("youtube"), 0);
+    let toasts = format!("{:?}", app.toasts());
+    assert!(!toasts.contains("Sign in to YouTube"), "{toasts}");
+}
+
+#[test]
+fn an_answer_after_disconnecting_changes_nothing() {
+    let app = app();
+    let config = crate::commands::share::config_of(&app.state).unwrap();
+    save_config(&app.state.paths, &config).unwrap();
+    start(&app);
+    for (name, refused) in [("a.mp4", false), ("b.mp4", true)] {
+        let (asked, answer) = (Arc::new(AtomicBool::new(false)), mpsc::channel::<()>());
+        let told = Arc::clone(&asked);
+        app.next_video(move |_, _, ctl| {
+            (ctl.progress)(1000, 1000);
+            told.store(true, Ordering::SeqCst);
+            answer.1.recv().unwrap();
+            if refused {
+                Err(UploadError::Permanent(Problem::SignInAgain))
+            } else {
+                Ok(video("late"))
+            }
+        });
+        app.ask_video(name);
+        wait_until("the answer is awaited", || asked.load(Ordering::SeqCst));
+        assert_eq!(app.queue().cancel_youtube(), 1);
+        answer.0.send(()).unwrap();
+        wait_until("the upload ends", || app.queue().idle());
+    }
+    let kept = load_config(&app.state.paths).unwrap().share.youtube_channel;
+    assert_eq!(kept, None);
+    assert!(app.youtube_ready.load(Ordering::SeqCst), "signed in since");
+}
+
+#[test]
 fn youtube_follows_the_speed_limit_of_the_game() {
     let app = app();
     start(&app);
@@ -463,9 +597,14 @@ fn disconnecting_cancels_the_open_videos() {
     let other = app.ask("c.mp4", Some("fireshare"), true);
     wait_until("the other waits", || app.share(other).next_try_ms.is_some());
     assert_eq!(app.queue().cancel_youtube(), 2);
-    for id in [uploading, linking] {
-        let share = wait_stage(&app, id, ShareStage::Cancelled);
+    // One that YouTube may have whole says so.
+    for (id, stage) in [
+        (uploading, ShareStage::Cancelled),
+        (linking, ShareStage::Failed),
+    ] {
+        let share = wait_stage(&app, id, stage);
         assert_eq!(share.chunk_key, None);
+        assert_eq!(share.error.is_some(), stage == ShareStage::Failed);
         assert!(!app.cache(id).exists());
     }
     assert_eq!(app.share(other).stage, ShareStage::Uploading);

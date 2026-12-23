@@ -366,6 +366,9 @@ pub struct Resume {
     pub session: Option<String>,
     /// How many bytes Google said it has.
     pub confirmed: u64,
+    /// Every byte was sent and the answer never came: Google may have the
+    /// video. It is then never sent to another session.
+    pub whole: bool,
 }
 
 impl fmt::Debug for Resume {
@@ -373,6 +376,7 @@ impl fmt::Debug for Resume {
         f.debug_struct("Resume")
             .field("session", &self.session.as_ref().map(|_| "***"))
             .field("confirmed", &self.confirmed)
+            .field("whole", &self.whole)
             .finish()
     }
 }
@@ -420,7 +424,9 @@ enum Has {
 /// `resume` is where an earlier try stopped, kept up to date (`on_change` is
 /// told each time): with a session, Google is first asked what it has. A
 /// video it has whole is given back and nothing is sent; else the rest goes,
-/// in one request. A session Google forgot is replaced, once.
+/// in one request. A session Google forgot is replaced, once; but not when
+/// every byte was sent ([`Resume::whole`]): the video may be there, which
+/// ends in [`Problem::NoLink`].
 ///
 /// An access refused is renewed once.
 #[allow(clippy::too_many_arguments)]
@@ -455,7 +461,7 @@ pub fn upload(
                 let session = sender.open(endpoints, file, total, meta)?;
                 *resume = Resume {
                     session: Some(session.clone()),
-                    confirmed: 0,
+                    ..Resume::default()
                 };
                 on_change(resume);
                 (session, Has::Part(0))
@@ -463,6 +469,7 @@ pub fn upload(
         };
         let has = match has {
             Has::Part(from) if from < total => {
+                resume.whole = false;
                 if resume.confirmed != from {
                     resume.confirmed = from;
                     on_change(resume);
@@ -484,6 +491,12 @@ pub fn upload(
                     problem: Problem::Unavailable(http_status(308, "")),
                     retry_after: None,
                 });
+            }
+            Has::Gone if resume.whole => {
+                return Err(UploadError::Permanent(Problem::NoLink {
+                    uploader: "YouTube".into(),
+                    status: http_status(404, ""),
+                }));
             }
             Has::Gone => {
                 *resume = Resume::default();

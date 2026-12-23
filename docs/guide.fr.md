@@ -832,7 +832,8 @@ ont pas pour l'instant, et n'en montrent rien. Ce qui est gardé et envoyé : `P
   automatique. Pendant un jeu, le débit est celui du profil de ce jeu.
 - Après une coupure ou un redémarrage, l'envoi reprend là où YouTube en était, jamais deux fois. Déconnecté entre-temps,
   la vidéo attend (« Reconnectez-vous ») et repart une fois la connexion revenue. Quand YouTube a tout le fichier, le
-  partage ne s'annule plus : supprimer la vidéo sur YouTube.
+  partage ne s'annule plus : supprimer la vidéo sur YouTube. Si YouTube ne confirme jamais une vidéo, Captuwured ne la
+  renvoie pas de lui-même : il dit de regarder d'abord la chaîne.
 - YouTube refuse une vidéo de plus de 15 minutes sur une chaîne dont le numéro de téléphone n'est pas validé.
 
 ### Uploaders ShareX (`.sxcu`) et catbox.moe

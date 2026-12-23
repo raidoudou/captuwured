@@ -820,7 +820,8 @@ nothing of it. What is kept and sent: `PRIVACY.md`.
   runs, the upload rate is the one of the game's profile.
 - After a cut or a restart, the upload goes on from where YouTube had it, never twice. Signed out meanwhile, the video
   waits ("Waiting for your sign-in") and goes on once you are connected again. Once YouTube has the whole file, the
-  share can no longer be canceled: delete the video on YouTube.
+  share can no longer be canceled: delete the video on YouTube. When YouTube never confirms a video, Captuwured does not
+  send it again by itself: it tells you to look at your channel first.
 - YouTube refuses a video over 15 minutes on a channel whose phone number is not verified.
 
 ### ShareX uploaders (`.sxcu`) and catbox.moe

@@ -429,6 +429,7 @@ fn a_lost_answer_sends_nothing_again() {
     let mut resume = Resume {
         session: Some(format!("{}/session?upload_id=one", server.url())),
         confirmed: 262_144,
+        whole: true,
     };
     let sent = send(&server, &Accesses::new(&["access-1"]), &path, &mut resume);
     assert_eq!(sent.result.unwrap(), whole());
@@ -445,12 +446,50 @@ fn everything_kept_without_an_answer_is_asked_later() {
     let server = Server::start(vec![Reply::new(308).header("Range", "bytes=0-699999")]);
     let mut resume = Resume {
         session: Some(format!("{}/session?upload_id=one", server.url())),
-        confirmed: 0,
+        ..Resume::default()
     };
     let sent = send(&server, &Accesses::new(&["access-1"]), &path, &mut resume);
     assert!(sent.result.unwrap_err().is_transient());
     assert_eq!(server.requests().len(), 1);
     assert!(resume.session.is_some());
+}
+
+#[test]
+fn a_video_sent_whole_never_goes_to_another_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, bytes) = film(&dir);
+    let server = Server::start(vec![
+        Reply::new(404),
+        // Google says that it has nothing of it after all: sent, and gone.
+        Reply::new(308),
+        Reply::new(404),
+        session("two"),
+        sent_whole(),
+    ]);
+    let access = Accesses::new(&["access-1"]);
+    let whole_once = || Resume {
+        session: Some(format!("{}/session?upload_id=one", server.url())),
+        confirmed: 262_144,
+        whole: true,
+    };
+    let mut resume = whole_once();
+    let sent = send(&server, &access, &path, &mut resume);
+    assert!(
+        matches!(
+            sent.result,
+            Err(UploadError::Permanent(Problem::NoLink { .. }))
+        ),
+        "{:?}",
+        sent.result
+    );
+    assert!(sent.progress.is_empty());
+    assert_eq!(server.requests().len(), 1);
+
+    let mut resume = whole_once();
+    let sent = send(&server, &access, &path, &mut resume);
+    assert_eq!(sent.result.unwrap(), whole());
+    assert_eq!(server.requests().len(), 5);
+    assert!(server.requests()[4].body == bytes);
 }
 
 #[test]
@@ -470,6 +509,7 @@ fn a_session_that_is_gone_starts_a_new_one_once() {
     let gone = || Resume {
         session: Some(format!("{}/session?upload_id=one", server.url())),
         confirmed: 262_144,
+        whole: false,
     };
     let mut resume = gone();
     let sent = send(&server, &access, &path, &mut resume);

@@ -35,6 +35,8 @@ made for kids, and the category "Gaming".
 | The last visibility chosen, unless it was "Public" | the same file |
 | The title, the description, the choices and the link of each video sent | the list of shares, `%APPDATA%\Captuwured\library.db` |
 | A copy of the clip made for the upload | `%LOCALAPPDATA%\Captuwured\shares\`, until it is sent |
+| The address Google gives for one upload | `%APPDATA%\Captuwured\library.db`, until the upload ends |
+| The names of the files sent, and what Google answers when it refuses one | the log, `%LOCALAPPDATA%\Captuwured\logs\`, 7 days |
 
 None of it is given or sold to anyone, or used for anything else than sending your videos.
 
@@ -42,7 +44,8 @@ None of it is given or sold to anyone, or used for anything else than sending yo
 
 - "Disconnect" in Settings > Sharing gives the access back to Google, and deletes it and the name of the channel from
   your PC. The videos not sent yet are canceled.
-- "Clear history" in the Shares panel deletes the titles, the descriptions and the links.
+- "Clear history" in the Shares panel deletes the titles, the descriptions and the choices. The link of a clip stays with
+  the clip in your library, for "Copy link", until you delete the clip.
 - You can also remove the access from Google's side, at
   [myaccount.google.com/connections](https://myaccount.google.com/connections).
 - The videos already on your channel are yours: delete them on YouTube.

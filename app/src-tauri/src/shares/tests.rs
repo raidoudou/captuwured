@@ -254,6 +254,8 @@ struct TestEnv {
     clock: AtomicI64,
     /// The YouTube account is signed in.
     youtube_ready: AtomicBool,
+    /// The app is built without YouTube.
+    youtube_absent: AtomicBool,
 }
 
 /// The access of a test: there while the account is.
@@ -342,6 +344,10 @@ impl ShareEnv for TestEnv {
 
     fn youtube(&self) -> Box<dyn Access + '_> {
         Box::new(FakeAccess(&self.youtube_ready))
+    }
+
+    fn youtube_absent(&self) -> bool {
+        self.youtube_absent.load(Ordering::SeqCst)
     }
 
     fn youtube_ready(&self) -> bool {
@@ -461,6 +467,7 @@ fn app_in(dir: &Path) -> Arc<TestEnv> {
         hold_copies,
         clock: AtomicI64::new(1_000_000),
         youtube_ready: AtomicBool::new(true),
+        youtube_absent: AtomicBool::new(false),
     })
 }
 

@@ -1482,7 +1482,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   youtube_cancel: (): YoutubeStatus => setYoutube({ phase: 'signed_out' }),
   youtube_disconnect: (): YoutubeStatus => {
     for (const share of shares) {
-      if (share.destination === 'youtube' && share.can_cancel) {
+      if (share.destination === 'youtube' && OPEN_STAGES.includes(share.stage)) {
         updateShare(share, { stage: 'cancelled', progress: 0, waits_for_account: false })
       }
     }
@@ -1959,8 +1959,11 @@ function setYoutube(change: Partial<YoutubeStatus>): YoutubeStatus {
 
 function updateShare(share: ShareItem, change: Partial<ShareItem>): void {
   Object.assign(share, change, { updated_ms: Date.now() })
-  // As the app: a video YouTube has whole can't be cancelled.
-  share.can_cancel = OPEN_STAGES.includes(share.stage) && !(share.destination === 'youtube' && share.stage === 'linking')
+  // As the app: a video YouTube has whole can't be cancelled, unless it waits
+  // for the account.
+  share.can_cancel =
+    OPEN_STAGES.includes(share.stage) &&
+    (share.waits_for_account || !(share.destination === 'youtube' && share.stage === 'linking'))
   emit('share-changed', share)
 }
 

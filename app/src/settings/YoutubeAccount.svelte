@@ -115,6 +115,12 @@
       <button id="youtube" class="btn" disabled={busy} aria-describedby="youtube-d youtube-e" onclick={() => void act(youtubeConnect)}
         >{t('youtube.connect.button')}</button
       >
+      {#if status.phase === 'sign_in_again'}
+        <!-- ui-craft-detect-ignore-rule: dark-pattern/destructive-no-confirm (asks first when a video would be lost) -->
+        <button class="btn" disabled={busy} aria-describedby="youtube-d youtube-e" onclick={() => void disconnect()}
+          >{t('youtube.account.disconnect')}</button
+        >
+      {/if}
     {/if}
     {#snippet below()}
       <p class="links" data-part="youtube-links">
