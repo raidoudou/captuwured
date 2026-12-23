@@ -13,7 +13,11 @@
 
 param(
     [string]$Key = 'C:\Users\raid\captuwured-keys\updater.key',
-    [string]$Repo = 'raidoudou/captuwured'
+    [string]$Repo = 'raidoudou/captuwured',
+    # Builds the key of YouTube in (CAPTUWURED_YOUTUBE_CLIENT). Only once
+    # Google has verified the app: before that, it refuses everybody but the
+    # test users.
+    [switch]$YouTube
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +31,12 @@ if (-not (Test-Path $Key)) { throw "Update key not found: $Key" }
 & (Join-Path $PSScriptRoot 'setup-ffmpeg.ps1')
 if ($LASTEXITCODE) { throw "setup-ffmpeg.ps1 failed ($LASTEXITCODE)" }
 . (Join-Path $PSScriptRoot 'dev-env.ps1')
+
+if (-not $YouTube) {
+    Remove-Item Env:CAPTUWURED_YOUTUBE_CLIENT -ErrorAction SilentlyContinue
+} elseif (-not $env:CAPTUWURED_YOUTUBE_CLIENT) {
+    throw '-YouTube needs CAPTUWURED_YOUTUBE_CLIENT, the path of the key given by Google'
+}
 
 $secure = Read-Host "Password of the update key" -AsSecureString
 $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $Key -Raw

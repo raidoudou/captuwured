@@ -49,6 +49,7 @@ use crate::host::EngineHost;
 use crate::plays::{PlayRecorder, Teller};
 use crate::remote::Remote;
 use crate::shares::ShareQueue;
+use crate::youtube::Connection;
 
 /// Name of the event that carries a [`LibraryChange`].
 pub const LIBRARY_CHANGED: &str = "library-changed";
@@ -105,6 +106,8 @@ pub struct AppState {
     /// The link of the other devices: see [`crate::remote`]. Its locks are
     /// taken last, for a few statements.
     pub remote: Remote,
+    /// The YouTube account: see [`crate::youtube`], its locks too.
+    pub youtube: Connection,
     /// The page the window is to show, for a page not listening yet (see
     /// [crate::windows::navigate]); forgotten when the window closes.
     pub pending_page: Mutex<Option<crate::windows::Page>>,
@@ -292,6 +295,7 @@ impl AppState {
             teller: Teller::default(),
             remote: Remote::default(),
             pending_page: Mutex::default(),
+            youtube: Connection::absent(),
             addons: AddonStore::new(dir.join("config").join(crate::addons::ADDONS_DIR)),
             addons_cache: dir.join("addons-cache"),
         }
@@ -326,6 +330,7 @@ mod tests {
             teller: Teller::default(),
             remote: Remote::default(),
             pending_page: Mutex::default(),
+            youtube: Connection::absent(),
             addons: AddonStore::new(PathBuf::from("unused-addons")),
             addons_cache: PathBuf::from("unused-addons-cache"),
         }

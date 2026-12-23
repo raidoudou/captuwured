@@ -1291,6 +1291,14 @@
   "error.upload.too_many_chunks_detail": "{chunks} morceaux, {max} au plus",
   "error.upload.unavailable": "Le serveur est indisponible pour le moment ({detail})",
   "error.upload.unreachable": "Serveur injoignable ({reason})",
+  "error.youtube.absent": "YouTube ne fait pas partie de cette version",
+  "error.youtube.box": "La case qui autorise l’envoi n’était pas cochée sur la page de Google. Reconnectez-vous et cochez-la.",
+  "error.youtube.browser": "Le navigateur n’a pas pu s’ouvrir",
+  "error.youtube.no_answer": "Google n’a pas répondu. Réessayez.",
+  "error.youtube.not_connected": "YouTube n’est pas connecté",
+  "error.youtube.not_given": "Google n’a pas donné l’accès",
+  "error.youtube.not_revoked": "Captuwured a oublié l’accès, mais n’a pas pu prévenir Google. Retirez-le sur myaccount.google.com/connections.",
+  "error.youtube.not_started": "La connexion n’a pas pu commencer",
   "error.youtube.app_quota": "Captuwured a envoyé toutes ses vidéos du jour. Réessayez demain.",
   "error.youtube.channel_limit": "YouTube n’accepte plus de vidéos de cette chaîne aujourd’hui",
   "error.youtube.no_channel": "Ce compte n’a pas de chaîne YouTube",
@@ -1439,5 +1447,9 @@
   "onboarding.ready.engine_error": "Captuwured ne peut pas encore enregistrer : {error}",
   "settings.general.welcome.title": "Visite d'accueil",
   "settings.general.welcome.description": "Revoir les écrans du premier lancement.",
-  "settings.general.welcome.button": "Revoir"
+  "settings.general.welcome.button": "Revoir",
+  "youtube.page.close": "Vous pouvez fermer cet onglet et revenir à Captuwured.",
+  "youtube.page.connected": "YouTube est connecté",
+  "youtube.page.not_connected": "YouTube n’est pas connecté",
+  "youtube.page.see_app": "Captuwured vous dit pourquoi. Vous pouvez fermer cet onglet."
 }

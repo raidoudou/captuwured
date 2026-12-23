@@ -1291,6 +1291,14 @@
   "error.upload.too_many_chunks_detail": "{chunks} chunks, {max} at most",
   "error.upload.unavailable": "The server is unavailable for now ({detail})",
   "error.upload.unreachable": "Server unreachable ({reason})",
+  "error.youtube.absent": "YouTube is not part of this version",
+  "error.youtube.box": "The box that allows uploads was not ticked on Google’s page. Connect again and tick it.",
+  "error.youtube.browser": "The browser couldn't be opened",
+  "error.youtube.no_answer": "No answer came from Google. Try again.",
+  "error.youtube.not_connected": "YouTube is not connected",
+  "error.youtube.not_given": "Google did not give the access",
+  "error.youtube.not_revoked": "Captuwured forgot the access, but Google could not be told. Remove it at myaccount.google.com/connections.",
+  "error.youtube.not_started": "The sign-in couldn't start",
   "error.youtube.app_quota": "Captuwured has sent all its videos for today. Try again tomorrow.",
   "error.youtube.channel_limit": "YouTube accepts no more videos from this channel today",
   "error.youtube.no_channel": "This account has no YouTube channel",
@@ -1439,5 +1447,9 @@
   "onboarding.ready.engine_error": "Captuwured can't record yet: {error}",
   "settings.general.welcome.title": "Welcome tour",
   "settings.general.welcome.description": "See the screens of the first launch again.",
-  "settings.general.welcome.button": "Show again"
+  "settings.general.welcome.button": "Show again",
+  "youtube.page.close": "You can close this tab and go back to Captuwured.",
+  "youtube.page.connected": "YouTube is connected",
+  "youtube.page.not_connected": "YouTube is not connected",
+  "youtube.page.see_app": "Captuwured says why. You can close this tab."
 }

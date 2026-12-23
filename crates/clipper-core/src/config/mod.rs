@@ -99,6 +99,19 @@ pub struct ShareConfig {
     pub upload_limit_mbps: f32,
     /// The `.sxcu` uploaders whose "public file" warning was accepted.
     pub public_ok: Vec<String>,
+    /// The name of the YouTube channel connected, once a video was sent.
+    pub youtube_channel: Option<String>,
+    /// Who could see the last video sent to YouTube; `None`: unlisted.
+    pub youtube_visibility: Option<KeptVisibility>,
+}
+
+/// A visibility on YouTube that is proposed again. Public is not one:
+/// publishing is always a choice of the moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeptVisibility {
+    Unlisted,
+    Private,
 }
 
 /// Discord's free file size limit, in MiB: "The default limit is 20 MiB for
@@ -114,6 +127,8 @@ impl Default for ShareConfig {
             discord_limit_mib: DISCORD_FREE_LIMIT_MIB,
             upload_limit_mbps: 5.0,
             public_ok: Vec::new(),
+            youtube_channel: None,
+            youtube_visibility: None,
         }
     }
 }
@@ -1437,6 +1452,9 @@ mod tests {
         assert_eq!(share.discord_limit_mib, 20);
         assert_eq!(share.upload_limit_mbps, 5.0);
         assert!(share.public_ok.is_empty());
+        assert_eq!((share.youtube_channel, share.youtube_visibility), (None, None));
+        // Never kept: publishing is a choice of the moment.
+        assert!(config_error("[share]\nyoutube_visibility = \"public\"\n").contains("public"));
         // A whole number of Mo/s reads as well.
         write_config(&paths, "[share]\nupload_limit_mbps = 3\n");
         assert_eq!(load_config(&paths).unwrap().share.upload_limit_mbps, 3.0);

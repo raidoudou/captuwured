@@ -24,6 +24,7 @@ pub mod settings;
 pub mod share;
 pub mod toast;
 pub mod update;
+pub mod youtube;
 
 #[cfg(test)]
 mod contract;
