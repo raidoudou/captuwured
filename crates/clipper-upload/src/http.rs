@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::collections::hash_map::RandomState;
 use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
-use std::io::{self, Cursor, Read};
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -19,6 +19,7 @@ use std::time::Duration;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use crate::throttle::{BLOCK, Pacer, Throttle};
+use crate::youtube::{form_encode, percent_encode};
 use crate::{HttpStatus, Problem, UploadError};
 
 /// Longest a connection may stay silent (no byte read, none written) before
@@ -184,7 +185,7 @@ impl Http {
         segments.push_back(Segment::bytes(text));
 
         let content_type = format!("multipart/form-data; boundary={boundary}");
-        self.stream(method, url, headers, &content_type, segments, ctl)
+        self.stream(method, url, headers, &content_type, 0, segments, ctl)
     }
 
     /// Sends the file at `path` as the body. `Content-Type` is the one in
@@ -202,7 +203,54 @@ impl Http {
             .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
             .map_or(mime_for(path), |(_, value)| value.as_str());
         let segments = VecDeque::from([Segment::file(path)?]);
-        self.stream(method, url, headers, content_type, segments, ctl)
+        self.stream(method, url, headers, content_type, 0, segments, ctl)
+    }
+
+    /// Sends the file at `path` from its byte `from` to its end as the body.
+    /// `ctl.progress` counts the bytes before `from` as sent.
+    pub fn part(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        path: &Path,
+        from: u64,
+        ctl: &mut Control,
+    ) -> Result<Response, UploadError> {
+        let segments = VecDeque::from([Segment::file_from(path, from)?]);
+        self.stream(method, url, headers, mime_for(path), from, segments, ctl)
+    }
+
+    /// A request whose body is announced, and empty.
+    pub fn empty(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Result<Response, UploadError> {
+        let own = [("content-length", "0".to_owned())];
+        self.run(method, url, headers, &own, Vec::<u8>::new())
+    }
+
+    /// Posts `fields` as a form. Outside 2xx, their values are masked in the
+    /// body of the response, as they are and as they were sent.
+    pub fn form(&self, url: &str, fields: &[(&str, &str)]) -> Result<Response, UploadError> {
+        let own = [(
+            "content-type",
+            "application/x-www-form-urlencoded".to_owned(),
+        )];
+        let mut response = self.run("POST", url, &[], &own, form_encode(fields).into_bytes())?;
+        if !(200..300).contains(&response.status) {
+            let secrets: Vec<(String, String)> = fields
+                .iter()
+                .flat_map(|(name, value)| {
+                    [(*value).to_owned(), percent_encode(value)]
+                        .map(|value| ((*name).to_owned(), value))
+                })
+                .collect();
+            response.body = redact(&response.body, &secrets);
+        }
+        Ok(response)
     }
 
     /// A request without a body.
@@ -222,21 +270,24 @@ impl Http {
         self.run(method, url, headers, &own, body.to_string().into_bytes())
     }
 
-    /// Sends a streamed body under the control of `ctl`.
+    /// Sends a streamed body under the control of `ctl`; `before`: the bytes
+    /// already sent by another request, for the progress.
+    #[allow(clippy::too_many_arguments)]
     fn stream(
         &self,
         method: &str,
         url: &str,
         headers: &[(String, String)],
         content_type: &str,
+        before: u64,
         segments: VecDeque<Segment>,
         ctl: &mut Control,
     ) -> Result<Response, UploadError> {
-        let total = segments.iter().map(Segment::left).sum();
+        let length: u64 = segments.iter().map(Segment::left).sum();
         let mut body = StreamBody {
             segments,
-            total,
-            sent: 0,
+            total: before + length,
+            sent: before,
             pacer: Pacer::new(),
             ctl,
             stop: None,
@@ -245,7 +296,7 @@ impl Http {
         // without chunked encoding.
         let own = [
             ("content-type", content_type.to_owned()),
-            ("content-length", total.to_string()),
+            ("content-length", length.to_string()),
         ];
         let result = self.run(
             method,
@@ -557,9 +608,15 @@ impl Segment {
 
     /// Opens `path`; its length now is the one announced to the server.
     fn file(path: &Path) -> Result<Segment, UploadError> {
+        Segment::file_from(path, 0)
+    }
+
+    /// The same, from the byte `from` of the file.
+    fn file_from(path: &Path, from: u64) -> Result<Segment, UploadError> {
         let open = || -> io::Result<Segment> {
-            let file = File::open(path)?;
-            let left = file.metadata()?.len();
+            let mut file = File::open(path)?;
+            let left = file.metadata()?.len().saturating_sub(from);
+            file.seek(SeekFrom::Start(from))?;
             Ok(Segment::File { file, left })
         };
         open().map_err(|e| unreadable(&with_path(e, path)))

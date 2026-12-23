@@ -10,6 +10,7 @@ use clipper_library::AssignKept;
 use clipper_upload::fireshare::PublicError;
 use clipper_upload::secrets::{SecretAction, SecretError};
 use clipper_upload::sxcu::SxcuError;
+use clipper_upload::youtube::YouTubeRefusal;
 use clipper_upload::{HttpStatus, Problem, UploadError};
 
 use crate::i18n::{tr, tr_count};
@@ -162,6 +163,20 @@ pub(crate) fn problem(problem: &Problem) -> (String, Option<String>) {
             tr("error.upload.no_link", &[("name", uploader)]),
             Some(http(status, Some(tr("error.upload.empty_response", &[])))),
         ),
+        Problem::SignInAgain => alone("error.youtube.sign_in_again"),
+        Problem::YouTube(refusal) => match refusal {
+            YouTubeRefusal::NoChannel => (
+                tr("error.youtube.no_channel", &[]),
+                Some(tr("error.youtube.no_channel_how", &[])),
+            ),
+            YouTubeRefusal::AppQuota => alone("error.youtube.app_quota"),
+            YouTubeRefusal::ChannelLimit => alone("error.youtube.channel_limit"),
+            YouTubeRefusal::Text => alone("error.youtube.text"),
+            YouTubeRefusal::Other(status) => (
+                tr("error.youtube.refused", &[]),
+                Some(http(status, None)),
+            ),
+        },
     }
 }
 
@@ -538,6 +553,32 @@ mod tests {
                 },
                 "zipline returned no link",
                 Some("HTTP 200: empty response"),
+            ),
+            (Problem::SignInAgain, "Sign in to YouTube again", None),
+            (
+                Problem::YouTube(YouTubeRefusal::NoChannel),
+                "This account has no YouTube channel",
+                Some("Create one at youtube.com/create_channel, then try again"),
+            ),
+            (
+                Problem::YouTube(YouTubeRefusal::AppQuota),
+                "Captuwured has sent all its videos for today. Try again tomorrow.",
+                None,
+            ),
+            (
+                Problem::YouTube(YouTubeRefusal::ChannelLimit),
+                "YouTube accepts no more videos from this channel today",
+                None,
+            ),
+            (
+                Problem::YouTube(YouTubeRefusal::Text),
+                "YouTube refused the title or the description",
+                None,
+            ),
+            (
+                Problem::YouTube(YouTubeRefusal::Other(status(403, "Forbidden."))),
+                "YouTube refused the video",
+                Some("HTTP 403: Forbidden."),
             ),
         ];
         for (p, title, detail) in cases {

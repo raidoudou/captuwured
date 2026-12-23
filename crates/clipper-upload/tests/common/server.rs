@@ -14,7 +14,8 @@ use std::time::Duration;
 /// Longest a connection may stay silent before the server gives up on it.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// One scripted reply.
+/// One scripted reply; `{server}` in the value of a header is the address of
+/// the server.
 #[derive(Debug, Clone)]
 pub struct Reply {
     pub status: u16,
@@ -202,7 +203,9 @@ fn read_request(stream: &mut TcpStream) -> Option<Recorded> {
 
 fn write_reply(stream: &mut TcpStream, reply: &Reply) -> std::io::Result<()> {
     let mut head = format!("HTTP/1.1 {} Scripted\r\n", reply.status);
+    let address = format!("http://{}", stream.local_addr()?);
     for (name, value) in &reply.headers {
+        let value = value.replace("{server}", &address);
         head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str(&format!(

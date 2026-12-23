@@ -20,7 +20,7 @@ clipper-library = { path = "../../crates/clipper-library" }
 # The uploads of the shares, and their secrets.
 clipper-upload = { path = "../../crates/clipper-upload" }
 # The tokens of the editing sessions (already a dependency of the tree).
-getrandom = "0.3"
+getrandom.workspace = true
 # A screenshot shared to Discord is decoded for the clipboard.
 png.workspace = true
 serde.workspace = true

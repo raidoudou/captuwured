@@ -1,7 +1,8 @@
 //! Captuwured uploads: everything the sharing of a clip needs that does
 //! not depend on Tauri: the HTTP transport ([`Http`]: streamed multipart and
 //! binary bodies, [`classify`]), the rate limit ([`Throttle`]) and the
-//! destinations built on them ([`fireshare`], ShareX uploaders in [`sxcu`]),
+//! destinations built on them ([`fireshare`], ShareX uploaders in [`sxcu`],
+//! [`youtube`]),
 //! plus where their secrets are kept ([`secrets`]: the Windows Credential
 //! Manager).
 //!
@@ -14,6 +15,7 @@ mod http;
 pub mod secrets;
 pub mod sxcu;
 mod throttle;
+pub mod youtube;
 
 use std::io;
 use std::time::Duration;
@@ -199,6 +201,13 @@ pub enum Problem {
         uploader: String,
         status: HttpStatus,
     },
+
+    // YouTube.
+    /// Google wants the user to sign in again.
+    #[error("Google asks to sign in again")]
+    SignInAgain,
+    #[error("YouTube refused the video ({0})")]
+    YouTube(youtube::YouTubeRefusal),
 }
 
 impl Problem {
@@ -237,6 +246,9 @@ impl Problem {
                 uploader: redact(&uploader, pairs),
                 status: status(s),
             },
+            Problem::YouTube(youtube::YouTubeRefusal::Other(s)) => {
+                Problem::YouTube(youtube::YouTubeRefusal::Other(status(s)))
+            }
             // Listed one by one (no `_`): a new variant that carries text
             // must be added above, or it would skip the masking.
             p @ (Problem::BadRequest
@@ -254,7 +266,14 @@ impl Problem {
             | Problem::TooManyChunks { .. }
             | Problem::NotReassembled
             | Problem::NotPublished { .. }
-            | Problem::NoSession(_)) => p,
+            | Problem::NoSession(_)
+            | Problem::SignInAgain
+            | Problem::YouTube(
+                youtube::YouTubeRefusal::NoChannel
+                | youtube::YouTubeRefusal::AppQuota
+                | youtube::YouTubeRefusal::ChannelLimit
+                | youtube::YouTubeRefusal::Text,
+            )) => p,
         }
     }
 }

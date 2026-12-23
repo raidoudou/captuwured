@@ -50,6 +50,8 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 # only), its SHA-256, the signature of the catalogue (verify in the app, sign in the CLI).
 zip = { version = "9", default-features = false, features = ["deflate"] }
 sha2 = "0.11"
+# Tokens nobody can guess (editing sessions, sign-in with Google).
+getrandom = "0.3"
 minisign-verify = "0.3"
 minisign = "0.11"
 # The `#[implement]` macro of windows names this crate.
