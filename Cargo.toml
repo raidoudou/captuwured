@@ -79,6 +79,10 @@ windows = { version = "0.101", features = [
     # App: the theme of the taskbar, for the colour of the icons.
     "Win32_System_Registry",
     "Win32_Security",
+    # App: the pipe of the remote control, for the user alone.
+    "Win32_Security_Authorization",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
     # Uploads: secrets kept in the Credential Manager.
     "Win32_Security_Credentials",
     "Win32_System_Console",

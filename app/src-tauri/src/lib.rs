@@ -20,6 +20,7 @@ pub mod logging;
 pub mod plays;
 pub mod protocol;
 pub mod recap;
+pub mod remote;
 pub mod shares;
 pub mod shortcuts;
 pub mod state;
