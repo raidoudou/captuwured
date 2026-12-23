@@ -76,10 +76,10 @@ From a client; `id` is echoed in the answer:
 | Request | Effect |
 | --- | --- |
 | `{"id":1,"do":"clip"}` | Saves a clip, as the hotkey does |
-| `{"id":2,"do":"screenshot"}` | The game followed, wherever the focus is; without one, the main monitor |
+| `{"id":2,"do":"screenshot"}` | The game followed, wherever the focus is; without one, or minimized, the main monitor |
 | `{"id":3,"do":"recording","on":true}` | Starts or stops; nothing if already so. Without a game, the main monitor |
 | `{"id":4,"do":"recent","count":12}` | The last captures, 24 at most |
-| `{"id":5,"do":"thumb","media":42}` | Its JPEG thumbnail, in base64 |
+| `{"id":5,"do":"thumb","media":42,"large":false}` | Its JPEG thumbnail, in base64; `large`: sharp enough to fill the Xeneon |
 | `{"id":6,"do":"open","media":42}` | Shows it in Captuwured, on the PC |
 
 An answer is `{"id":1,"ok":true,…}` or `{"id":1,"ok":false,"error":"…"}`, in
@@ -107,7 +107,8 @@ EdgeStart: `hub.ts` (pipe client), a view, an island. English and French.
 Requires hub 0.16 or newer. It follows that repository's `DESIGN.md`.
 
 - **`hub.ts`** connects, retries every 5 s (call), keeps the last status and
-  passes on ids only. Thumbnails are served at `/m/captuwured/thumb/<id>` and
+  passes on ids only. Thumbnails are served under a random token, new at each
+  start (the hub lets any web page read its routes, and ids can be guessed), and
   kept in memory, 48 at most.
 - **View:**
 
