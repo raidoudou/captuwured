@@ -65,6 +65,9 @@ describe('toForm / fromForm', () => {
     expect(form.checkUpdates).toBe(true)
     expect(form.theme).toBe('addon:theme-sauge:dark')
     expect(fromForm(form, config)).toEqual(config)
+    expect(form.remote).toBe(true)
+    form.remote = false
+    expect(fromForm(form, config).remote).toEqual({ enabled: false })
     form.checkUpdates = false
     // The day of the last check is the core's: kept.
     expect(fromForm(form, config).addons).toEqual({ check_updates: false, last_check: '2026-12-17' })

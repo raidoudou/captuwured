@@ -118,6 +118,8 @@ export interface SettingsForm {
   sessionNotify: boolean
   /// `[cleaning]`: what the assistant looks for.
   cleaning: CleaningRules
+  /// `[remote] enabled`: the other devices of this PC may ask for clips.
+  remote: boolean
   /// `[addons] check_updates`: the store read once a day at start.
   checkUpdates: boolean
   hotkeys: HotkeyConfig
@@ -154,6 +156,7 @@ export function toForm(config: Config, autostart = false): SettingsForm {
     playTime: config.sessions.play_time,
     sessionNotify: config.sessions.notify,
     cleaning: { ...config.cleaning },
+    remote: config.remote.enabled,
     checkUpdates: config.addons.check_updates,
     hotkeys: { ...config.hotkeys },
     auto_buffer: p.auto_buffer,
@@ -206,6 +209,7 @@ export function fromForm(form: SettingsForm, base: Config): Config {
     detection: { ...base.detection, exclude: [...form.exclude] },
     sessions: { ...base.sessions, play_time: form.playTime, notify: form.sessionNotify },
     cleaning: { ...form.cleaning },
+    remote: { ...base.remote, enabled: form.remote },
     ui: { ...base.ui, theme: form.theme, style: form.style, language: form.language },
     addons: { ...base.addons, check_updates: form.checkUpdates },
   }

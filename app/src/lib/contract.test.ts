@@ -380,8 +380,10 @@ describe('fixtures of the core', () => {
       ui: true,
       sessions: true,
       cleaning: true,
+      remote: true,
       addons: true,
     })
+    expect(fixtures.config.remote).toEqual({ enabled: true })
     expectKeys<CleaningRules>(fixtures.config.cleaning, { duplicates: true, poor: true, old_months: true, large_mb: true })
     expect(fixtures.config.addons).toEqual({ check_updates: true })
     expectKeys<ShareConfig>(fixtures.config.share, {

@@ -81,6 +81,11 @@ poor = true              # tiny, very short, or without a picture
 old_months = 12          # older than this, in months (0: age does not count)
 large_mb = 500           # this heavy or more, in MB (0: size does not count)
 
+# Other devices of this PC: the Captuwured Edge of a Xeneon saves clips and shows the
+# latest captures. Only the programs of the same Windows user reach the app.
+[remote]
+enabled = true
+
 # Add-ons (Add-ons in the app). The installed ones are in the add-ons folder
 # next to this file.
 [addons]

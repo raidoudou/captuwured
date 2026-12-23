@@ -77,6 +77,7 @@ pub struct Config {
     pub ui: UiConfig,
     pub sessions: SessionsConfig,
     pub cleaning: CleaningConfig,
+    pub remote: RemoteConfig,
     pub addons: AddonsConfig,
 }
 
@@ -472,6 +473,21 @@ impl Default for CleaningConfig {
     }
 }
 
+/// `[remote]`: the link of the other devices of this PC (the Captuwured
+/// Edge of a Xeneon).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RemoteConfig {
+    /// They may ask for clips and screenshots, and see the latest captures.
+    pub enabled: bool,
+}
+
+impl Default for RemoteConfig {
+    fn default() -> Self {
+        RemoteConfig { enabled: true }
+    }
+}
+
 /// `[addons]`: the store of add-ons.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -738,6 +754,7 @@ impl Default for Config {
             ui: UiConfig::default(),
             sessions: SessionsConfig::default(),
             cleaning: CleaningConfig::default(),
+            remote: RemoteConfig::default(),
             addons: AddonsConfig::default(),
         }
     }
@@ -808,6 +825,7 @@ struct ConfigFile {
     ui: UiConfig,
     sessions: SessionsConfig,
     cleaning: CleaningConfig,
+    remote: RemoteConfig,
     addons: AddonsConfig,
 }
 
@@ -824,6 +842,7 @@ impl Default for ConfigFile {
             ui,
             sessions,
             cleaning,
+            remote,
             addons,
         } = Config::default();
         ConfigFile {
@@ -837,6 +856,7 @@ impl Default for ConfigFile {
             ui,
             sessions,
             cleaning,
+            remote,
             addons,
         }
     }
@@ -863,6 +883,7 @@ impl From<ConfigFile> for Config {
             ui: file.ui,
             sessions: file.sessions,
             cleaning: file.cleaning,
+            remote: file.remote,
             addons: file.addons,
         }
     }
@@ -1038,6 +1059,20 @@ mod tests {
             load_config(&paths).unwrap().ui.theme,
             Theme::CaptuwuredLight
         );
+    }
+
+    #[test]
+    fn the_remote_is_on_until_turned_off() {
+        let (_temp, paths) = temp_paths();
+        // A file of an earlier version.
+        write_config(&paths, "[ui]\nonboarded = true\n");
+        let mut config = load_config(&paths).unwrap();
+        assert!(config.remote.enabled);
+        config.remote.enabled = false;
+        edit::save_config(&paths, &config).unwrap();
+        assert_eq!(load_config(&paths).unwrap(), config);
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(text.contains("[remote]\nenabled = false\n"), "{text}");
     }
 
     #[test]

@@ -13,7 +13,7 @@
   import Toggle from './Toggle.svelte'
 
   // General: language, library folder (and whether its files follow),
-  // start with Windows, sound, clipboard, the play time (kept or not, erased
+  // start with Windows, sound, clipboard, the other devices, the play time (kept or not, erased
   // at once) and the session shown after a game, the updates of the app (check
   // now, install) and the update check at start (app and add-ons).
   // The theme is in Appearance.
@@ -145,6 +145,14 @@
   description={t('settings.general.clipboard.description')}
 >
   <Toggle id="clipboard" bind:checked={form.clipboard} />
+</Row>
+
+<Row
+  id="remote" icon="puzzle"
+  title={t('settings.general.remote.title')}
+  description={t('settings.general.remote.description')}
+>
+  <Toggle id="remote" bind:checked={form.remote} />
 </Row>
 
 <Row

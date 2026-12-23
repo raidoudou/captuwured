@@ -455,6 +455,8 @@ export interface Config {
   /// its video has the sound of the clips.
   sessions: { play_time: boolean; notify: boolean; look: SessionLook; recap_sound: boolean }
   cleaning: CleaningRules
+  /// `[remote]`: the link of the other devices of this PC.
+  remote: { enabled: boolean }
   /// `[addons]`: `catalogue` (a local folder read instead of the store) and
   /// `last_check` (`YYYY-MM-DD`) only when set.
   addons: { check_updates: boolean; catalogue?: string; last_check?: string }
