@@ -77,7 +77,7 @@ plural and number rules for packs other than French.
 | Editor temporary files | `%LOCALAPPDATA%\Captuwured\editor\` (emptied when leaving the editor) |
 | Imported ShareX uploaders (without their secrets) | `%APPDATA%\Captuwured\uploaders\<name>.sxcu` |
 | Share copies (while uploading) | `%LOCALAPPDATA%\Captuwured\shares\<share id>\` |
-| Token, password and keys of the uploaders | Windows Credential Manager, `Captuwured/<key>` |
+| Token, password and keys of the uploaders, YouTube access | Windows Credential Manager, `Captuwured/<key>` |
 | App log (7 days) | `%LOCALAPPDATA%\Captuwured\logs\` |
 | Clips and screenshots | `%USERPROFILE%\Videos\Captuwured\<Game>\` (can be changed in Settings) |
 
@@ -171,6 +171,22 @@ its password means the installed apps can no longer be updated by themselves.
 `setup-ffmpeg.ps1` comes first: it checks that `third_party\ffmpeg\` is the pinned build (`PIN` file) and stops
 otherwise (`-Force` replaces it). The build also reports it with a cargo warning ("FFmpeg in …") when `PIN` is missing
 or matches no pinned build: ship no installer from it.
+
+### Build with YouTube
+
+Sending to YouTube needs a key of your own: in the Google Cloud console, a project with the "YouTube Data API v3", and
+an OAuth client of type "Desktop app", whose JSON file you download and keep outside the repository. Its path goes in
+`CAPTUWURED_YOUTUBE_CLIENT` before the build:
+
+```powershell
+$env:CAPTUWURED_YOUTUBE_CLIENT = 'C:\path\to\client.json'
+```
+
+A path that cannot be read stops the build. Without the variable, the app has no YouTube at all. `release.ps1` ignores
+it unless run with `-YouTube`: until Google has verified the app, only the test users named in the console can connect,
+and they have to sign in again every 7 days.
+
+### What the installer holds
 
 Result: `target\release\bundle\nsis\Captuwured_0.1.2_x64-setup.exe` (NSIS installer, English and French). On the first
 build, the Tauri CLI downloads NSIS and its plug-ins from Tauri's official repositories
@@ -786,6 +802,26 @@ whether the server accepts images.
   Fireshare"). If it still goes over, a second attempt runs at 85 % of the bitrate.
 - It stays next to the original, `<name> (Discord).mp4` (` (2)`… if the name is taken), and appears in the library. A
   screenshot is copied as an image (as JPEG only if the PNG is over the limit).
+
+### YouTube
+
+Only in a build made with a key of YouTube (see "Build with YouTube"): the public releases have none for now, and show
+nothing of it. What is kept and sent: `PRIVACY.md`.
+
+- **Connect:** Settings → Sharing → YouTube → "Connect…". Google's page opens in your browser: leave the box that
+  allows uploads ticked. Captuwured gets the permission to send videos and nothing else. The access is kept in
+  Credential Manager (`Captuwured/youtube/refresh_token`). "Disconnect" gives it back to Google and deletes it.
+- **Send:** "Share to…" → "YouTube…", for one clip at a time. The dialog asks for the title, the description, who can
+  see the video (public, unlisted or private) and its sound: "Game, voice and microphone" or "Game only"; a clip that
+  only has the Mix offers "All the sound of the PC". The last visibility comes back, but never "Public".
+- **Quality:** the video leaves at its own size and quality, without re-encoding; only its sound is put together in one
+  track. An export of the editor leaves as it is.
+- A video never leaves on its own: YouTube is neither a default destination nor one for automatic sharing. While a game
+  runs, the upload rate is the one of the game's profile.
+- After a cut or a restart, the upload goes on from where YouTube had it, never twice. Signed out meanwhile, the video
+  waits ("Waiting for your sign-in") and goes on once you are connected again. Once YouTube has the whole file, the
+  share can no longer be canceled: delete the video on YouTube.
+- YouTube refuses a video over 15 minutes on a channel whose phone number is not verified.
 
 ### ShareX uploaders (`.sxcu`) and catbox.moe
 

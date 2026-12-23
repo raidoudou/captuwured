@@ -77,7 +77,7 @@ autres que le français.
 | Fichiers temporaires de l'éditeur | `%LOCALAPPDATA%\Captuwured\editor\` (vidés quand on quitte l'éditeur) |
 | Uploaders ShareX importés (sans leurs secrets) | `%APPDATA%\Captuwured\uploaders\<nom>.sxcu` |
 | Copies de partage (le temps de l'envoi) | `%LOCALAPPDATA%\Captuwured\shares\<id du partage>\` |
-| Jeton, mot de passe et clés des uploaders | Gestionnaire d'identification Windows, `Captuwured/<clé>` |
+| Jeton, mot de passe et clés des uploaders, accès YouTube | Gestionnaire d'identification Windows, `Captuwured/<clé>` |
 | Journal de l'app (7 jours) | `%LOCALAPPDATA%\Captuwured\logs\` |
 | Clips et screenshots | `%USERPROFILE%\Videos\Captuwured\<Jeu>\` (modifiable dans les réglages) |
 
@@ -163,6 +163,22 @@ Perdre la clé ou son mot de passe, c'est ne plus pouvoir mettre à jour les app
 `setup-ffmpeg.ps1` vient d'abord : il vérifie que `third_party\ffmpeg\` est bien le build épinglé (fichier `PIN`) et
 s'arrête sinon (`-Force` le remplace). La compilation le signale aussi par un avertissement cargo (« FFmpeg in … »)
 quand `PIN` manque ou ne correspond à aucun build épinglé : n'en livrer aucun installeur.
+
+### Compiler avec YouTube
+
+L'envoi vers YouTube demande une clé à soi : dans la console Google Cloud, un projet avec « YouTube Data API v3 » et un
+client OAuth de type « Application de bureau », dont on télécharge le fichier JSON, gardé hors du dépôt. Son chemin va
+dans `CAPTUWURED_YOUTUBE_CLIENT` avant la compilation :
+
+```powershell
+$env:CAPTUWURED_YOUTUBE_CLIENT = 'C:\chemin\vers\client.json'
+```
+
+Un chemin illisible arrête la compilation. Sans la variable, l'app n'a rien de YouTube. `release.ps1` l'ignore, sauf
+avec `-YouTube` : tant que Google n'a pas validé l'app, seuls les testeurs nommés dans la console peuvent se connecter,
+et ils doivent se reconnecter tous les 7 jours.
+
+### Ce que contient l'installeur
 
 Résultat : `target\release\bundle\nsis\Captuwured_0.1.2_x64-setup.exe` (installeur NSIS, anglais et français).
 Au premier build, le CLI Tauri télécharge NSIS et ses greffons depuis les dépôts officiels de Tauri
@@ -797,6 +813,27 @@ fichier : la coller avec `Ctrl+V` dans un salon ou un message privé. Rien n'est
   partagez vers Fireshare »). Si elle dépasse quand même, un second essai part à 85 % du débit.
 - Elle reste à côté de l'original, `<nom> (Discord).mp4` (` (2)`… si le nom est pris), et apparaît dans la
   bibliothèque. Un screenshot est copié comme image (en JPEG seulement si le PNG dépasse la limite).
+
+### YouTube
+
+Seulement dans une version compilée avec une clé YouTube (voir « Compiler avec YouTube ») : les versions publiques n'en
+ont pas pour l'instant, et n'en montrent rien. Ce qui est gardé et envoyé : `PRIVACY.md` (en anglais).
+
+- **Connecter :** Réglages → Partage → YouTube → « Connecter… ». La page de Google s'ouvre dans votre navigateur :
+  laisser cochée la case qui autorise l'envoi. Captuwured reçoit le droit d'envoyer des vidéos, rien d'autre. L'accès
+  est gardé dans le Gestionnaire d'identification (`Captuwured/youtube/refresh_token`). « Déconnecter » le rend à
+  Google et l'efface.
+- **Envoyer :** « Partager vers… » → « YouTube… », un clip à la fois. La fenêtre demande le titre, la description, qui
+  peut voir la vidéo (publique, non répertoriée ou privée) et son son : « Jeu, voix et micro » ou « Jeu seul » ; un clip
+  qui n'a que le Mix propose « Tout le son du PC ». La dernière visibilité revient, mais jamais « Publique ».
+- **Qualité :** la vidéo part à sa taille et à sa qualité, sans réencodage ; seul son son est réuni en une piste. Un
+  export de l'éditeur part tel quel.
+- Une vidéo ne part jamais toute seule : YouTube n'est ni une destination par défaut, ni une destination de l'envoi
+  automatique. Pendant un jeu, le débit est celui du profil de ce jeu.
+- Après une coupure ou un redémarrage, l'envoi reprend là où YouTube en était, jamais deux fois. Déconnecté entre-temps,
+  la vidéo attend (« Reconnectez-vous ») et repart une fois la connexion revenue. Quand YouTube a tout le fichier, le
+  partage ne s'annule plus : supprimer la vidéo sur YouTube.
+- YouTube refuse une vidéo de plus de 15 minutes sur une chaîne dont le numéro de téléphone n'est pas validé.
 
 ### Uploaders ShareX (`.sxcu`) et catbox.moe
 
