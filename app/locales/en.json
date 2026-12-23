@@ -1384,6 +1384,7 @@
   "toast.no_buffer": "No buffer running",
   "toast.session_title": "Your session",
   "toast.screenshot_busy": "A screenshot is already being taken",
+  "toast.game_not_ready": "The game is minimized: recording starts when it is back",
   "toast.screenshot_copied": "{file} · copied to the clipboard",
   "toast.screenshot_saved": "Screenshot saved",
   "toast.share_done": "Share done: {url}",

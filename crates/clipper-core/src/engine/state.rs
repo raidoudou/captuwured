@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crate::game::{DetectedGame, GameEvent};
 use crate::recorder::TARGET_CLOSED;
 
-use super::{EngineEvent, StopReason};
+use super::{EngineEvent, GAME_NOT_READY, StopReason};
 
 /// How long the buffer of a stopped recorder stays saveable (crash clip).
 pub(crate) const LAST_BUFFER_KEPT: Duration = Duration::from_secs(60);
@@ -206,6 +206,8 @@ pub(crate) struct SessionState {
     retry_at: Option<Instant>,
     /// A failed start was already reported since the last success.
     start_warned: bool,
+    /// Another device asked for the buffer and waits for the outcome.
+    asked: bool,
     /// The game window closed at this time and the process has not ended
     /// yet: a normal exit if it ends within [`EXIT_GRACE`], else a
     /// failure (`BufferStopped` waits until then).
@@ -227,6 +229,7 @@ impl SessionState {
             gave_up: false,
             retry_at: None,
             start_warned: false,
+            asked: false,
             closed_at: None,
         }
     }
@@ -280,14 +283,20 @@ impl SessionState {
             },
             Input::Toggle => self.toggle(false, &mut actions),
             Input::SetBuffer(on) => {
+                self.asked = on && !matches!(self.recording, Recording::Running(_));
                 if on != self.is_on() {
                     self.toggle(true, &mut actions);
+                } else if on && self.retry_at.is_some() {
+                    // Waiting for the game: tried now, for an answer.
+                    self.retry_at = Some(now);
+                    self.tick(now, &mut actions);
                 }
             }
             Input::RecorderStarted => {
                 if let Recording::Starting(target) = &self.recording {
                     self.recording = Recording::Running(target.clone());
                     self.start_warned = false;
+                    self.asked = false;
                 }
             }
             Input::RecorderStartFailed { message, retry } => {
@@ -440,6 +449,7 @@ impl SessionState {
         else {
             return;
         };
+        let asked = std::mem::take(&mut self.asked);
         match target {
             RecordTarget::Game(_) if retry && self.game.is_some() && self.wanted => {
                 // Minimized, no size yet: tried again while the game lives.
@@ -450,6 +460,9 @@ impl SessionState {
                         "cannot record the game yet ({message}); trying again every {} s",
                         START_RETRY.as_secs()
                     ))));
+                }
+                if asked {
+                    actions.push(Action::Emit(EngineEvent::Warning(GAME_NOT_READY.into())));
                 }
             }
             // Not tried again until the game shows a new window
@@ -1340,10 +1353,38 @@ mod tests {
             },
             t0,
         );
-        // It is on as far as the user knows: nothing to start.
-        assert_eq!(s.on(Input::SetBuffer(true), t0), vec![]);
         s.on(Input::SetBuffer(false), t0);
         assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(5))).is_empty());
+    }
+
+    #[test]
+    fn a_remote_start_that_has_to_wait_for_the_game_says_so_each_time() {
+        let t0 = Instant::now();
+        let not_ready = Action::Emit(EngineEvent::Warning(GAME_NOT_READY.into()));
+        let minimized = || Input::RecorderStartFailed {
+            message: "window minimized".into(),
+            retry: true,
+        };
+        let mut s = SessionState::new();
+        // On its own: nobody asked, nobody is told.
+        s.on(started(1, true), t0);
+        assert!(!s.on(minimized(), t0).contains(&not_ready));
+        for _ in 0..2 {
+            // Asked: tried at once, not at the next retry.
+            assert_eq!(
+                starts(&s.on(Input::SetBuffer(true), t0)),
+                vec![RecordTarget::Game(game(1, 100))]
+            );
+            assert!(s.on(minimized(), t0).contains(&not_ready));
+        }
+        // The retries after it are silent, until the game is back.
+        let later = t0 + Duration::from_secs(5);
+        assert_eq!(starts(&s.on(Input::Tick, later)).len(), 1);
+        assert!(!s.on(minimized(), later).contains(&not_ready));
+        let back = later + Duration::from_secs(5);
+        assert_eq!(starts(&s.on(Input::Tick, back)).len(), 1);
+        s.on(Input::RecorderStarted, back);
+        assert_eq!(s.clip_source(back), ClipSource::Active);
     }
 
     #[test]

@@ -75,6 +75,9 @@ pub const NO_BUFFER: &str = "no buffer running";
 /// The [`EngineEvent::Warning`] of a screenshot asked while another one is
 /// being taken.
 pub const SHOT_BUSY: &str = "screenshot already in progress";
+/// The [`EngineEvent::Warning`] of a buffer asked by another device while the
+/// game cannot be recorded (minimized): it starts once the game is back.
+pub const GAME_NOT_READY: &str = "the game cannot be recorded yet: the buffer starts when it is back";
 /// The [`EngineEvent::Warning`] of recording settings (buffer length,
 /// resolution, frame rate, bitrate, codec, tracks, microphone, voice) that
 /// changed while the buffer runs: it goes on as it was started.

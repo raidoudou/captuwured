@@ -1384,6 +1384,7 @@
   "toast.no_buffer": "Aucun buffer en cours",
   "toast.session_title": "Votre session",
   "toast.screenshot_busy": "Screenshot déjà en cours",
+  "toast.game_not_ready": "Le jeu est réduit : l’enregistrement démarrera à son retour",
   "toast.screenshot_copied": "{file} · copié dans le presse-papier",
   "toast.screenshot_saved": "Screenshot enregistré",
   "toast.share_done": "Partage terminé : {url}",

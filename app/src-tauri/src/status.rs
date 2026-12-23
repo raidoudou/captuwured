@@ -6,7 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use clipper_core::display::HDR_WARNING;
-use clipper_core::engine::{EngineEvent, HOTKEYS_BACK, NO_BUFFER, SETTINGS_PENDING, SHOT_BUSY};
+use clipper_core::engine::{
+    EngineEvent, GAME_NOT_READY, HOTKEYS_BACK, NO_BUFFER, SETTINGS_PENDING, SHOT_BUSY,
+};
 use clipper_core::hotkey::HOTKEY_ALONE;
 use clipper_core::settings::Codec;
 use serde::Serialize;
@@ -225,6 +227,7 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
             let body = match message.as_str() {
                 NO_BUFFER => tr("toast.no_buffer", &[]),
                 SHOT_BUSY => tr("toast.screenshot_busy", &[]),
+                GAME_NOT_READY => tr("toast.game_not_ready", &[]),
                 HDR_WARNING => tr("toast.hdr_unsupported", &[]),
                 // Ends the error toast "the hotkeys are no longer registered".
                 HOTKEYS_BACK => tr("toast.hotkeys_back", &[]),
@@ -255,7 +258,9 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
 pub fn refusal(event: &EngineEvent) -> Option<String> {
     let refused = match event {
         EngineEvent::Error(_) => true,
-        EngineEvent::Warning(message) => matches!(message.as_str(), NO_BUFFER | SHOT_BUSY),
+        EngineEvent::Warning(message) => {
+            matches!(message.as_str(), NO_BUFFER | SHOT_BUSY | GAME_NOT_READY)
+        }
         _ => false,
     };
     refused
@@ -365,6 +370,7 @@ mod tests {
         let warning = |message: &str| refusal(&EngineEvent::Warning(message.into()));
         assert_eq!(warning(NO_BUFFER), Some("No buffer running".into()));
         assert!(warning(SHOT_BUSY).is_some());
+        assert!(warning(GAME_NOT_READY).is_some());
         assert_eq!(
             refusal(&EngineEvent::Error("clip not saved: disk full".into())),
             Some("clip not saved: disk full".into())
