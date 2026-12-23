@@ -73,6 +73,8 @@ const CONFIG_KEYS: &[(Option<&str>, &[&str])] = &[
             "discord_limit_mib",
             "upload_limit_mbps",
             "public_ok",
+            "youtube_channel",
+            "youtube_visibility",
         ],
     ),
     (Some("ui"), &["theme", "style", "language", "onboarded"]),
@@ -393,7 +395,7 @@ mod tests {
         ProfileOverrides, Resolution, UploadWhen, add_game_profile, find_profile,
         load_game_profiles,
     };
-    use crate::config::{DEFAULT_CONFIG, ShareConfig, Theme, load_config};
+    use crate::config::{DEFAULT_CONFIG, KeptVisibility, ShareConfig, Theme, load_config};
     use crate::settings::Codec;
 
     fn temp_paths() -> (tempfile::TempDir, ConfigPaths) {
@@ -716,6 +718,8 @@ mod tests {
             discord_limit_mib: 50,
             upload_limit_mbps: 2.5,
             public_ok: vec!["catbox.moe".into()],
+            youtube_channel: Some("Ma chaîne".into()),
+            youtube_visibility: Some(KeptVisibility::Private),
         };
         config.ui.theme = Theme::SystemLight;
         config.ui.language = "fr".into();

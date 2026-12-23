@@ -1,5 +1,6 @@
 {
   "attempts": 2,
+  "can_cancel": true,
   "destination": "sxcu:catbox.moe",
   "destination_label": "catbox.moe",
   "error": "Serveur injoignable : nouvel essai dans 30 s",
@@ -13,5 +14,6 @@
   "stage": "uploading",
   "updated_ms": 1765570502000,
   "url": null,
+  "waits_for_account": false,
   "waits_for_game": false
 }

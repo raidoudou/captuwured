@@ -7,7 +7,9 @@
     "public_ok": [
       "catbox.moe"
     ],
-    "upload_limit_mbps": 5.0
+    "upload_limit_mbps": 5.0,
+    "youtube_channel": null,
+    "youtube_visibility": null
   },
   "fireshare_password_set": false,
   "fireshare_token_set": true,

@@ -58,7 +58,9 @@
       "fireshare_url": null,
       "fireshare_user": null,
       "public_ok": [],
-      "upload_limit_mbps": 5.0
+      "upload_limit_mbps": 5.0,
+      "youtube_channel": null,
+      "youtube_visibility": null
     },
     "ui": {
       "language": "system",

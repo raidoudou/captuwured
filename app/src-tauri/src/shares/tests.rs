@@ -22,6 +22,14 @@ use crate::commands::testing::{Recorder, indexed, write_png};
 use crate::exports::BufferWatch;
 use crate::state::AppState;
 
+mod youtube;
+
+/// What an upload of a video does ([`FakeTransport::youtube_upload`]).
+type VideoTry = Box<
+    dyn FnOnce(&mut Resume, &mut dyn FnMut(&Resume), &mut Control) -> Result<Video, UploadError>
+        + Send,
+>;
+
 const TOKEN: &str = "tok-SECRET-0123456789";
 const PASSWORD: &str = "pass-SECRET-9876543210";
 const SERVER: &str = "https://fire.example";
@@ -61,6 +69,11 @@ struct FakeTransport {
     secrets: Mutex<Vec<String>>,
     /// Where the uploaders put their files (default: `https://files.example`).
     sxcu_base: Mutex<Option<String>>,
+    /// What the next uploads of a video do (default: sent and taken).
+    videos: Mutex<VecDeque<VideoTry>>,
+    /// The session and the bytes confirmed each video was given.
+    sessions: Mutex<Vec<(Option<String>, u64)>>,
+    video_metas: Mutex<Vec<VideoMeta>>,
 }
 
 impl FakeTransport {
@@ -191,6 +204,32 @@ impl Transport for FakeTransport {
         self.note(format!("album {} {title}", files.join(" ")));
         Ok("https://catbox.moe/c/album1".into())
     }
+
+    fn youtube_upload(
+        &self,
+        _endpoints: &Endpoints,
+        access: &dyn Access,
+        file: &Path,
+        meta: &VideoMeta,
+        resume: &mut Resume,
+        on_change: &mut dyn FnMut(&Resume),
+        ctl: &mut Control,
+    ) -> Result<Video, UploadError> {
+        access.token()?;
+        self.note(format!("youtube {}", file_name(file)));
+        lock(&self.sessions).push((resume.session.clone(), resume.confirmed));
+        lock(&self.video_metas).push(meta.clone());
+        let does = lock(&self.videos).pop_front();
+        if let Some(does) = does {
+            return does(resume, on_change, ctl);
+        }
+        self.body(file, ctl)?;
+        Ok(Video {
+            id: "video-1".into(),
+            channel: Some("My channel".into()),
+            visibility: Some(meta.visibility),
+        })
+    }
 }
 
 /// The app as a share sees it.
@@ -213,6 +252,27 @@ struct TestEnv {
     /// Copies wait while set.
     hold_copies: Arc<AtomicBool>,
     clock: AtomicI64,
+    /// The YouTube account is signed in.
+    youtube_ready: AtomicBool,
+    /// The app is built without YouTube.
+    youtube_absent: AtomicBool,
+}
+
+/// The access of a test: there while the account is.
+struct FakeAccess<'a>(&'a AtomicBool);
+
+impl Access for FakeAccess<'_> {
+    fn token(&self) -> Result<String, UploadError> {
+        if self.0.load(Ordering::SeqCst) {
+            Ok("access".into())
+        } else {
+            Err(UploadError::Permanent(Problem::SignInAgain))
+        }
+    }
+
+    fn renew(&self) -> Result<String, UploadError> {
+        self.token()
+    }
 }
 
 impl ExportEnv for TestEnv {
@@ -280,6 +340,22 @@ impl ShareEnv for TestEnv {
 
     fn http(&self) -> Arc<dyn Transport> {
         Arc::clone(&self.transport) as Arc<dyn Transport>
+    }
+
+    fn youtube(&self) -> Box<dyn Access + '_> {
+        Box::new(FakeAccess(&self.youtube_ready))
+    }
+
+    fn youtube_absent(&self) -> bool {
+        self.youtube_absent.load(Ordering::SeqCst)
+    }
+
+    fn youtube_ready(&self) -> bool {
+        self.youtube_ready.load(Ordering::SeqCst)
+    }
+
+    fn youtube_ended(&self) {
+        self.youtube_ready.store(false, Ordering::SeqCst);
     }
 
     fn jpeg(&self, _png: &Path, out: &Path) -> Result<(), String> {
@@ -390,6 +466,8 @@ fn app_in(dir: &Path) -> Arc<TestEnv> {
         copies,
         hold_copies,
         clock: AtomicI64::new(1_000_000),
+        youtube_ready: AtomicBool::new(true),
+        youtube_absent: AtomicBool::new(false),
     })
 }
 
@@ -989,7 +1067,7 @@ fn a_second_request_for_a_done_share_returns_the_link() {
             .unwrap_err()
     };
     assert_eq!(request(9999, "fireshare"), media_gone());
-    assert!(request(media.id, "youtube").contains("youtube"));
+    assert!(request(media.id, "s3").contains("s3"));
     assert!(request(media.id, "sxcu:../x").contains("sxcu:../x"));
     assert_eq!(
         request(media.id, "sxcu:nulle-part"),
@@ -1168,6 +1246,7 @@ fn left_at(env: &TestEnv, name: &str, stage: ShareStage, change: impl FnOnce(&mu
         upload_when: UploadWhen::Limited,
         exe: None,
         as_is: false,
+        youtube: None,
     };
     let settings = serde_json::to_string(&prefs).unwrap();
     env.state
@@ -2351,6 +2430,7 @@ fn the_settings_of_a_share_are_those_of_the_profile_of_its_game() {
             upload_when: UploadWhen::AfterGame,
             exe: Some("jeu.exe".into()),
             as_is: false,
+            youtube: None,
         }
     );
     assert_eq!(app.share(id).destination, "discord");
@@ -2378,6 +2458,7 @@ fn the_settings_of_a_share_are_those_of_the_profile_of_its_game() {
             upload_when: UploadWhen::Limited,
             exe: Some("jeu-dx12.exe".into()),
             as_is: false,
+            youtube: None,
         }
     );
     // Settings written by an older version read as well.
@@ -2504,7 +2585,8 @@ fn the_share_item_and_its_names() {
             "destination": "sxcu:catbox.moe", "destination_label": "catbox.moe",
             "stage": "pending", "progress": 0.0, "error": null, "note": null, "url": null,
             "attempts": 0, "next_try_ms": null, "updated_ms": share.updated_ms,
-            "public": false, "waits_for_game": false
+            "public": false, "waits_for_game": false, "waits_for_account": false,
+            "can_cancel": true
         })
     );
     // Before the start: recorded, nothing else; no way to cancel.

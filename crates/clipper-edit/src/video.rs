@@ -1350,6 +1350,7 @@ pub(crate) fn encode_drawn(
         keyframes_us: Vec::new(),
         tracks: Vec::new(),
         gvm_stream: None,
+        audio_streams: 0,
     };
     let segments = [(0, total_us)];
     let job = Job {

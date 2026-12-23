@@ -6,7 +6,12 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# The random numbers of a sign-in with Google.
+getrandom.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+# The proof of a sign-in with Google (PKCE).
+sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 ureq.workspace = true

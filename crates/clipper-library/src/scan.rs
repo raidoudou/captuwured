@@ -302,7 +302,7 @@ pub(crate) fn taken_at_from_name(stem: &str) -> Option<String> {
 /// Whether `stem` is the name of a copy the app made: its ending holds
 /// ` (edited)` (or its French form), ` (vertical)` or ` (Discord)`, a number
 /// maybe after or before it.
-pub(crate) fn is_copy_name(stem: &str) -> bool {
+pub fn is_copy_name(stem: &str) -> bool {
     let mut rest = stem;
     while let Some((before, inner)) = split_suffix(rest) {
         if !is_number(inner) {
@@ -311,6 +311,26 @@ pub(crate) fn is_copy_name(stem: &str) -> bool {
         rest = before;
     }
     false
+}
+
+/// The name the user gave to the file `stem` of the game `game`, without
+/// the suffixes of the copies the app makes; `None` when it is the one the
+/// app gives (`<game> YYYY-MM-DD HH-MM-SS`).
+pub fn given_name<'a>(stem: &'a str, game: &str) -> Option<&'a str> {
+    let name = if is_copy_name(stem) {
+        strip_suffixes(stem)
+    } else {
+        stem
+    };
+    if taken_at_from_name(name).is_some() {
+        let dated = strip_suffixes(name);
+        // " YYYY-MM-DD HH-MM-SS": 20 ASCII bytes.
+        let before = &dated[..dated.len() - 20];
+        if before.to_lowercase() == game.to_lowercase() {
+            return None;
+        }
+    }
+    Some(name)
 }
 
 /// `stem` without its trailing ` (n)`, ` (edited)` (or the French
@@ -433,6 +453,25 @@ mod tests {
             "Star Citizen 2026-12-12 21-14-03 ()",
         ] {
             assert_eq!(taken_at_from_name(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_given_name_is_told_from_the_one_of_the_app() {
+        for (stem, name) in [
+            ("Star Citizen 2026-12-12 21-14-03", None),
+            ("star citizen 2026-12-12 21-14-03 (2)", None),
+            ("Star Citizen 2026-12-12 21-14-03 (edited) (vertical)", None),
+            ("Le saut", Some("Le saut")),
+            ("Le saut (2)", Some("Le saut (2)")),
+            ("Le saut (edited)", Some("Le saut")),
+            (
+                "Le saut 2026-12-12 21-14-03",
+                Some("Le saut 2026-12-12 21-14-03"),
+            ),
+            ("Star Citizen", Some("Star Citizen")),
+        ] {
+            assert_eq!(given_name(stem, "Star Citizen"), name, "{stem}");
         }
     }
 

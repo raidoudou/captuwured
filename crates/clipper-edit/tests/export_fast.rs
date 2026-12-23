@@ -915,6 +915,43 @@ fn a_hevc_clip_is_copied_to_mkv() {
     assert_eq!(decode_errors(&copy), "");
 }
 
+/// The MD5 of the packets of the video stream of `path`.
+fn video_packets(path: &Path) -> String {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-c", "copy", "-f", "md5", "-"])
+        .output()
+        .expect("failed to run ffmpeg (is it on PATH?)");
+    assert!(out.status.success());
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn an_original_copy_keeps_the_picture_and_one_track() {
+    let source = clip("original-copy");
+    let info = analyze(&source).unwrap();
+    // The combined track counts, though it is not in `tracks`.
+    assert_eq!(info.audio_streams, info.tracks.len() + 1);
+    assert!(info.audio_streams > 1);
+    let plan = clipper_edit::original_plan(&info, None, "copy")
+        .unwrap()
+        .unwrap();
+    let dir = source.parent().unwrap();
+    let copy = export(
+        &source,
+        &info,
+        &plan,
+        dir,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(video_packets(&copy), video_packets(&source));
+    assert_eq!(analyze(&copy).unwrap().audio_streams, 1);
+    assert!(common::is_faststart(&copy));
+}
+
 #[test]
 fn cancel_leaves_nothing() {
     let source = clip("cancel");

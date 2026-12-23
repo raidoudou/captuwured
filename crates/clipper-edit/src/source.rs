@@ -213,6 +213,10 @@ pub fn analyze(path: &Path) -> Result<SourceInfo, EditError> {
     let has_b_frames = decoder.has_b_frames();
     drop(decoder);
     let (tracks, gvm_stream) = tracks(&input);
+    let audio_streams = input
+        .streams()
+        .filter(|stream| stream.parameters().medium() == media::Type::Audio)
+        .count();
 
     let keyframes_us = {
         let mut times: Vec<i64> = keyframes(&mut input, video.index)?
@@ -233,6 +237,7 @@ pub fn analyze(path: &Path) -> Result<SourceInfo, EditError> {
         keyframes_us,
         tracks,
         gvm_stream,
+        audio_streams,
     })
 }
 

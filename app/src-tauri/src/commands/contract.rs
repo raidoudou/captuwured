@@ -39,6 +39,7 @@ use super::library::{AssignResult, DeleteResult, GameTile, KeptMedia, LibraryRes
 use super::sessions::{PeriodGame, PeriodRecap, SessionDetail, SessionGame, SessionSummary};
 use super::settings::{ProfilesView, SettingsView};
 use super::update::{AppUpdate, UpdateProgress};
+use super::youtube::YoutubeDraft;
 use super::share::{
     ShareManyResult, ShareSettingsView, ShareStartResult, SxcuPreview, UploaderView,
 };
@@ -212,6 +213,7 @@ fn clip_info() -> SourceInfo {
             })
             .collect(),
         gvm_stream: None,
+        audio_streams: 0,
     }
 }
 
@@ -376,6 +378,8 @@ fn share_done() -> ShareItem {
         // Asked public, it stayed private.
         public: false,
         waits_for_game: false,
+        waits_for_account: false,
+        can_cancel: false,
     }
 }
 
@@ -398,6 +402,8 @@ fn share_uploading() -> ShareItem {
         updated_ms: 1_765_570_502_000,
         public: false,
         waits_for_game: false,
+        waits_for_account: false,
+        can_cancel: true,
     }
 }
 
@@ -708,6 +714,29 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
         ("share_item", json(share_done())),
         ("share_event", json(share_uploading())),
         ("share_settings", json(share_settings())),
+        (
+            "youtube_status",
+            json(crate::youtube::YoutubeStatus {
+                phase: crate::youtube::Phase::Connected,
+                channel: Some("Raidou".into()),
+                message: None,
+            }),
+        ),
+        (
+            "youtube_draft",
+            json(YoutubeDraft {
+                title: "Star Citizen · December 12, 2026".into(),
+                description: String::new(),
+                visibility: clipper_upload::youtube::Visibility::Unlisted,
+                sounds: vec![
+                    clipper_edit::SoundChoice::Voices,
+                    clipper_edit::SoundChoice::Game,
+                ],
+                sound: Some(clipper_edit::SoundChoice::Voices),
+                sound_missing: false,
+                long: false,
+            }),
+        ),
         ("sxcu_preview", json(sxcu_preview())),
         // « Partager » to catbox.moe before its public warning is accepted.
         (

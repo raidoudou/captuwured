@@ -471,6 +471,7 @@ mod tests {
                     keyframes_us: vec![0],
                     tracks: Vec::new(),
                     gvm_stream: None,
+                    audio_streams: 0,
                 },
                 stamp: clipper_edit::SourceStamp {
                     bytes: 0,

@@ -39,6 +39,8 @@ function configured(): Config {
     discord_limit_mib: 50,
     upload_limit_mbps: 2.5,
     public_ok: ['catbox.moe'],
+    youtube_channel: null,
+    youtube_visibility: null,
   }
   config.profile.fireshare_public = true
   return config

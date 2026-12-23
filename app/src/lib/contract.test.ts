@@ -48,6 +48,8 @@ import shareStartFixture from './fixtures/share_start.json'
 import shareStartManyFixture from './fixtures/share_start_many.json'
 import shareBatchFixture from './fixtures/share_batch.json'
 import sxcuPreviewFixture from './fixtures/sxcu_preview.json'
+import youtubeDraftFixture from './fixtures/youtube_draft.json'
+import youtubeStatusFixture from './fixtures/youtube_status.json'
 import { MOCK_MEDIA_COUNT } from './mock'
 import type {
   AddonOrigin,
@@ -120,6 +122,8 @@ import type {
   SxcuPreview,
   UpdateProgress,
   UploaderView,
+  YoutubeDraft,
+  YoutubeStatus,
   UploadStatus,
 } from './types'
 
@@ -179,6 +183,8 @@ const fixtures = {
   shareStartMany: shareStartManyFixture satisfies Loose<ShareManyResult>,
   shareBatch: shareBatchFixture satisfies Loose<ShareBatch>,
   sxcuPreview: sxcuPreviewFixture satisfies Loose<SxcuPreview>,
+  youtubeDraft: youtubeDraftFixture satisfies Loose<YoutubeDraft>,
+  youtubeStatus: youtubeStatusFixture satisfies Loose<YoutubeStatus>,
 }
 
 /// The fields of the type `T` a fixture must have, no more, no less.
@@ -229,11 +235,15 @@ function expectShareItem(item: Loose<ShareItem>): void {
     updated_ms: true,
     public: true,
     waits_for_game: true,
+    waits_for_account: true,
+    can_cancel: true,
   })
   expect(typeof item.public).toBe('boolean')
   expect(typeof item.waits_for_game).toBe('boolean')
+  expect(typeof item.waits_for_account).toBe('boolean')
+  expect(typeof item.can_cancel).toBe('boolean')
   expect(SHARE_STAGES).toContain(item.stage)
-  expect(item.destination).toMatch(/^(fireshare|discord|sxcu:.+)$/)
+  expect(item.destination).toMatch(/^(fireshare|discord|youtube|sxcu:.+)$/)
   expect(item.progress).toBeGreaterThanOrEqual(0)
   expect(item.progress).toBeLessThanOrEqual(1)
 }
@@ -393,6 +403,8 @@ describe('fixtures of the core', () => {
       discord_limit_mib: true,
       upload_limit_mbps: true,
       public_ok: true,
+      youtube_channel: true,
+      youtube_visibility: true,
     })
     expect(THEMES).toContain(fixtures.config.ui.theme)
     expect(fixtures.config.hotkeys.clip).toBe('Ctrl+Shift+F10')
@@ -580,6 +592,8 @@ describe('fixtures of the shares', () => {
       discord_limit_mib: true,
       upload_limit_mbps: true,
       public_ok: true,
+      youtube_channel: true,
+      youtube_visibility: true,
     })
     expect(typeof view.fireshare_token_set).toBe('boolean')
     for (const uploader of view.uploaders) {
@@ -590,6 +604,23 @@ describe('fixtures of the shares', () => {
     expect(view.uploaders[0].secrets_saved).toEqual(['Authorization'])
     expect(view.uploaders[0].addon).toBeNull()
     expect(view.uploaders[1].addon).toBe('Discord webhook')
+  })
+
+  it('the YouTube account, and what the dialog of a video starts with', () => {
+    expectKeys<YoutubeStatus>(fixtures.youtubeStatus, { phase: true, channel: true, message: true })
+    expect(['absent', 'signed_out', 'waiting', 'connected', 'sign_in_again']).toContain(fixtures.youtubeStatus.phase)
+    const draft = fixtures.youtubeDraft
+    expectKeys<YoutubeDraft>(draft, {
+      title: true,
+      description: true,
+      visibility: true,
+      sounds: true,
+      sound: true,
+      sound_missing: true,
+      long: true,
+    })
+    expect(['public', 'unlisted', 'private']).toContain(draft.visibility)
+    for (const sound of [...draft.sounds, draft.sound]) expect(['voices', 'everything', 'game']).toContain(sound)
   })
 
   it('the preview of a .sxcu before its import: names, never a value', () => {
@@ -1019,11 +1050,28 @@ describe('outside Tauri, the fake backend answers', () => {
     expect(destinations.map((d) => d.id)).toEqual([
       'fireshare',
       'discord',
+      'youtube',
       'sxcu:catbox.moe',
       'sxcu:Zipline',
       'sxcu:Discord webhook',
     ])
     expect(destinations.every((d) => !d.done)).toBe(true)
+
+    // YouTube: asked with its title, never from « Partager » alone.
+    await expect(api.shareStart(clip.id, 'youtube')).rejects.toMatch('Choose YouTube')
+    const draft = await api.youtubeDraft(clip.id)
+    const meta = { title: draft.title, description: '', visibility: draft.visibility, made_for_kids: false }
+    expect((await api.youtubeSend(clip.id, meta, draft.sound)).kind).toBe('queued')
+    expect((await api.shareStart(clip.id, 'youtube')).kind).toBe('in_progress')
+    const phases: string[] = []
+    const unlistenYoutube = await api.onYoutubeChanged((status) => phases.push(status.phase))
+    expect((await api.youtubeDisconnect()).channel).toBeNull()
+    expect((await api.sharesList()).find((s) => s.destination === 'youtube')?.stage).toBe('cancelled')
+    expect((await api.youtubeConnect()).phase).toBe('waiting')
+    expect((await api.youtubeCancel()).phase).toBe('signed_out')
+    expect((await api.youtubeStatus()).phase).toBe('signed_out')
+    expect(phases).toEqual(['signed_out', 'waiting', 'signed_out'])
+    unlistenYoutube()
 
     const settings = await api.shareSettings()
     expect(settings).toEqual(shareSettings)

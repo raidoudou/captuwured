@@ -809,6 +809,48 @@ pub fn number(value: f64, decimals: usize) -> String {
     current().number(value, decimals)
 }
 
+/// The day of `taken_at` (`YYYY-MM-DD…`) as the language in use writes it:
+/// `December 23, 2026`, `23 décembre 2026`. The words are those of Windows,
+/// their order the one of `common.long_date`. What is no date is given back.
+pub fn long_date(taken_at: &str) -> String {
+    use ::windows::Win32::Foundation::SYSTEMTIME;
+    use ::windows::Win32::Globalization::{ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx};
+    use ::windows::core::{HSTRING, PCWSTR};
+
+    let day = taken_at.get(..10).unwrap_or(taken_at);
+    let parts: Vec<u16> = day
+        .split('-')
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    let [year, month, day_of_month] = parts[..] else {
+        return day.to_owned();
+    };
+    let date = SYSTEMTIME {
+        wYear: year,
+        wMonth: month,
+        wDay: day_of_month,
+        ..SYSTEMTIME::default()
+    };
+    let mut buf = [0u16; 128];
+    // SAFETY: the date and the strings outlive the call, which writes at most
+    // the length of the buffer.
+    let written = unsafe {
+        GetDateFormatEx(
+            &HSTRING::from(language()),
+            ENUM_DATE_FORMATS_FLAGS(0),
+            Some(&date),
+            &HSTRING::from(tr("common.long_date", &[])),
+            Some(&mut buf),
+            PCWSTR::null(),
+        )
+    };
+    match usize::try_from(written) {
+        // The final zero is counted.
+        Ok(n) if n > 1 => String::from_utf16_lossy(&buf[..n - 1]),
+        _ => day.to_owned(),
+    }
+}
+
 /// The code of the language in use.
 pub fn language() -> String {
     current().code.clone()

@@ -29,6 +29,7 @@ pub mod toasts;
 pub mod tray;
 pub mod windows;
 pub(crate) mod words;
+pub mod youtube;
 
 use std::sync::Mutex;
 
@@ -210,6 +211,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         teller: Default::default(),
         remote: Default::default(),
         pending_page: Default::default(),
+        youtube: youtube::Connection::built_in(),
         addons: addon_store,
         addons_cache: addons_cache_dir,
     });
@@ -499,6 +501,13 @@ pub fn run() {
             commands::share::share_import_sxcu,
             commands::share::share_remove_uploader,
             commands::share::share_accept_public,
+            commands::youtube::youtube_status,
+            commands::youtube::youtube_connect,
+            commands::youtube::youtube_cancel,
+            commands::youtube::youtube_disconnect,
+            commands::youtube::youtube_draft,
+            commands::youtube::youtube_send,
+            commands::youtube::youtube_link,
             commands::toast::toast_list,
             commands::toast::toast_dismiss,
             commands::toast::toast_layout,

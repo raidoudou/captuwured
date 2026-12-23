@@ -6,6 +6,7 @@ import { formatNumber, intl, t, tn } from '../lib/i18n.svelte'
 import type {
   Config,
   MediaItem,
+  MediaKind,
   ShareBatch,
   ShareDestination,
   ShareItem,
@@ -23,6 +24,10 @@ export const SHARE_MAX_ATTEMPTS = 8
 export const OPEN_STAGES: readonly ShareStage[] = ['pending', 'copying', 'uploading', 'linking', 'publishing']
 
 export const isOpen = (stage: ShareStage) => OPEN_STAGES.includes(stage)
+
+/// The destination whose title and visibility are asked first
+/// (`YoutubeDialog`).
+export const YOUTUBE = 'youtube'
 
 /// The built-in ShareX uploader, always offered.
 const CATBOX = 'sxcu:catbox.moe'
@@ -114,7 +119,7 @@ export function batchNotice(batch: ShareBatch): { text: string; action: 'next' |
 
 /// The icon of a destination.
 export const destinationIcon = (destination: string): IconName =>
-  destination === 'fireshare' ? 'cloud' : destination === 'discord' ? 'copy' : 'share'
+  destination === 'fireshare' ? 'cloud' : destination === 'discord' ? 'copy' : destination === YOUTUBE ? 'film' : 'share'
 
 /// The destination of the default profile (a game may set its own): only
 /// the « par défaut » hint of the menu; the core resolves the real one.
@@ -173,13 +178,16 @@ export interface DestinationEntry {
 /// visibility chosen here: « Fireshare · publique » and « Fireshare ·
 /// privée ». `defaultId`: the default destination, said as such (for
 /// Fireshare, on the visibility of the default profile, `defaultPublic`).
+/// `only`: the type of the media when it is alone; YouTube is for one clip,
+/// connected or not (its dialog starts with the connection).
 export function menuFor(
   destinations: readonly ShareDestination[],
   defaultId: string | null = null,
   defaultPublic = false,
+  only: MediaKind | null = null,
 ): DestinationEntry[] {
   return destinations
-    .filter((d) => d.configured || d.id === 'discord' || d.id === CATBOX)
+    .filter((d) => (d.id === YOUTUBE ? only === 'clip' : d.configured || d.id === 'discord' || d.id === CATBOX))
     .flatMap((d): DestinationEntry[] => {
       if (d.id === 'fireshare') {
         return [true, false].map((pub) => ({
@@ -193,7 +201,7 @@ export function menuFor(
       return [
         {
           id: d.id,
-          label: d.id === 'discord' ? t('shares.destination.discord') : d.label,
+          label: d.id === 'discord' || d.id === YOUTUBE ? t(`shares.destination.${d.id}`) : d.label,
           public: null,
           done: d.done,
           hint: d.id === defaultId ? t('shares.menu.default') : d.id.startsWith('sxcu:') ? t('shares.menu.public') : null,
@@ -216,7 +224,7 @@ export interface Badge {
 /// first (it comes before the media is updated), else its `upload_status`.
 export function badgeFor(item: Pick<MediaItem, 'id' | 'upload_status'>, shares: readonly ShareItem[]): Badge | null {
   const open = shares.find((s) => s.media_id === item.id && isOpen(s.stage))
-  if (open?.waits_for_game) return { tone: 'up', label: t('shares.stage.pending'), progress: null }
+  if (open?.waits_for_game || open?.waits_for_account) return { tone: 'up', label: t('shares.stage.pending'), progress: null }
   if (open || item.upload_status === 'queued' || item.upload_status === 'uploading') {
     return { tone: 'up', label: t('shares.badge.sending'), progress: open?.stage === 'uploading' ? open.progress : null }
   }
@@ -258,6 +266,8 @@ function clock(ms: number): string {
 export function shareStatus(share: ShareItem): { tone: 'ok' | 'ko' | null; text: string } {
   const { stage } = share
   if (isOpen(stage)) {
+    // Held until the user signs in: no try is planned.
+    if (share.waits_for_account) return { tone: null, text: t('shares.status.waits_for_account') }
     if (share.error && share.next_try_ms !== null) {
       return {
         tone: null,

@@ -1,5 +1,6 @@
 {
   "attempts": 1,
+  "can_cancel": false,
   "destination": "fireshare",
   "destination_label": "Fireshare",
   "error": null,
@@ -13,5 +14,6 @@
   "stage": "done",
   "updated_ms": 1765570500000,
   "url": "https://clips.example.com/w/0123456789abcdef0123456789abcdef",
+  "waits_for_account": false,
   "waits_for_game": false
 }
