@@ -18,7 +18,8 @@ English · [Français](#français)
   not been tried on a real NVIDIA or Intel card yet: tell us how it goes.
 - **Stream Deck plugin, experimental.** Save a clip, take a screenshot, start or stop recording and see your latest
   capture from the keys. The file is attached to this release.
-- **Animations** for pages, menus, lists and controls, and while the editor opens. They stay off if Windows is set to reduce them.
+- **Animations** for pages, menus, lists and controls, and while the editor opens. They stay off if
+  Windows is set to reduce them.
 - **Fixes:** screenshot previews are much faster in the editor; the preview of a look is closer to the export; loudness
   is measured right on clips that were too loud.
 
@@ -77,8 +78,8 @@ NVIDIA and Media Foundation encoders. That build and its sources are attached to
   une AMD et n'a pas encore été essayé sur une vraie carte NVIDIA ou Intel : dis-nous comment ça se passe.
 - **Un plugin Stream Deck, expérimental.** Enregistre un clip, prends un screenshot, démarre ou arrête l'enregistrement
   et vois ta dernière capture depuis les touches. Le fichier est joint à cette release.
-- **Des animations** pour les pages, les menus, les listes et les boutons, et pendant l'ouverture de l'éditeur. Elles restent coupées si Windows est réglé
-  pour les réduire.
+- **Des animations** pour les pages, les menus, les listes et les boutons, et pendant l'ouverture de
+  l'éditeur. Elles restent coupées si Windows est réglé pour les réduire.
 - **Corrections :** les aperçus de l'éditeur de screenshots sont bien plus rapides ; l'aperçu d'un look est plus proche
   de l'export ; le volume est bien mesuré sur les clips trop forts.
 
