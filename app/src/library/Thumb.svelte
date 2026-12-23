@@ -24,6 +24,8 @@
   /// Failures of this version of the file (`mtime_ms`) since the last time
   /// it came near the screen.
   const retry = new ThumbRetry(RETRY_MS)
+  /// The picture is there: it fades in (`motion.css`).
+  let loaded = $state(false)
   let timer: ReturnType<typeof setTimeout> | undefined
   /// The thumbnail of this `mtime_ms` could not be had: the icon of the
   /// type instead (a new file, a new try).
@@ -58,7 +60,7 @@
 {#if failed}
   <span class="fallback" data-part="thumb-fallback"><Icon name={item.kind === 'clip' ? 'clip' : 'cam'} size={icon} weight={1.2} /></span>
 {:else if asked}
-  <img data-part="thumb-image" src={source} alt="" loading="lazy" decoding="async" draggable="false" onerror={thumbFailed} />
+  <img data-part="thumb-image" src={source} alt="" loading="lazy" decoding="async" draggable="false" data-loaded={loaded || undefined} onload={() => (loaded = true)} onerror={thumbFailed} />
 {/if}
 
 <style>

@@ -37,7 +37,7 @@
 </script>
 
 {#if status && tone}
-  <div class="info {tone}" role="status" data-part="status-banner">
+  <div class="info {tone}" role="status" data-part="status-banner" data-state={tone}>
     <span class="dot" data-part="status-dot"
       ><Icon name={tone === 'ok' ? 'check' : tone === 'danger' ? 'x' : 'info'} size={11} weight={2} /></span
     >
