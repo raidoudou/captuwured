@@ -1,0 +1,299 @@
+/* The motion of the app: what appears, is chosen or pressed. All of it is
+   here, by part (`addons/STYLES.md`), but the scenes that belong to one
+   component (welcome, timeline, notifications).
+
+   - Nothing moves for who asked Windows for no animation effects.
+   - Only opacity, `translate`, `scale` and `rotate`: the page is never laid
+     out again, and the `transform` of a component is left alone.
+   - Nothing loops while the app is idle: a game may run beside it.
+   - What closes is gone at once: the user is already elsewhere. */
+@layer windows11 {
+  @media (prefers-reduced-motion: no-preference) {
+    /* ---- Pages: the content rises, as in the Settings of Windows 11.
+       The library stays mounted, hidden: shown again, it rises again. The
+       pages whose content moves by itself (below) are not here: the two
+       motions would add up. On the page of a game only what is under the
+       tabs moves: its head stays the same from a tab to the other. */
+    [data-part="library"]:not(:has(> [data-part="game-page"])),
+    [data-part="library"]:has(> [data-part="game-page"]) > [data-part="media-scroll"],
+    [data-part="game-profile"],
+    [data-part="editor"],
+    [data-part="installed"] {
+      animation: motion-rise var(--dur-slow) var(--ease-out) backwards;
+    }
+
+    /* The section of the settings, the tab of the cleaning assistant. */
+    [data-part="settings-section"],
+    [data-part="cleaning-list"],
+    [data-part="sessions-state"],
+    [data-part="games-empty"] {
+      animation: motion-rise var(--dur) var(--ease-out) backwards;
+    }
+
+    /* ---- Lists: one tile after the other, the first ones only. */
+    [data-part="games-grid-item"],
+    [data-part="sessions-list-item"],
+    [data-part="store-tile"],
+    [data-part="period-fact"],
+    [data-part="period-moment"] {
+      animation: motion-rise var(--dur-slow) var(--ease-out) backwards;
+      animation-delay: calc(var(--motion-i, 8) * 35ms);
+    }
+
+    :is(
+        [data-part="games-grid-item"],
+        [data-part="sessions-list-item"],
+        [data-part="store-tile"],
+        [data-part="period-fact"],
+        [data-part="period-moment"]
+      ) {
+      &:nth-child(1) { --motion-i: 0; }
+      &:nth-child(2) { --motion-i: 1; }
+      &:nth-child(3) { --motion-i: 2; }
+      &:nth-child(4) { --motion-i: 3; }
+      &:nth-child(5) { --motion-i: 4; }
+      &:nth-child(6) { --motion-i: 5; }
+      &:nth-child(7) { --motion-i: 6; }
+      &:nth-child(8) { --motion-i: 7; }
+    }
+
+    /* The charts of a week, a month, a year grow from their foot. */
+    [data-part="period-bar"] {
+      transform-origin: bottom;
+      animation: motion-grow-y 400ms var(--ease-out) backwards;
+    }
+
+    [data-part="period-game-share"] {
+      transform-origin: left;
+      animation: motion-grow-x 400ms var(--ease-out) backwards;
+    }
+
+    /* ---- What opens over the page. */
+    dialog:modal {
+      animation: motion-dialog var(--dur) var(--ease-out) backwards;
+    }
+
+    dialog:modal::backdrop {
+      animation: motion-fade var(--dur) ease-out backwards;
+    }
+
+    [data-part="view-menu-panel"],
+    [data-part="select-menu"]:popover-open {
+      animation: motion-menu 160ms var(--ease-out) backwards;
+    }
+
+    /* Without moving: a submenu opens beside its row, measured at once. */
+    [data-part="context-menu"] {
+      animation: motion-fade var(--dur-fast) ease-out backwards;
+    }
+
+    [data-part="context-submenu"] {
+      animation: motion-from-left 160ms var(--ease-out) backwards;
+    }
+
+    [data-part="shares-panel"] {
+      animation: motion-from-right var(--dur) var(--ease-out) backwards;
+    }
+
+    [data-part="export-popover"],
+    [data-part="look-panel"],
+    [data-part="overlay-panel"] {
+      animation: motion-menu var(--dur) var(--ease-out) backwards;
+    }
+
+    /* ---- What the app says. */
+    [data-part="notice"],
+    [data-part="update-bar"],
+    [data-part="export-status"],
+    [data-part="export-share-status"],
+    [data-part="nav-note"] {
+      animation: motion-drop var(--dur) var(--ease-out) backwards;
+    }
+
+    [data-part="filter-bar-selection"] {
+      animation: motion-fade var(--dur-fast) ease-out backwards;
+    }
+
+    [data-part="nav-badge"],
+    [data-part="style-tile-check"],
+    [data-part="theme-tile-check"] {
+      animation: motion-pop var(--dur) var(--ease-pop) backwards;
+    }
+
+    /* Recording starts: its dot beats twice, then rests. */
+    [data-part="status-dot"][data-started] {
+      animation: motion-beat 900ms ease-in-out 200ms 2;
+    }
+
+    /* ---- What is chosen: the pill of the column grows from its middle. */
+    [data-part="nav-item"][aria-current="page"]::before,
+    [data-part="nav-settings"][aria-current="page"]::before {
+      animation: motion-grow-y var(--dur) var(--ease-out) backwards;
+    }
+
+    /* ---- Under the pointer. */
+    .btn,
+    .fld,
+    .tg,
+    [data-part="select"],
+    [data-part="view-menu-button"],
+    [data-part="segmented-option"],
+    [data-part="setting-row"],
+    [data-part="game-tab"],
+    [data-part="store-tab"] {
+      transition:
+        background-color var(--dur-fast) ease-out,
+        border-color var(--dur-fast) ease-out,
+        color var(--dur-fast) ease-out;
+    }
+
+    [data-part="media-card"] {
+      transition:
+        box-shadow var(--dur-fast) ease-out,
+        background-color var(--dur-fast) ease-out;
+    }
+
+    /* The card rises, not what listens to the pointer: at its edge it would
+       leave the pointer, fall back, and shake. */
+    [data-part="session-card"] {
+      transition:
+        translate var(--dur) var(--ease-out),
+        background-color var(--dur-fast) ease-out;
+    }
+
+    [data-part="sessions-list-item"]:hover [data-part="session-card"],
+    [data-part="session-card"]:focus-visible {
+      translate: 0 -2px;
+    }
+
+    [data-part="media-card"] [data-part="thumb-image"] {
+      transition:
+        opacity var(--dur) ease-out,
+        scale 400ms var(--ease-out);
+    }
+
+    [data-part="media-card"]:hover [data-part="thumb-image"] {
+      scale: 1.04;
+    }
+
+    /* A thumbnail fades in once it is there (`Thumb.svelte`). */
+    [data-part="thumb-image"]:not([data-loaded]) {
+      opacity: 0;
+    }
+
+    /* The star and the box give under the click, then spring back. */
+    [data-part="media-favourite"] [data-part="icon"],
+    [data-part="media-check"] [data-part="icon"] {
+      transition: scale 320ms var(--ease-pop);
+    }
+
+    [data-part="media-favourite"]:active [data-part="icon"],
+    [data-part="media-check"]:active [data-part="icon"] {
+      scale: .6;
+      transition-duration: 80ms;
+    }
+
+    /* A few icons say what their button does. */
+    [data-part="nav-settings"] [data-part="icon"] {
+      transition: rotate 400ms var(--ease-out);
+    }
+
+    [data-part="nav-settings"]:hover [data-part="icon"],
+    [data-part="nav-settings"]:focus-visible [data-part="icon"] {
+      rotate: 60deg;
+    }
+
+    [data-part="game-back"] [data-part="icon"],
+    [data-part="session-back"] [data-part="icon"] {
+      transition: translate var(--dur) var(--ease-out);
+    }
+
+    :is([data-part="game-back"], [data-part="session-back"]):is(:hover, :focus-visible) [data-part="icon"] {
+      translate: -3px;
+    }
+
+    [data-part="library-refresh"][aria-busy="true"] [data-part="icon"] {
+      animation: motion-turn 800ms linear infinite;
+    }
+  }
+
+  @keyframes motion-rise {
+    from {
+      opacity: 0;
+      translate: 0 14px;
+    }
+  }
+
+  @keyframes motion-drop {
+    from {
+      opacity: 0;
+      translate: 0 -8px;
+    }
+  }
+
+  @keyframes motion-from-left {
+    from {
+      opacity: 0;
+      translate: -8px;
+    }
+  }
+
+  @keyframes motion-from-right {
+    from {
+      opacity: 0;
+      translate: 28px;
+    }
+  }
+
+  @keyframes motion-menu {
+    from {
+      opacity: 0;
+      translate: 0 -6px;
+    }
+  }
+
+  @keyframes motion-dialog {
+    from {
+      opacity: 0;
+      translate: 0 10px;
+      scale: .97;
+    }
+  }
+
+  @keyframes motion-fade {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes motion-pop {
+    from {
+      opacity: 0;
+      scale: .5;
+    }
+  }
+
+  @keyframes motion-beat {
+    50% {
+      scale: 1.35;
+    }
+  }
+
+  @keyframes motion-grow-y {
+    from {
+      scale: 1 0;
+    }
+  }
+
+  @keyframes motion-grow-x {
+    from {
+      scale: 0 1;
+    }
+  }
+
+  @keyframes motion-turn {
+    to {
+      rotate: 1turn;
+    }
+  }
+}

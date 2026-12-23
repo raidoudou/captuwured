@@ -17,5 +17,9 @@
     --border-width: 1px;
     --focus-width: 2px;
     --dur-fast: .12s;
+    --dur: .2s;
+    --dur-slow: .32s;
+    --ease-out: cubic-bezier(.22, 1, .36, 1);
+    --ease-pop: cubic-bezier(.3, 1.6, .5, 1);
   }
 }

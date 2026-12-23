@@ -97,6 +97,14 @@ Set on `:root` by Windows 11 (`@layer windows11`); a style sets its own on
 | `--border-width` | `1px` | control borders |
 | `--focus-width` | `2px` | focus ring |
 | `--dur-fast` | `.12s` | small transitions |
+| `--dur` | `.2s` | what opens: dialogs, menus, notices |
+| `--dur-slow` | `.32s` | pages and lists |
+| `--ease-out` | `cubic-bezier(.22, 1, .36, 1)` | everything that moves |
+| `--ease-pop` | `cubic-bezier(.3, 1.6, .5, 1)` | small things that spring back (star, badges) |
+
+The motion of the app is in one sheet, `app/src/styles/windows11/motion.css`,
+by part: a style stops or replaces one with `animation` or `transition` on
+that part. Keep yours in `@media (prefers-reduced-motion: no-preference)`.
 
 ## Shared controls
 

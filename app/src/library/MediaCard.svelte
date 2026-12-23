@@ -10,6 +10,7 @@
   import type { MediaItem } from '../lib/types'
   import { itemKeydown } from './itemKeys'
   import { nearScreen } from './nearScreen'
+  import { arrive } from './arrive'
   import type { Badge } from './share'
   import Thumb from './Thumb.svelte'
 
@@ -68,7 +69,7 @@
   }
 </script>
 
-<div class="card" data-part="media-card" class:sel={selected} data-id={item.id} title={tooltip} use:nearScreen={(isNear) => (near = isNear)}>
+<div class="card" data-part="media-card" class:sel={selected} data-id={item.id} title={tooltip} use:nearScreen={(isNear) => (near = isNear)} in:arrive>
   <button
     class="hit"
     data-part="media-hit"
@@ -145,7 +146,6 @@
       user-select: none;
       content-visibility: auto;
       contain-intrinsic-size: auto calc(var(--card-size, 160px) * 9 / 16 + 52px);
-      transition: box-shadow 0.12s, background-color 0.12s;
     }
 
     .card:hover,
