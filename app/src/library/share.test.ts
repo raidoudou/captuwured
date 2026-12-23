@@ -60,6 +60,8 @@ function share(change: Partial<ShareItem> = {}): ShareItem {
     updated_ms: 1000,
     public: false,
     waits_for_game: false,
+    waits_for_account: false,
+    can_cancel: true,
     ...change,
   }
 }
@@ -126,6 +128,16 @@ describe('the « Partager vers… » menu', () => {
   it('hides those not configured, except Discord and catbox.moe', () => {
     const off = all.map((d) => ({ ...d, configured: false }))
     expect(menuFor(off).map((e) => e.id)).toEqual(['discord', 'sxcu:catbox.moe'])
+  })
+
+  it('has « YouTube… » for one clip, connected or not, never as the default', () => {
+    const list = [...all, dest('youtube', 'YouTube', { configured: false })]
+    const youtube = (only: 'clip' | 'screenshot' | null) =>
+      menuFor(list, 'fireshare', false, only).filter((e) => e.id === 'youtube')
+    expect(youtube('clip')).toEqual([{ id: 'youtube', label: 'YouTube…', public: null, done: false, hint: null }])
+    expect(youtube('screenshot')).toEqual([])
+    expect(youtube(null)).toEqual([])
+    expect(menuFor(all, null, false, 'clip').some((e) => e.id === 'youtube')).toBe(false)
   })
 
   it('checks the destinations already done', () => {
@@ -340,6 +352,14 @@ describe('a line of the « Partages » panel', () => {
     speak('fr')
     expect(spaces(shareStatus(share({ stage: 'uploading', progress: 0.42 })).text)).toBe('Envoi 42 %')
     expect(shareStatus(share({ stage: 'pending' }))).toEqual({ tone: null, text: 'En attente' })
+  })
+
+  it('waiting for the YouTube account: said, before anything else', () => {
+    const held = share({ destination: 'youtube', stage: 'uploading', waits_for_account: true, error: 'x', next_try_ms: 5 })
+    expect(shareStatus(held)).toEqual({ tone: null, text: 'Waiting for your sign-in' })
+    expect(badgeFor({ id: 7, upload_status: 'uploading' }, [held])).toEqual({ tone: 'up', label: 'Waiting', progress: null })
+    speak('fr')
+    expect(shareStatus(held).text).toBe('Reconnectez-vous')
   })
 
   it('waiting for the game to end: said, never « Uploading 0% »', () => {

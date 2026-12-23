@@ -29,6 +29,7 @@
   import Row from './Row.svelte'
   import SecretField from './SecretField.svelte'
   import Segmented from './Segmented.svelte'
+  import YoutubeAccount from './YoutubeAccount.svelte'
 
   // Partage (mockup, section 2): the default destination, Fireshare, the
   // Discord limit, the cap while a game runs and the ShareX uploaders. The
@@ -374,6 +375,8 @@
     describedby="share-discord-d share-discord-e"
   />
 </Row>
+
+<YoutubeAccount />
 
 <h3 class="grp" data-part="settings-group-title">{t('settings.sharing.playing')}</h3>
 <Row

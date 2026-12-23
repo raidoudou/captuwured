@@ -27,6 +27,8 @@ import settingsViewFixture from './fixtures/settings_view.json'
 import shareEventFixture from './fixtures/share_event.json'
 import shareItemFixture from './fixtures/share_item.json'
 import shareSettingsFixture from './fixtures/share_settings.json'
+import youtubeDraftFixture from './fixtures/youtube_draft.json'
+import youtubeStatusFixture from './fixtures/youtube_status.json'
 import type {
   AppUpdate,
   AssignResult,
@@ -100,6 +102,9 @@ import type {
   Theme,
   TrackView,
   UploaderView,
+  YoutubeDraft,
+  YoutubePhase,
+  YoutubeStatus,
 } from './types'
 
 /// Number of media of the fake library.
@@ -355,6 +360,9 @@ function periodRecapOf(kind: PeriodKind, day: string | null): PeriodRecap | null
 // with the Mix only, without Mix, without sound, `?export=wait|fail` an
 // export that waits for the buffer, or fails, `?video=/x.mp4` a video
 // served by Vite in place of the clip's (to see the frames over a picture).
+// YouTube: `?youtube=absent|signed_out|again` the account (connected by
+// default), `?youtubeclip=missing|long|copy|unread` the clip to send,
+// `?youtubesend=refused` a refusal.
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
 const theme = params.get('theme')
 const languageParam = params.get('lang')
@@ -1454,8 +1462,52 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   toast_dismiss: () => undefined,
   toast_layout: () => undefined,
-  share_start: (args): ShareStartResult =>
-    startShare(mediaById(args.id), (args.destination as string | null) ?? null, (args.public as boolean | null) ?? null),
+  share_start: (args): ShareStartResult => {
+    const item = mediaById(args.id)
+    // As the app: a video is asked with its title, by `youtube_send`.
+    if (args.destination === 'youtube' && !shares.some((s) => s.media_id === item.id && s.destination === 'youtube' && (s.stage === 'done' || OPEN_STAGES.includes(s.stage)))) {
+      throw 'Choose YouTube in “Share to…” for this clip: its title and who can see it are asked first'
+    }
+    return startShare(item, (args.destination as string | null) ?? null, (args.public as boolean | null) ?? null)
+  },
+  youtube_status: (): YoutubeStatus => ({ ...youtube }),
+  youtube_connect: (): YoutubeStatus => {
+    const again = youtube.phase === 'waiting'
+    setYoutube({ phase: 'waiting', message: null })
+    if (!again) {
+      setTimeout(() => youtube.phase === 'waiting' && setYoutube({ phase: 'connected' }), 3000)
+    }
+    return { ...youtube }
+  },
+  youtube_cancel: (): YoutubeStatus => setYoutube({ phase: 'signed_out' }),
+  youtube_disconnect: (): YoutubeStatus => {
+    for (const share of shares) {
+      if (share.destination === 'youtube' && share.can_cancel) {
+        updateShare(share, { stage: 'cancelled', progress: 0, waits_for_account: false })
+      }
+    }
+    return setYoutube({ phase: 'signed_out', channel: null, message: null })
+  },
+  youtube_draft: (args): YoutubeDraft => {
+    const item = mediaById(args.id)
+    if (item.kind !== 'clip') throw 'Only clips can be sent to YouTube'
+    const clip = params.get('youtubeclip')
+    if (clip === 'unread') throw "This clip can't be read"
+    const day = new Intl.DateTimeFormat(settings.config?.ui.language === 'fr' ? 'fr' : 'en', { dateStyle: 'long' })
+    const draft: YoutubeDraft = {
+      ...clone(youtubeDraftFixture as YoutubeDraft),
+      title: `${item.game} · ${day.format(new Date(item.taken_at.replace(' ', 'T')))}`,
+      long: clip === 'long',
+    }
+    if (clip === 'missing') return { ...draft, sounds: ['everything'], sound: null, sound_missing: true }
+    if (clip === 'copy') return { ...draft, sounds: [], sound: null }
+    return draft
+  },
+  youtube_send: (args): ShareStartResult => {
+    if (params.get('youtubesend') === 'refused') throw 'YouTube is not connected'
+    return startShare(mediaById(args.id), 'youtube', null)
+  },
+  youtube_link: () => undefined,
   editor_share: (args): ShareStartResult => startShare(mediaById(args.copyId), null, null),
   share_start_many: (args): ShareManyResult => {
     const ids = [...new Set(args.ids as number[])]
@@ -1539,6 +1591,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     return [
       row('fireshare', 'Fireshare', Boolean(share.fireshare_url) && shareSettings.fireshare_token_set),
       row('discord', 'Discord', true),
+      ...(youtube.phase === 'absent' ? [] : [row('youtube', 'YouTube', youtube.phase === 'connected')]),
       row('sxcu:catbox.moe', 'catbox.moe', true),
       ...shareSettings.uploaders.map((u) =>
         row(`sxcu:${u.name}`, u.name, u.secrets.every((field) => uploaderSecrets.has(`uploader/${u.name}/${field}`))),
@@ -1889,14 +1942,32 @@ function mediaById(id: unknown): MediaItem {
   return item
 }
 
+/// The YouTube account.
+const youtube: YoutubeStatus = (() => {
+  const asked = params.get('youtube')
+  const phase: YoutubePhase | null =
+    asked === 'again' ? 'sign_in_again' : asked === 'absent' || asked === 'signed_out' ? asked : null
+  const connected = youtubeStatusFixture as YoutubeStatus
+  return phase ? { phase, channel: phase === 'sign_in_again' ? connected.channel : null, message: null } : clone(connected)
+})()
+
+function setYoutube(change: Partial<YoutubeStatus>): YoutubeStatus {
+  Object.assign(youtube, change)
+  emit('youtube-changed', youtube)
+  return { ...youtube }
+}
+
 function updateShare(share: ShareItem, change: Partial<ShareItem>): void {
   Object.assign(share, change, { updated_ms: Date.now() })
+  // As the app: a video YouTube has whole can't be cancelled.
+  share.can_cancel = OPEN_STAGES.includes(share.stage) && !(share.destination === 'youtube' && share.stage === 'linking')
   emit('share-changed', share)
 }
 
 function startShare(item: MediaItem, asked: string | null, publicVideo: boolean | null): ShareStartResult {
   const destination = asked ?? settings.config?.profile.share_destination ?? shareConfig().default_destination
-  const label = destination === 'fireshare' ? 'Fireshare' : destination === 'discord' ? 'Discord' : destination.slice(5)
+  const label =
+    { fireshare: 'Fireshare', discord: 'Discord', youtube: 'YouTube' }[destination] ?? destination.slice(5)
   // As the app: « Partager » to a Fireshare not configured opens the settings.
   const fireshareSet = Boolean(shareConfig().fireshare_url) && shareSettings.fireshare_token_set
   if (asked === null && destination === 'fireshare' && !fireshareSet) {
@@ -1928,6 +1999,8 @@ function startShare(item: MediaItem, asked: string | null, publicVideo: boolean 
       item.kind === 'clip' &&
       (publicVideo ?? settings.config?.profile.fireshare_public ?? false),
     waits_for_game: false,
+    waits_for_account: false,
+    can_cancel: true,
   }
   shares.push(share)
   runShare(share)
@@ -1947,6 +2020,12 @@ function runShare(share: ShareItem): void {
     ]
     for (const [stage, count] of steps) {
       if (share.destination === 'discord' && stage !== 'copying') continue
+      while (share.destination === 'youtube' && stage === 'uploading' && youtube.phase !== 'connected') {
+        updateShare(share, { stage, progress: 0, waits_for_account: true })
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        if (share.stage === 'cancelled' || runs.get(share.id) !== run) return
+      }
+      share.waits_for_account = false
       for (let step = 0; step < count; step++) {
         await new Promise((resolve) => setTimeout(resolve, 100))
         // Cancelled, or started again (another run goes on).
@@ -1959,7 +2038,9 @@ function runShare(share: ShareItem): void {
         ? null
         : share.destination === 'sxcu:catbox.moe'
           ? `https://files.catbox.moe/mock${share.media_id}.${share.media_name.split('.').pop()}`
-          : `https://clips.example.com/w/${share.media_id}`
+          : share.destination === 'youtube'
+            ? `https://youtu.be/mock${share.media_id}`
+            : `https://clips.example.com/w/${share.media_id}`
     updateShare(share, { stage: 'done', progress: 1, url })
     const item = media.find((m) => m.id === share.media_id)
     if (item && url) {

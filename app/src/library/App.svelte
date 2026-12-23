@@ -69,12 +69,15 @@
     MoveProgress,
     ShareBatch,
     ShareItem,
+    ShareStartResult,
   } from '../lib/types'
   import { actionsFor, editShortcut, editTarget, favouriteAsk, favouriteShortcut, type Action } from './actions'
   import ConfirmDelete from './ConfirmDelete.svelte'
   import ConfirmPublic from './ConfirmPublic.svelte'
   import SharesPanel from './SharesPanel.svelte'
+  import YoutubeDialog from './YoutubeDialog.svelte'
   import {
+    YOUTUBE,
     badgeFor,
     batchNotice,
     clearShares,
@@ -705,18 +708,35 @@
         },
         publicVideo,
       )
-      if (result?.kind === 'already_done') {
-        // Nothing sent again: the link (Discord: the copy) is on the clipboard.
-        const url = result.url
-        shareInfo = () => (url ? t('library.notice.link_copied', { url }) : t('library.notice.copied_again'))
-      } else if (result?.kind === 'in_progress') {
-        panelOpen = true
-      } else if (result?.kind === 'needs_setup') {
-        const name = result.name
-        shareInfo = () => setupNotice(name)
-        await goToSettings()
-      }
+      if (result) await shareStarted(result)
     })
+  }
+
+  /// What the page says of a share just asked.
+  async function shareStarted(result: ShareStartResult) {
+    if (result.kind === 'already_done') {
+      // Nothing sent again: the link (Discord: the copy) is on the clipboard.
+      const url = result.url
+      shareInfo = () => (url ? t('library.notice.link_copied', { url }) : t('library.notice.copied_again'))
+    } else if (result.kind === 'in_progress') {
+      panelOpen = true
+    } else if (result.kind === 'needs_setup') {
+      const name = result.name
+      shareInfo = () => setupNotice(name)
+      await goToSettings()
+    }
+  }
+
+  /// The clip whose YouTube dialog is open.
+  let toYoutube = $state.raw<MediaItem | null>(null)
+
+  /// « YouTube… » for the clip `id`: its dialog; sent already (`done`) or
+  /// on its way, its link or the panel, as for the other destinations.
+  function askYoutube(id: number, done: boolean) {
+    const open = shares.some((s) => s.media_id === id && s.destination === YOUTUBE && isOpen(s.stage))
+    if (done || open) return void startShare(id, YOUTUBE)
+    shareInfo = null
+    toYoutube = byId.get(id) ?? null
   }
 
   /// « Partager (n) »: the media `ids` together, to `destination` (`null`:
@@ -785,14 +805,15 @@
   async function fillShareMenu(ids: number[], entry: NonNullable<MenuEntry>) {
     try {
       const list = await shareDestinations(ids.length === 1 ? ids[0] : null)
+      const only = ids.length === 1 ? (byId.get(ids[0])?.kind ?? null) : null
       entry.submenu = [
-        ...menuFor(list, defaultDestination(config), config?.profile.fireshare_public ?? false).map(
+        ...menuFor(list, defaultDestination(config), config?.profile.fireshare_public ?? false, only).map(
           (d): MenuEntry => ({
             label: d.label,
             icon: destinationIcon(d.id),
             hint: d.hint ?? undefined,
             checked: d.done,
-            run: () => void startShareMany(ids, d.id, d.public),
+            run: () => (d.id === YOUTUBE ? askYoutube(ids[0], d.done) : void startShareMany(ids, d.id, d.public)),
           }),
         ),
         null,
@@ -871,7 +892,7 @@
     await tick()
     // An entry that opens a dialog: the dialog takes the focus, then gives
     // it back to the card when it closes.
-    if (!renaming && !deleting && !confirming && !assigning) await restoreFocus()
+    if (!renaming && !deleting && !confirming && !assigning && !toYoutube) await restoreFocus()
   }
 
   function clearFilters() {
@@ -1196,6 +1217,16 @@
 {/if}
 {#if menu}
   <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onclose={closeMenu} />
+{/if}
+{#if toYoutube}
+  <YoutubeDialog
+    item={toYoutube}
+    onsent={(result) => void shareStarted(result)}
+    onclose={() => {
+      toYoutube = null
+      void restoreFocus()
+    }}
+  />
 {/if}
 {#if renaming}
   {@const item = renaming}

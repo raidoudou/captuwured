@@ -114,7 +114,7 @@
 {#snippet line(share: ShareItem)}
   {@const status = shareStatus(share)}
   {@const item = media.get(share.media_id)}
-  {@const sending = (share.stage === 'copying' || share.stage === 'uploading') && !share.waits_for_game}
+  {@const sending = (share.stage === 'copying' || share.stage === 'uploading') && !share.waits_for_game && !share.waits_for_account}
   <div class="it" data-part="share-item">
     <span class="mini" data-part="share-thumb">{#if item}<img src={thumbUrl(item)} alt="" loading="lazy" draggable="false" />{/if}</span>
     <div class="n" data-part="share-name" title={share.media_name}>{stem(share.media_name)}</div>
@@ -137,7 +137,7 @@
           ><Icon name="retry" size={14} /></button
         >
       {/if}
-      {#if isOpen(share.stage)}
+      {#if share.can_cancel}
         <button class="btn ghost ib" data-part="share-action" title={t('common.cancel')} aria-label={t('common.cancel')} onclick={() => oncancel(share)}
           ><Icon name="x" size={14} /></button
         >

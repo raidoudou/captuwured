@@ -507,6 +507,7 @@ pub fn run() {
             commands::youtube::youtube_disconnect,
             commands::youtube::youtube_draft,
             commands::youtube::youtube_send,
+            commands::youtube::youtube_link,
             commands::toast::toast_list,
             commands::toast::toast_dismiss,
             commands::toast::toast_layout,

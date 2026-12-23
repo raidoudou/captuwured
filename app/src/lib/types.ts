@@ -399,6 +399,11 @@ export interface ShareConfig {
   upload_limit_mbps: number
   /// `.sxcu` uploaders whose "public file" warning was accepted.
   public_ok: string[]
+  /// Kept by the core alone (the windows ask `youtubeStatus` and
+  /// `youtubeDraft`): the name of the channel, and who could see the last
+  /// video, never public.
+  youtube_channel: string | null
+  youtube_visibility: 'unlisted' | 'private' | null
 }
 
 /// `HotkeyConfig`, in the form `Alt+F10`.
@@ -949,7 +954,7 @@ export interface ShareItem {
   media_id: number
   /// File name of the media, extension included.
   media_name: string
-  /// `fireshare`, `discord` or `sxcu:<name>`.
+  /// `fireshare`, `discord`, `youtube` or `sxcu:<name>`.
   destination: string
   /// As shown: `Fireshare`, `Discord` or the name of the uploader.
   destination_label: string
@@ -969,6 +974,10 @@ export interface ShareItem {
   public: boolean
   /// Held until the game ends (`after_game`): its upload has not started.
   waits_for_game: boolean
+  /// A video for YouTube, held until the user signs in again.
+  waits_for_account: boolean
+  /// Open and still possible to cancel: a video YouTube has whole is not.
+  can_cancel: boolean
 }
 
 /// `StartKind` of a `ShareStartResult`.
@@ -1018,12 +1027,59 @@ export interface ShareBatch {
   album_url: string | null
 }
 
+/// `Phase` of the YouTube account. `absent`: a build without the key of
+/// YouTube, where nothing of it shows; `waiting`: the browser is open on the
+/// page of Google; `sign_in_again`: Google ended the access.
+export type YoutubePhase = 'absent' | 'signed_out' | 'waiting' | 'connected' | 'sign_in_again'
+
+/// `YoutubeStatus` of `youtube_status` and the other `youtube_*`; payload of
+/// `youtube-changed`.
+export interface YoutubeStatus {
+  phase: YoutubePhase
+  /// The name of the channel, known once a video was sent.
+  channel: string | null
+  /// How the last sign-in or the last disconnection failed.
+  message: string | null
+}
+
+export type YoutubeVisibility = 'public' | 'unlisted' | 'private'
+
+/// `SoundChoice`: the game, the voices and the microphone; the Mix, all the
+/// sound of the PC; the game alone.
+export type SoundChoice = 'voices' | 'everything' | 'game'
+
+/// `YoutubeDraft` of `youtube_draft`: what the dialog of a clip starts with.
+export interface YoutubeDraft {
+  title: string
+  description: string
+  visibility: YoutubeVisibility
+  /// Empty for a copy made by the app: it keeps its own sound.
+  sounds: SoundChoice[]
+  sound: SoundChoice | null
+  /// The profile wants no voice, and the clip has no game track.
+  sound_missing: boolean
+  /// Over 15 minutes.
+  long: boolean
+}
+
+/// `VideoMeta`: what is said of a video.
+export interface VideoMeta {
+  title: string
+  description: string
+  visibility: YoutubeVisibility
+  made_for_kids: boolean
+}
+
+/// `YoutubePage`: the pages `youtube_link` opens in the browser.
+export type YoutubePage = 'terms' | 'privacy'
+
 /// `DestinationView`: a destination of the share menu.
 export interface ShareDestination {
-  /// `fireshare`, `discord` or `sxcu:<name>`.
+  /// `fireshare`, `discord`, `youtube` or `sxcu:<name>`.
   id: string
   label: string
-  /// Usable now (Fireshare: address and token saved; uploader: its secrets).
+  /// Usable now (Fireshare: address and token saved; YouTube: connected;
+  /// uploader: its secrets).
   configured: boolean
   /// The media asked about is already shared there.
   done: boolean

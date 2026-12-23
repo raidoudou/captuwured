@@ -12,9 +12,10 @@ use clipper_library::{LibraryError, MediaItem, MediaKind, given_name, is_copy_na
 use clipper_upload::youtube::{MAX_TITLE, VideoMeta, Visibility};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_opener::OpenerExt;
 
-use super::blocking;
 use super::share::ShareStartResult;
+use super::{blocking, titled};
 use crate::i18n::{long_date, tr};
 use crate::shares::{ShareEnv, ShareRequest, YoutubePrefs};
 use crate::state::AppState;
@@ -215,6 +216,36 @@ pub async fn youtube_send(
     blocking(app, move |app| {
         with_key(app)?;
         youtube_send_impl(app, id, meta, sound)
+    })
+    .await
+}
+
+/// A page the windows may open in the browser: these alone.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum YoutubePage {
+    /// YouTube's Terms of Service.
+    Terms,
+    /// What Captuwured keeps and sends.
+    Privacy,
+}
+
+impl YoutubePage {
+    fn address(self) -> &'static str {
+        match self {
+            YoutubePage::Terms => "https://www.youtube.com/t/terms",
+            YoutubePage::Privacy => "https://github.com/raidoudou/captuwured/blob/main/PRIVACY.md",
+        }
+    }
+}
+
+/// Opens `page` in the browser.
+#[tauri::command]
+pub async fn youtube_link(app: AppHandle, page: YoutubePage) -> Result<(), String> {
+    blocking(app, move |app| {
+        app.opener()
+            .open_url(page.address(), None::<&str>)
+            .map_err(|e| titled(&tr("error.youtube.browser", &[]), e))
     })
     .await
 }

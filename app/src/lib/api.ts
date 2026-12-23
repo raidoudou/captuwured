@@ -80,6 +80,11 @@ import type {
   SecretKey,
   SettingsView,
   ShareDestination,
+  SoundChoice,
+  VideoMeta,
+  YoutubeDraft,
+  YoutubePage,
+  YoutubeStatus,
   ShareItem,
   ShareSettingsView,
   ShareBatch,
@@ -568,6 +573,24 @@ export const shareRemoveUploader = (name: string) => call<void>('share_remove_up
 /// in `share.public_ok`, `config-changed`).
 export const shareAcceptPublic = (name: string) => call<void>('share_accept_public', { name })
 
+/// Where the YouTube account is. `refresh`: Google is asked for a fresh
+/// access first, so that one it ended is known now.
+export const youtubeStatus = (refresh = false) => call<YoutubeStatus>('youtube_status', { refresh })
+/// Opens the browser on the sign-in of Google (again, while it waits); its
+/// end comes as `onYoutubeChanged`.
+export const youtubeConnect = () => call<YoutubeStatus>('youtube_connect')
+/// Gives up the sign-in in progress.
+export const youtubeCancel = () => call<YoutubeStatus>('youtube_cancel')
+/// Gives the access back; the videos not sent yet are cancelled.
+export const youtubeDisconnect = () => call<YoutubeStatus>('youtube_disconnect')
+/// What the dialog of the clip `id` starts with.
+export const youtubeDraft = (id: number) => call<YoutubeDraft>('youtube_draft', { id })
+/// Sends the clip `id`; the rest comes as `onShareChanged`.
+export const youtubeSend = (id: number, meta: VideoMeta, sound: SoundChoice | null) =>
+  call<ShareStartResult>('youtube_send', { id, meta, sound })
+/// Opens a page of YouTube or of Captuwured in the browser.
+export const youtubeLink = (page: YoutubePage) => call<void>('youtube_link', { page })
+
 // Add-ons.
 
 /// Add-ons › Installed. Reads nothing online: the updates are those of the
@@ -617,6 +640,9 @@ export const onSessionSelect = (callback: (select: SessionSelect) => void) =>
 export const onSessionRecap = (callback: (event: RecapEvent) => void) => on<RecapEvent>('session-recap', callback)
 /// A share changed (asked, progress, stage, done…).
 export const onShareChanged = (callback: (item: ShareItem) => void) => on<ShareItem>('share-changed', callback)
+/// The YouTube account changed.
+export const onYoutubeChanged = (callback: (status: YoutubeStatus) => void) =>
+  on<YoutubeStatus>('youtube-changed', callback)
 /// A batch of shares is over (« Partager (n) »).
 export const onShareBatchDone = (callback: (batch: ShareBatch) => void) => on<ShareBatch>('share-batch-done', callback)
 /// The add-ons installed or their updates changed (the badge).

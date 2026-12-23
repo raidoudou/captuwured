@@ -188,16 +188,16 @@ page has its own header part (`library-header`, `settings-header`,
 | `crop-third` | editor/FrameOverlay (`span`) | — |
 | `default-profile` | settings/Profiles (`div`) | — |
 | `default-profile-badge` | settings/Profiles (`span`) | — |
-| `dialog` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/ShareDialog, settings/CleaningAssistant, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`dialog`) | — |
-| `dialog-actions` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/ShareDialog, settings/CleaningAssistant, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`div`) | — |
-| `dialog-error` | library/AssignGameDialog, library/RenameDialog (`p`) | — |
+| `dialog` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, library/YoutubeDialog, main/LeaveSettings, sessions/ShareDialog, settings/CleaningAssistant, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing, settings/YoutubeAccount (`dialog`) | — |
+| `dialog-actions` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, library/YoutubeDialog, main/LeaveSettings, sessions/ShareDialog, settings/CleaningAssistant, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing, settings/YoutubeAccount (`div`) | — |
+| `dialog-error` | library/AssignGameDialog, library/RenameDialog, library/YoutubeDialog (`p`) | — |
 | `dialog-field` | library/AssignGameDialog, library/RenameDialog (`div`) | — |
-| `dialog-form` | library/AssignGameDialog, library/RenameDialog (`form`) | — |
-| `dialog-hint` | library/AssignGameDialog, library/RenameDialog (`p`) | — |
-| `dialog-input` | library/AssignGameDialog, library/RenameDialog (`input`) | `aria-invalid` |
+| `dialog-form` | library/AssignGameDialog, library/RenameDialog, library/YoutubeDialog (`form`) | — |
+| `dialog-hint` | library/AssignGameDialog, library/RenameDialog, library/YoutubeDialog (`p`) | — |
+| `dialog-input` | library/AssignGameDialog, library/RenameDialog, library/YoutubeDialog (`input`) | `aria-invalid` |
 | `dialog-input-suffix` | library/RenameDialog (`span`) | — |
-| `dialog-text` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, main/LeaveSettings, settings/CleaningAssistant, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`div`, `p`) | — |
-| `dialog-title` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, main/LeaveSettings, sessions/ShareDialog, settings/CleaningAssistant, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing (`h2`) | — |
+| `dialog-text` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/YoutubeDialog, main/LeaveSettings, settings/CleaningAssistant, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing, settings/YoutubeAccount (`div`, `p`) | — |
+| `dialog-title` | addons/InstallFileDialog, addons/RemoveDialog, games/GameProfile, library/AssignGameDialog, library/ConfirmDelete, library/ConfirmPublic, library/RenameDialog, library/YoutubeDialog, main/LeaveSettings, sessions/ShareDialog, settings/CleaningAssistant, settings/ErasePlayTime, settings/RunningPrograms, settings/Sharing, settings/YoutubeAccount (`h2`) | — |
 | `editor` | editor/App (`div`) | — |
 | `editor-body` | editor/App (`div`) | — |
 | `editor-empty` | editor/App (`div`) | — |
@@ -596,7 +596,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `settings-crumb-sep` | settings/App (`span`) | — |
 | `settings-discard` | settings/App (`button`) | `disabled` |
 | `settings-form` | settings/App (`fieldset`) | `aria-busy`, `disabled` |
-| `settings-group-title` | settings/Appearance, settings/Sharing (`h2`, `h3`) | — |
+| `settings-group-title` | settings/Appearance, settings/Sharing, settings/YoutubeAccount (`h2`, `h3`) | — |
 | `settings-header` | settings/App (`div`) | — |
 | `settings-message` | settings/Profiles, settings/Sharing (`div`) | — |
 | `settings-play-time-erase` | settings/General (`button`) | — |
@@ -741,6 +741,18 @@ page has its own header part (`library-header`, `settings-header`,
 | `view-menu-stops` | library/ViewMenu (`div`) | — |
 | `window-button` | lib/WindowControls (`button`) | `data-state="close"`, `data-state="max"`, `data-state="min"` |
 | `window-controls` | lib/WindowControls (`div`) | — |
+| `youtube-channel` | library/YoutubeDialog (`span`) | — |
+| `youtube-count` | library/YoutubeDialog (`span`) | — |
+| `youtube-description` | library/YoutubeDialog (`textarea`) | `aria-invalid` |
+| `youtube-duration` | library/YoutubeDialog (`span`) | — |
+| `youtube-field` | library/YoutubeDialog (`div`) | — |
+| `youtube-field-head` | library/YoutubeDialog (`div`) | — |
+| `youtube-header` | library/YoutubeDialog (`header`) | — |
+| `youtube-kids` | library/YoutubeDialog (`label`) | `:has(input:checked)` |
+| `youtube-link` | library/YoutubeDialog, settings/YoutubeAccount (`button`) | — |
+| `youtube-links` | library/YoutubeDialog, settings/YoutubeAccount (`p`) | — |
+| `youtube-thumb` | library/YoutubeDialog (`div`) | — |
+| `youtube-top` | library/YoutubeDialog (`div`) | — |
 
 ## Making a style
 
