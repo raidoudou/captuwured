@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/raidoudou/captuwured/releases/latest"><img src="https://img.shields.io/github/v/release/raidoudou/captuwured?label=download&color=D9667A" alt="Download"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-40262A" alt="Windows 10 | 11">
-  <img src="https://img.shields.io/badge/GPU-AMD-40262A" alt="AMD GPU">
+  <img src="https://img.shields.io/badge/GPU-AMD%20%7C%20NVIDIA%20%7C%20Intel-40262A" alt="AMD, NVIDIA or Intel GPU">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-40262A" alt="GPL-3.0"></a>
 </p>
 
@@ -29,8 +29,8 @@ Captuwured keeps the last 30 seconds of your game in memory. When something wort
 and those 30 seconds become an MP4 in your Videos folder. You don't have to remember to hit record, and you don't end
 up with an hour-long file to scrub through.
 
-It notices when a game starts and begins buffering on its own. Encoding runs on the hardware video encoder of your AMD
-card, which goes easy on your frame rate. Captuwured reads the game window through Windows' own capture API and
+It notices when a game starts and begins buffering on its own. Encoding runs on the hardware video encoder of your
+graphics card, which goes easy on your frame rate. Captuwured reads the game window through Windows' own capture API and
 injects nothing into the game.
 
 <p align="center">
@@ -187,7 +187,9 @@ English or French, following your Windows language, with light and dark themes.
 The installer isn't code-signed yet, so Windows SmartScreen may show "Windows protected your PC". Click "More info",
 then "Run anyway". Each release lists the SHA-256 of its files if you'd like to check your download first.
 
-You need Windows 10 22H2 or Windows 11, 64-bit, and an AMD graphics card. NVIDIA and Intel cards aren't supported yet.
+You need Windows 10 22H2 or Windows 11, 64-bit, and a graphics card from AMD, NVIDIA or Intel. NVIDIA and
+Intel are **experimental**: the app was made on an AMD card and hasn't been tried on theirs. If yours gives you
+trouble, please open an issue.
 
 Since 0.1.2, Captuwured looks for a new version when it starts and offers it to you; nothing is downloaded before you
 click Install. You can turn that check off in Settings › General.

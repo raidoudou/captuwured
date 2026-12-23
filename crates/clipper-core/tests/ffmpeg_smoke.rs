@@ -1,11 +1,17 @@
+use clipper_core::encode::Backend;
+use clipper_core::settings::Codec;
+
 #[test]
-fn ffmpeg_initializes_and_has_amf_encoders() {
+fn ffmpeg_initializes_and_has_the_encoders_of_every_card() {
     clipper_core::init().unwrap();
-    for name in ["hevc_amf", "h264_amf", "av1_amf"] {
-        assert!(
-            ffmpeg_next::encoder::find_by_name(name).is_some(),
-            "{name} missing"
-        );
+    for backend in [Backend::Amf, Backend::Nvenc, Backend::MediaFoundation] {
+        for codec in [Codec::Hevc, Codec::H264, Codec::Av1] {
+            let name = backend.encoder_name(codec);
+            assert!(
+                ffmpeg_next::encoder::find_by_name(name).is_some(),
+                "{name} missing"
+            );
+        }
     }
     assert!(ffmpeg_next::encoder::find_by_name("mpeg4").is_some()); // encodeur logiciel des tests
 }

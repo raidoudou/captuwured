@@ -12,10 +12,14 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_STREAM,
     D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VPIV_DIMENSION_TEXTURE2D,
     D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
-    ID3D11VideoContext, ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
+    ID3D11VideoContext, ID3D11VideoContext1, ID3D11VideoDevice, ID3D11VideoProcessor,
+    ID3D11VideoProcessorEnumerator,
     ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_RATIONAL;
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
+    DXGI_RATIONAL,
+};
 use windows::core::Interface;
 
 use crate::CoreError;
@@ -51,12 +55,21 @@ fn scale_err(what: &str, e: windows::core::Error) -> CoreError {
     CoreError::Encoder(format!("scaler: {what}: {e}"))
 }
 
-/// Input views kept by a [`Scaler`]: a capture writes two textures in turn.
+/// Input views kept by a [`Processor`]: a capture writes two textures in turn.
 const CACHED_INPUTS: usize = 2;
 
-/// Scales BGRA textures of one size to another on the GPU, with the D3D11
-/// video processor (the same colours: full-range RGB in and out).
-pub struct Scaler {
+/// What a [`Processor`] writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Output {
+    /// The same colours: full-range RGB.
+    Bgra,
+    /// BT.709, limited range: what the encoders say their pictures are.
+    Nv12,
+}
+
+/// The D3D11 video processor, from BGRA textures of one size to those of
+/// another size or format.
+pub(crate) struct Processor {
     video_device: ID3D11VideoDevice,
     video_context: ID3D11VideoContext,
     enumerator: ID3D11VideoProcessorEnumerator,
@@ -64,19 +77,18 @@ pub struct Scaler {
     /// Views of the latest input textures; the texture is kept so that its
     /// address stays its identity.
     inputs: Vec<(ID3D11Texture2D, ID3D11VideoProcessorInputView)>,
-    output: ID3D11Texture2D,
-    output_view: ID3D11VideoProcessorOutputView,
 }
 
-impl Scaler {
-    /// A scaler of `input`-sized textures of `device` to `output`-sized
-    /// ones (width, height). `context` is the immediate context of `device`,
-    /// with multithread protection on if other threads use it.
-    pub fn new(
+impl Processor {
+    /// From `input`-sized textures of `device` to `output`-sized ones
+    /// (width, height). `context` is the immediate context of `device`, with
+    /// multithread protection on if other threads use it.
+    pub(crate) fn new(
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
         input: (u32, u32),
         output: (u32, u32),
+        format: Output,
     ) -> Result<Self, CoreError> {
         if input.0 == 0 || input.1 == 0 || output.0 == 0 || output.1 == 0 {
             return Err(CoreError::Encoder(format!(
@@ -112,29 +124,6 @@ impl Scaler {
         let processor = unsafe { video_device.CreateVideoProcessor(&enumerator, 0) }
             .map_err(|e| scale_err("CreateVideoProcessor", e))?;
 
-        let output_texture = d3d::bgra_texture(device, output.0, output.1)?;
-        let view_desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
-            ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-            Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
-                Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
-            },
-        };
-        let mut output_view = None;
-        // SAFETY: `view_desc` and the out pointer are valid for the call; the
-        // texture is a render target of the same device.
-        unsafe {
-            video_device.CreateVideoProcessorOutputView(
-                &output_texture,
-                &enumerator,
-                &view_desc,
-                Some(&mut output_view),
-            )
-        }
-        .map_err(|e| scale_err("CreateVideoProcessorOutputView", e))?;
-        let output_view = output_view.ok_or_else(|| {
-            CoreError::Encoder("scaler: CreateVideoProcessorOutputView returned no view".into())
-        })?;
-
         let rect = |(width, height): (u32, u32)| RECT {
             left: 0,
             top: 0,
@@ -156,8 +145,26 @@ impl Scaler {
             video_context.VideoProcessorSetStreamSourceRect(&processor, 0, true, Some(&source));
             video_context.VideoProcessorSetStreamDestRect(&processor, 0, true, Some(&target));
             video_context.VideoProcessorSetOutputTargetRect(&processor, true, Some(&target));
-            video_context.VideoProcessorSetStreamColorSpace(&processor, 0, &rgb_full_range);
-            video_context.VideoProcessorSetOutputColorSpace(&processor, &rgb_full_range);
+            match format {
+                Output::Bgra => {
+                    video_context.VideoProcessorSetStreamColorSpace(&processor, 0, &rgb_full_range);
+                    video_context.VideoProcessorSetOutputColorSpace(&processor, &rgb_full_range);
+                }
+                Output::Nv12 => {
+                    let context: ID3D11VideoContext1 = video_context
+                        .cast()
+                        .map_err(|e| scale_err("ID3D11VideoContext1", e))?;
+                    context.VideoProcessorSetStreamColorSpace1(
+                        &processor,
+                        0,
+                        DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
+                    );
+                    context.VideoProcessorSetOutputColorSpace1(
+                        &processor,
+                        DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
+                    );
+                }
+            }
             // No driver "enhancement" (denoising, sharpening…) of the image.
             video_context.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
             video_context.VideoProcessorSetOutputAlphaFillMode(
@@ -172,15 +179,45 @@ impl Scaler {
             enumerator,
             processor,
             inputs: Vec::with_capacity(CACHED_INPUTS),
-            output: output_texture,
-            output_view,
         })
     }
 
-    /// Scales `input` (a BGRA texture of the scaler's device and input size)
-    /// into the scaler's own output texture, which is returned: the next
-    /// call overwrites it. Queues GPU work only.
-    pub fn scale(&mut self, input: &ID3D11Texture2D) -> Result<ID3D11Texture2D, CoreError> {
+    /// The view `texture` (a render target of the same device, of the output
+    /// size and format, not an array) is written through.
+    pub(crate) fn output_view(
+        &self,
+        texture: &ID3D11Texture2D,
+    ) -> Result<ID3D11VideoProcessorOutputView, CoreError> {
+        let desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+            ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
+                Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
+            },
+        };
+        let mut view = None;
+        // SAFETY: `desc` and the out pointer are valid for the call; a
+        // texture of another device or of a wrong kind is an error.
+        unsafe {
+            self.video_device.CreateVideoProcessorOutputView(
+                texture,
+                &self.enumerator,
+                &desc,
+                Some(&mut view),
+            )
+        }
+        .map_err(|e| scale_err("CreateVideoProcessorOutputView", e))?;
+        view.ok_or_else(|| {
+            CoreError::Encoder("scaler: CreateVideoProcessorOutputView returned no view".into())
+        })
+    }
+
+    /// Writes `input` (a BGRA texture of the same device and of the input
+    /// size) through `output`. Queues GPU work only.
+    pub(crate) fn run(
+        &mut self,
+        input: &ID3D11Texture2D,
+        output: &ID3D11VideoProcessorOutputView,
+    ) -> Result<(), CoreError> {
         let view = self.input_view(input)?;
         let mut stream = D3D11_VIDEO_PROCESSOR_STREAM {
             Enable: true.into(),
@@ -192,7 +229,7 @@ impl Scaler {
         let result = unsafe {
             self.video_context.VideoProcessorBlt(
                 &self.processor,
-                &self.output_view,
+                output,
                 0,
                 std::slice::from_ref(&stream),
             )
@@ -200,8 +237,7 @@ impl Scaler {
         // SAFETY: the field holds the reference put in it above, dropped
         // once and not used afterwards.
         unsafe { ManuallyDrop::drop(&mut stream.pInputSurface) };
-        result.map_err(|e| scale_err("VideoProcessorBlt", e))?;
-        Ok(self.output.clone())
+        result.map_err(|e| scale_err("VideoProcessorBlt", e))
     }
 
     /// The video processor's view of `input`, created the first time the
@@ -243,6 +279,42 @@ impl Scaler {
         }
         self.inputs.push((input.clone(), view.clone()));
         Ok(view)
+    }
+}
+
+/// Scales BGRA textures of one size to another on the GPU.
+pub struct Scaler {
+    processor: Processor,
+    output: ID3D11Texture2D,
+    output_view: ID3D11VideoProcessorOutputView,
+}
+
+impl Scaler {
+    /// A scaler of `input`-sized textures of `device` to `output`-sized
+    /// ones (width, height). `context` is the immediate context of `device`,
+    /// with multithread protection on if other threads use it.
+    pub fn new(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        input: (u32, u32),
+        output: (u32, u32),
+    ) -> Result<Self, CoreError> {
+        let processor = Processor::new(device, context, input, output, Output::Bgra)?;
+        let texture = d3d::bgra_texture(device, output.0, output.1)?;
+        let output_view = processor.output_view(&texture)?;
+        Ok(Scaler {
+            processor,
+            output: texture,
+            output_view,
+        })
+    }
+
+    /// Scales `input` (a BGRA texture of the scaler's device and input size)
+    /// into the scaler's own output texture, which is returned: the next
+    /// call overwrites it. Queues GPU work only.
+    pub fn scale(&mut self, input: &ID3D11Texture2D) -> Result<ID3D11Texture2D, CoreError> {
+        self.processor.run(input, &self.output_view)?;
+        Ok(self.output.clone())
     }
 }
 

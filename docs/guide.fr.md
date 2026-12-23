@@ -2,7 +2,7 @@
 
 [English](guide.md) · Français · [Retour au README](../README.fr.md)
 
-Enregistreur de clips de jeu pour Windows, façon « replay buffer » : il capture l'écran ou la fenêtre du jeu via Windows.Graphics.Capture (aucune injection dans le jeu), encode en continu avec l'encodeur matériel AMD (AMF, HEVC par défaut), garde les dernières secondes en mémoire et écrit un clip MP4 dès qu'on appuie sur le raccourci (`Alt+F10` par défaut).
+Enregistreur de clips de jeu pour Windows, façon « replay buffer » : il capture l'écran ou la fenêtre du jeu via Windows.Graphics.Capture (aucune injection dans le jeu), encode en continu avec l'encodeur matériel de la carte graphique (HEVC par défaut), garde les dernières secondes en mémoire et écrit un clip MP4 dès qu'on appuie sur le raccourci (`Alt+F10` par défaut).
 
 Licence : GPL-3.0-or-later (voir `LICENSE`). FFmpeg est utilisé en build LGPL partagé (DLL) ; voir « Licences ».
 
@@ -11,7 +11,21 @@ Licence : GPL-3.0-or-later (voir `LICENSE`). FFmpeg est utilisé en build LGPL p
 Lancer `Captuwured_0.1.2_x64-setup.exe` (voir « Compiler l'installeur » pour le produire). L'installation se fait
 pour l'utilisateur courant, sans droits d'administrateur, dans `%LOCALAPPDATA%\Captuwured\`, avec un raccourci
 dans le menu Démarrer. Si WebView2 manque (Windows 11 l'a toujours), l'installeur télécharge son programme
-d'installation depuis Microsoft. Configuration : Windows 10 22H2 x64 ou Windows 11 x64, GPU AMD (encodeurs AMF).
+d'installation depuis Microsoft. Configuration : Windows 10 22H2 x64 ou Windows 11 x64, GPU AMD, NVIDIA ou Intel.
+
+### Cartes graphiques
+
+| Carte | Encodeur | État |
+|---|---|---|
+| AMD | AMF | la carte sur laquelle l'app est faite |
+| NVIDIA | NVENC (pilote 531.61 ou plus récent), sinon Media Foundation | expérimental |
+| Intel, autres | Media Foundation, l'encodeur de Windows | expérimental |
+
+Expérimental : l'app n'a pas été essayée sur une vraie carte NVIDIA ou Intel. Le chemin par Media Foundation est testé
+sur une carte AMD, qui l'a aussi ; NVENC n'a jamais encodé une image ici. L'encodeur est choisi tout seul, et celui qui
+échoue laisse la place au suivant ; le journal dit lequel sert (`encoder hevc_nvenc…`). Pour n'en essayer qu'un, donner
+à la variable d'environnement `CAPTUWURED_ENCODER` la valeur `amf`, `nvenc`, `mf` ou `mf-memory` (Media Foundation
+avec les images relues depuis la carte, plus lent) avant de lancer l'app.
 
 L'app vit dans la zone de notification. L'option « Démarrer avec Windows » (réglages, Général) la lance à l'ouverture de
 session, sans fenêtre.
@@ -83,7 +97,7 @@ autres que le français.
 
 ## Compiler
 
-Prérequis : Windows 10/11 x64, Rust stable (≥ 1.100), [scoop](https://scoop.sh), un GPU AMD pour les encodeurs AMF.
+Prérequis : Windows 10/11 x64, Rust stable (≥ 1.100), [scoop](https://scoop.sh), un GPU AMD pour les tests des encodeurs.
 
 Versions utilisées : FFmpeg **9.1** (build réduit du projet, `win64-lgpl-shared`, voir « FFmpeg épinglé ») avec la crate `ffmpeg-next` **9.1.0** (`ffmpeg-sys-next` 9.1.1), qui prend en charge FFmpeg 9.1.
 
@@ -101,7 +115,7 @@ contiennent pas) : `scoop install ffmpeg`.
 
    ```powershell
    .\scripts\build-ffmpeg.ps1
-   .\scripts\setup-ffmpeg.ps1 -Archive third_party\ffmpeg-build\dist\raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim.zip
+   .\scripts\setup-ffmpeg.ps1 -Archive third_party\ffmpeg-build\dist\raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2.zip
    ```
 
    Une fois l'archive publiée, `.\scripts\setup-ffmpeg.ps1` seul la télécharge. Dans les deux cas, le script vérifie
@@ -206,7 +220,7 @@ fenêtres suivent le thème de la barre des tâches de Windows et changent en di
 
 ## FFmpeg épinglé
 
-Le projet compile son propre FFmpeg, **réduit** à ce que l'app utilise : encodeurs AMF et AAC, décodage H.264, HEVC
+Le projet compile son propre FFmpeg, **réduit** à ce que l'app utilise : encodeurs AMF, NVENC, Media Foundation et AAC, décodage H.264, HEVC
 et AV1 (dav1d), PNG (zlib), mux MP4 et quelques filtres pour l'éditeur (dont `avgblur`, sous licence MIT, pour le fond
 flou : `boxblur` exigerait une build GPL). Pour les autres formats d'export s'ajoutent les mux Matroska, WebM et GIF,
 l'encodeur Opus (libopus), l'encodeur GIF et ses filtres de palette, et l'encodeur WebP (libwebp) ; Opus et libwebp
@@ -258,7 +272,7 @@ La version majeure de FFmpeg doit rester celle que prend en charge la crate `ffm
 - FFmpeg : bibliothèques sous LGPL-2.1-or-later, compilées par le projet sans modification des sources, liées
   dynamiquement et remplaçables par l'utilisateur. Seuls des filtres LGPL sont activés (pas de `--enable-gpl` ; les
   filtres de l'éditeur sont listés dans « FFmpeg épinglé »). Elles contiennent dav1d (BSD-2-Clause), zlib (licence zlib), Opus et
-  libwebp (BSD-3-Clause) et les en-têtes AMD AMF (MIT), dont les notices sont jointes. Version exacte, sources et conditions :
+  libwebp (BSD-3-Clause) et les en-têtes AMD AMF et NVIDIA (MIT), dont les notices sont jointes. Version exacte, sources et conditions :
   `app\src-tauri\licenses\FFMPEG.md`.
 - Crates Rust et paquets npm inclus dans l'app : `app\src-tauri\licenses\THIRD-PARTY.txt`, généré par
   `scripts\third-party-licenses.ps1`.
@@ -479,8 +493,8 @@ liste en dessous. Les copies modifiées sont dans la liste mais ne sont pas comp
 (Pellicule, Relief, Polaroids) et aux couleurs du thème :
 
 - **Image** : un PNG de 1600 × 900.
-- **Vidéo** : un MP4 de 1280 × 720, de 6 à 13 secondes, avec un extrait de chaque clip et son son. Il faut une carte
-  graphique AMD, comme pour les exports de l'éditeur.
+- **Vidéo** : un MP4 de 1280 × 720, de 6 à 13 secondes, avec un extrait de chaque clip et son son. Il faut
+  l'encodeur vidéo de la carte graphique, comme pour les exports de l'éditeur.
 - **GIF** : la même chose en plus rapide, sans son, en 640 × 360. Il est réduit s'il dépasse votre limite Discord.
 
 L'extrait d'un clip est pris vers sa fin ; le curseur le déplace. La vidéo n'a que le son du jeu : « Avec les voix »
@@ -568,7 +582,7 @@ régler) et nom du fichier.
 |---|---|---|
 | MP4 | vidéo selon le format et le préréglage (voir ci-dessous), pistes AAC | oui, aux conditions ci-dessous |
 | MKV | comme le MP4, dans un conteneur Matroska | oui, aux mêmes conditions |
-| WebM (AV1) | vidéo AV1 (AMF), son Opus | non : toujours réencodé |
+| WebM (AV1) | vidéo AV1 (une carte récente), son Opus | non : toujours réencodé |
 | GIF animé | 480 px de haut au plus (largeur en proportion), 15 i/s au plus (un clip plus lent garde les siennes), sans son, une palette par image | non : toujours recalculé |
 | Audio seul (M4A) | les pistes audio de la copie, en AAC, sans image | non : toujours réencodé |
 
@@ -582,7 +596,7 @@ son. », et aucun fichier n'est écrit.
   seulement en format Original, sans rognage, et pour une vidéo sans B-frames (c'est le cas des clips de l'app) ; pas
   avec un look autre que neutre, un fondu, une vitesse sur un passage gardé ou des incrustations (la normalisation du
   volume seule garde le mode Rapide).
-- **Précis** : l'image est réencodée par l'encodeur AMF, coupée à l'image près. En format Original : codec de
+- **Précis** : l'image est réencodée par la carte graphique, coupée à l'image près. En format Original : codec de
   l'original (H.264 s'il est inconnu), débit de l'original ramené à la surface gardée (4 Mbit/s au moins).
 - **Original** garde en tête un Mix (d'origine, ou recalculé en Pistes séparées), puis Jeu, Voix et Micro avec leurs
   volumes : la copie reste éditable.

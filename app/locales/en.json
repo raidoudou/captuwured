@@ -10,7 +10,7 @@
   "error.recap.gone": "This file is no longer there: make it again",
   "error.recap.invalid": "This session can't be shared this way",
   "error.recap.missing": "{name} is no longer in its folder: take it out.",
-  "error.recap.no_encoder": "Making a video needs an AMD graphics card. The image and the GIF work without it.",
+  "error.recap.no_encoder": "Making a video needs the video encoder of a graphics card, and none works here. The image and the GIF work without it.",
   "error.recap.sound": "The sound of the clips couldn't be read",
   "error.recap.stalled": "The drawing stopped. Try again with the window open.",
   "export.warning.too_long_for_size": "Too long for {max} MB: the copy will look rough, and may be larger. Shorten the clip.",

@@ -85,11 +85,11 @@ fn wait_for(
     }
 }
 
-/// `Bureau YYYY-MM-DD HH-MM-SS.<ext>`, possibly with ` (n)`.
+/// `Desktop YYYY-MM-DD HH-MM-SS.<ext>`, possibly with ` (n)`.
 fn assert_desktop_name(path: &Path, ext: &str) {
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     let stamp = name
-        .strip_prefix("Bureau ")
+        .strip_prefix("Desktop ")
         .and_then(|rest| rest.strip_suffix(&format!(".{ext}")))
         .unwrap_or_else(|| panic!("unexpected name {name}"));
     let date_time = &stamp[..19.min(stamp.len())];
@@ -134,7 +134,7 @@ fn engine_records_the_desktop_on_demand() {
         }
         _ => unreachable!(),
     };
-    let desktop_dir = library.join("Bureau");
+    let desktop_dir = library.join("Desktop");
     assert_eq!(clip.path.parent().unwrap(), desktop_dir);
     assert_desktop_name(&clip.path, "mp4");
     assert!(clip.path.is_file());

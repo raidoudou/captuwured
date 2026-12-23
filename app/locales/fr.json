@@ -10,7 +10,7 @@
   "error.recap.gone": "Ce fichier n'est plus là : recréez-le",
   "error.recap.invalid": "Cette session ne peut pas être partagée ainsi",
   "error.recap.missing": "{name} n'est plus dans son dossier : retirez-le.",
-  "error.recap.no_encoder": "Créer une vidéo demande une carte graphique AMD. L'image et le GIF fonctionnent sans.",
+  "error.recap.no_encoder": "Créer une vidéo demande l'encodeur vidéo d'une carte graphique, et aucun ne marche ici. L'image et le GIF fonctionnent sans.",
   "error.recap.sound": "Le son des clips n'a pas pu être lu",
   "error.recap.stalled": "Le dessin s'est arrêté. Réessayez avec la fenêtre ouverte.",
   "export.warning.too_long_for_size": "Trop long pour {max} Mo : la copie sera très dégradée, et peut-être plus lourde. Raccourcissez le clip.",

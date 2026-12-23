@@ -1,16 +1,18 @@
-//! AMD AMF hardware encoder fed with NV12 frames in system memory: the
-//! encoder of the precise export and of the preview copy. And the software
+//! The encoder of the graphics card fed with NV12 frames in system memory:
+//! the encoder of the precise export and of the preview copy. And the software
 //! `gif` encoder of an animated GIF ([`GifEncoder`]).
 //!
-//! Unlike the recorder's `clipper_core::encode::amf::AmfEncoder` (BGRA D3D11
+//! Unlike the recorder's `clipper_core::encode::hw::HwEncoder` (BGRA D3D11
 //! textures of the capture device), nothing here is tied to a D3D11 device of
-//! ours: AMF creates its own and uploads each frame. The options are those of
-//! the recording (`usage=transcoding`, `quality=quality`, `rc=vbr_peak`, peak
-//! at 1.5 times the bitrate, no B-frames), with one key frame per second.
+//! ours: the encoder creates its own and uploads each frame. The options are
+//! those of the recording ([`Backend::options`], peak at 1.5 times the bitrate,
+//! no B-frames), with one key frame per second.
 
 use std::ffi::{CString, c_int};
 use std::ptr;
 
+use clipper_core::encode::hw::{Labels, complete, mf};
+use clipper_core::encode::{Backend, first_that_works, memory_backends};
 use clipper_core::settings::Codec;
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::packet::Mut as _;
@@ -79,10 +81,15 @@ impl Config {
     }
 }
 
-/// `h264_amf` / `hevc_amf` / `av1_amf` encoder taking NV12 frames in system
-/// memory, with timestamps counted in frames (time base `1/fps`).
-pub struct AmfSoftEncoder {
+/// Black pictures an encoder is tried on: more than any keeps before its
+/// first packet.
+const TRIED_FRAMES: i64 = 8;
+
+/// The hardware encoder of this PC taking NV12 frames in system memory, with
+/// timestamps counted in frames (time base `1/fps`).
+pub struct MemoryEncoder {
     codec: CodecContext,
+    labels: Option<Labels>,
     params: codec::Parameters,
     width: u32,
     height: u32,
@@ -90,12 +97,12 @@ pub struct AmfSoftEncoder {
 }
 
 // SAFETY: the codec context is only touched through `&mut self` and is not
-// tied to the thread that created it (AMF's own D3D11 device and session live
-// inside the context). `params` is a standalone `AVCodecParameters`.
-unsafe impl Send for AmfSoftEncoder {}
+// tied to the thread that created it (the encoder's own device and session
+// live inside the context). `params` is a standalone `AVCodecParameters`.
+unsafe impl Send for MemoryEncoder {}
 
-impl AmfSoftEncoder {
-    /// Opens the AMF encoder of `codec` for NV12 frames of exactly
+impl MemoryEncoder {
+    /// Opens the encoder of `codec` for NV12 frames of exactly
     /// `width`x`height` (both even, else [`EditError::Invalid`]) at `fps`.
     pub fn new(
         codec: Codec,
@@ -104,10 +111,73 @@ impl AmfSoftEncoder {
         fps: Rational,
         bitrate_bps: u64,
     ) -> Result<Self, EditError> {
+        // Refused whatever the encoder.
+        Config::new(width, height, fps, bitrate_bps)?;
+        let none = || EditError::Ffmpeg("no encoder for this graphics card".into());
+        first_that_works(&memory_backends(), none, |backend| {
+            // An encoder may open and then refuse the pictures: but for AMF,
+            // each is tried first.
+            let opened = if backend == Backend::Amf {
+                Self::open(backend, codec, width, height, fps, bitrate_bps)
+            } else {
+                Self::open_tried(backend, codec, width, height, fps, bitrate_bps)
+            };
+            if let Err(e) = &opened {
+                tracing::warn!("encoder {} not used: {e}", backend.encoder_name(codec));
+            }
+            opened
+        })
+    }
+
+    /// As [`open`](Self::open), after a try on a few black pictures, which
+    /// also gives the parameter sets when the encoder keeps them for its
+    /// packets.
+    fn open_tried(
+        backend: Backend,
+        codec: Codec,
+        width: u32,
+        height: u32,
+        fps: Rational,
+        bitrate_bps: u64,
+    ) -> Result<Self, EditError> {
+        let mut tried = Self::open(backend, codec, width, height, fps, bitrate_bps)?;
+        let mut packets = Vec::new();
+        for pts in 0..TRIED_FRAMES {
+            let mut black = frame::Video::new(Pixel::NV12, width, height);
+            black.data_mut(0).fill(16);
+            black.data_mut(1).fill(128);
+            black.set_pts(Some(pts));
+            packets.extend(tried.encode(&black)?);
+        }
+        packets.extend(tried.flush()?);
+        let first = packets
+            .first()
+            .filter(|packet| packet.is_key())
+            .ok_or_else(|| EditError::Ffmpeg("the encoder gave no picture back".into()))?;
+        drop(tried);
+        let mut encoder = Self::open(backend, codec, width, height, fps, bitrate_bps)?;
+        if backend == Backend::MediaFoundation {
+            complete(&mut encoder.params, first)
+                .map_err(|e| EditError::Ffmpeg(format!("parameter sets not found: {e}")))?;
+        }
+        Ok(encoder)
+    }
+
+    fn open(
+        backend: Backend,
+        codec: Codec,
+        width: u32,
+        height: u32,
+        fps: Rational,
+        bitrate_bps: u64,
+    ) -> Result<Self, EditError> {
         let cfg = Config::new(width, height, fps, bitrate_bps)?;
         clipper_core::init()?;
+        if backend == Backend::MediaFoundation {
+            mf::prepare();
+        }
         let time_base = fps.invert();
-        let name = codec.ffmpeg_encoder_name();
+        let name = backend.encoder_name(codec);
         let c_name = CString::new(name).map_err(|_| invalid(format!("invalid name {name:?}")))?;
 
         // SAFETY: every FFmpeg object is checked for null / error before use;
@@ -132,8 +202,12 @@ impl AmfSoftEncoder {
             (*ctx).bit_rate = cfg.bit_rate;
             (*ctx).rc_max_rate = cfg.max_rate;
             (*ctx).gop_size = cfg.gop;
-            if matches!(codec, Codec::H264 | Codec::Hevc) {
-                (*ctx).max_b_frames = 0; // `bf=0`: packets leave in display order
+            // `bf=0`: packets leave in display order. The AV1 of AMF has none.
+            if (backend, codec) != (Backend::Amf, Codec::Av1) {
+                (*ctx).max_b_frames = 0;
+            }
+            if backend == Backend::MediaFoundation && codec == Codec::H264 {
+                (*ctx).profile = ffi::AV_PROFILE_H264_HIGH; // Baseline otherwise
             }
             // What the recorder writes in its clips, and what players assume.
             (*ctx).color_range = ffi::AVColorRange::AVCOL_RANGE_MPEG;
@@ -142,11 +216,7 @@ impl AmfSoftEncoder {
             (*ctx).color_trc = ffi::AVColorTransferCharacteristic::AVCOL_TRC_BT709;
             // MP4 needs the parameter sets out of band (extradata).
             (*ctx).flags |= ffi::AV_CODEC_FLAG_GLOBAL_HEADER as c_int;
-            for (key, value) in [
-                (c"usage", c"transcoding"),
-                (c"quality", c"quality"),
-                (c"rc", c"vbr_peak"),
-            ] {
+            for (key, value) in backend.options() {
                 let ret = ffi::av_opt_set((*ctx).priv_data, key.as_ptr(), value.as_ptr(), 0);
                 if ret < 0 {
                     return Err(ff_err(&format!("{name} option {key:?}={value:?}"), ret));
@@ -154,6 +224,9 @@ impl AmfSoftEncoder {
             }
             let ret = ffi::avcodec_open2(ctx, encoder, ptr::null_mut());
             if ret < 0 {
+                if backend == Backend::MediaFoundation {
+                    mf::failed();
+                }
                 return Err(ff_err(&format!("opening {name}"), ret));
             }
 
@@ -163,8 +236,14 @@ impl AmfSoftEncoder {
                 return Err(ff_err("avcodec_parameters_from_context", ret));
             }
 
-            Ok(AmfSoftEncoder {
+            let labels = (backend == Backend::MediaFoundation)
+                .then(|| Labels::new(codec, &mut params))
+                .transpose()
+                .map_err(|e| EditError::Ffmpeg(format!("colour labels: {e}")))?;
+
+            Ok(MemoryEncoder {
                 codec: context,
+                labels,
                 params,
                 width,
                 height,
@@ -195,12 +274,25 @@ impl AmfSoftEncoder {
         if frame.pts().is_none() {
             return Err(invalid("frame without pts"));
         }
-        self.codec.encode(frame)
+        let packets = self.codec.encode(frame)?;
+        self.labelled(packets)
     }
 
     /// Ends the stream and returns the packets still inside the encoder.
     pub fn flush(&mut self) -> Result<Vec<Packet>, EditError> {
-        self.codec.flush()
+        let packets = self.codec.flush()?;
+        self.labelled(packets)
+    }
+
+    fn labelled(&mut self, mut packets: Vec<Packet>) -> Result<Vec<Packet>, EditError> {
+        if let Some(labels) = &mut self.labels {
+            for packet in &mut packets {
+                labels
+                    .write(packet)
+                    .map_err(|e| EditError::Ffmpeg(format!("colour labels: {e}")))?;
+            }
+        }
+        Ok(packets)
     }
 
     /// Parameters of the encoded stream (extradata included), for a muxer.
@@ -408,7 +500,7 @@ mod tests {
     #[test]
     fn odd_sizes_are_refused() {
         for (w, h) in [(1081, 1920), (1080, 1921), (0, 1920), (1080, 0)] {
-            match AmfSoftEncoder::new(Codec::H264, w, h, Rational(60, 1), 10_000_000) {
+            match MemoryEncoder::new(Codec::H264, w, h, Rational(60, 1), 10_000_000) {
                 Err(EditError::Invalid(_)) => {}
                 Err(e) => panic!("{w}x{h}: {e:?}"),
                 Ok(_) => panic!("{w}x{h}: accepted"),
@@ -425,7 +517,7 @@ mod tests {
             (Rational(60, 1), 0),
             (Rational(60, 1), u64::MAX),
         ] {
-            match AmfSoftEncoder::new(Codec::H264, 1080, 1920, fps, bitrate) {
+            match MemoryEncoder::new(Codec::H264, 1080, 1920, fps, bitrate) {
                 Err(EditError::Invalid(_)) => {}
                 Err(e) => panic!("{fps:?} {bitrate}: {e:?}"),
                 Ok(_) => panic!("{fps:?} {bitrate}: accepted"),
@@ -437,7 +529,21 @@ mod tests {
     #[ignore = "needs AMD GPU"]
     fn encodes_two_seconds_of_nv12() {
         let fps = Rational(60, 1);
-        let mut enc = AmfSoftEncoder::new(Codec::H264, 1080, 1920, fps, 10_000_000).unwrap();
+        two_seconds(MemoryEncoder::new(Codec::H264, 1080, 1920, fps, 10_000_000).unwrap());
+    }
+
+    /// The encoder of the cards that are neither AMD's nor NVIDIA's, which
+    /// every card with a driver has.
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn encodes_two_seconds_of_nv12_with_media_foundation() {
+        let (backend, fps) = (Backend::MediaFoundation, Rational(60, 1));
+        two_seconds(
+            MemoryEncoder::open_tried(backend, Codec::H264, 1080, 1920, fps, 10_000_000).unwrap(),
+        );
+    }
+
+    fn two_seconds(mut enc: MemoryEncoder) {
         assert_eq!(enc.time_base(), Rational(1, 60));
 
         let mut packets = Vec::new();
@@ -482,6 +588,12 @@ mod tests {
     #[test]
     #[ignore = "needs AMD GPU"]
     fn every_codec_opens_on_memory_frames() {
+        for backend in [Backend::Amf, Backend::MediaFoundation] {
+            every_codec_opens(backend);
+        }
+    }
+
+    fn every_codec_opens(backend: Backend) {
         for (codec, id) in [
             (Codec::H264, codec::Id::H264),
             (Codec::Hevc, codec::Id::HEVC),
@@ -489,7 +601,8 @@ mod tests {
         ] {
             // 30000/1001 fps: one key frame every 30 frames.
             let mut enc =
-                AmfSoftEncoder::new(codec, 1280, 720, Rational(30_000, 1001), 8_000_000).unwrap();
+                MemoryEncoder::open_tried(backend, codec, 1280, 720, Rational(30_000, 1001), 8_000_000)
+                    .unwrap();
             assert_eq!(enc.time_base(), Rational(1001, 30_000), "{codec:?}");
             let mut packets = Vec::new();
             for i in 0..45i64 {

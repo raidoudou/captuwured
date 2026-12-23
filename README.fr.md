@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/raidoudou/captuwured/releases/latest"><img src="https://img.shields.io/github/v/release/raidoudou/captuwured?label=t%C3%A9l%C3%A9charger&color=D9667A" alt="Télécharger"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-40262A" alt="Windows 10 | 11">
-  <img src="https://img.shields.io/badge/GPU-AMD-40262A" alt="GPU AMD">
+  <img src="https://img.shields.io/badge/GPU-AMD%20%7C%20NVIDIA%20%7C%20Intel-40262A" alt="GPU AMD, NVIDIA ou Intel">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-40262A" alt="GPL-3.0"></a>
 </p>
 
@@ -30,7 +30,7 @@ gardé, appuie sur `Alt+F10` et ces 30 secondes deviennent un MP4 dans ton dossi
 lancer l'enregistrement, et tu ne te retrouves pas avec un fichier d'une heure à parcourir.
 
 Il repère tout seul le lancement d'un jeu et commence à enregistrer en mémoire. L'encodage passe par l'encodeur vidéo
-matériel de ta carte AMD, ce qui ménage tes FPS. Captuwured lit la fenêtre du jeu par l'API de capture de Windows et
+matériel de ta carte graphique, ce qui ménage tes FPS. Captuwured lit la fenêtre du jeu par l'API de capture de Windows et
 n'injecte rien dans le jeu.
 
 <p align="center">
@@ -191,8 +191,9 @@ L'installateur n'est pas encore signé, donc Windows SmartScreen peut afficher �
 Clique sur « Informations complémentaires », puis « Exécuter quand même ». Chaque release donne l'empreinte SHA-256 de
 ses fichiers si tu veux vérifier ton téléchargement avant.
 
-Il te faut Windows 10 22H2 ou Windows 11, en 64 bits, et une carte graphique AMD. Les cartes NVIDIA et Intel ne sont
-pas encore prises en charge.
+Il te faut Windows 10 22H2 ou Windows 11, en 64 bits, et une carte graphique AMD, NVIDIA ou Intel. NVIDIA
+et Intel sont **expérimentales** : l'app a été faite sur une carte AMD et n'a pas été essayée sur les leurs. Si la tienne
+pose problème, ouvre un ticket.
 
 Depuis la 0.1.2, Captuwured cherche une nouvelle version au démarrage et te la propose ; rien n'est téléchargé avant
 que tu cliques sur Installer. Tu peux couper cette vérification dans Réglages › Général.
