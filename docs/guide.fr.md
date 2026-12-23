@@ -875,3 +875,28 @@ tout partage lancé à la main, l'envoi part à plein débit. `after_game` est c
 l'envoi ne démarre qu'une fois le jeu quitté. Le débit d'un envoi qui part suit le profil du **jeu en cours**, à
 chaque changement de jeu : plafonné pour `limited`, et pour `after_game` (un envoi lancé n'est jamais mis en pause),
 plein débit pour `now`. « Retirer voix/micro » ne s'applique pas à un export de l'éditeur partagé depuis l'éditeur.
+
+## Stream Deck (expérimental)
+
+Un plugin pour le logiciel Stream Deck, version 7.1 ou plus récente, met Captuwured sur les touches d'un Stream Deck
+branché au même PC. **Expérimental : il a été écrit sans Stream Deck sous la main**, et testé seulement avec une
+imitation de son logiciel. Dites-nous dans une issue ce qui marche et ce qui ne marche pas.
+
+| Touche | Effet |
+|---|---|
+| Enregistrer un clip | garde les derniers instants ; affiche leur durée pendant l'enregistrement |
+| Prendre un screenshot | prend un screenshot du jeu |
+| Démarrer ou arrêter l'enregistrement | un point rouge : les derniers instants sont gardés |
+| Dernière capture | l'affiche, et l'ouvre dans Captuwured ; plusieurs touches montrent les précédentes, rangée par rangée |
+
+Une coche dit que le clip ou le screenshot est enregistré, un panneau d'alerte qu'il a échoué. « App fermée » :
+Captuwured n'est pas lancé, est trop ancien, ou « Contrôle depuis d'autres appareils » est désactivé (Réglages >
+Général). Le plugin parle à l'app par un canal de votre utilisateur Windows : rien ne passe par le réseau.
+
+Pour l'installer, double-cliquer sur `xyz.raidtech.captuwured.streamDeckPlugin`. Pour produire ce fichier, avec
+Node 24 ou plus récent :
+
+```powershell
+npm --prefix streamdeck ci
+npm --prefix streamdeck run pack    # dans streamdeck\dist\
+```

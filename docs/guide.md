@@ -862,3 +862,27 @@ for every share started by hand, the upload goes at full rate. `after_game` is t
 request: the upload only starts once the game is closed. The rate of an upload under way follows the profile of the
 **game in progress**, at every game change: capped for `limited`, and for `after_game` (an upload under way is never
 paused), full rate for `now`. "Remove my voice and mic" (`share_strip_voice`) does not apply to an editor export shared from the editor.
+
+## Stream Deck (experimental)
+
+A plugin for the Stream Deck software, 7.1 or newer, puts Captuwured on the keys of a Stream Deck plugged into the same
+PC. **Experimental: it was written without a Stream Deck at hand**, and tested against a stand-in for its software only.
+Tell us what works and what does not in an issue.
+
+| Key | Effect |
+|---|---|
+| Save a clip | saves the last moments; shows how long it keeps while it records |
+| Take a screenshot | takes a screenshot of the game |
+| Start or stop recording | a red dot: the last moments are kept |
+| Latest capture | shows it, and opens it in Captuwured; several keys show the ones before, row by row |
+
+A check mark tells that the clip or screenshot is saved, a warning sign that it failed. "App closed": Captuwured is not
+running, is too old, or "Control from other devices" is off (Settings > General). The plugin talks to the app over a
+pipe of your Windows user: nothing goes on the network.
+
+To install it, double-click `xyz.raidtech.captuwured.streamDeckPlugin`. To build that file, with Node 24 or newer:
+
+```powershell
+npm --prefix streamdeck ci
+npm --prefix streamdeck run pack    # in streamdeck\dist\
+```

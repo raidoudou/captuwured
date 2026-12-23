@@ -7,7 +7,8 @@
 # Asks for the password of the update key (C:\Users\raid\captuwured-keys\
 # updater.key, never in the repo). Writes everything to attach to the GitHub
 # release in target\release-files\:
-#   Captuwured_<version>_x64-setup.exe, its .sig, latest.json
+#   Captuwured_<version>_x64-setup.exe, its .sig, latest.json, and the
+#   plugin of the Stream Deck
 # The release must be tagged v<version>: latest.json points there, and the
 # apps read the one of the latest release.
 
@@ -77,9 +78,17 @@ $latest = [ordered]@{
     }
 }
 
+# The plugin of the Stream Deck.
+$deck = Join-Path $root 'streamdeck'
+npm --prefix $deck ci
+if ($LASTEXITCODE -ne 0) { throw "npm ci of the Stream Deck plugin failed ($LASTEXITCODE)" }
+npm --prefix $deck run pack
+if ($LASTEXITCODE -ne 0) { throw "packing the Stream Deck plugin failed ($LASTEXITCODE)" }
+$plugin = Join-Path $deck 'dist\xyz.raidtech.captuwured.streamDeckPlugin'
+
 $out = Join-Path $root 'target\release-files'
 New-Item -ItemType Directory -Force $out | Out-Null
-Copy-Item $installer, $signature $out
+Copy-Item $installer, $signature, $plugin $out
 [IO.File]::WriteAllText((Join-Path $out 'latest.json'), ($latest | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
 
 Write-Host "Release files in $out"

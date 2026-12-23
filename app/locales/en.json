@@ -820,7 +820,7 @@
   "settings.general.play_time.erase": "Erase the play time…",
   "settings.general.play_time.erased": "Play time erased.",
   "settings.general.play_time.title": "Keep my play time",
-  "settings.general.remote.description": "Lets the Captuwured Edge on a Xeneon, on this PC, save clips and show your latest captures.",
+  "settings.general.remote.description": "Lets a Stream Deck (experimental) or the Captuwured Edge on a Xeneon, on this PC, save clips and show your latest captures.",
   "settings.general.remote.title": "Control from other devices",
   "settings.general.session_notify.description": "A notification two minutes after the game, if you took at least two clips or screenshots.",
   "settings.general.session_notify.title": "Show my session when I stop playing",
