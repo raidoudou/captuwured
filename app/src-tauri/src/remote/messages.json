@@ -1,0 +1,124 @@
+{
+  "answers": [
+    {
+      "id": 1,
+      "ok": true
+    },
+    {
+      "id": 4,
+      "ok": true,
+      "recent": [
+        {
+          "duration_ms": 60000,
+          "favourite": false,
+          "game": "Star Citizen",
+          "kind": "clip",
+          "media": 42,
+          "taken_at": "2026-12-23 21:04:33"
+        },
+        {
+          "duration_ms": null,
+          "favourite": true,
+          "game": "Star Citizen",
+          "kind": "screenshot",
+          "media": 43,
+          "taken_at": "2026-12-23 21:04:33"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "jpeg": "/9j/4AAQ",
+      "ok": true
+    },
+    {
+      "error": "This file is gone",
+      "id": 6,
+      "ok": false
+    },
+    {
+      "error": "Not understood",
+      "id": null,
+      "ok": false
+    }
+  ],
+  "events": [
+    {
+      "event": "hello",
+      "protocol": 1,
+      "version": "0.1.3"
+    },
+    {
+      "error": null,
+      "event": "status",
+      "game": "Star Citizen",
+      "recording": true,
+      "running": true,
+      "seconds": 60
+    },
+    {
+      "error": "No encoder",
+      "event": "status",
+      "game": null,
+      "recording": false,
+      "running": false,
+      "seconds": null
+    },
+    {
+      "duration_ms": 60000,
+      "event": "saved",
+      "favourite": false,
+      "game": "Star Citizen",
+      "kind": "clip",
+      "media": 42,
+      "taken_at": "2026-12-23 21:04:33"
+    },
+    {
+      "duration_ms": null,
+      "event": "saved",
+      "favourite": true,
+      "game": "Star Citizen",
+      "kind": "screenshot",
+      "media": 43,
+      "taken_at": "2026-12-23 21:04:33"
+    },
+    {
+      "event": "failed",
+      "message": "No buffer running"
+    },
+    {
+      "event": "library"
+    }
+  ],
+  "requests": [
+    {
+      "do": "clip",
+      "id": 1
+    },
+    {
+      "do": "screenshot",
+      "id": 2
+    },
+    {
+      "do": "recording",
+      "id": 3,
+      "on": true
+    },
+    {
+      "count": 12,
+      "do": "recent",
+      "id": 4
+    },
+    {
+      "do": "thumb",
+      "id": 5,
+      "large": false,
+      "media": 42
+    },
+    {
+      "do": "open",
+      "id": 6,
+      "media": 42
+    }
+  ]
+}
