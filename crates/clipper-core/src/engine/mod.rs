@@ -60,7 +60,7 @@ use crate::settings::{AudioSettings, Codec, Track};
 use crate::shot::{HotsampleRequest, ShotRequest, ShotSource, take_screenshot};
 use state::{
     Action, ClipSource, Input, RecordTarget, SessionState, ShotKind, ShotSubject, hotsample_factor,
-    keeps_older_buffer, pick_clip_source, screenshot_subject,
+    keeps_older_buffer, pick_clip_source, remote_subject, screenshot_subject,
 };
 
 /// How many [`EngineEvent`]s wait for the reader at most. One that finds
@@ -97,6 +97,12 @@ pub enum EngineAction {
     HotsampleScreenshot(u32),
     /// Start or stop the buffer (of the game, or of the desktop).
     ToggleBuffer,
+    /// Take a screenshot for another device (a touch screen…): of the game
+    /// wherever the focus is, else of the main monitor. Never enlarged.
+    GameScreenshot,
+    /// Start (`true`) or stop the buffer for another device; nothing if it
+    /// is already so. Without a game, it records the main monitor.
+    SetBuffer(bool),
 }
 
 /// Why the buffer stopped.
@@ -725,7 +731,9 @@ impl Core {
     fn act(&mut self, action: EngineAction) {
         match action {
             EngineAction::ToggleBuffer => self.feed(Input::Toggle, Instant::now()),
+            EngineAction::SetBuffer(on) => self.feed(Input::SetBuffer(on), Instant::now()),
             EngineAction::SaveClip => self.save_clip(),
+            EngineAction::GameScreenshot => self.screenshot(ShotKind::Remote),
             EngineAction::Screenshot => self.screenshot(ShotKind::Normal),
             EngineAction::HotsampleScreenshot(factor) => {
                 self.screenshot(ShotKind::Enlarged(factor))
@@ -1046,9 +1054,13 @@ impl Core {
                     }
                 }
             }
-            RecordTarget::Desktop => {
+            RecordTarget::Desktop { main_monitor } => {
                 let profile = resolve(&self.config.profile, None);
-                let monitor = monitor_or_primary(monitor_under_cursor());
+                let monitor = monitor_or_primary(if main_monitor {
+                    None
+                } else {
+                    monitor_under_cursor()
+                });
                 let size = monitor_size(monitor)
                     .ok_or_else(|| StartError::fatal(format!("monitor {monitor} not found")))?;
                 // No game: no game tracks.
@@ -1189,13 +1201,20 @@ impl Core {
             events: self.events.clone(),
         };
         // The game only while it is in front: behind another window, what
-        // the user sees, and wants, is the screen.
-        let game = match screenshot_subject(self.session.game(), foreground_pid()) {
+        // the user sees, and wants, is the screen. Not so from another
+        // device, which may itself be what is in front.
+        let remote = kind == ShotKind::Remote;
+        let subject = if remote {
+            remote_subject(self.session.game().is_some_and(|game| shows(game.hwnd)))
+        } else {
+            screenshot_subject(self.session.game(), foreground_pid())
+        };
+        let game = match subject {
             ShotSubject::Game => self.session.game(),
             ShotSubject::Desktop => None,
         };
         let Some(game) = game else {
-            let monitor = monitor_or_primary(monitor_under_cursor());
+            let monitor = monitor_or_primary(if remote { None } else { monitor_under_cursor() });
             return common(
                 desktop_name(&self.library).to_string(),
                 ShotSource::Once(CaptureTarget::Monitor(monitor)),
@@ -1310,6 +1329,12 @@ fn foreground_pid() -> Option<u32> {
 
 fn handle(hwnd: isize) -> HWND {
     HWND(hwnd as *mut c_void)
+}
+
+/// Whether `hwnd` is a window that is not minimized: it has a picture.
+fn shows(hwnd: isize) -> bool {
+    // SAFETY: accepts any value.
+    is_window(hwnd) && !unsafe { IsIconic(handle(hwnd)) }.as_bool()
 }
 
 /// Whether `hwnd` is a window.

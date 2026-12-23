@@ -23,8 +23,12 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RecordTarget {
     Game(DetectedGame),
-    /// The monitor under the cursor, with the default profile.
-    Desktop,
+    /// A monitor, with the default profile: the one under the cursor, or
+    /// the main one when asked from another device (a touch there takes the
+    /// cursor away).
+    Desktop {
+        main_monitor: bool,
+    },
 }
 
 /// What happened.
@@ -50,6 +54,9 @@ pub(crate) enum Input {
     },
     /// The buffer hotkey, or [`super::EngineAction::ToggleBuffer`].
     Toggle,
+    /// [`super::EngineAction::SetBuffer`]: on or off, nothing if it is
+    /// already so.
+    SetBuffer(bool),
     /// The recorder asked by the last [`Action::StartRecorder`] runs.
     RecorderStarted,
     /// It could not start. `retry`: the game window cannot be captured
@@ -139,6 +146,17 @@ pub(crate) fn screenshot_subject(
     }
 }
 
+/// What a screenshot asked from another device shows: the game wherever the
+/// focus is, since touching the other device may have taken it. A game that
+/// is not there, or minimized, has no picture (`game_visible`).
+pub(crate) fn remote_subject(game_visible: bool) -> ShotSubject {
+    if game_visible {
+        ShotSubject::Game
+    } else {
+        ShotSubject::Desktop
+    }
+}
+
 /// Which screenshot hotkey asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShotKind {
@@ -147,6 +165,8 @@ pub(crate) enum ShotKind {
     /// Larger than the screen (hotsampling), at this factor (2, 3 or 4: the
     /// hotkey pressed).
     Enlarged(u32),
+    /// Asked from another device ([`remote_subject`]): never enlarged.
+    Remote,
 }
 
 /// The hotsampling factor of a screenshot of `kind` showing `subject`: only
@@ -258,7 +278,12 @@ impl SessionState {
                     self.window_changed(game, recorder_live, now, &mut actions);
                 }
             },
-            Input::Toggle => self.toggle(&mut actions),
+            Input::Toggle => self.toggle(false, &mut actions),
+            Input::SetBuffer(on) => {
+                if on != self.is_on() {
+                    self.toggle(true, &mut actions);
+                }
+            }
             Input::RecorderStarted => {
                 if let Recording::Starting(target) = &self.recording {
                     self.recording = Recording::Running(target.clone());
@@ -374,9 +399,15 @@ impl SessionState {
         }
     }
 
-    fn toggle(&mut self, actions: &mut Vec<Action>) {
-        let retrying = self.retry_at.is_some();
-        if self.recording != Recording::Idle || retrying {
+    /// The buffer runs, starts, or is about to be tried again.
+    fn is_on(&self) -> bool {
+        self.recording != Recording::Idle || self.retry_at.is_some()
+    }
+
+    /// `main_monitor`: what is recorded without a game, see
+    /// [`RecordTarget::Desktop`].
+    fn toggle(&mut self, main_monitor: bool, actions: &mut Vec<Action>) {
+        if self.is_on() {
             if self.recording != Recording::Idle {
                 self.stop(StopReason::Toggled, actions);
             } else {
@@ -394,7 +425,7 @@ impl SessionState {
                 self.wanted = true;
                 self.start(RecordTarget::Game(game), actions);
             }
-            None => self.start(RecordTarget::Desktop, actions),
+            None => self.start(RecordTarget::Desktop { main_monitor }, actions),
         }
     }
 
@@ -426,7 +457,7 @@ impl SessionState {
             RecordTarget::Game(_) => actions.push(Action::Emit(EngineEvent::Error(format!(
                 "cannot start the buffer: {message}; it stays off until the game shows a new window or the next toggle"
             )))),
-            RecordTarget::Desktop => actions.push(Action::Emit(EngineEvent::Error(format!(
+            RecordTarget::Desktop { .. } => actions.push(Action::Emit(EngineEvent::Error(format!(
                 "cannot start the buffer: {message}"
             )))),
         }
@@ -555,6 +586,11 @@ mod tests {
         }
     }
 
+    /// What the buffer hotkey records without a game.
+    const UNDER_CURSOR: RecordTarget = RecordTarget::Desktop {
+        main_monitor: false,
+    };
+
     /// A game starts; any recorder running before has lost its target.
     fn started(pid: u32, auto_buffer: bool) -> Input {
         Input::GameStarted {
@@ -665,7 +701,7 @@ mod tests {
         let mut s = SessionState::new();
         assert_eq!(
             s.on(Input::Toggle, t0),
-            vec![Action::StartRecorder(RecordTarget::Desktop)]
+            vec![Action::StartRecorder(UNDER_CURSOR)]
         );
         s.on(Input::RecorderStarted, t0);
         let actions = s.on(Input::Toggle, t0 + Duration::from_secs(1));
@@ -1209,7 +1245,7 @@ mod tests {
         // A new toggle tries again.
         assert_eq!(
             s.on(Input::Toggle, t0 + Duration::from_secs(4)),
-            vec![Action::StartRecorder(RecordTarget::Desktop)]
+            vec![Action::StartRecorder(UNDER_CURSOR)]
         );
     }
 
@@ -1266,6 +1302,75 @@ mod tests {
     }
 
     #[test]
+    fn set_buffer_does_nothing_when_it_is_already_so() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        assert_eq!(s.on(Input::SetBuffer(false), t0), vec![]);
+        // Starting, then running.
+        s.on(started(1, true), t0);
+        assert_eq!(s.on(Input::SetBuffer(true), t0), vec![]);
+        s.on(Input::RecorderStarted, t0);
+        assert_eq!(s.on(Input::SetBuffer(true), t0), vec![]);
+        assert_eq!(s.clip_source(t0), ClipSource::Active);
+    }
+
+    #[test]
+    fn set_buffer_off_stops_like_the_toggle() {
+        let t0 = Instant::now();
+        let toggled = recording_game(t0).on(Input::Toggle, t0);
+        let mut s = recording_game(t0);
+        assert_eq!(s.on(Input::SetBuffer(false), t0), toggled);
+        // The game goes on: only a new order starts it again.
+        assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(5))).is_empty());
+        assert_eq!(
+            starts(&s.on(Input::SetBuffer(true), t0 + Duration::from_secs(6))),
+            vec![RecordTarget::Game(game(1, 100))]
+        );
+    }
+
+    #[test]
+    fn set_buffer_off_while_retrying_stops_trying() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        s.on(started(1, true), t0);
+        s.on(
+            Input::RecorderStartFailed {
+                message: "window minimized".into(),
+                retry: true,
+            },
+            t0,
+        );
+        // It is on as far as the user knows: nothing to start.
+        assert_eq!(s.on(Input::SetBuffer(true), t0), vec![]);
+        s.on(Input::SetBuffer(false), t0);
+        assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(5))).is_empty());
+    }
+
+    #[test]
+    fn a_remote_start_without_a_game_records_the_main_monitor() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        let main = RecordTarget::Desktop { main_monitor: true };
+        assert_eq!(
+            s.on(Input::SetBuffer(true), t0),
+            vec![Action::StartRecorder(main.clone())]
+        );
+        // A restart stays on it.
+        s.on(Input::RecorderStarted, t0);
+        assert_eq!(
+            starts(&s.on(Input::RecorderFailed("encoder error".into()), t0)),
+            vec![main]
+        );
+    }
+
+    #[test]
+    fn a_remote_screenshot_is_of_the_game_unless_it_is_minimized() {
+        assert_eq!(remote_subject(true), ShotSubject::Game);
+        assert_eq!(remote_subject(false), ShotSubject::Desktop);
+        assert_eq!(hotsample_factor(ShotKind::Remote, ShotSubject::Game), None);
+    }
+
+    #[test]
     fn the_desktop_recording_restarts_after_a_failure() {
         let t0 = Instant::now();
         let mut s = SessionState::new();
@@ -1273,7 +1378,7 @@ mod tests {
         s.on(Input::RecorderStarted, t0);
         assert_eq!(
             starts(&s.on(Input::RecorderFailed("encoder error".into()), t0)),
-            vec![RecordTarget::Desktop]
+            vec![UNDER_CURSOR]
         );
     }
 }
