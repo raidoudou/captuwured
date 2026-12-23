@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { beforeEach, expect, test } from "vitest";
-import { createDeck, type Kind } from "../src/deck.ts";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { createDeck, HOLD_MS, SAVE_MS, type Kind } from "../src/deck.ts";
 import { jpegSize } from "../src/images.ts";
 import type { Answer, Capture, LinkEvent, Order } from "../src/protocol.ts";
 
@@ -22,6 +22,8 @@ let answers: (order: Order) => Answer | Promise<Answer>;
 let recent: Capture[];
 let deck: ReturnType<typeof createDeck>;
 
+afterEach(() => void vi.useRealTimers());
+
 beforeEach(() => {
   asked = [];
   recent = [capture(9), capture(8), capture(7)];
@@ -36,9 +38,9 @@ beforeEach(() => {
   });
 });
 
-function key(id: string, kind: Kind, column = 0, row = 0, device = "deck") {
+function key(id: string, kind: Kind, column: number | undefined = 0, row: number | undefined = 0, device = "deck", multi = false) {
   const seen = { images: [] as string[], titles: [] as (string | undefined)[], ok: 0, alert: 0 };
-  deck.show(id, kind, { device, row, column }, {
+  deck.show(id, kind, multi ? { device } : { device, row, column }, {
     image: (svg) => seen.images.push(svg),
     title: (text) => seen.titles.push(text),
     ok: () => seen.ok++,
@@ -56,9 +58,88 @@ test("each key sends its order", async () => {
   deck.state("open");
   deck.event(IDLE);
   await Promise.all(["c", "s", "r"].map((id) => deck.press(id)));
+  expect(asked).toEqual([{ do: "clip" }, { do: "screenshot" }, { do: "recording", on: true }]);
+});
+
+test("the recording stops when the key is held, not on a tap", async () => {
+  vi.useFakeTimers();
+  const rec = key("r", "recording");
+  deck.state("open");
   deck.event(RECORDING);
   await deck.press("r");
-  expect(asked).toEqual([{ do: "clip" }, { do: "screenshot" }, { do: "recording", on: true }, { do: "recording", on: false }]);
+  expect(rec.titles.at(-1)).toBe("hold");
+  await vi.advanceTimersByTimeAsync(HOLD_MS / 2);
+  deck.release("r");
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect([asked.length, rec.titles.at(-1)]).toEqual([0, undefined]);
+  await deck.press("r");
+  await vi.advanceTimersByTimeAsync(HOLD_MS);
+  expect(asked).toEqual([{ do: "recording", on: false }]);
+  // Gone from the screen, or the app closed, while held.
+  for (const gone of [() => deck.state("closed"), () => deck.hide("r")]) {
+    deck.state("open");
+    deck.event(RECORDING);
+    await deck.press("r");
+    gone();
+    await vi.advanceTimersByTimeAsync(10_000);
+  }
+  expect(asked.length).toBe(1);
+});
+
+test("in a multi action, the recording stops at once and the latest capture takes no turn", async () => {
+  key("multi", "latest", undefined, undefined, "deck", true);
+  key("r", "recording", undefined, undefined, "deck", true);
+  key("1", "latest");
+  deck.state("open");
+  deck.event(RECORDING);
+  await settled();
+  for (const id of ["multi", "1", "r"]) await deck.press(id);
+  expect(asked.slice(-3)).toEqual([{ do: "open", media: 9 }, { do: "open", media: 9 }, { do: "recording", on: false }]);
+});
+
+test("a second press while the capture is under way asks nothing more", async () => {
+  const shot = key("s", "screenshot");
+  deck.state("open");
+  await deck.press("s");
+  await deck.press("s");
+  deck.event({ event: "saved", ...capture(1), kind: "screenshot" });
+  expect([asked.length, shot.ok, shot.alert]).toEqual([1, 1, 0]);
+});
+
+test("a capture nobody hears of again warns, and leaves the next one alone", async () => {
+  vi.useFakeTimers();
+  const clip = key("c", "clip");
+  deck.state("open");
+  await deck.press("c");
+  await vi.advanceTimersByTimeAsync(SAVE_MS);
+  deck.event({ event: "saved", ...capture(1) });
+  expect([clip.ok, clip.alert]).toEqual([0, 1]);
+});
+
+test("a capture saved while no key showed the latest is there when one comes back", async () => {
+  key("1", "latest");
+  deck.state("open");
+  await settled();
+  deck.hide("1");
+  recent = [capture(10), ...recent];
+  deck.event({ event: "library" });
+  key("1", "latest");
+  await settled();
+  await deck.press("1");
+  expect(asked.at(-1)).toEqual({ do: "open", media: 10 });
+});
+
+test("a picture that failed is asked again with the next list", async () => {
+  const good = answers;
+  answers = (order) => (order.do === "thumb" ? Promise.reject(new Error("busy")) : good(order));
+  const latest = key("1", "latest");
+  deck.state("open");
+  await settled();
+  expect(orders("thumb").length).toBe(1);
+  answers = good;
+  deck.event({ event: "library" });
+  await settled();
+  expect(latest.images.at(-1)).toContain("data:image/jpeg;base64,");
 });
 
 test("a key says it is done once the capture is saved, not before", async () => {

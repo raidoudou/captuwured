@@ -2,6 +2,7 @@
   "Localization": {
     "closed": "App\nclosed",
     "update": "Update\nplugin",
-    "none": "No\ncapture"
+    "none": "No\ncapture",
+    "hold": "Hold\nto stop"
   }
 }

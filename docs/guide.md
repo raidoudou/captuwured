@@ -163,7 +163,7 @@ cd ..
 (`C:\Users\raid\captuwured-keys\updater.key`, never in the repository), then `npm run tauri build`. The installer is
 signed with that key for the updater (`bundle > createUpdaterArtifacts`): without the key the build stops. It writes
 everything to attach to the GitHub release, tagged `v<version>`, into `target\release-files\`: the installer, its
-`.sig`, and `latest.json` (version, notes taken from "What's new" of `docs/release/notes.md`, URL and signature of the
+`.sig`, the Stream Deck plugin (`.streamDeckPlugin`), and `latest.json` (version, notes taken from "What's new" of `docs/release/notes.md`, URL and signature of the
 installer). The installed apps read the `latest.json` of the latest release (`plugins > updater` of
 `tauri.conf.json`) and refuse an installer whose signature does not match the public key there. Losing the key or
 its password means the installed apps can no longer be updated by themselves.
@@ -873,7 +873,7 @@ Tell us what works and what does not in an issue.
 |---|---|
 | Save a clip | saves the last moments; shows how long it keeps while it records |
 | Take a screenshot | takes a screenshot of the game |
-| Start or stop recording | a red dot: the last moments are kept |
+| Start or stop recording | a red dot: the last moments are kept; hold the key for one second to stop (a tap would lose them) |
 | Latest capture | shows it, and opens it in Captuwured; several keys show the ones before, row by row |
 
 A check mark tells that the clip or screenshot is saved, a warning sign that it failed. "App closed": Captuwured is not

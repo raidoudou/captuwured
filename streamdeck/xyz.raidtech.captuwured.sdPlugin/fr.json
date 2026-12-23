@@ -12,7 +12,7 @@
   },
   "xyz.raidtech.captuwured.recording": {
     "Name": "Démarrer ou arrêter l’enregistrement",
-    "Tooltip": "Démarre ou arrête l’enregistrement des derniers instants du jeu"
+    "Tooltip": "Démarre l’enregistrement des derniers instants du jeu. Maintenez la touche une seconde pour l’arrêter"
   },
   "xyz.raidtech.captuwured.latest": {
     "Name": "Dernière capture",
@@ -21,6 +21,7 @@
   "Localization": {
     "closed": "App\nfermée",
     "update": "Plugin\nà mettre\nà jour",
-    "none": "Aucune\ncapture"
+    "none": "Aucune\ncapture",
+    "hold": "Maintenir\npour\narrêter"
   }
 }

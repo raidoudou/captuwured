@@ -57,7 +57,7 @@
     {
       "UUID": "xyz.raidtech.captuwured.recording",
       "Name": "Start or stop recording",
-      "Tooltip": "Starts or stops keeping the last moments of the game",
+      "Tooltip": "Starts keeping the last moments of the game. Hold the key for one second to stop",
       "Icon": "imgs/actions/start",
       "Controllers": [
         "Keypad"

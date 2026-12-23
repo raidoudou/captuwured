@@ -155,7 +155,7 @@ cd ..
 (`C:\Users\raid\captuwured-keys\updater.key`, jamais dans le dépôt), puis `npm run tauri build`. L'installeur est
 signé avec cette clé pour le module de mise à jour (`bundle > createUpdaterArtifacts`) : sans la clé, la compilation
 s'arrête. Il écrit tout ce qu'il faut joindre à la release GitHub, taguée `v<version>`, dans `target\release-files\` :
-l'installeur, son `.sig` et `latest.json` (version, notes tirées de « What's new » de `docs/release/notes.md`, URL et
+l'installeur, son `.sig`, le plugin Stream Deck (`.streamDeckPlugin`) et `latest.json` (version, notes tirées de « What's new » de `docs/release/notes.md`, URL et
 signature de l'installeur). Les apps installées lisent le `latest.json` de la dernière release (`plugins > updater` de
 `tauri.conf.json`) et refusent un installeur dont la signature ne correspond pas à la clé publique qui s'y trouve.
 Perdre la clé ou son mot de passe, c'est ne plus pouvoir mettre à jour les apps installées par elles-mêmes.
@@ -886,7 +886,7 @@ imitation de son logiciel. Dites-nous dans une issue ce qui marche et ce qui ne 
 |---|---|
 | Enregistrer un clip | garde les derniers instants ; affiche leur durée pendant l'enregistrement |
 | Prendre un screenshot | prend un screenshot du jeu |
-| Démarrer ou arrêter l'enregistrement | un point rouge : les derniers instants sont gardés |
+| Démarrer ou arrêter l'enregistrement | un point rouge : les derniers instants sont gardés ; maintenir la touche une seconde pour arrêter (un simple appui les perdrait) |
 | Dernière capture | l'affiche, et l'ouvre dans Captuwured ; plusieurs touches montrent les précédentes, rangée par rangée |
 
 Une coche dit que le clip ou le screenshot est enregistré, un panneau d'alerte qu'il a échoué. « App fermée » :

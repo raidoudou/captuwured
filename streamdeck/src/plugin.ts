@@ -1,5 +1,5 @@
 // Captuwured on a Stream Deck: ties the keys to the SDK of Elgato and to the pipe of Captuwured.
-import { SingletonAction, streamDeck, type KeyDownEvent, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
+import { SingletonAction, streamDeck, type KeyDownEvent, type KeyUpEvent, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 import { createDeck, type Kind } from "./deck.ts";
 import { createLink, PIPE } from "./link.ts";
 
@@ -45,8 +45,22 @@ class Key extends SingletonAction {
   override onKeyDown({ action }: KeyDownEvent) {
     return deck.press(action.id);
   }
+
+  override onKeyUp({ action }: KeyUpEvent) {
+    deck.release(action.id);
+  }
 }
 
 for (const kind of ["clip", "screenshot", "recording", "latest"] as const) streamDeck.actions.registerAction(new Key(kind));
 await streamDeck.connect();
 link.start();
+
+// A Stream Deck that crashed leaves its plugins behind, each holding a place on the pipe.
+const parent = process.ppid;
+setInterval(() => {
+  try {
+    process.kill(parent, 0);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ESRCH") process.exit(0);
+  }
+}, 10_000).unref();
