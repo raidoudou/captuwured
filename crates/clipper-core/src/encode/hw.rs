@@ -5,6 +5,7 @@
 //! of FFmpeg's pool and handed to the encoder without ever leaving VRAM.
 //! [`Feed::Memory`] is the exception: the picture is read back.
 
+use std::collections::VecDeque;
 use std::ffi::{CString, c_int};
 use std::sync::Once;
 use std::{ptr, slice};
@@ -120,6 +121,9 @@ impl Config {
 /// first packet.
 const TRIED_FRAMES: i64 = 8;
 
+/// Pictures kept after Media Foundation took them ([`HwEncoder::held`]).
+const HELD_FRAMES: usize = 4;
+
 /// Media Foundation, before and after FFmpeg uses it.
 ///
 /// When FFmpeg finds no encoder, it ends its use of COM and of Media
@@ -130,24 +134,31 @@ pub mod mf {
     use super::*;
 
     /// Before an encoder opens: the threads of the app stay usable whatever
-    /// is undone on them.
+    /// is undone on them, and Media Foundation never stops under an encoder
+    /// at work, not even between the two ends and [`failed`].
     pub fn prepare() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
             // SAFETY: a plain call; the cookie is dropped on purpose, the
             // apartment stays until the app ends.
             let _ = unsafe { CoIncrementMTAUsage() };
+            startup();
         });
     }
 
     /// After an encoder did not open.
     pub fn failed() {
+        // SAFETY: a plain call.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        startup();
+    }
+
+    fn startup() {
         const MF_VERSION: u32 = 0x0002_0070;
         type Startup = unsafe extern "system" fn(u32, u32) -> HRESULT;
         // SAFETY: `MFStartup` has this signature. Looked up at run time: the
         // N editions of Windows have no mfplat.dll, and must start the app.
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let Ok(dll) = LoadLibraryExW(w!("mfplat.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
             else {
                 return;
@@ -351,9 +362,14 @@ pub struct HwEncoder {
     // Field order is drop order: the codec context goes first, then the
     // frame pool, then the device context they both reference.
     codec: CodecContext,
+    /// The last pictures given to Media Foundation: FFmpeg lets go of them
+    /// at once, while the encoder of the card may not have read them yet.
+    /// Their textures must not go back to the pool, to be written again.
+    held: VecDeque<frame::Video>,
     frames: BufferRef,
     _device: BufferRef,
     input: Input,
+    /// Media Foundation only.
     labels: Option<Labels>,
     /// FFmpeg's view of our device (owned by `_device`), for its lock.
     d3d: *mut ffi::AVD3D11VADeviceContext,
@@ -572,6 +588,7 @@ impl HwEncoder {
 
             Ok(HwEncoder {
                 codec,
+                held: VecDeque::new(),
                 frames,
                 _device: device_ref,
                 input,
@@ -814,6 +831,12 @@ impl VideoEncoder for HwEncoder {
             }
             if ret < 0 {
                 return Err(ff_err("avcodec_send_frame", ret));
+            }
+        }
+        if self.labels.is_some() && matches!(self.input, Input::Nv12(_)) {
+            self.held.push_back(frame);
+            if self.held.len() > HELD_FRAMES {
+                self.held.pop_front();
             }
         }
         self.drain(&mut out)?;

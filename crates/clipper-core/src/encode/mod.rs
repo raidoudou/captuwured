@@ -78,7 +78,13 @@ impl Backend {
                 (c"quality", c"quality"),
                 (c"rc", c"vbr_peak"),
             ],
-            Backend::Nvenc => &[(c"preset", c"p5"), (c"tune", c"hq"), (c"rc", c"vbr")],
+            Backend::Nvenc => &[
+                (c"preset", c"p5"),
+                (c"tune", c"hq"),
+                (c"rc", c"vbr"),
+                // Each packet as soon as it is ready: a clip saved now ends now.
+                (c"delay", c"0"),
+            ],
             Backend::MediaFoundation => &[(c"hw_encoding", c"1"), (c"rate_control", c"pc_vbr")],
         }
     }

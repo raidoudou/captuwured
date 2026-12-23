@@ -966,8 +966,7 @@ impl Pipeline {
                 size.0,
                 size.1
             );
-            // The buffered packets are dropped with the old stream anyway.
-            let _ = self.encoder.flush();
+            // Not flushed: its last packets are dropped with the old stream.
             self.rebuild_encoder(size)?;
         }
         let texture = self.encoder_input(frame, size)?;
