@@ -51,8 +51,8 @@ NVIDIA and Media Foundation encoders. That build and its sources are attached to
 
 | File | SHA-256 |
 |---|---|
-| `Captuwured_0.1.3_x64-setup.exe` | `TO FILL AFTER THE SIGNED BUILD` |
-| `xyz.raidtech.captuwured.streamDeckPlugin` | `TO FILL AFTER THE SIGNED BUILD` |
+| `Captuwured_0.1.3_x64-setup.exe` | `e7859af6566c4d130a6d2804862c89b0227248a8be67148e29a2e62128801ae1` |
+| `xyz.raidtech.captuwured.streamDeckPlugin` | `57a529dfe3dd04ad45cc003c1b6f85b2510dd049495519dc5894b1e2b2777f8a` |
 | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2.zip` | `39fa05c7ce7c2ba92e16fcc3c8314659b98b620d48a0fc2b40dfab43cbe2c1c3` |
 | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2-sources.tar` | `779a3c29f30d7848781cf962d63f62f48fe02905264c90fdaf92a5b826aaea22` |
 
