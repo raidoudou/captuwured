@@ -10,10 +10,22 @@ use clipper_library::AssignKept;
 use clipper_upload::fireshare::PublicError;
 use clipper_upload::secrets::{SecretAction, SecretError};
 use clipper_upload::sxcu::SxcuError;
-use clipper_upload::youtube::YouTubeRefusal;
+use clipper_upload::youtube::{MetaError, YouTubeRefusal};
 use clipper_upload::{HttpStatus, Problem, UploadError};
 
 use crate::i18n::{tr, tr_count};
+
+/// Why YouTube would refuse a title or a description.
+pub(crate) fn video_text(error: MetaError) -> String {
+    let key = match error {
+        MetaError::TitleEmpty => "error.youtube.title_empty",
+        MetaError::TitleTooLong => "error.youtube.title_too_long",
+        MetaError::TitleSign => "error.youtube.title_sign",
+        MetaError::DescriptionTooLong => "error.youtube.description_too_long",
+        MetaError::DescriptionSign => "error.youtube.description_sign",
+    };
+    tr(key, &[])
+}
 
 /// What went wrong with a file or a connection, from the kind of its I/O
 /// error.
@@ -172,10 +184,9 @@ pub(crate) fn problem(problem: &Problem) -> (String, Option<String>) {
             YouTubeRefusal::AppQuota => alone("error.youtube.app_quota"),
             YouTubeRefusal::ChannelLimit => alone("error.youtube.channel_limit"),
             YouTubeRefusal::Text => alone("error.youtube.text"),
-            YouTubeRefusal::Other(status) => (
-                tr("error.youtube.refused", &[]),
-                Some(http(status, None)),
-            ),
+            YouTubeRefusal::Other(status) => {
+                (tr("error.youtube.refused", &[]), Some(http(status, None)))
+            }
         },
     }
 }

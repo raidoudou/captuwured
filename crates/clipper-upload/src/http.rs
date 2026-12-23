@@ -691,6 +691,12 @@ impl Read for StreamBody<'_, '_> {
                 self.pacer.sent(n);
                 self.sent += n as u64;
                 (self.ctl.progress)(self.sent, self.total);
+                // Cancelled by what it was just told: these bytes, maybe
+                // the last ones, have not left yet.
+                if self.ctl.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    self.stop = Some(Stop::Cancelled);
+                    return Err(io::Error::other("cancelled"));
+                }
                 Ok(n)
             }
             Err(error) => {

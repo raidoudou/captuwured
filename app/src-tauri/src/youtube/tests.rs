@@ -221,7 +221,10 @@ fn a_sign_in_ends_connected() {
     // What is not the answer changes nothing, a silent connection either.
     let _silent = TcpStream::connect(addr).unwrap();
     for foreign in ["/favicon.ico", "/?state=other&code=x", "/?code=x"] {
-        assert!(browse(addr, foreign).starts_with("HTTP/1.1 404"), "{foreign}");
+        assert!(
+            browse(addr, foreign).starts_with("HTTP/1.1 404"),
+            "{foreign}"
+        );
     }
     assert_eq!(env.phase(), Phase::Waiting);
 
@@ -267,7 +270,9 @@ fn a_refusal_or_a_box_left_unticked_is_told_and_nothing_is_kept() {
     wait_until("ended", || env.phase() == Phase::SignedOut);
     assert_eq!(
         env.message().as_deref(),
-        Some("The box that allows uploads was not ticked on Google’s page. Connect again and tick it.")
+        Some(
+            "The box that allows uploads was not ticked on Google’s page. Connect again and tick it."
+        )
     );
     assert_eq!(env.token(), None);
 }
@@ -341,10 +346,16 @@ fn disconnecting_gives_the_access_back_and_forgets_it() {
     set_channel(&env.state, &env.events, Some("Ma chaîne")).unwrap();
     assert_eq!(status(&*env, false).channel.as_deref(), Some("Ma chaîne"));
     let after = disconnect(&*env).unwrap();
-    assert_eq!((after.phase, after.channel, after.message), (Phase::SignedOut, None, None));
+    assert_eq!(
+        (after.phase, after.channel, after.message),
+        (Phase::SignedOut, None, None)
+    );
     assert!(google.got()[0].contains("token=refresh-0"));
     assert_eq!(env.token(), None);
-    assert_eq!(load_config(&env.state.paths).unwrap().share.youtube_channel, None);
+    assert_eq!(
+        load_config(&env.state.paths).unwrap().share.youtube_channel,
+        None
+    );
 
     // Google out of reach: forgotten all the same, and said.
     env.keep("refresh-0");
@@ -352,8 +363,28 @@ fn disconnecting_gives_the_access_back_and_forgets_it() {
     assert_eq!(after.phase, Phase::SignedOut);
     assert_eq!(env.token(), None);
     assert!(
-        after.message.unwrap().contains("myaccount.google.com/connections")
+        after
+            .message
+            .unwrap()
+            .contains("myaccount.google.com/connections")
     );
+}
+
+#[test]
+fn the_share_menu_has_youtube_with_the_key_only() {
+    let menu = |state: &AppState| -> Vec<(String, bool)> {
+        crate::commands::share::share_destinations_impl(state, &FakeSecrets::default(), None)
+            .unwrap()
+            .into_iter()
+            .map(|to| (to.id, to.configured))
+            .collect()
+    };
+    let without = env_with(None, Endpoints::default(), Duration::from_secs(1));
+    assert!(menu(&without.state).iter().all(|(id, _)| id != "youtube"));
+    let env = env(&Google::start(vec![]));
+    assert_eq!(menu(&env.state)[2], ("youtube".to_owned(), false));
+    env.keep("refresh-0");
+    assert_eq!(menu(&env.state)[2], ("youtube".to_owned(), true));
 }
 
 #[test]

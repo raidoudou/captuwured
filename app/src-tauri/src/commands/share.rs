@@ -36,6 +36,7 @@ use crate::shares::{
 };
 use crate::state::{AppState, lock};
 use crate::words;
+use crate::youtube::Phase;
 
 /// Most shares `shares_list` answers.
 const MAX_LIST: u32 = 500;
@@ -184,7 +185,7 @@ impl From<ManyRequest> for ShareManyResult {
 /// A destination of the share menu.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DestinationView {
-    /// `fireshare`, `discord` or `sxcu:<name>`.
+    /// `fireshare`, `discord`, `youtube` or `sxcu:<name>`.
     pub id: String,
     pub label: String,
     /// Usable now: Fireshare has its address and token, an uploader its
@@ -774,9 +775,9 @@ pub(crate) fn share_copy_link_impl(env: &dyn ShareEnv, id: i64) -> Result<String
     Ok(url)
 }
 
-/// The destinations of the share menu: Fireshare, Discord, catbox.moe,
-/// then the uploaders imported. With `id`: whether that media is already
-/// shared to each.
+/// The destinations of the share menu: Fireshare, Discord, YouTube (when
+/// the app has it), catbox.moe, then the uploaders imported. With `id`:
+/// whether that media is already shared to each.
 pub(crate) fn share_destinations_impl(
     state: &AppState,
     secrets: &dyn SecretStore,
@@ -815,8 +816,11 @@ pub(crate) fn share_destinations_impl(
     let mut list = vec![
         view("fireshare".into(), fireshare),
         view("discord".into(), true),
-        view(format!("sxcu:{}", sxcu::catbox().name), true),
     ];
+    if state.youtube.phase() != Phase::Absent {
+        list.push(view(shares::YOUTUBE.into(), state.youtube.connected()));
+    }
+    list.push(view(format!("sxcu:{}", sxcu::catbox().name), true));
     for (name, uploader, _) in saved_uploaders(state) {
         let configured = secret_fields(&uploader)
             .iter()

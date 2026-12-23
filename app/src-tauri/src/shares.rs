@@ -19,6 +19,15 @@
 //! Discord has no upload: its copy is indexed and put on the clipboard as
 //! a file.
 //!
+//! A video for YouTube is only ever asked by its own dialog
+//! ([`ShareQueue::request_youtube`]). Its copy keeps the picture of the clip.
+//! The address of its upload at Google is in `chunk_key` (a secret, gone
+//! with the copy), what Google has of it in `chunks_confirmed` (blocks of
+//! [`YOUTUBE_BLOCK`]). Its stage is `linking` once every byte was sent:
+//! from then on it is not cancelled, for the video may be on the channel.
+//! Without the account it waits ([`ShareItem::waits_for_account`]) and goes
+//! on with [`ShareQueue::account_changed`].
+//!
 //! Two threads, so that a copy can be prepared while a file is sent:
 //! - `clipper-app-shares` prepares the shares that wait, takes the ends of
 //!   their copies and starts the uploads, one at a time;
@@ -34,7 +43,8 @@
 //!   idle request body), free for `now`. It is set when the upload starts,
 //!   at every game change and every second.
 //!
-//! A share asked by hand ignores the game.
+//! A share asked by hand ignores the game; a video for YouTube, much larger,
+//! follows the rate but never waits.
 //!
 //! A transient error is tried again after 30 s, 2 min, 10 min, then every
 //! 30 min (`Retry-After` when longer), [`MAX_ATTEMPTS`] times at most.
@@ -71,12 +81,13 @@ use clipper_core::config::profile::{
 use clipper_core::config::{Config, ConfigPaths, ShareConfig};
 use clipper_core::library::sanitize_name;
 use clipper_core::screenshot::BgraImage;
-use clipper_edit::{ExportPlan, ShareAudio, ShareCopy, SourceInfo};
+use clipper_edit::{ExportPlan, ShareAudio, ShareCopy, SoundChoice, SourceInfo};
 use clipper_library::{LibraryError, MediaItem, MediaKind, Share, ShareStage, UploadStatus};
 use clipper_upload::fireshare::{
     CHUNK, ChunkState, Fireshare, PublicError, SIMPLE_MAX, UploadMeta, UploadOutcome, video_id,
 };
 use clipper_upload::sxcu::{self, Uploader};
+use clipper_upload::youtube::{self as google, Access, Endpoints, Resume, Video, VideoMeta};
 use clipper_upload::{Control, Http, Problem, Throttle, UploadError, redact};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
@@ -136,6 +147,13 @@ const LINK_SCHEDULE: [Duration; 5] = [
 /// How long Fireshare is given to publish a video.
 const LINK_MAX: Duration = Duration::from_secs(10 * 60);
 
+/// The destination of the videos for YouTube.
+pub(crate) const YOUTUBE: &str = "youtube";
+
+/// What a unit of `chunks_confirmed` is for YouTube: Google keeps whole
+/// blocks of this size.
+const YOUTUBE_BLOCK: u64 = 256 * 1024;
+
 /// The keys of the secrets of Fireshare ([`ShareEnv::secret`]).
 pub(crate) const FIRESHARE_TOKEN: &str = "fireshare/token";
 pub(crate) const FIRESHARE_PASSWORD: &str = "fireshare/password";
@@ -192,6 +210,11 @@ fn upload_panicked() -> String {
     tr("share.upload_panicked", &[])
 }
 
+/// Every byte was sent, and YouTube never said it has the video.
+fn look_first() -> String {
+    tr("share.youtube_look_first", &[])
+}
+
 fn bad_settings() -> String {
     tr("share.bad_settings", &[])
 }
@@ -220,7 +243,7 @@ fn no_login() -> String {
 /// (`shares.settings`, JSON).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharePrefs {
-    /// `fireshare`, `discord` or `sxcu:<name>`.
+    /// `fireshare`, `discord`, `youtube` or `sxcu:<name>`.
     pub destination: String,
     /// Fireshare: the video is made public once sent.
     pub public: bool,
@@ -234,6 +257,17 @@ pub struct SharePrefs {
     /// of its voice.
     #[serde(default)]
     pub as_is: bool,
+    /// YouTube: what was chosen for this video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub youtube: Option<YoutubePrefs>,
+}
+
+/// What was chosen for a video sent to YouTube.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct YoutubePrefs {
+    pub meta: VideoMeta,
+    /// `None`: the sound the file has (an export of the editor).
+    pub sound: Option<SoundChoice>,
 }
 
 /// What [`ShareQueue::request`] did.
@@ -284,6 +318,16 @@ pub struct ShareItem {
     /// Held by `after_game` while a game runs: its upload starts once the
     /// game ends (an automatic share, ready to be sent, not being sent).
     pub waits_for_game: bool,
+    /// A video ready for YouTube, held until the user signs in again.
+    pub waits_for_account: bool,
+    /// Open, and still possible to cancel: a video YouTube has whole is
+    /// not.
+    pub can_cancel: bool,
+}
+
+/// Whether `share` may still be cancelled.
+fn cancellable(share: &Share) -> bool {
+    share.stage.is_open() && !(share.destination == YOUTUBE && share.stage == ShareStage::Linking)
 }
 
 impl ShareItem {
@@ -319,6 +363,8 @@ impl ShareItem {
             updated_ms: share.updated_ms,
             public,
             waits_for_game,
+            waits_for_account: false,
+            can_cancel: cancellable(share),
         }
     }
 }
@@ -328,16 +374,18 @@ impl ShareItem {
 pub(crate) enum Destination {
     Fireshare,
     Discord,
+    YouTube,
     /// A ShareX uploader, by name (`catbox.moe`: built in).
     Sxcu(String),
 }
 
 impl Destination {
-    /// Reads `fireshare`, `discord` or `sxcu:<name>`.
+    /// Reads `fireshare`, `discord`, `youtube` or `sxcu:<name>`.
     pub(crate) fn parse(destination: &str) -> Option<Destination> {
         match destination {
             "fireshare" => Some(Destination::Fireshare),
             "discord" => Some(Destination::Discord),
+            YOUTUBE => Some(Destination::YouTube),
             other => {
                 let name = other.strip_prefix("sxcu:")?;
                 let valid = !name.is_empty()
@@ -355,6 +403,7 @@ pub(crate) fn destination_label(destination: &str) -> String {
     match Destination::parse(destination) {
         Some(Destination::Fireshare) => "Fireshare".into(),
         Some(Destination::Discord) => "Discord".into(),
+        Some(Destination::YouTube) => "YouTube".into(),
         Some(Destination::Sxcu(name)) => name,
         None => destination.to_owned(),
     }
@@ -419,6 +468,19 @@ pub(crate) trait Transport: Send + Sync {
     /// [`sxcu::catbox_album`]: an anonymous album of the catbox.moe files
     /// `files`, its link.
     fn catbox_album(&self, files: &[String], title: &str) -> Result<String, UploadError>;
+
+    /// [`google::upload`].
+    #[allow(clippy::too_many_arguments)]
+    fn youtube_upload(
+        &self,
+        endpoints: &Endpoints,
+        access: &dyn Access,
+        file: &Path,
+        meta: &VideoMeta,
+        resume: &mut Resume,
+        on_change: &mut dyn FnMut(&Resume),
+        ctl: &mut Control,
+    ) -> Result<Video, UploadError>;
 }
 
 /// The real requests.
@@ -500,6 +562,20 @@ impl Transport for HttpTransport {
         let url = sxcu::catbox().url;
         sxcu::catbox_album(&Http::new(CONNECT_TIMEOUT), &url, files, title, &mut ctl)
     }
+
+    fn youtube_upload(
+        &self,
+        endpoints: &Endpoints,
+        access: &dyn Access,
+        file: &Path,
+        meta: &VideoMeta,
+        resume: &mut Resume,
+        on_change: &mut dyn FnMut(&Resume),
+        ctl: &mut Control,
+    ) -> Result<Video, UploadError> {
+        let http = Http::new(CONNECT_TIMEOUT);
+        google::upload(&http, endpoints, access, file, meta, resume, on_change, ctl)
+    }
 }
 
 /// What a share works with: the app, or a fake in the tests.
@@ -518,6 +594,12 @@ pub(crate) trait ShareEnv: ExportEnv {
     /// Puts the picture of the PNG file `png` on the clipboard.
     fn clipboard_image(&self, png: &Path) -> Result<(), ClipboardRefused>;
     fn http(&self) -> Arc<dyn Transport>;
+    /// The access to the YouTube account.
+    fn youtube(&self) -> Box<dyn Access + '_>;
+    /// Whether a video could be sent to YouTube now.
+    fn youtube_ready(&self) -> bool;
+    /// YouTube refuses the access for good: the user is to sign in again.
+    fn youtube_ended(&self);
 
     /// Writes the picture of the PNG file `png` as the JPEG file `out`.
     fn jpeg(&self, png: &Path, out: &Path) -> Result<(), String> {
@@ -575,6 +657,19 @@ impl ShareEnv for AppHandle {
 
     fn http(&self) -> Arc<dyn Transport> {
         Arc::new(HttpTransport)
+    }
+
+    fn youtube(&self) -> Box<dyn Access + '_> {
+        Box::new(crate::youtube::Live(self))
+    }
+
+    fn youtube_ready(&self) -> bool {
+        self.app_state().youtube.connected()
+    }
+
+    fn youtube_ended(&self) {
+        self.app_state().youtube.end_access();
+        crate::youtube::changed(self);
     }
 }
 
@@ -812,7 +907,8 @@ struct CopyJob {
 struct Sending {
     share_id: i64,
     cancel: Arc<AtomicBool>,
-    manual: bool,
+    /// Its rate is the one of the profile of the game that runs.
+    follows_game: bool,
 }
 
 #[derive(Default)]
@@ -832,7 +928,13 @@ struct State {
     sending: Option<Sending>,
     /// A game ran when the engine was last read.
     game: bool,
-    /// The shares last told as waiting for the game to end.
+    /// No video could be sent to YouTube when the account was last looked
+    /// at (only looked at while a video is open).
+    signed_out: bool,
+    /// The user was told that videos wait for the account.
+    signed_out_told: bool,
+    /// The shares last told as waiting for the game to end, or for the
+    /// account.
     held: HashSet<i64>,
     scheduler: Option<JoinHandle<()>>,
     /// The last upload thread started.
@@ -908,9 +1010,71 @@ impl ShareQueue {
         as_is: bool,
         public: Option<bool>,
     ) -> Result<ShareRequest, String> {
+        if destination == Some(YOUTUBE) {
+            return self.youtube_again(env, media_id);
+        }
         match self.ask(env, media_id, destination, manual, as_is, public)? {
             Asked::Answer(answer) => Ok(answer),
             Asked::Ready(ready) => self.add(env, ready, manual, false).map(|(asked, _)| asked),
+        }
+    }
+
+    /// Asks the clip `media_id` to be sent to YouTube as `chosen` in its
+    /// dialog, by hand. Sent already: its link is copied again. `Err`: a
+    /// message in the language in use.
+    pub(crate) fn request_youtube(
+        &self,
+        env: &dyn ShareEnv,
+        media_id: i64,
+        chosen: YoutubePrefs,
+    ) -> Result<ShareRequest, String> {
+        chosen.meta.check().map_err(words::video_text)?;
+        let config = env.config()?;
+        let item = env
+            .app_state()
+            .with_library(|library| library.get(media_id))?
+            .map_err(|e| request_error(&e))?;
+        if item.kind != MediaKind::Clip {
+            return Err(tr("error.youtube.only_clips", &[]));
+        }
+        let (profile, exe) = profile_of(env, &config, &item);
+        let prefs = SharePrefs {
+            destination: YOUTUBE.into(),
+            public: false,
+            strip_voice: false,
+            upload_when: profile.upload_when,
+            exe,
+            as_is: false,
+            youtube: Some(chosen),
+        };
+        let ready = Box::new(Ready {
+            item,
+            destination: YOUTUBE.into(),
+            kind: Destination::YouTube,
+            prefs,
+            config,
+        });
+        self.add(env, ready, true, false).map(|(asked, _)| asked)
+    }
+
+    /// YouTube asked as any other destination: only a clip sent already has
+    /// an answer, its link. A new video is chosen in its dialog.
+    fn youtube_again(&self, env: &dyn ShareEnv, media_id: i64) -> Result<ShareRequest, String> {
+        let config = env.config()?;
+        let found = env
+            .app_state()
+            .with_library(|library| -> Result<_, LibraryError> {
+                let live = library
+                    .shares_of(media_id)?
+                    .into_iter()
+                    .filter(|share| share.destination == YOUTUBE)
+                    .find(|share| share.stage.is_open() || share.stage == ShareStage::Done);
+                Ok((library.get(media_id)?, live))
+            })?;
+        match found.map_err(|e| request_error(&e))? {
+            (_, None) => Err(tr("error.youtube.own_window", &[])),
+            (_, Some(share)) if share.stage.is_open() => Ok(ShareRequest::InProgress(share.id)),
+            (item, Some(share)) => self.again(env, &share, &item, &config, false),
         }
     }
 
@@ -966,6 +1130,7 @@ impl ShareQueue {
                 }
             }
             Destination::Discord => {}
+            Destination::YouTube => return Err(tr("error.youtube.own_window", &[])),
         }
         let prefs = SharePrefs {
             destination: destination.clone(),
@@ -975,6 +1140,7 @@ impl ShareQueue {
             upload_when: profile.upload_when,
             exe,
             as_is,
+            youtube: None,
         };
         Ok(Asked::Ready(Box::new(Ready {
             item,
@@ -1094,15 +1260,46 @@ impl ShareQueue {
     /// Cancels the share `share_id` if it is open: its copy is taken out
     /// of the queue of the exports (or stopped), its upload stopped (while
     /// its body is sent; a request that waits for its answer ends first),
-    /// its copy in the cache deleted.
+    /// its copy in the cache deleted. A video YouTube may have whole is left
+    /// alone.
     pub fn cancel(&self, share_id: i64) {
+        self.close(share_id, false);
+    }
+
+    /// Cancels every open video for YouTube, those it may have whole too:
+    /// the account is being disconnected. Returns how many.
+    pub(crate) fn cancel_youtube(&self) -> u32 {
         let Some(env) = self.env() else {
-            return;
+            return 0;
+        };
+        let open = env
+            .app_state()
+            .with_library(|library| library.open_shares());
+        let Ok(Ok(open)) = open else {
+            return 0;
+        };
+        open.iter()
+            .filter(|share| share.destination == YOUTUBE)
+            .map(|share| u32::from(self.close(share.id, true)))
+            .sum()
+    }
+
+    /// The YouTube account was connected, or lost: the videos that wait for
+    /// it are looked at again.
+    pub(crate) fn account_changed(&self) {
+        self.wake();
+    }
+
+    /// Cancels the share `share_id` if it is open, and if it may still be
+    /// (`always`: even if not). Whether it was.
+    fn close(&self, share_id: i64, always: bool) -> bool {
+        let Some(env) = self.env() else {
+            return false;
         };
         let app = env.app_state();
         let cancelled = app.with_library(|library| -> Result<_, LibraryError> {
             let mut share = library.share(share_id)?;
-            if !share.stage.is_open() {
+            if !share.stage.is_open() || !(always || cancellable(&share)) {
                 return Ok(None);
             }
             share.stage = ShareStage::Cancelled;
@@ -1110,6 +1307,7 @@ impl ShareQueue {
             share.error = None;
             share.next_try_ms = None;
             share.copy_path = None;
+            forget_session(&mut share);
             library.update_share(&share)?;
             let share = library.share(share_id)?;
             let item = library.get(share.media_id)?;
@@ -1117,10 +1315,10 @@ impl ShareQueue {
         });
         let (share, item) = match cancelled {
             Ok(Ok(Some(cancelled))) => cancelled,
-            Ok(Ok(None)) | Ok(Err(LibraryError::NotFound(_))) | Err(_) => return,
+            Ok(Ok(None)) | Ok(Err(LibraryError::NotFound(_))) | Err(_) => return false,
             Ok(Err(e)) => {
                 tracing::warn!("share {share_id} not cancelled: {e}");
-                return;
+                return false;
             }
         };
         tracing::info!("share {share_id} cancelled");
@@ -1149,6 +1347,7 @@ impl ShareQueue {
         send(env.events(), SHARE_CHANGED, &self.item(&share, &item));
         self.batch_check(&*env);
         self.wake();
+        true
     }
 
     /// Starts the failed or cancelled share `share_id` again; one that
@@ -1257,12 +1456,15 @@ impl ShareQueue {
     /// look at the engine. Takes the state of the queue: never called with
     /// the library held.
     pub(crate) fn item(&self, share: &Share, item: &MediaItem) -> ShareItem {
-        let (game, sending) = {
+        let (game, signed_out, sending) = {
             let state = lock(&self.state);
             let sending = state.sending.as_ref().map(|sending| sending.share_id);
-            (state.game, sending)
+            (state.game, state.signed_out, sending)
         };
-        ShareItem::of(share, item, held_by_game(share, game, sending))
+        ShareItem {
+            waits_for_account: held_by_account(share, signed_out, sending),
+            ..ShareItem::of(share, item, held_by_game(share, game, sending))
+        }
     }
 
     /// Nothing is being prepared nor sent, and nothing waits to be looked
@@ -1461,6 +1663,14 @@ impl ShareQueue {
         {
             secrets.extend(sxcu::split_secrets(&uploader).1);
         }
+        if share.destination == YOUTUBE
+            && let Some(session) = share.chunk_key.as_ref().filter(|key| !key.is_empty())
+        {
+            secrets.push((String::new(), session.clone()));
+            if let Some((_, query)) = session.split_once('?') {
+                secrets.push((String::new(), query.to_owned()));
+            }
+        }
         redact(text, &secrets)
     }
 
@@ -1483,6 +1693,7 @@ impl ShareQueue {
             share.error = Some(error);
             share.next_try_ms = None;
             share.copy_path = None;
+            forget_session(share);
         });
         if failed.is_none() {
             return;
@@ -1520,6 +1731,8 @@ impl ShareQueue {
                 // The export it waited for died with the app.
                 ShareStage::Copying => true,
                 ShareStage::Uploading => copy_missing,
+                // YouTube may have the whole video: never another copy.
+                ShareStage::Linking if share.destination == YOUTUBE => false,
                 // The file is on the server: only its id is needed.
                 ShareStage::Linking | ShareStage::Publishing => share.remote_id.is_none(),
                 ShareStage::Done | ShareStage::Failed | ShareStage::Cancelled => false,
@@ -1641,7 +1854,13 @@ impl ShareQueue {
 
         let now = env.now_ms();
         let game = env.status().game.is_some();
-        lock(&self.state).game = game;
+        let signed_out =
+            open.iter().any(|share| share.destination == YOUTUBE) && !env.youtube_ready();
+        {
+            let mut state = lock(&self.state);
+            state.game = game;
+            state.signed_out = signed_out;
+        }
         let next = open
             .iter()
             .filter(|share| {
@@ -1653,23 +1872,34 @@ impl ShareQueue {
             .filter(|share| due(share, now))
             // `after_game`: not started while a game runs.
             .filter(|share| !held_by_game(share, game, None))
+            .filter(|share| !held_by_account(share, signed_out, None))
             .min_by_key(|share| (!share.manual, share.created_ms, share.id));
         if let Some(share) = next {
             self.start_upload(env, share);
         }
 
-        // The shares that wait for the game to end, or no longer do: told.
-        let changed: Vec<i64> = {
+        // The shares that wait for the game to end or for the account, or no
+        // longer do: told.
+        let (changed, tell): (Vec<i64>, bool) = {
             let mut state = lock(&self.state);
             let sending = state.sending.as_ref().map(|sending| sending.share_id);
+            let waits = |share: &Share| held_by_account(share, signed_out, sending);
             let held: HashSet<i64> = open
                 .iter()
-                .filter(|share| held_by_game(share, game, sending))
+                .filter(|share| held_by_game(share, game, sending) || waits(share))
                 .map(|share| share.id)
                 .collect();
             let before = std::mem::replace(&mut state.held, held);
-            before.symmetric_difference(&state.held).copied().collect()
+            let waiting = open.iter().any(waits);
+            let tell = waiting && !state.signed_out_told;
+            state.signed_out_told = waiting;
+            let changed = before.symmetric_difference(&state.held).copied().collect();
+            (changed, tell)
         };
+        // Once, however many wait.
+        if tell {
+            env.toast(Toast::error(tr("toast.youtube_sign_in", &[])));
+        }
         for id in changed {
             if let Some((share, item)) = self.load(&**env, id) {
                 send(env.events(), SHARE_CHANGED, &self.item(&share, &item));
@@ -1694,7 +1924,7 @@ impl ShareQueue {
             state.sending = Some(Sending {
                 share_id: share.id,
                 cancel: Arc::clone(&cancel),
-                manual: share.manual,
+                follows_game: !share.manual || share.destination == YOUTUBE,
             });
         }
         self.apply_throttle(&**env);
@@ -1715,12 +1945,13 @@ impl ShareQueue {
     /// Sets the rate of the upload that runs. An automatic share, while a
     /// game runs, follows the profile of that game (not the one it froze):
     /// capped for `limited`, and for `after_game` (an upload that runs is
-    /// not paused); free for `now`. A share asked by hand, or no game: free.
+    /// not paused); free for `now`. A share asked by hand (but a video for
+    /// YouTube, that follows it too), or no game: free.
     /// Never paused: a server drops a request body that stays idle.
     fn apply_throttle(&self, env: &dyn ShareEnv) {
         let status = env.status();
         let game = status.game.is_some();
-        let automatic = |state: &State| state.sending.as_ref().is_some_and(|s| !s.manual);
+        let follows = |state: &State| state.sending.as_ref().is_some_and(|s| s.follows_game);
         let config = env.config().ok();
         let mbps = config
             .as_ref()
@@ -1728,7 +1959,7 @@ impl ShareQueue {
                 config.share.upload_limit_mbps
             });
         // The profiles are read only when they may cap something.
-        let capped = game && automatic(&lock(&self.state)) && {
+        let capped = game && follows(&lock(&self.state)) && {
             let profiles = env.profiles();
             let running = status
                 .game_exe
@@ -1742,7 +1973,7 @@ impl ShareQueue {
         // now, never the one of the upload before it.
         let mut state = lock(&self.state);
         state.game = game;
-        let rate = if capped && automatic(&state) {
+        let rate = if capped && follows(&state) {
             ((f64::from(mbps) * 1_000_000.0) as u64).max(1)
         } else {
             0
@@ -1803,6 +2034,18 @@ impl ShareQueue {
         }
         let info =
             clipper_edit::analyze(&item.path).map_err(|e| Failure::logged(unreadable_clip(), e))?;
+        if kind == Destination::YouTube {
+            let sound = prefs.youtube.as_ref().and_then(|chosen| chosen.sound);
+            let plan = clipper_edit::original_plan(&info, sound, &stem(&item))
+                .map_err(|refusal| Failure::new(words::share_refusal(&refusal)))?;
+            let Some(plan) = plan else {
+                as_it_is(&item.path);
+                return Ok(());
+            };
+            let dir = self.cache_of(share.id);
+            std::fs::create_dir_all(&dir).map_err(|e| Failure::io(copy_not_started(), &dir, &e))?;
+            return self.enqueue(env, share, &item, info, plan, dir, false);
+        }
         if prefs.as_is && clipper_edit::fits_as_is(&info, ShareCopy::Web, bytes) {
             as_it_is(&item.path);
             return Ok(());
@@ -2108,6 +2351,10 @@ impl ShareQueue {
             };
             let step = match share.stage {
                 ShareStage::Uploading => self.upload(env, &share, &item, cancel),
+                // YouTube is asked what it has, by the upload itself.
+                ShareStage::Linking if share.destination == YOUTUBE => {
+                    self.upload(env, &share, &item, cancel)
+                }
                 ShareStage::Linking => self.link(env, &share, &item, cancel),
                 ShareStage::Publishing => self.publish(env, &share, &item),
                 ShareStage::Pending | ShareStage::Copying => return,
@@ -2143,11 +2390,20 @@ impl ShareQueue {
             .copy_path
             .clone()
             .filter(|file| file.is_file())
-            .ok_or_else(|| Failure::new(source_gone()))?;
+            .ok_or_else(|| {
+                Failure::new(if share.stage == ShareStage::Linking {
+                    look_first()
+                } else {
+                    source_gone()
+                })
+            })?;
         let unreadable = |e: std::io::Error| Failure::io(source_gone(), &file, &e);
         let name = match Destination::parse(&share.destination) {
             Some(Destination::Fireshare) => None,
             Some(Destination::Sxcu(name)) => Some(name),
+            Some(Destination::YouTube) => {
+                return self.upload_youtube(env, share, item, &prefs, &file, cancel);
+            }
             // Nothing is ever sent to Discord: a row that says so is wrong.
             Some(Destination::Discord) | None => {
                 let detail = format!("nothing to upload to {}", share.destination);
@@ -2324,6 +2580,124 @@ impl ShareQueue {
         }
     }
 
+    /// Sends the video `file` of `share` to YouTube, from where the last try
+    /// stopped. `Ok(false)`: done, or it waits for the account.
+    fn upload_youtube(
+        &self,
+        env: &dyn ShareEnv,
+        share: &Share,
+        item: &MediaItem,
+        prefs: &SharePrefs,
+        file: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<bool, StepError> {
+        let id = share.id;
+        let chosen = prefs
+            .youtube
+            .as_ref()
+            .ok_or_else(|| Failure::logged(bad_settings(), "nothing chosen for YouTube"))?;
+        self.mark_media(env, share.media_id, UploadStatus::Uploading, None);
+        let started = self.patch(env, id, |share| {
+            share.error = None;
+            share.next_try_ms = None;
+        });
+        if started.is_none() {
+            return Ok(false);
+        }
+        // Cancelled, or deleted with its media: nothing more is sent.
+        let check = |written: Option<Share>| {
+            if written.is_none() && !self.alive(env, id) {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        };
+        let mut resume = Resume {
+            session: share.chunk_key.clone().filter(|key| !key.is_empty()),
+            confirmed: u64::from(share.chunks_confirmed) * YOUTUBE_BLOCK,
+        };
+        let mut known = share.chunks_confirmed;
+        let mut on_change = |now: &Resume| {
+            let confirmed = u32::try_from(now.confirmed / YOUTUBE_BLOCK).unwrap_or(u32::MAX);
+            // The try before went forward: it does not count.
+            let forward = confirmed > known;
+            known = confirmed;
+            check(self.patch(env, id, |share| {
+                share.chunk_key = now.session.clone();
+                share.chunks_confirmed = confirmed;
+                if forward {
+                    share.attempts = 0;
+                }
+            }));
+        };
+        let mut last_rate = Instant::now();
+        let mut shown = 0.0f32;
+        let mut stage = share.stage;
+        let mut progress = |sent: u64, total: u64| {
+            if last_rate.elapsed() >= THROTTLE_EVERY {
+                last_rate = Instant::now();
+                self.apply_throttle(env);
+            }
+            // Told before the last bytes leave: from then on YouTube may
+            // have the whole video.
+            let now = if sent >= total {
+                ShareStage::Linking
+            } else {
+                ShareStage::Uploading
+            };
+            let done = fraction(sent, total);
+            if now != stage || done >= shown + PROGRESS_STEP {
+                shown = done;
+                stage = now;
+                check(self.patch(env, id, |share| {
+                    share.stage = now;
+                    share.progress = if now == ShareStage::Linking {
+                        0.0
+                    } else {
+                        done
+                    };
+                }));
+            }
+        };
+        let mut ctl = Control {
+            cancel,
+            throttle: &self.throttle,
+            progress: &mut progress,
+        };
+        let sent = env.http().youtube_upload(
+            env.app_state().youtube.endpoints(),
+            &*env.youtube(),
+            file,
+            &chosen.meta,
+            &mut resume,
+            &mut on_change,
+            &mut ctl,
+        );
+        match sent {
+            Ok(video) => {
+                if let Some(channel) = &video.channel
+                    && let Err(e) =
+                        crate::youtube::set_channel(env.app_state(), env.events(), Some(channel))
+                {
+                    tracing::warn!("the name of the YouTube channel is not kept: {e}");
+                }
+                let private = google::Visibility::Private;
+                let hidden = video.visibility == Some(private) && chosen.meta.visibility != private;
+                let url = format!("https://youtu.be/{}", video.id);
+                Ok(self.finish(env, id, item, Some(url), hidden.then(stayed_private)))
+            }
+            // It waits for the account, with its copy and its session.
+            Err(UploadError::Permanent(Problem::SignInAgain)) => {
+                tracing::info!("share {id} waits for the YouTube account");
+                env.youtube_ended();
+                Ok(false)
+            }
+            // Taken, without the id of the video.
+            Err(error @ UploadError::Permanent(Problem::NoLink { .. })) => {
+                Err(Failure::logged(look_first(), error).into())
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// Waits for Fireshare to have the file of `share`, and takes its link.
     fn link(
         &self,
@@ -2435,6 +2809,11 @@ impl ShareQueue {
                 tr("toast.share_done", &[("url", &url)])
             }
         };
+        let told = if share.destination == YOUTUBE {
+            format!("{told} — {}", tr("toast.youtube_preparing", &[]))
+        } else {
+            told
+        };
         env.toast(Toast::info(match &share.note {
             Some(note) => format!("{told} — {note}"),
             None => told,
@@ -2472,7 +2851,11 @@ impl ShareQueue {
                 let attempts = share.attempts + 1;
                 if attempts >= MAX_ATTEMPTS {
                     self.patch(env, id, |share| share.attempts = attempts);
-                    self.fail(env, id, &message, None);
+                    if share.destination == YOUTUBE && share.stage == ShareStage::Linking {
+                        self.fail(env, id, &look_first(), Some(&message));
+                    } else {
+                        self.fail(env, id, &message, None);
+                    }
                     return;
                 }
                 let step = (attempts as usize - 1).min(BACKOFF.len() - 1);
@@ -2593,7 +2976,7 @@ fn request_error(error: &LibraryError) -> String {
 /// The resolved profile of the media `item`, and the executable of its
 /// game: the game that runs if it is its game, else the game profile whose
 /// folder is the one of the media, else the default profile.
-fn profile_of(
+pub(crate) fn profile_of(
     env: &dyn ShareEnv,
     config: &Config,
     item: &MediaItem,
@@ -2656,6 +3039,15 @@ fn held_by_game(share: &Share, game: bool, sending: Option<i64>) -> bool {
         && upload_when(share) == UploadWhen::AfterGame
 }
 
+/// Whether `share`, a video ready for YouTube but not being sent
+/// (`sending`), waits for the user to sign in (`signed_out`).
+fn held_by_account(share: &Share, signed_out: bool, sending: Option<i64>) -> bool {
+    signed_out
+        && share.destination == YOUTUBE
+        && Some(share.id) != sending
+        && matches!(share.stage, ShareStage::Uploading | ShareStage::Linking)
+}
+
 fn audio_of(prefs: &SharePrefs) -> ShareAudio {
     if prefs.strip_voice {
         ShareAudio::StripVoice
@@ -2709,6 +3101,15 @@ fn forget_copy(share: &mut Share) {
     share.remote_id = None;
     share.chunks_confirmed = 0;
     share.chunk_key = None;
+}
+
+/// A video closed without its link: the address of its upload is a secret
+/// with no use left.
+fn forget_session(share: &mut Share) {
+    if share.destination == YOUTUBE {
+        share.chunks_confirmed = 0;
+        share.chunk_key = None;
+    }
 }
 
 fn fraction(sent: u64, total: u64) -> f32 {

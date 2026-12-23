@@ -299,6 +299,8 @@ pub(crate) fn auto_destination(
     match Destination::parse(&destination)? {
         Destination::Sxcu(name) if !config.share.public_ok.contains(&name) => None,
         Destination::Fireshare if kind == MediaKind::Screenshot && images_refused => None,
+        // Never without the user having seen the title and who can see it.
+        Destination::YouTube => None,
         _ => Some(destination),
     }
 }

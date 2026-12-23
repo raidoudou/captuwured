@@ -1,0 +1,12 @@
+{
+  "description": "",
+  "long": false,
+  "sound": "voices",
+  "sound_missing": false,
+  "sounds": [
+    "voices",
+    "game"
+  ],
+  "title": "Star Citizen · December 12, 2026",
+  "visibility": "unlisted"
+}

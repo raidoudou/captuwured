@@ -189,7 +189,15 @@ impl Connection {
         &self.endpoints
     }
 
-    fn client(&self) -> Result<&Client, String> {
+    /// YouTube refuses the access although Google renews it: the user is to
+    /// sign in again.
+    pub(crate) fn end_access(&self) {
+        let mut inner = lock(&self.inner);
+        inner.ended = true;
+        inner.access = None;
+    }
+
+    pub(crate) fn client(&self) -> Result<&Client, String> {
         self.client
             .as_ref()
             .ok_or_else(|| tr("error.youtube.absent", &[]))
@@ -339,9 +347,11 @@ impl Access for Live<'_> {
     }
 }
 
-/// Tells the windows where the connection is.
-fn changed(env: &dyn SignInEnv) {
+/// Tells the windows where the connection is, and the videos that wait for
+/// it.
+pub(crate) fn changed(env: &dyn SignInEnv) {
     send(env.windows(), YOUTUBE_CHANGED, &view(env.app()));
+    env.app().shares.account_changed();
 }
 
 fn view(state: &AppState) -> YoutubeStatus {
@@ -433,7 +443,8 @@ pub(crate) fn cancel(env: &dyn SignInEnv) -> Result<YoutubeStatus, String> {
 }
 
 /// Gives the access back to Google and forgets it, with the name of the
-/// channel. Google out of reach: forgotten all the same, and said.
+/// channel; the videos not sent yet are cancelled. Google out of reach:
+/// forgotten all the same, and said.
 pub(crate) fn disconnect(env: &dyn SignInEnv) -> Result<YoutubeStatus, String> {
     let state = env.app();
     let youtube = &state.youtube;
@@ -441,6 +452,10 @@ pub(crate) fn disconnect(env: &dyn SignInEnv) -> Result<YoutubeStatus, String> {
     let waiting = lock(&youtube.inner).waiting.take();
     if let Some(waiting) = waiting {
         waiting.cancel.store(true, Ordering::SeqCst);
+    }
+    let cancelled = state.shares.cancel_youtube();
+    if cancelled > 0 {
+        tracing::info!("{cancelled} videos cancelled with the YouTube connection");
     }
     let token = youtube.secrets.get(REFRESH_TOKEN);
     youtube.secrets.delete(REFRESH_TOKEN)?;

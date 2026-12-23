@@ -59,7 +59,7 @@ pub use model::{
 };
 pub use recycle::{RecycleReport, move_to_recycle_bin};
 pub use relocate::{Move, MoveProgress, MoveReport, move_files, rename_no_replace};
-pub use scan::volume_offline;
+pub use scan::{given_name, is_copy_name, volume_offline};
 #[doc(hidden)]
 pub use thumbs::ThumbStats;
 pub use thumbs::{THUMB_WIDTH, Thumbnailer, encode_jpeg, frame_time_us, scale_for_jpeg};
