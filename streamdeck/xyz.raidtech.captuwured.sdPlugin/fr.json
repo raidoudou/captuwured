@@ -1,0 +1,27 @@
+{
+  "Name": "Captuwured (expérimental)",
+  "Description": "Gardez les derniers instants de votre jeu, prenez des screenshots et ouvrez vos dernières captures. Demande Captuwured sur le même PC. Expérimental : écrit sans Stream Deck sous la main.",
+  "Category": "Captuwured (expérimental)",
+  "xyz.raidtech.captuwured.clip": {
+    "Name": "Enregistrer un clip",
+    "Tooltip": "Enregistre les derniers instants du jeu"
+  },
+  "xyz.raidtech.captuwured.screenshot": {
+    "Name": "Prendre un screenshot",
+    "Tooltip": "Prend un screenshot du jeu"
+  },
+  "xyz.raidtech.captuwured.recording": {
+    "Name": "Démarrer ou arrêter l’enregistrement",
+    "Tooltip": "Démarre l’enregistrement des derniers instants du jeu. Maintenez la touche une seconde pour l’arrêter"
+  },
+  "xyz.raidtech.captuwured.latest": {
+    "Name": "Dernière capture",
+    "Tooltip": "Affiche votre dernière capture et l’ouvre. Ajoutez-en plusieurs : chacune montre la précédente"
+  },
+  "Localization": {
+    "closed": "App\nfermée",
+    "update": "Plugin\nà mettre\nà jour",
+    "none": "Aucune\ncapture",
+    "hold": "Maintenir\npour\narrêter"
+  }
+}

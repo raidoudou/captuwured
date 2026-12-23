@@ -1,0 +1,88 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "xyz.raidtech.captuwured",
+  "Name": "Captuwured (experimental)",
+  "Description": "Save the last moments of your game, take screenshots and open your latest captures. Needs Captuwured on the same PC. Experimental: written without a Stream Deck at hand.",
+  "Author": "Raidtech",
+  "URL": "https://github.com/raidoudou/captuwured",
+  "Version": "0.1.0.0",
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "Nodejs": {
+    "Version": "24"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "CodePath": "bin/plugin.js",
+  "Icon": "imgs/plugin",
+  "Category": "Captuwured (experimental)",
+  "CategoryIcon": "imgs/category",
+  "Actions": [
+    {
+      "UUID": "xyz.raidtech.captuwured.clip",
+      "Name": "Save a clip",
+      "Tooltip": "Saves the last moments of the game",
+      "Icon": "imgs/actions/clip",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/keys/clip",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    },
+    {
+      "UUID": "xyz.raidtech.captuwured.screenshot",
+      "Name": "Take a screenshot",
+      "Tooltip": "Takes a screenshot of the game",
+      "Icon": "imgs/actions/screenshot",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/keys/screenshot",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    },
+    {
+      "UUID": "xyz.raidtech.captuwured.recording",
+      "Name": "Start or stop recording",
+      "Tooltip": "Starts keeping the last moments of the game. Hold the key for one second to stop",
+      "Icon": "imgs/actions/start",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/keys/start",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    },
+    {
+      "UUID": "xyz.raidtech.captuwured.latest",
+      "Name": "Latest capture",
+      "Tooltip": "Shows your latest capture and opens it. Add several: each shows the one before",
+      "Icon": "imgs/actions/latest",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/keys/latest",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    }
+  ]
+}
