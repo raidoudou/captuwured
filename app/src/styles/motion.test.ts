@@ -45,7 +45,7 @@ describe('motion.css', () => {
 
 describe('arrive', () => {
   it('stays still where nothing animates', () => {
-    expect(arrive({} as Element).duration).toBe(0)
+    expect(arrive({} as Element)().duration).toBe(0)
   })
 
   it('moves a few cards, not a whole list', async () => {
@@ -54,11 +54,12 @@ describe('arrive', () => {
     const before = globalThis.matchMedia
     globalThis.matchMedia = (() => ({ matches: false })) as unknown as typeof matchMedia
     try {
-      const all = Array.from({ length: AT_ONCE + 2 }, () => arrive(node).duration)
-      expect(all[0]).toBeGreaterThan(0)
-      expect(all.at(-1)).toBe(0)
+      const many = Array.from({ length: AT_ONCE + 1 }, () => arrive(node))
       await Promise.resolve()
-      expect(arrive(node).duration).toBeGreaterThan(0)
+      const few = Array.from({ length: AT_ONCE }, () => arrive(node))
+      await Promise.resolve()
+      expect(many.every((card) => card().duration === 0)).toBe(true)
+      expect(few.every((card) => card().duration! > 0)).toBe(true)
     } finally {
       globalThis.matchMedia = before
     }

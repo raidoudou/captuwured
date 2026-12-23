@@ -12,9 +12,11 @@
     /* ---- Pages: the content rises, as in the Settings of Windows 11.
        The library stays mounted, hidden: shown again, it rises again. The
        pages whose content moves by itself (below) are not here: the two
-       motions would add up. */
-    [data-part="library"],
-    [data-part="game-page"],
+       motions would add up. On the page of a game only what is under the
+       tabs moves: its head stays the same from a tab to the other. */
+    [data-part="library"]:not(:has(> [data-part="game-page"])),
+    [data-part="library"]:has(> [data-part="game-page"]) > [data-part="media-scroll"],
+    [data-part="game-profile"],
     [data-part="editor"],
     [data-part="installed"] {
       animation: motion-rise var(--dur-slow) var(--ease-out) backwards;
@@ -75,10 +77,14 @@
       animation: motion-fade var(--dur) ease-out backwards;
     }
 
-    [data-part="context-menu"],
     [data-part="view-menu-panel"],
     [data-part="select-menu"]:popover-open {
       animation: motion-menu 160ms var(--ease-out) backwards;
+    }
+
+    /* Without moving: a submenu opens beside its row, measured at once. */
+    [data-part="context-menu"] {
+      animation: motion-fade var(--dur-fast) ease-out backwards;
     }
 
     [data-part="context-submenu"] {
@@ -109,15 +115,13 @@
     }
 
     [data-part="nav-badge"],
-    [data-part="library-shares-count"],
-    [data-part="share-badge"],
     [data-part="style-tile-check"],
     [data-part="theme-tile-check"] {
       animation: motion-pop var(--dur) var(--ease-pop) backwards;
     }
 
     /* Recording starts: its dot beats twice, then rests. */
-    [data-part="status-banner"][data-state="ok"] [data-part="status-dot"] {
+    [data-part="status-dot"][data-started] {
       animation: motion-beat 900ms ease-in-out 200ms 2;
     }
 
@@ -140,12 +144,7 @@
       transition:
         background-color var(--dur-fast) ease-out,
         border-color var(--dur-fast) ease-out,
-        color var(--dur-fast) ease-out,
-        scale var(--dur-fast) ease-out;
-    }
-
-    .btn:active:not(:disabled) {
-      scale: .97;
+        color var(--dur-fast) ease-out;
     }
 
     [data-part="media-card"] {

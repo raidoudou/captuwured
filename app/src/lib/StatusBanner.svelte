@@ -14,6 +14,14 @@
   /// The engine is starting: not running yet, no error.
   let starting = $derived(!!status && !status.running && !status.error)
   let tone = $derived(!status ? null : starting ? 'idle' : !status.running ? 'danger' : status.buffer ? 'ok' : 'idle')
+  /// The buffer has just started, under the eyes of the user (`motion.css`).
+  let started = $state(false)
+  let before: typeof tone = null
+  $effect.pre(() => {
+    if (tone === before) return
+    started = tone === 'ok' && before !== null
+    before = tone
+  })
   let subject = $derived.by(() => {
     const buffer = status?.buffer
     if (!buffer) return ''
@@ -37,8 +45,8 @@
 </script>
 
 {#if status && tone}
-  <div class="info {tone}" role="status" data-part="status-banner" data-state={tone}>
-    <span class="dot" data-part="status-dot"
+  <div class="info {tone}" role="status" data-part="status-banner">
+    <span class="dot" data-part="status-dot" data-started={started || undefined} onanimationend={() => (started = false)}
       ><Icon name={tone === 'ok' ? 'check' : tone === 'danger' ? 'x' : 'info'} size={11} weight={2} /></span
     >
     <span class="text" data-part="status-text">
