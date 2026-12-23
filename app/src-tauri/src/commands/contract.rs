@@ -212,6 +212,7 @@ fn clip_info() -> SourceInfo {
             })
             .collect(),
         gvm_stream: None,
+        audio_streams: 0,
     }
 }
 

@@ -1350,6 +1350,7 @@
   "share.not_started": "Shares haven't started",
   "share.refusal.no_duration": "This clip has no readable duration: it can't be shared.",
   "share.refusal.no_game_track": "The voice and the mic can't be removed: this clip has no Game track. Share it from the Editor to choose the sound.",
+  "share.refusal.no_such_sound": "The clip does not have this sound",
   "share.refusal.too_long_for_discord": "Too long for Discord: cut it in the Editor or share to Fireshare",
   "share.source_gone": "The original file can't be found",
   "share.stayed_private": "the video stayed private",

@@ -6,7 +6,10 @@ use clipper_core::settings::{Codec, Track};
 
 use crate::filters::even;
 use crate::model::{Container, Quality};
-use crate::plan::{AudioCodec, ExportPlan, OutTrack, SourceInfo, discord_stem};
+use crate::plan::{
+    AudioCodec, ExportPlan, MIN_PRECISE_BITRATE_BPS, OutTrack, SourceInfo, can_copy_video,
+    discord_stem, to_keyframes,
+};
 
 /// Which share copy to make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +43,21 @@ pub enum ShareRefusal {
     /// Game track (to be shared from the editor).
     #[error("no game track to share without the voice")]
     NoGameTrack,
+    /// The clip does not have the sound chosen ([`SoundChoice`]).
+    #[error("the clip does not have this sound")]
+    NoSuchSound,
+}
+
+/// The sound of a copy at the quality of the clip ([`original_plan`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundChoice {
+    /// The game, the voices and the microphone, nothing else of the PC.
+    Voices,
+    /// The Mix: all the sound of the PC.
+    Everything,
+    /// The game alone.
+    Game,
 }
 
 /// Highest height of a share copy, and of a Discord copy of the first tier.
@@ -170,6 +188,138 @@ pub fn share_plan(
     })
 }
 
+/// The sounds a copy of `info` can have, the one it has by default first.
+/// The Mix is offered only without a voice track to add to the game: it
+/// holds everything the PC played.
+pub fn sound_choices(info: &SourceInfo) -> Vec<SoundChoice> {
+    let has = |choice| !sound_sources(info, choice).is_empty();
+    let voices = has(SoundChoice::Voices);
+    [
+        (SoundChoice::Voices, voices),
+        (
+            SoundChoice::Everything,
+            !voices && has(SoundChoice::Everything),
+        ),
+        (SoundChoice::Game, has(SoundChoice::Game)),
+    ]
+    .into_iter()
+    .filter_map(|(choice, offered)| offered.then_some(choice))
+    .collect()
+}
+
+/// The streams the sound `choice` is made of, added together; none: the
+/// clip does not have it.
+fn sound_sources(info: &SourceInfo, choice: SoundChoice) -> Vec<usize> {
+    let of = |tracks: &[Track]| -> Vec<usize> {
+        info.tracks
+            .iter()
+            .filter(|source| tracks.contains(&source.track))
+            .map(|source| source.stream_index)
+            .collect()
+    };
+    match choice {
+        SoundChoice::Voices => match info.gvm_stream {
+            Some(combined) => vec![combined],
+            None if of(&[Track::Voice, Track::Mic]).is_empty() => Vec::new(),
+            None => of(&[Track::Game, Track::Voice, Track::Mic]),
+        },
+        SoundChoice::Everything => of(&[Track::Mix]),
+        SoundChoice::Game => of(&[Track::Game]),
+    }
+}
+
+/// The plan of the copy of the whole clip `info` at its own size, rate and
+/// codec, with one audio track, `sound` (`None`: the first of
+/// [`sound_choices`]), `moov` first, named `source_stem`. The video packets
+/// are copied when they can be, else encoded again at the bitrate of the
+/// clip.
+///
+/// `None`: the file has that one track at most, it goes untouched. Every
+/// audio stream counts, those not recognized too: they may hold voices.
+pub fn original_plan(
+    info: &SourceInfo,
+    sound: Option<SoundChoice>,
+    source_stem: &str,
+) -> Result<Option<ExportPlan>, ShareRefusal> {
+    if info.duration_us <= 0 {
+        return Err(ShareRefusal::NoDuration);
+    }
+    let sources = match sound.or_else(|| sound_choices(info).first().copied()) {
+        None => Vec::new(),
+        Some(choice) => {
+            let sources = sound_sources(info, choice);
+            if sources.is_empty() {
+                return Err(match choice {
+                    SoundChoice::Game => ShareRefusal::NoGameTrack,
+                    _ => ShareRefusal::NoSuchSound,
+                });
+            }
+            sources
+        }
+    };
+    if info.audio_streams <= 1 {
+        return Ok(None);
+    }
+    let fast = can_copy_video(info);
+    let whole = vec![(0, info.duration_us)];
+    let segments_us = if fast {
+        to_keyframes(&whole, &info.keyframes_us).0
+    } else {
+        whole
+    };
+    let (width, height, video_bitrate_bps, video_filter) = if fast {
+        (
+            info.width,
+            info.height,
+            info.video_bitrate_bps,
+            String::new(),
+        )
+    } else {
+        let (width, height) = (even(info.width).max(2), even(info.height).max(2));
+        (
+            width,
+            height,
+            info.video_bitrate_bps.max(MIN_PRECISE_BITRATE_BPS),
+            format!("scale={width}:{height},setsar=1,format=nv12"),
+        )
+    };
+    Ok(Some(ExportPlan {
+        quality: if fast { Quality::Fast } else { Quality::Precise },
+        fast_allowed: fast,
+        speeds: vec![1.0; segments_us.len()],
+        segments_us,
+        start_extra_ms: 0,
+        removals_dropped: 0,
+        duration_ms: (info.duration_us / 1000) as u64,
+        width,
+        height,
+        codec: info.codec.unwrap_or(Codec::H264),
+        video_bitrate_bps,
+        fps: info.fps,
+        video_filter,
+        look: None,
+        fade_in_ms: 0,
+        fade_out_ms: 0,
+        normalize: false,
+        moves: Vec::new(),
+        overlay: None,
+        audio: vec![OutTrack {
+            title: Track::Mix.title().into(),
+            track: Track::Mix,
+            sources: sources.into_iter().map(|index| (index, 1.0)).collect(),
+            default: true,
+            bitrate_bps: Track::Mix.bitrate_bps(),
+        }],
+        audio_codec: AudioCodec::Aac,
+        has_video: true,
+        container: Container::Mp4,
+        faststart: true,
+        file_stem: source_stem.to_string(),
+        max_bytes: None,
+        warnings: Vec::new(),
+    }))
+}
+
 /// Whether the file `info` describes (`bytes` long) can be shared as it is
 /// as `copy`: H.264, at most one audio track, at most 1080 high and, for
 /// Discord, not over the limit. For an export of the editor.
@@ -267,6 +417,7 @@ mod tests {
                 .iter()
                 .find(|(_, track)| is_gvm(track))
                 .map(|&(index, _)| index),
+            audio_streams: tracks.len(),
             duration_us: seconds * 1_000_000,
             width,
             height,
@@ -319,6 +470,109 @@ mod tests {
             default: true,
             bitrate_bps,
         }]
+    }
+
+    /// The sources of the one track of an original copy; `None`: the file
+    /// goes untouched.
+    fn sources(info: &SourceInfo, sound: Option<SoundChoice>) -> Option<Vec<(usize, f32)>> {
+        let mut plan = original_plan(info, sound, STEM).unwrap()?;
+        assert_eq!(plan.audio.len(), 1);
+        Some(plan.audio.remove(0).sources)
+    }
+
+    #[test]
+    fn the_sounds_offered_are_those_of_the_clip() {
+        use SoundChoice::{Everything, Game, Voices};
+        let choices = |tracks: &[(usize, Track)]| sound_choices(&info(1920, 1080, 10, tracks));
+        assert_eq!(choices(&recording()), [Voices, Game]);
+        assert_eq!(
+            choices(&[(MIX, Track::Mix), (GAME, Track::Game)]),
+            [Everything, Game]
+        );
+        assert_eq!(choices(&[(MIX, Track::Mix)]), [Everything]);
+        assert_eq!(choices(&[(GAME, Track::Game)]), [Game]);
+        assert_eq!(
+            choices(&[(GAME, Track::Game), (MIC, Track::Mic)]),
+            [Voices, Game]
+        );
+        assert_eq!(choices(&[]), []);
+    }
+
+    #[test]
+    fn the_voices_are_the_combined_track_else_the_three_added() {
+        let voices = Some(SoundChoice::Voices);
+        let all = info(1920, 1080, 10, &recording());
+        assert_eq!(sources(&all, voices), Some(vec![(GVM, 1.0)]));
+        let apart = info(1920, 1080, 10, &recording()[..4]);
+        assert_eq!(
+            sources(&apart, voices),
+            Some(vec![(GAME, 1.0), (VOICE, 1.0), (MIC, 1.0)])
+        );
+        // Nothing chosen: the first choice.
+        assert_eq!(sources(&all, None), Some(vec![(GVM, 1.0)]));
+    }
+
+    #[test]
+    fn a_file_of_one_track_goes_untouched() {
+        let one = info(1920, 1080, 10, &[(MIX, Track::Mix)]);
+        assert_eq!(sources(&one, Some(SoundChoice::Everything)), None);
+        assert_eq!(sources(&one, None), None);
+        assert_eq!(sources(&info(1920, 1080, 10, &[]), None), None);
+    }
+
+    #[test]
+    fn game_only_never_keeps_a_track_that_was_not_recognized() {
+        let game = Some(SoundChoice::Game);
+        let hidden = info(
+            1920,
+            1080,
+            10,
+            &[(GAME, Track::Game), (GVM, Track::GameVoiceMic)],
+        );
+        assert_eq!(sources(&hidden, game), Some(vec![(GAME, 1.0)]));
+        let mut unknown = info(1920, 1080, 10, &[(GAME, Track::Game)]);
+        unknown.audio_streams = 2;
+        assert_eq!(sources(&unknown, game), Some(vec![(GAME, 1.0)]));
+        assert_eq!(
+            original_plan(&info(1920, 1080, 10, &[(MIX, Track::Mix)]), game, STEM),
+            Err(ShareRefusal::NoGameTrack)
+        );
+        assert_eq!(
+            original_plan(
+                &info(1920, 1080, 10, &[(GAME, Track::Game)]),
+                Some(SoundChoice::Voices),
+                STEM
+            ),
+            Err(ShareRefusal::NoSuchSound)
+        );
+    }
+
+    #[test]
+    fn an_original_copy_keeps_the_picture_as_it_is() {
+        let mut clip = info(3440, 1440, 40, &recording());
+        clip.fps = (120, 1);
+        let plan = original_plan(&clip, None, STEM).unwrap().unwrap();
+        assert_eq!(plan.quality, Quality::Fast);
+        assert_eq!((plan.width, plan.height), (3440, 1440));
+        assert_eq!((plan.fps, plan.codec), ((120, 1), Codec::Hevc));
+        assert_eq!(plan.segments_us, vec![(0, 40_000_000)]);
+        assert_eq!(plan.duration_ms, 40_000);
+        assert!(plan.faststart);
+        assert_eq!(plan.audio, mix_of(GVM, 192_000));
+        assert_eq!(plan.file_stem, STEM);
+
+        // Its packets cannot be copied: encoded again, at its own size.
+        clip.has_b_frames = true;
+        let plan = original_plan(&clip, None, STEM).unwrap().unwrap();
+        assert_eq!(plan.quality, Quality::Precise);
+        assert_eq!((plan.width, plan.height), (3440, 1440));
+        assert_eq!((plan.fps, plan.codec), ((120, 1), Codec::Hevc));
+        assert_eq!(plan.video_bitrate_bps, 50_000_000);
+        clip.duration_us = 0;
+        assert_eq!(
+            original_plan(&clip, None, STEM),
+            Err(ShareRefusal::NoDuration)
+        );
     }
 
     #[test]

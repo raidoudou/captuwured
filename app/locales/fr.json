@@ -1350,6 +1350,7 @@
   "share.not_started": "Les partages ne sont pas démarrés",
   "share.refusal.no_duration": "Ce clip n'a pas de durée lisible : impossible de le partager.",
   "share.refusal.no_game_track": "Impossible de retirer la voix et le micro : ce clip n'a pas de piste Jeu. Partagez-le depuis l'éditeur pour choisir le son.",
+  "share.refusal.no_such_sound": "Le clip n’a pas ce son",
   "share.refusal.too_long_for_discord": "Trop long pour Discord, coupez-le dans l'éditeur ou partagez vers Fireshare",
   "share.source_gone": "Le fichier d'origine est introuvable",
   "share.stayed_private": "la vidéo est restée privée",

@@ -344,6 +344,7 @@ pub(crate) fn share_refusal(refusal: &ShareRefusal) -> String {
         ShareRefusal::NoDuration => tr("share.refusal.no_duration", &[]),
         ShareRefusal::TooLongForDiscord => tr("share.refusal.too_long_for_discord", &[]),
         ShareRefusal::NoGameTrack => tr("share.refusal.no_game_track", &[]),
+        ShareRefusal::NoSuchSound => tr("share.refusal.no_such_sound", &[]),
     }
 }
 

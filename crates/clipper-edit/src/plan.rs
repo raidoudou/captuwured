@@ -62,6 +62,10 @@ pub struct SourceInfo {
     /// without Mix. Not shown to the front.
     #[serde(skip)]
     pub gvm_stream: Option<usize>,
+    /// How many audio streams the file has, those not recognized included.
+    /// Not shown to the front.
+    #[serde(skip)]
+    pub audio_streams: usize,
 }
 
 /// One audio track of the source.
@@ -173,6 +177,12 @@ pub struct OutTrack {
     pub bitrate_bps: u64,
 }
 
+/// Whether the video packets of `info` can be copied into another file as
+/// they are.
+pub(crate) fn can_copy_video(info: &SourceInfo) -> bool {
+    !info.has_b_frames && info.codec.is_some() && !info.keyframes_us.is_empty()
+}
+
 /// The plan of the export of `state` (validated first) from `info`, with
 /// `preset` (one of `state`'s format). `source_stem`: name of the original
 /// without extension; `edited`: the word of the suffix of an edited copy in
@@ -207,9 +217,7 @@ pub fn plan_export(
         && state.fade_out_ms == 0
         && state.overlays.is_empty()
         && state.format == (Format::Original { crop: None })
-        && !info.has_b_frames
-        && info.codec.is_some()
-        && !info.keyframes_us.is_empty()
+        && can_copy_video(info)
         && preset.codec == PresetCodec::Same
         && preset.width.is_none()
         && preset.height.is_none()
@@ -501,7 +509,7 @@ fn preset_codec(codec: PresetCodec, info: &SourceInfo) -> Codec {
 }
 
 /// Lowest video bitrate of a precise export in the original format.
-const MIN_PRECISE_BITRATE_BPS: u64 = 4_000_000;
+pub(crate) const MIN_PRECISE_BITRATE_BPS: u64 = 4_000_000;
 
 /// Share of a size limit a copy aims at, in percent: the rest is for the
 /// container, and for what an encoder writes over its bitrate.
@@ -561,7 +569,7 @@ fn ms_to_us(ms: u64) -> i64 {
 /// (no B-frames: a part may end on any frame). Parts that then touch or
 /// overlap are merged: the removed passage between them is kept anyway, and
 /// counted.
-fn to_keyframes(kept: &[(i64, i64)], keyframes: &[i64]) -> (Vec<(i64, i64)>, u32) {
+pub(crate) fn to_keyframes(kept: &[(i64, i64)], keyframes: &[i64]) -> (Vec<(i64, i64)>, u32) {
     let mut segments: Vec<(i64, i64)> = Vec::new();
     let mut dropped = 0;
     for &(from, to) in kept {
@@ -744,6 +752,7 @@ mod tests {
                 },
             ],
             gvm_stream: None,
+            audio_streams: 0,
         }
     }
 

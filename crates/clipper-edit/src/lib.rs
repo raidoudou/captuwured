@@ -66,7 +66,10 @@ pub use recap::{
     try_video_encoder,
 };
 pub use recap_audio::{SoundPart, Voices, has_game_sound, recap_sound, sound_file};
-pub use share::{ShareAudio, ShareCopy, ShareRefusal, fits_as_is, share_plan};
+pub use share::{
+    ShareAudio, ShareCopy, ShareRefusal, SoundChoice, fits_as_is, original_plan, share_plan,
+    sound_choices,
+};
 pub use source::{analyze, extract_track, filmstrip, waveform};
 pub use video::make_proxy;
 
