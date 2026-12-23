@@ -121,9 +121,19 @@ audio, envoi automatique.
   <img src="docs/assets/screenshots/game-profile.png" alt="Le profil d'un jeu, qui hérite des réglages par défaut" width="760">
 </p>
 
+Mets une étoile à tes meilleurs clips avec `F` pour les retrouver. Quand la place manque, l'assistant de Réglages ›
+Nettoyage propose les doublons, les fichiers anciens, de mauvaise qualité ou volumineux ; c'est toi qui choisis, et ils
+vont à la Corbeille.
+
+### Tes soirées, racontées
+
+Chaque soirée de jeu a sa page : le temps joué, et le déroulé de ce que tu as capturé. Partage-la en image, en vidéo ou
+en GIF, dans l'un des trois styles. Pareil pour ta semaine, ton mois ou ton année. Tout reste sur ton PC tant que tu ne
+le partages pas.
+
 ### Un éditeur qui ne touche pas à l'original
 
-Couper, découper et retirer des morceaux, recadrer, passer en vertical (recadré, ou sur un fond flouté) pour les
+Couper, découper et retirer des morceaux, recadrer, passer en vertical (avec un cadre qui peut suivre l'action, ou sur un fond flouté) pour les
 formats téléphone, régler le volume de chaque piste, égaliser le volume, ajouter des fondus, accélérer ou ralentir un
 morceau, afficher un texte, un logo ou le jeu et la date. Export en MP4, MKV, WebM (AV1), GIF animé ou son seul. Tes
 retouches sont gardées avec le clip, et le fichier d'origine n'est jamais modifié.
@@ -167,6 +177,12 @@ le Gestionnaire d'identification de Windows.
 <p align="center">
   <img src="docs/assets/screenshots/share-menu.png" alt="Le menu Partager vers : Fireshare, Copier pour Discord, catbox.moe" width="900">
 </p>
+
+### Un Stream Deck
+
+Un plugin expérimental met Captuwured sur les touches : enregistrer un clip, prendre un screenshot, démarrer ou arrêter
+l'enregistrement, voir ta dernière capture. Il est joint à chaque
+[release](https://github.com/raidoudou/captuwured/releases/latest).
 
 ### Des add-ons
 
