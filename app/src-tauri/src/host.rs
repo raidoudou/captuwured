@@ -54,8 +54,9 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::commands::titled;
 use crate::i18n::tr;
 use crate::shares::{Destination, ShareEnv};
+use crate::remote::protocol::Event;
 use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
-use crate::status::{EngineStatus, Toast, media_path, toast_for};
+use crate::status::{EngineStatus, Toast, media_path, refusal, toast_for};
 use crate::tray;
 
 /// Name of the event that carries the [`EngineStatus`].
@@ -127,6 +128,9 @@ pub(crate) trait EventSink: Clone + Send + 'static {
     fn play_started(&self, _game: &str, _exe: &str) {}
     /// The game stopped: its play ends, its session is announced later.
     fn play_stopped(&self) {}
+    /// What was asked was refused or failed: `message` says why (the other
+    /// devices, [`crate::remote`]; the user has the toast).
+    fn failed(&self, _message: &str) {}
 }
 
 /// What to do with an engine whose thread died.
@@ -169,6 +173,13 @@ impl EventSink for AppSink {
         if let Err(e) = self.0.emit(ENGINE_STATUS, status) {
             tracing::warn!("{ENGINE_STATUS} not sent: {e}");
         }
+        self.0.state::<AppState>().remote.status(status);
+    }
+
+    fn failed(&self, message: &str) {
+        self.0.state::<AppState>().remote.tell(&Event::Failed {
+            message: message.into(),
+        });
     }
 
     fn media(&self, path: &Path) {
@@ -178,6 +189,7 @@ impl EventSink for AppSink {
         match added {
             Ok(Ok(Some(item))) => {
                 crate::toasts::media_indexed(&self.0, path, &item);
+                state.remote.tell(&Event::Saved((&item).into()));
                 if let Err(e) = self
                     .0
                     .emit(LIBRARY_CHANGED, LibraryChange::added(item.clone()))
@@ -432,6 +444,9 @@ impl EngineHost {
             };
             sink.tray(&now);
             sink.status(&now);
+        }
+        if let Some(message) = refusal(event) {
+            sink.failed(&message);
         }
         if let Some(toast) = toast_for(event) {
             sink.toast(toast);
@@ -973,6 +988,10 @@ mod tests {
         fn play_stopped(&self) {
             self.0.lock().unwrap().push("play stopped".into());
         }
+
+        fn failed(&self, message: &str) {
+            self.0.lock().unwrap().push(format!("failed {message}"));
+        }
     }
 
     fn dispatched(host: &EngineHost, event: EngineEvent) -> Vec<String> {
@@ -1353,6 +1372,7 @@ mod tests {
             [
                 "tray buffer=false",
                 "status pending=false",
+                "failed No buffer running",
                 "toast Captuwured"
             ]
         );

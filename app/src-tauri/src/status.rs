@@ -250,6 +250,20 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
     }
 }
 
+/// Why what was asked is not done, as its toast says it: an error, nothing
+/// to save, a screenshot already being taken. `None` for any other event.
+pub fn refusal(event: &EngineEvent) -> Option<String> {
+    let refused = match event {
+        EngineEvent::Error(_) => true,
+        EngineEvent::Warning(message) => matches!(message.as_str(), NO_BUFFER | SHOT_BUSY),
+        _ => false,
+    };
+    refused
+        .then(|| toast_for(event))
+        .flatten()
+        .map(|toast| toast.body)
+}
+
 /// Whether the engine's capture target (`BufferStarted.target`) is the
 /// desktop: `<desktop name> (monitor N)`.
 fn is_desktop_target(target: &str) -> bool {
@@ -344,6 +358,24 @@ mod tests {
 
     fn media_toast(title: &str, body: &str, path: &str) -> Option<Toast> {
         Some(Toast::new(title, body).with_media(Path::new(path)))
+    }
+
+    #[test]
+    fn only_a_refusal_or_an_error_is_told_as_failed() {
+        let warning = |message: &str| refusal(&EngineEvent::Warning(message.into()));
+        assert_eq!(warning(NO_BUFFER), Some("No buffer running".into()));
+        assert!(warning(SHOT_BUSY).is_some());
+        assert_eq!(
+            refusal(&EngineEvent::Error("clip not saved: disk full".into())),
+            Some("clip not saved: disk full".into())
+        );
+        for message in [SETTINGS_PENDING, HDR_WARNING, HOTKEYS_BACK] {
+            assert_eq!(warning(message), None, "{message}");
+        }
+        assert_eq!(
+            refusal(&EngineEvent::GameStopped { name: "Doom".into() }),
+            None
+        );
     }
 
     #[test]

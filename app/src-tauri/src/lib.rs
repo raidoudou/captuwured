@@ -208,6 +208,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         cleaning: Default::default(),
         plays: Default::default(),
         teller: Default::default(),
+        remote: Default::default(),
         pending_page: Default::default(),
         addons: addon_store,
         addons_cache: addons_cache_dir,
@@ -246,6 +247,8 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     commands::addons::start(app);
     commands::update::start(app);
     plays::start(app);
+    // Before the engine: its first state is told.
+    remote::start(app);
     let config_ok = config.is_ok();
     match config {
         Ok(config) => state.host.start(app, config, paths),
@@ -323,7 +326,8 @@ fn startup_page(autostart: bool, config_ok: bool) -> Option<Page> {
     }
 }
 
-/// What runs stops when the app exits, in this order:
+/// What runs stops when the app exits, in this order (the link of the other
+/// devices before all: no order comes any more):
 /// 1. the shares are told first: a copy cut from now on stays where it was
 ///    and is not asked again;
 /// 2. the exports are cancelled, so that they stop while the engine stops
@@ -337,6 +341,7 @@ fn startup_page(autostart: bool, config_ok: bool) -> Option<Page> {
 /// launch. `false`: something was still running after its timeout (the
 /// process ends anyway).
 pub(crate) fn stop_work(state: &AppState) -> bool {
+    state.remote.stop();
     state.shares.closing();
     state.exports.cancel_all();
     let shares = state.shares.stop(SHARES_STOP_TIMEOUT);

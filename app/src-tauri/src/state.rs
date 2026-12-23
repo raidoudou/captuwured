@@ -47,6 +47,7 @@ use crate::editor::EditorSlot;
 use crate::exports::ExportJobs;
 use crate::host::EngineHost;
 use crate::plays::{PlayRecorder, Teller};
+use crate::remote::Remote;
 use crate::shares::ShareQueue;
 
 /// Name of the event that carries a [`LibraryChange`].
@@ -101,6 +102,9 @@ pub struct AppState {
     /// [`crate::plays`].
     pub plays: PlayRecorder,
     pub teller: Teller,
+    /// The link of the other devices: see [`crate::remote`]. Its locks are
+    /// taken last, for a few statements.
+    pub remote: Remote,
     /// The page the window is to show, for a page not listening yet (see
     /// [crate::windows::navigate]); forgotten when the window closes.
     pub pending_page: Mutex<Option<crate::windows::Page>>,
@@ -286,6 +290,7 @@ impl AppState {
             cleaning: AtomicU64::default(),
             plays: PlayRecorder::default(),
             teller: Teller::default(),
+            remote: Remote::default(),
             pending_page: Mutex::default(),
             addons: AddonStore::new(dir.join("config").join(crate::addons::ADDONS_DIR)),
             addons_cache: dir.join("addons-cache"),
@@ -319,6 +324,7 @@ mod tests {
             cleaning: AtomicU64::default(),
             plays: PlayRecorder::default(),
             teller: Teller::default(),
+            remote: Remote::default(),
             pending_page: Mutex::default(),
             addons: AddonStore::new(PathBuf::from("unused-addons")),
             addons_cache: PathBuf::from("unused-addons-cache"),

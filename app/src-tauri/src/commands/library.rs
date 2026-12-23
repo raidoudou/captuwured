@@ -54,11 +54,11 @@ fn not_in_library() -> String {
 }
 
 /// A media that is no longer indexed.
-fn media_gone() -> String {
+pub(crate) fn media_gone() -> String {
     tr("error.media_gone", &[])
 }
 
-fn read_failed(e: LibraryError) -> String {
+pub(crate) fn read_failed(e: LibraryError) -> String {
     titled(&tr("error.library.read", &[]), e)
 }
 
@@ -694,14 +694,17 @@ pub async fn library_pending_select(app: AppHandle) -> Result<Option<i64>, Strin
 }
 
 /// Shows the window on the library page and selects the media `id` in it.
+/// Not for the UI thread.
+pub(crate) fn show_in_library(app: &AppHandle, id: i64) -> Result<(), String> {
+    crate::windows::open(app, crate::windows::Page::Library)
+        .map_err(|e| titled(&tr("error.window_not_opened", &[]), e))?;
+    library_show_impl(&app.state::<AppState>(), app, id)
+}
+
+/// [`show_in_library`].
 #[tauri::command]
 pub async fn library_show(app: AppHandle, id: i64) -> Result<(), String> {
-    blocking(app, move |app| {
-        crate::windows::open(app, crate::windows::Page::Library)
-            .map_err(|e| titled(&tr("error.window_not_opened", &[]), e))?;
-        library_show_impl(&app.state::<AppState>(), app, id)
-    })
-    .await
+    blocking(app, move |app| show_in_library(app, id)).await
 }
 
 /// To call when the library window opens: a `ClipSaved` lost in a full

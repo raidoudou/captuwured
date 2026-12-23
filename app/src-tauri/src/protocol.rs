@@ -35,7 +35,7 @@ const WORKERS: usize = 2;
 
 /// Width of `/picture/`: a look may fill the picture of a session with one
 /// media (`PICTURE` of `picture.ts`).
-const PICTURE_WIDTH: u32 = 1600;
+pub(crate) const PICTURE_WIDTH: u32 = 1600;
 
 /// Requests waiting for a thread, at most.
 const QUEUE: usize = 512;
