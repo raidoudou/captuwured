@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack, type Snippet } from 'svelte'
 
+  import { aboutToEdit } from '../editor/opening'
   import Icon from '../lib/Icon.svelte'
   import StatusBanner from '../lib/StatusBanner.svelte'
   import {
@@ -409,6 +410,9 @@
 
   $effect(() => {
     editable = editTarget(selection)
+    // « Editor » of the column would open it: its scene knows the media.
+    const item = editable === null ? undefined : byId.get(editable)
+    if (item) aboutToEdit(item)
   })
 
   // The Jeu filter and the page Jeux, both ways.
@@ -591,7 +595,11 @@
   }
 
   const open = (item: MediaItem) => attempt(() => libraryOpen(item.id))
-  const edit = (id: number) => attempt(() => editorOpen(id))
+  const edit = (id: number) => {
+    const item = byId.get(id)
+    if (item) aboutToEdit(item)
+    return attempt(() => editorOpen(id))
+  }
   const reveal = (item: MediaItem | null) => attempt(() => libraryReveal(item?.id ?? null))
 
   /// « Exporter en… » : a copy of the screenshot `id` beside it; the copy is

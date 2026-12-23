@@ -41,6 +41,8 @@
   import { requestShare } from '../library/share'
   import Icon from '../lib/Icon.svelte'
   import { t } from '../lib/i18n.svelte'
+  import Opening from './Opening.svelte'
+  import { openedAs, type Opened } from './opening'
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import Select from '../lib/Select.svelte'
   import type {
@@ -132,6 +134,8 @@
   let presets = $state.raw<Preset[]>([])
   let error = $state<string | null>(null)
   let loading = $state(false)
+  /// What is known of the media being loaded (`Opening.svelte`).
+  let opened = $state.raw<Opened | null>(null)
   /// The last clip asked: an older load that ends later is ignored.
   let wanted: number | null = null
   /// The page is gone: a load ending later builds nothing.
@@ -812,6 +816,7 @@
 
   async function load(id: number): Promise<void> {
     wanted = id
+    opened = openedAs(id)
     loading = true
     error = null
     // The clip shown keeps its last change: once another one is loaded,
@@ -1099,7 +1104,7 @@
           })}
           onclick={() => player?.toggle()}
         >
-          <Icon name={playing ? 'pause' : 'play'} size={14} />
+          {#key playing}<Icon name={playing ? 'pause' : 'play'} size={14} />{/key}
         </button>
         <span class="tc" data-part="timecode">
           {formatClock(outputMsIn(ranges, position, spans))} / {formatClock(total)}{#if changed}&nbsp;{t(changed === 'cuts' ? 'editor.after_cuts' : changed === 'speed' ? 'editor.after_speed' : 'editor.after_cuts_speed')}{/if}
@@ -1167,11 +1172,11 @@
       {/if}
     </div>
   {:else}
-    <div class="empty" data-part="editor-empty">
+    <div class="empty" class:opening={loading && !error} data-part="editor-empty">
       {#if error}
         <p class="error" role="alert">{error}</p>
       {:else if loading}
-        <p class="muted">{t('editor.loading')}</p>
+        <Opening {opened} label={t('editor.loading')} />
       {:else}
         <p class="muted">{t('editor.empty')}</p>
       {/if}
@@ -1339,6 +1344,13 @@
       flex: 1;
       padding: 24px 28px;
       background: var(--main);
+    }
+
+    /* The scene of the wait takes the room of the editor. */
+    .empty.opening {
+      min-height: 0;
+      display: flex;
+      padding: 0 14px 14px;
     }
 
     .muted {

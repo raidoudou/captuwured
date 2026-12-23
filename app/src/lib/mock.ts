@@ -379,6 +379,8 @@ const editorEdit = params.get('edit')
 const editorTracks = params.get('tracks')
 const exportCase = params.get('export')
 const editorVideo = params.get('video')
+/// How long the editors take to open (`?slow=4000`), ms.
+const editorSlow = Number(params.get('slow') ?? 300)
 
 const media = generateMedia(Number.isInteger(mediaCount) && mediaCount >= 0 ? mediaCount : MOCK_MEDIA_COUNT)
 for (const evening of EVENINGS) placeEvening(media, evening)
@@ -1194,7 +1196,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     } catch (message) {
       throw { code: null, message: String(message) }
     }
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await new Promise((resolve) => setTimeout(resolve, editorSlow))
     return {
       ...clone(editorViewFixture as unknown as EditorView),
       item,
@@ -1292,7 +1294,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     } catch (message) {
       throw { code: null, message: String(message) }
     }
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    await new Promise((resolve) => setTimeout(resolve, editorSlow))
     const stamp = shotStamp(item)
     return {
       id: item.id,

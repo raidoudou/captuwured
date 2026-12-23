@@ -5,7 +5,8 @@
    - Nothing moves for who asked Windows for no animation effects.
    - Only opacity, `translate`, `scale` and `rotate`: the page is never laid
      out again, and the `transform` of a component is left alone.
-   - Nothing loops while the app is idle: a game may run beside it.
+   - Nothing loops while the app is idle: a game may run beside it. What
+     loops says that something is being done, and leaves with it.
    - What closes is gone at once: the user is already elsewhere. */
 @layer windows11 {
   @media (prefers-reduced-motion: no-preference) {
@@ -28,6 +29,59 @@
     [data-part="sessions-state"],
     [data-part="games-empty"] {
       animation: motion-rise var(--dur) var(--ease-out) backwards;
+    }
+
+    /* The editor puts itself together, once its media is read (the scene
+       before it: `Opening.svelte`): the picture, then what is under it. */
+    [data-part="editor-toolbar"],
+    [data-part="image-toolbar"],
+    [data-part="editor-picture"],
+    [data-part="image-stage"] {
+      animation: motion-fade var(--dur-slow) ease-out backwards;
+    }
+
+    [data-part="play-bar"],
+    [data-part="timeline-row"],
+    [data-part="lanes"],
+    [data-part="image-export-bar"] {
+      animation: motion-rise var(--dur-slow) var(--ease-out) backwards;
+    }
+
+    [data-part="timeline-row"] {
+      animation-delay: 60ms;
+    }
+
+    [data-part="lanes"] {
+      animation-delay: 120ms;
+    }
+
+    /* « Reading… »: a reading that ends at once is not announced. */
+    [data-part="games-message"],
+    [data-part="sessions-message"],
+    [data-part="game-profile-message"],
+    [data-part="library-state"][role="status"] {
+      animation: motion-fade var(--dur) ease-out 250ms backwards;
+    }
+
+    /* Nothing to show: the words rise, their icon springs. */
+    [data-part="library-state"]:not([role="status"]),
+    [data-part="cleaning-state"],
+    [data-part="addons-state"],
+    [data-part="addons-empty"],
+    [data-part="shares-empty"] {
+      animation: motion-rise var(--dur) var(--ease-out) backwards;
+    }
+
+    :is(
+        [data-part="library-state"],
+        [data-part="sessions-state"],
+        [data-part="cleaning-state"],
+        [data-part="addons-state"],
+        [data-part="addons-empty"],
+        [data-part="games-empty"]
+      )
+      > [data-part="icon"] {
+      animation: motion-pop 400ms var(--ease-pop) 80ms backwards;
     }
 
     /* ---- Lists: one tile after the other, the first ones only. */
@@ -106,14 +160,29 @@
     [data-part="update-bar"],
     [data-part="export-status"],
     [data-part="export-share-status"],
-    [data-part="nav-note"] {
+    [data-part="nav-note"],
+    [data-part="image-export-done"] {
       animation: motion-drop var(--dur) var(--ease-out) backwards;
     }
 
-    [data-part="filter-bar-selection"] {
+    [data-part="filter-bar-selection"],
+    [data-part="share-badge"],
+    [data-part="share-item"],
+    [data-part="lane"],
+    [data-part="overlay-box"],
+    [data-part="blur-zone"],
+    [data-part="crop-frame"] {
       animation: motion-fade var(--dur-fast) ease-out backwards;
     }
 
+    /* What has just been done or put down: the mark of a copy written, of a
+       card chosen, a position of the vertical frame, a speed. */
+    [data-part="export-status"] > span:first-child > [data-part="icon"],
+    [data-part="export-share-status"] > span:first-child > [data-part="icon"],
+    [data-part="media-check"] [data-part="icon"],
+    [data-part="play-button"] [data-part="icon"],
+    [data-part="timeline-key"],
+    [data-part="timeline-piece-speed"],
     [data-part="nav-badge"],
     [data-part="style-tile-check"],
     [data-part="theme-tile-check"] {
@@ -131,6 +200,12 @@
       animation: motion-grow-y var(--dur) var(--ease-out) backwards;
     }
 
+    /* The line under a tab, from its middle. */
+    [data-part="game-tab"]::after,
+    [data-part="store-tab"]::after {
+      animation: motion-grow-x var(--dur) var(--ease-out) backwards;
+    }
+
     /* ---- Under the pointer. */
     .btn,
     .fld,
@@ -144,7 +219,21 @@
       transition:
         background-color var(--dur-fast) ease-out,
         border-color var(--dur-fast) ease-out,
-        color var(--dur-fast) ease-out;
+        color var(--dur-fast) ease-out,
+        scale var(--dur-fast) ease-out;
+    }
+
+    /* A button gives under the click. */
+    .btn:active:not(:disabled) {
+      scale: .97;
+    }
+
+    [data-part="play-button"] {
+      transition: scale var(--dur) var(--ease-pop);
+    }
+
+    [data-part="play-button"]:active {
+      scale: .88;
     }
 
     [data-part="media-card"] {
@@ -166,13 +255,13 @@
       translate: 0 -2px;
     }
 
-    [data-part="media-card"] [data-part="thumb-image"] {
+    :is([data-part="media-card"], [data-part="session-card-cover"], [data-part="period-moment-open"]) [data-part="thumb-image"] {
       transition:
         opacity var(--dur) ease-out,
         scale 400ms var(--ease-out);
     }
 
-    [data-part="media-card"]:hover [data-part="thumb-image"] {
+    :is([data-part="media-card"], [data-part="session-card-cover"], [data-part="period-moment-open"]):hover [data-part="thumb-image"] {
       scale: 1.04;
     }
 

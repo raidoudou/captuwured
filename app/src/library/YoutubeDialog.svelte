@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte'
 
   import Icon from '../lib/Icon.svelte'
+  import WaitingBars from '../lib/WaitingBars.svelte'
   import Select from '../lib/Select.svelte'
   import {
     onYoutubeChanged,
@@ -154,7 +155,7 @@
       <button class="btn" onclick={() => dialog.close()}>{t('common.close')}</button>
     </div>
   {:else if shown === 'loading'}
-    <p class="quiet" data-part="dialog-text" role="status">{t('youtube.dialog.loading')}</p>
+    <p class="quiet" data-part="dialog-text" role="status"><WaitingBars /> {t('youtube.dialog.loading')}</p>
     <div class="actions" data-part="dialog-actions">
       <button class="btn" onclick={() => dialog.close()}>{t('common.cancel')}</button>
     </div>

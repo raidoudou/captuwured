@@ -7,6 +7,7 @@
   import { formatBytes, formatTakenAt } from '../lib/format'
   import { t, tn } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
+  import WaitingBars from '../lib/WaitingBars.svelte'
   import type { CleaningRules, CleaningSuggestion } from '../lib/types'
   import ConfirmDelete from '../library/ConfirmDelete.svelte'
   import { nearScreen } from '../library/nearScreen'
@@ -115,7 +116,7 @@
     </div>
   {:else if !list}
     <div class="state" data-part="cleaning-state" role="status">
-      <Icon name="search" size={32} weight={1.2} />
+      <WaitingBars size={32} />
       <p data-part="cleaning-state-text">{t('settings.cleaning.searching')}</p>
     </div>
   {:else if !list.length}

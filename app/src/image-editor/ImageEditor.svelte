@@ -7,6 +7,8 @@
   import FrameOverlay from '../editor/FrameOverlay.svelte'
   import { editorKey } from '../editor/keys'
   import { leaving } from '../editor/leaving'
+  import { openedAs } from '../editor/opening'
+  import Opening from '../editor/Opening.svelte'
   import { lookGone, sameValues, withoutLookName } from '../editor/look'
   import LookPanel from '../editor/LookPanel.svelte'
   import OverlayLayer from '../editor/OverlayLayer.svelte'
@@ -602,11 +604,11 @@
     </div>
   </div>
 {:else}
-  <div class="empty" data-part="image-editor-empty">
+  <div class="empty" class:opening={!loadError} data-part="image-editor-empty">
     {#if loadError}
       <p class="error" role="alert">{loadError}</p>
     {:else}
-      <p class="muted">{t('image_editor.loading')}</p>
+      <Opening opened={openedAs(id) ?? { kind: 'screenshot', picture: '' }} label={t('image_editor.loading')} />
     {/if}
   </div>
 {/if}
@@ -745,8 +747,11 @@
       background: var(--main);
     }
 
-    .muted {
-      color: var(--mut);
+    /* The scene of the wait takes the room of the editor. */
+    .empty.opening {
+      min-height: 0;
+      display: flex;
+      padding: 0 14px 14px;
     }
 
     .error {
