@@ -1,7 +1,7 @@
 //! Captuwured editor engine: everything the clip editor needs that does
 //! not depend on Tauri: the edit model ([`EditState`]), the built-in presets,
 //! the export plan ([`plan_export`]), the FFmpeg filters, the export encoder
-//! ([`AmfSoftEncoder`]), the analysis of a clip ([`analyze`],
+//! ([`MemoryEncoder`]), the analysis of a clip ([`analyze`],
 //! [`extract_track`], [`waveform`], [`filmstrip`]), the export of a copy
 //! ([`export`], [`render_audio`], [`Writer`]), the preview proxy
 //! ([`make_proxy`]), the export of a screenshot in another picture format
@@ -29,7 +29,7 @@ mod source;
 mod video;
 
 pub use audio::{AudioPacket, atempo_chain, loudness_gain_db, mix_into, render_audio};
-pub use encode::AmfSoftEncoder;
+pub use encode::MemoryEncoder;
 pub use export::export;
 pub use filters::{even, proxy_filter, video_filter};
 pub use image::{ImageFormat, export_image};

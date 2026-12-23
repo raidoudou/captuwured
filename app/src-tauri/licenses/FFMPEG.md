@@ -5,7 +5,8 @@ to `captuwured.exe` (`avcodec-63.dll`, `avfilter-12.dll`, `avformat-63.dll`, `av
 `swscale-10.dll`).
 
 The project builds them itself, without modifying the FFmpeg sources, as a **reduced** build: they contain only what
-the app uses. They include the AMD AMF encoders, the AAC encoder, H.264, HEVC and AV1 decoding for the thumbnails and
+the app uses. They include the encoders of the graphics cards (AMD AMF, NVIDIA NVENC, and Media
+Foundation of Windows), the AAC encoder, H.264, HEVC and AV1 decoding for the thumbnails and
 the editor, and the few filters of the editor (trim, crop, scaling, sound volume and mixing, blurred background of the
 vertical format: `split`, `avgblur`, `overlay`, `setsar`). The blur uses `avgblur` (MIT licence, applied twice) and not
 `boxblur`, which requires a GPL build. On top of that come the other export formats: the Matroska (MKV), WebM and GIF
@@ -28,6 +29,8 @@ archives and their checksums. The build is reproducible: the same recipe gives b
   BSD licence (`libwebp-LICENSE.txt`), with Google's patent grant (`libwebp-PATENTS.txt`).
 - **AMD AMF headers** (interfaces of the `*_amf` encoders, compiled into `avcodec-63.dll`): MIT licence
   (`AMF-LICENSE.txt`). The AMD driver provides the AMF runtime; the app distributes none of it.
+- **NVIDIA codec headers** (interfaces of the `*_nvenc` encoders, compiled into `avcodec-63.dll`): MIT licence
+  (`nv-codec-headers-LICENSE.txt`). The NVIDIA driver provides the encoder; the app distributes none of it.
 - FFmpeg's **`avgblur` filter** (`libavfilter/vf_avgblur.c`, compiled into `avfilter-12.dll`): MIT licence, notice
   below.
 
@@ -65,23 +68,25 @@ The LGPL supplements the GNU GPL; the text of GPL v3, the licence of Captuwured,
 | Opus | 1.5.2 |
 | libwebp | 1.5.0 |
 | AMF headers | v1.5.3 |
-| Build archive | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim.zip` |
-| SHA-256 of the archive | `bb314eca28fe4e504e17a48e1ca719d2ce9d834f91feea39c6686c1b380421da` |
+| NVIDIA codec headers | 12.1.14.0 |
+| Build archive | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2.zip` |
+| SHA-256 of the archive | `39fa05c7ce7c2ba92e16fcc3c8314659b98b620d48a0fc2b40dfab43cbe2c1c3` |
 
 The exact `configure` line and the checksum of each source are in the `BUILDINFO.txt` file of the archive.
 
 ## Sources
 
 Each public release of Captuwured attaches
-`raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-sources.tar`. This file contains the exact source
-archives (FFmpeg, dav1d, zlib, Opus, libwebp, AMF headers) and the build recipe. Official sources:
+`raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2-sources.tar`. This file contains the exact source
+archives (FFmpeg, dav1d, zlib, Opus, libwebp, AMF and NVIDIA headers) and the build recipe. Official sources:
 
 - FFmpeg: <https://git.ffmpeg.org/ffmpeg.git> (mirror <https://github.com/FFmpeg/FFmpeg>);
 - dav1d: <https://code.videolan.org/videolan/dav1d>;
 - zlib: <https://github.com/madler/zlib>;
 - Opus: <https://opus-codec.org/> (repository <https://gitlab.xiph.org/xiph/opus>);
 - libwebp: <https://chromium.googlesource.com/webm/libwebp>;
-- AMF headers: <https://github.com/GPUOpen-LibrariesAndSDKs/AMF>.
+- AMF headers: <https://github.com/GPUOpen-LibrariesAndSDKs/AMF>;
+- NVIDIA codec headers: <https://github.com/FFmpeg/nv-codec-headers>.
 
 The source code of Captuwured (GPL-3.0-or-later) is published with the project.
 

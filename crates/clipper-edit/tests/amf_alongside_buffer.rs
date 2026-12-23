@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use clipper_core::capture::{CaptureTarget, list_monitors};
 use clipper_core::recorder::Recorder;
 use clipper_core::settings::{AudioSettings, Codec, VideoSettings};
-use clipper_edit::AmfSoftEncoder;
+use clipper_edit::MemoryEncoder;
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::{Rational, frame};
 
@@ -76,7 +76,7 @@ fn noise_frames(count: usize) -> Vec<frame::Video> {
 fn export(done: &AtomicUsize) -> Result<Export, String> {
     let mut frames = noise_frames(8);
     let start = Instant::now();
-    let mut enc = AmfSoftEncoder::new(Codec::H264, WIDTH, HEIGHT, Rational(60, 1), 10_000_000)
+    let mut enc = MemoryEncoder::new(Codec::H264, WIDTH, HEIGHT, Rational(60, 1), 10_000_000)
         .map_err(|e| format!("opening the export encoder: {e}"))?;
     let mut packets = Vec::new();
     for i in 0..EXPORT_FRAMES {

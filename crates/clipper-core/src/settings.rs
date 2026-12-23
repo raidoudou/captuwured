@@ -6,25 +6,14 @@ const REFERENCE_PIXEL_RATE: u128 = 3440 * 1440 * 60;
 const MIN_BITRATE_BPS: u64 = 8_000_000;
 const MAX_BITRATE_BPS: u64 = 150_000_000;
 
-/// Video codec, encoded with the AMD AMF hardware encoder. Written `hevc`,
+/// Video codec, encoded by the graphics card ([`crate::encode`]). Written `hevc`,
 /// `h264` or `av1` in the profiles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Codec {
     Hevc,
     H264,
     Av1,
-}
-
-impl Codec {
-    /// Name of the matching FFmpeg encoder.
-    pub fn ffmpeg_encoder_name(self) -> &'static str {
-        match self {
-            Codec::Hevc => "hevc_amf",
-            Codec::H264 => "h264_amf",
-            Codec::Av1 => "av1_amf",
-        }
-    }
 }
 
 /// Encoding and replay buffer settings.

@@ -7,7 +7,7 @@ use clipper_core::CoreError;
 use clipper_core::capture::{CaptureSession, CaptureTarget, list_monitors};
 use clipper_core::d3d;
 use clipper_core::encode::VideoEncoder;
-use clipper_core::encode::amf::AmfEncoder;
+use clipper_core::encode;
 use clipper_core::settings::VideoSettings;
 use windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -90,7 +90,7 @@ fn captured_frame_is_accepted_by_the_encoder() {
     std::thread::sleep(Duration::from_millis(500));
     let f = s.latest().expect("no frame");
     let settings = VideoSettings::default_for(f.width, f.height);
-    let mut enc = AmfEncoder::new(&dev, f.width, f.height, &settings).unwrap();
+    let mut enc = encode::open(&dev, f.width, f.height, &settings).unwrap();
     let mut packets = enc.encode(&f.texture, 0).unwrap();
     packets.extend(enc.flush().unwrap());
     assert_eq!(packets.len(), 1);

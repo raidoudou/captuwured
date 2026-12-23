@@ -11,6 +11,7 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1};
 use windows::core::Interface;
 
 use crate::CoreError;
@@ -50,6 +51,28 @@ pub fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext), CoreError>
     // SAFETY: plain COM call on a live interface.
     let _was_protected = unsafe { multithread.SetMultithreadProtected(true) };
     Ok((device, context))
+}
+
+/// PCI vendor of the card of `device` (0x1002: AMD…). 0 when unknown.
+pub fn vendor_of(device: &ID3D11Device) -> u32 {
+    let vendor = || -> windows::core::Result<u32> {
+        // SAFETY: plain COM calls on live interfaces.
+        unsafe { Ok(device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?.VendorId) }
+    };
+    vendor().unwrap_or(0)
+}
+
+/// PCI vendor of the card [`create_device`] takes, without making a device.
+/// 0 when unknown.
+pub fn default_vendor() -> u32 {
+    let vendor = || -> windows::core::Result<u32> {
+        // SAFETY: plain COM calls on live interfaces.
+        unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+            Ok(factory.EnumAdapters1(0)?.GetDesc1()?.VendorId)
+        }
+    };
+    vendor().unwrap_or(0)
 }
 
 /// Creates an uninitialized BGRA texture usable as a copy destination and

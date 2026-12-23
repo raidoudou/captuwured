@@ -9,6 +9,9 @@
 # What the app uses, and why:
 # - encoders hevc_amf, h264_amf, av1_amf (clips), aac (audio tracks), mjpeg (thumbnails),
 #   mpeg4 (test clips of the test suites only: tiny, no external library);
+# - the same three codecs on the other cards: *_nvenc (NVIDIA; its driver is loaded when it is
+#   there, only the headers are built in) and *_mf (Media Foundation, the encoder of Windows for
+#   every card, Intel's first; mfplat.dll is loaded when it is there);
 # - decoders h264, hevc, libdav1d (AV1), aac, mpeg4: thumbnails, and the editor later;
 #   d3d11va hardware decoding of the same, for the editor and the shared copy (Plans 5, 6);
 # - png decoder and demuxers (thumbnails of screenshots; needs zlib, built static), mjpeg
@@ -42,7 +45,9 @@ ZLIB_VERSION=1.3.2
 OPUS_VERSION=1.5.2
 WEBP_VERSION=1.5.0
 AMF_VERSION=v1.5.3
-NAME=raidtech-ffmpeg-$FFMPEG_VERSION-win64-lgpl-shared-slim
+# The oldest the drivers of the users must know: 12.1 is that of the NVIDIA driver 531.61 (2023).
+NVCODEC_VERSION=12.1.14.0
+NAME=raidtech-ffmpeg-$FFMPEG_VERSION-win64-lgpl-shared-slim-r2
 # Fixed dates and no PE timestamps: two builds of the same recipe give the same files.
 export SOURCE_DATE_EPOCH=1765584000
 JOBS=$(nproc)
@@ -53,6 +58,10 @@ cd "$WORK"
 echo "== AMF headers $AMF_VERSION"
 tar -xzf "/src/AMF-headers-$AMF_VERSION.tar.gz"
 cp -r "amf-headers-$AMF_VERSION/AMF" "$DEPS/include/"
+
+echo "== NVENC headers $NVCODEC_VERSION"
+tar -xzf "/src/nv-codec-headers-$NVCODEC_VERSION.tar.gz"
+make -C "nv-codec-headers-$NVCODEC_VERSION" install PREFIX="$DEPS"
 
 echo "== zlib $ZLIB_VERSION (static)"
 tar -xzf "/src/zlib-$ZLIB_VERSION.tar.gz"
@@ -120,8 +129,8 @@ export PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig"
     --disable-autodetect --disable-everything \
     --disable-programs --disable-doc --disable-avdevice --disable-network --disable-debug \
     --enable-w32threads --enable-zlib --enable-amf --enable-d3d11va --enable-libdav1d \
-    --enable-libopus --enable-libwebp \
-    --enable-encoder=hevc_amf,h264_amf,av1_amf,aac,mjpeg,mpeg4,libopus,libwebp,gif \
+    --enable-libopus --enable-libwebp --enable-ffnvcodec --enable-nvenc --enable-mediafoundation \
+    --enable-encoder=hevc_amf,h264_amf,av1_amf,hevc_nvenc,h264_nvenc,av1_nvenc,hevc_mf,h264_mf,av1_mf,aac,mjpeg,mpeg4,libopus,libwebp,gif \
     --enable-decoder=h264,hevc,libdav1d,aac,mpeg4,png,mjpeg \
     --enable-hwaccel=h264_d3d11va,h264_d3d11va2,hevc_d3d11va,hevc_d3d11va2,av1_d3d11va,av1_d3d11va2 \
     --enable-demuxer=mov,image2,png_pipe,jpeg_pipe \
@@ -171,6 +180,10 @@ cp "$WORK/libwebp-$WEBP_VERSION/PATENTS" "$STAGE/licenses/libwebp-PATENTS.txt"
 sed -n '/^\/\//!q; s|^// \{0,1\}||p' "$WORK/amf-headers-$AMF_VERSION/AMF/core/Factory.h" \
     > "$STAGE/licenses/AMF-LICENSE.txt"
 grep -q "MIT license" "$STAGE/licenses/AMF-LICENSE.txt"
+sed -n '/\*\//q; s|^ \* \{0,1\}||p' \
+    "$WORK/nv-codec-headers-$NVCODEC_VERSION/include/ffnvcodec/nvEncodeAPI.h" \
+    > "$STAGE/licenses/nv-codec-headers-LICENSE.txt"
+grep -q "Permission is hereby granted" "$STAGE/licenses/nv-codec-headers-LICENSE.txt"
 cat > "$STAGE/BUILDINFO.txt" <<EOF
 Raidtech Clipper slim FFmpeg build ($NAME)
 FFmpeg $FFMPEG_VERSION, commit $FFMPEG_COMMIT, LGPL v2.1 or later
@@ -179,6 +192,7 @@ zlib $ZLIB_VERSION (zlib licence), static in avcodec
 Opus $OPUS_VERSION (BSD-3-Clause), static in avcodec
 libwebp $WEBP_VERSION with libsharpyuv (BSD-3-Clause), static in avcodec
 AMF headers $AMF_VERSION (MIT), interfaces only
+NVIDIA codec headers $NVCODEC_VERSION (MIT), interfaces only
 Recipe: scripts/ffmpeg/ of Raidtech Clipper (Dockerfile, build.sh, sources.txt)
 configure $CONFIGURE_LINE
 

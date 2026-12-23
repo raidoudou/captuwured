@@ -3,7 +3,7 @@
 //! The pictures of the kept parts are decoded in software, on a thread of
 //! their own at the lowest priority (the decoder starts none), go through
 //! an FFmpeg filter graph that ends in NV12, BT.709, limited range
-//! (what [`AmfSoftEncoder`] says its pictures are), and are encoded by AMF.
+//! (what [`MemoryEncoder`] says its pictures are), and are encoded by the graphics card.
 //! An animated GIF is the exception: the clip is read twice, once for the
 //! palette of all its pictures ([`gif_palette`]), once for the pictures, which
 //! its graph ends in `pal8` with that palette ([`gif_filter_at`]), encoded in
@@ -31,7 +31,7 @@ use ffmpeg_next::{
 };
 
 use crate::audio::{AudioPacket, audio_streams, render_audio_with};
-use crate::encode::{AmfSoftEncoder, GifEncoder};
+use crate::encode::{MemoryEncoder, GifEncoder};
 use crate::export::{Sound, cancelled, out_path};
 use crate::filters::{
     GIF_PALETTE_INPUT, OVERLAY_INPUT, gif_filter_over, gif_palette_filter_over, overlaid,
@@ -72,7 +72,7 @@ const GIF_PALETTE_SHARE: f32 = 0.5;
 /// of the sound: the rest is only writing.
 const SOUND_RENDER_SHARE: f32 = 0.9;
 
-/// How every graph ends: the format of the pictures of [`AmfSoftEncoder`],
+/// How every graph ends: the format of the pictures of [`MemoryEncoder`],
 /// and the colours it says they have. The conversion (matrix and range
 /// included) is done by the scaler FFmpeg inserts where the graph needs it,
 /// in the same pass as the change of pixel format.
@@ -948,15 +948,15 @@ pub(crate) fn overlay_layer(
 /// How the pictures of a copy are encoded.
 #[derive(Debug, Clone, Copy)]
 enum Coding {
-    /// By AMF, from NV12 pictures.
-    Amf { codec: Codec, bitrate_bps: u64 },
+    /// By the graphics card, from NV12 pictures.
+    Card { codec: Codec, bitrate_bps: u64 },
     /// By the `gif` encoder of FFmpeg, from `pal8` pictures.
     Gif,
 }
 
 /// The encoder of a [`Coding`].
 enum Encoder {
-    Amf(AmfSoftEncoder),
+    Card(MemoryEncoder),
     Gif(GifEncoder),
 }
 
@@ -965,8 +965,8 @@ impl Encoder {
     /// `fps`.
     fn new(coding: Coding, width: u32, height: u32, fps: Rational) -> Result<Encoder, EditError> {
         Ok(match coding {
-            Coding::Amf { codec, bitrate_bps } => {
-                Encoder::Amf(AmfSoftEncoder::new(codec, width, height, fps, bitrate_bps)?)
+            Coding::Card { codec, bitrate_bps } => {
+                Encoder::Card(MemoryEncoder::new(codec, width, height, fps, bitrate_bps)?)
             }
             Coding::Gif => Encoder::Gif(GifEncoder::new(width, height, fps)?),
         })
@@ -974,28 +974,28 @@ impl Encoder {
 
     fn encode(&mut self, picture: &frame::Video) -> Result<Vec<Packet>, EditError> {
         match self {
-            Encoder::Amf(encoder) => encoder.encode(picture),
+            Encoder::Card(encoder) => encoder.encode(picture),
             Encoder::Gif(encoder) => encoder.encode(picture),
         }
     }
 
     fn flush(&mut self) -> Result<Vec<Packet>, EditError> {
         match self {
-            Encoder::Amf(encoder) => encoder.flush(),
+            Encoder::Card(encoder) => encoder.flush(),
             Encoder::Gif(encoder) => encoder.flush(),
         }
     }
 
     fn parameters(&self) -> codec::Parameters {
         match self {
-            Encoder::Amf(encoder) => encoder.parameters(),
+            Encoder::Card(encoder) => encoder.parameters(),
             Encoder::Gif(encoder) => encoder.parameters(),
         }
     }
 
     fn time_base(&self) -> Rational {
         match self {
-            Encoder::Amf(encoder) => encoder.time_base(),
+            Encoder::Card(encoder) => encoder.time_base(),
             Encoder::Gif(encoder) => encoder.time_base(),
         }
     }
@@ -1368,7 +1368,7 @@ pub(crate) fn encode_drawn(
         DrawnAs::Video { bitrate_bps } => {
             let job = Job {
                 spec: graph_spec(""),
-                coding: Coding::Amf {
+                coding: Coding::Card {
                     codec: Codec::H264,
                     bitrate_bps,
                 },
@@ -1478,7 +1478,7 @@ pub(crate) fn export_precise(
         coding: if gif {
             Coding::Gif
         } else {
-            Coding::Amf {
+            Coding::Card {
                 codec: plan.codec,
                 bitrate_bps: plan.video_bitrate_bps,
             }
@@ -1602,7 +1602,7 @@ pub fn make_proxy(
         speeds: &[],
         moves: &[],
         spec: graph_spec(&proxy_filter(info.width)),
-        coding: Coding::Amf {
+        coding: Coding::Card {
             codec: Codec::H264,
             bitrate_bps: PROXY_BITRATE_BPS,
         },

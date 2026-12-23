@@ -43,8 +43,7 @@ use crate::audio::recorder::{self as audio_recorder, AudioBackend, AudioSink, Wa
 use crate::capture::{CaptureSession, CaptureTarget, CapturedFrame};
 use crate::clock::Clock;
 use crate::d3d;
-use crate::encode::VideoEncoder;
-use crate::encode::amf::AmfEncoder;
+use crate::encode::{self, VideoEncoder};
 use crate::library::{local_now, media_file_name};
 use crate::mux::{ClipInfo, StreamParams, write_clip};
 use crate::readback::StagedFrame;
@@ -967,8 +966,7 @@ impl Pipeline {
                 size.0,
                 size.1
             );
-            // The buffered packets are dropped with the old stream anyway.
-            let _ = self.encoder.flush();
+            // Not flushed: its last packets are dropped with the old stream.
             self.rebuild_encoder(size)?;
         }
         let texture = self.encoder_input(frame, size)?;
@@ -1093,7 +1091,7 @@ fn new_encoder(
     size: (u32, u32),
 ) -> Result<(Box<dyn VideoEncoder>, u64), CoreError> {
     let settings = encoder_settings(settings, size);
-    let encoder = AmfEncoder::new(device, size.0, size.1, &settings)?;
+    let encoder = encode::open(device, size.0, size.1, &settings)?;
     Ok((Box::new(encoder), settings.bitrate_bps))
 }
 
