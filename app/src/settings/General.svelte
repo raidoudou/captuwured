@@ -164,6 +164,7 @@
   <button class="btn" data-part="settings-play-time-erase" onclick={() => (erasing = true)}>{t('settings.general.play_time.erase')}</button>
   <Toggle id="play-time" bind:checked={form.playTime} />
 </Row>
+<p class="visually-hidden" role="status">{erased ? t('settings.general.play_time.erased') : ''}</p>
 
 <Row
   id="session-notify" icon="info"
