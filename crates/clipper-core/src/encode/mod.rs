@@ -133,6 +133,18 @@ fn wanted() -> Option<String> {
     std::env::var("CAPTUWURED_ENCODER").ok()
 }
 
+/// Names of the ways [`open`] tries on the main card of this PC, in order
+/// (`amf`, `nvenc`, `mf`, `mf-memory`): for a problem report.
+pub fn planned() -> Vec<&'static str> {
+    names(&ways(d3d::default_vendor(), wanted().as_deref()))
+}
+
+fn names(ways: &[Way]) -> Vec<&'static str> {
+    ways.iter()
+        .filter_map(|way| WAYS.iter().find(|(_, w)| w == way).map(|(name, _)| *name))
+        .collect()
+}
+
 /// The backends to try for pictures in memory, the best first, on the main
 /// card of this PC.
 pub fn memory_backends() -> Vec<Backend> {
@@ -225,6 +237,12 @@ mod tests {
             [(Backend::MediaFoundation, Feed::Memory)]
         );
         assert_eq!(ways(AMD, Some("later")), ways(AMD, None));
+    }
+
+    #[test]
+    fn the_ways_are_named_as_the_variable_names_them() {
+        assert_eq!(names(&ways(NVIDIA, None)), ["nvenc", "mf", "mf-memory"]);
+        assert_eq!(names(&ways(AMD, Some("mf"))), ["mf"]);
     }
 
     #[test]

@@ -27,6 +27,11 @@ sur une carte AMD, qui l'a aussi ; NVENC n'a jamais encodé une image ici. L'enc
 à la variable d'environnement `CAPTUWURED_ENCODER` la valeur `amf`, `nvenc`, `mf` ou `mf-memory` (Media Foundation
 avec les images relues depuis la carte, plus lent) avant de lancer l'app.
 
+Pour signaler une carte qui pose problème : Réglages > Général > Diagnostic > Copier met dans le presse-papiers la
+version de l'app, votre Windows, vos cartes graphiques, les encodeurs essayés dans l'ordre et les dernières lignes du
+journal qui parlent d'un encodeur (votre dossier utilisateur est remplacé par `%USERPROFILE%`). Collez-le dans votre
+ticket sur GitHub. L'app n'envoie rien.
+
 L'app vit dans la zone de notification. L'option « Démarrer avec Windows » (réglages, Général) la lance à l'ouverture de
 session, sans fenêtre.
 
@@ -81,6 +86,7 @@ autres que le français.
 | Réglages | `%APPDATA%\Captuwured\config.toml` |
 | Profils par jeu | `%APPDATA%\Captuwured\profiles\<exe>.toml` |
 | Index de la bibliothèque (SQLite), réglages de l'éditeur par clip et par screenshot | `%APPDATA%\Captuwured\library.db` |
+| Copie de l'index faite avant qu'une mise à jour change son format (`N` : l'ancien format), pour revenir à une version plus ancienne | `%APPDATA%\Captuwured\library.db.schema-<N>.bak` |
 | Préréglages d'export de l'utilisateur | `%APPDATA%\Captuwured\presets\*.toml` |
 | Looks de l'utilisateur (éditeur) | `%APPDATA%\Captuwured\looks\*.toml` |
 | Images de logo des incrustations (éditeur) | `%APPDATA%\Captuwured\overlays\` |

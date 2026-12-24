@@ -891,6 +891,9 @@ fn open_conn(db: &Path) -> rusqlite::Result<Connection> {
     // media would stay (and go to the next media given its id).
     conn.pragma_update(None, "foreign_keys", true)?;
     if user_version(&conn)? != SCHEMA_VERSION {
+        // Before anything changes: an older version of the app cannot open
+        // a migrated index.
+        backup_before_migration(&conn, db);
         // Immediate: another process opening the same index waits, then
         // sees the version this one wrote.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -933,6 +936,67 @@ fn open_conn(db: &Path) -> rusqlite::Result<Connection> {
 
 fn user_version(conn: &Connection) -> rusqlite::Result<i32> {
     conn.pragma_query_value(None, "user_version", |r| r.get(0))
+}
+
+/// Keeps a copy of an index about to be migrated, beside it, as
+/// `library.db.schema-<N>.bak` (`N`: the schema it had). One copy per schema:
+/// a later one of the same schema replaces it. Best effort: a copy that
+/// fails is logged and the migration goes on.
+fn backup_before_migration(conn: &Connection, db: &Path) {
+    let Ok(version) = user_version(conn) else {
+        return;
+    };
+    // 0: a new index, nothing to keep. Above the current one: refused by the
+    // caller, and left as it is.
+    if !(1..SCHEMA_VERSION).contains(&version) {
+        return;
+    }
+    let dest = backup_name(db, version);
+    let mut tmp = dest.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    match copy_index(conn, &tmp, &dest, version) {
+        Ok(()) => tracing::info!(
+            "library index of schema {version} kept as {} before its migration",
+            dest.display()
+        ),
+        Err(e) => {
+            tracing::warn!("cannot keep a copy of the library index before its migration: {e}");
+        }
+    }
+    // What a failed copy, or the check of a good one, may leave behind.
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut side = tmp.as_os_str().to_owned();
+        side.push(suffix);
+        let _ = std::fs::remove_file(PathBuf::from(side));
+    }
+}
+
+/// Copies the index of `conn` to `dest`, through `tmp`: `dest` is either
+/// absent, the previous copy, or a whole new one.
+fn copy_index(conn: &Connection, tmp: &Path, dest: &Path, version: i32) -> Result<(), String> {
+    let _ = std::fs::remove_file(tmp);
+    let target = tmp.to_str().ok_or("its path is not Unicode")?;
+    // A consistent copy, with what is still in the write-ahead log.
+    conn.execute("VACUUM INTO ?1", [target])
+        .map_err(|e| e.to_string())?;
+    // Another process may have migrated the index since the version was
+    // read: that copy would not be the old index.
+    let copied = Connection::open(tmp)
+        .and_then(|copy| user_version(&copy))
+        .map_err(|e| e.to_string())?;
+    if copied != version {
+        return Err(format!(
+            "the index went from schema {version} to {copied} meanwhile"
+        ));
+    }
+    std::fs::rename(tmp, dest).map_err(|e| e.to_string())
+}
+
+fn backup_name(db: &Path, version: i32) -> PathBuf {
+    let mut name = db.as_os_str().to_owned();
+    name.push(format!(".schema-{version}.bak"));
+    PathBuf::from(name)
 }
 
 /// Now in milliseconds since the Unix epoch.
@@ -1630,6 +1694,61 @@ mod tests {
             .unwrap();
         lib.forget(&[id]).unwrap();
         assert_eq!(lib.plays().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_index_about_to_be_migrated_is_kept_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        let path = dir.path().join("Lib").join("G1").join("a.mp4");
+        {
+            let conn = Connection::open(&db).unwrap();
+            // In the write-ahead log, as the app leaves it.
+            conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.execute_batch(MIGRATE_V2).unwrap();
+            conn.execute(
+                "INSERT INTO media (path, game, kind, taken_at, duration_ms, bytes, mtime_ms) \
+                 VALUES (?1, 'G1', 'clip', '2026-12-12 21:14:03', 2000, 10, 5)",
+                [path.to_str().unwrap()],
+            )
+            .unwrap();
+        }
+        let backup = dir.path().join("library.db.schema-2.bak");
+        // A copy left by an earlier migration from the same schema.
+        std::fs::write(&backup, b"old").unwrap();
+        let lib = Library::open(&db, dir.path().join("Lib")).unwrap();
+        assert_eq!(user_version(&lib.conn).unwrap(), SCHEMA_VERSION);
+
+        let kept = Connection::open(&backup).unwrap();
+        assert_eq!(user_version(&kept).unwrap(), 2);
+        let media: i64 = kept
+            .query_row("SELECT COUNT(*) FROM media", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(media, 1);
+        drop(kept);
+        // Nothing else left beside the index.
+        let stray: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".tmp"))
+            .collect();
+        assert!(stray.is_empty(), "{stray:?}");
+    }
+
+    #[test]
+    fn a_new_or_current_index_is_not_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        // New, then opened again at the current schema.
+        drop(Library::open(&db, dir.path().join("Lib")).unwrap());
+        drop(Library::open(&db, dir.path().join("Lib")).unwrap());
+        let copies: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".bak") || n.contains(".tmp"))
+            .collect();
+        assert!(copies.is_empty(), "{copies:?}");
     }
 
     #[test]

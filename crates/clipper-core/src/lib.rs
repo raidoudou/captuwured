@@ -12,6 +12,7 @@ pub mod clipboard;
 pub mod clock;
 pub mod config;
 pub mod d3d;
+pub mod diagnostic;
 pub mod display;
 pub mod encode;
 pub mod engine;
