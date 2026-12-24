@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/captuwured-tour.gif" alt="Visite de Captuwured : premier lancement, bibliothèque, éditeur, screenshots, partage et boutique" width="720">
+  <img src="docs/assets/captuwured-tour.gif" alt="Visite de Captuwured : premier lancement, bibliothèque, soirées, éditeur, screenshots et partage" width="720">
 </p>
 
 Captuwured garde en mémoire les 30 dernières secondes de ta partie. Quand il se passe quelque chose qui mérite d'être
@@ -74,7 +74,7 @@ Tu peux revoir la visite quand tu veux dans Réglages › Général.
 
 ### Des clips
 
-Trente secondes à 60 images par seconde par défaut, dans la définition native du jeu, en HEVC (H.264 et AV1 sont aussi
+Trente secondes à 60 images par seconde par défaut, dans la définition native du jeu, en HEVC (H.264 est aussi
 là). La durée, la définition, les images par seconde, le débit et le codec se règlent, et chaque jeu peut avoir ses
 propres réglages. Quand tu quittes un jeu, tu as encore 60 secondes pour garder les derniers instants.
 
@@ -125,11 +125,32 @@ Mets une étoile à tes meilleurs clips avec `F` pour les retrouver. Quand la pl
 Nettoyage propose les doublons, les fichiers anciens, de mauvaise qualité ou volumineux ; c'est toi qui choisis, et ils
 vont à la Corbeille.
 
+<p align="center">
+  <img src="docs/assets/screenshots/cleaning.png" alt="L'assistant de nettoyage avec des doublons, un clip ancien et un clip très court" width="760">
+</p>
+
 ### Tes soirées, racontées
 
 Chaque soirée de jeu a sa page : le temps joué, et le déroulé de ce que tu as capturé. Partage-la en image, en vidéo ou
 en GIF, dans l'un des trois styles. Pareil pour ta semaine, ton mois ou ton année. Tout reste sur ton PC tant que tu ne
 le partages pas.
+
+<p align="center">
+  <img src="docs/assets/screenshots/session.png" alt="La page d'une soirée : temps joué, déroulé et captures" width="900">
+</p>
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/assets/screenshots/session-share.png" alt="Partager la soirée dans le style Film"></td>
+    <td width="33%"><img src="docs/assets/screenshots/session-polaroids.png" alt="Partager la soirée dans le style Polaroids"></td>
+    <td width="33%"><img src="docs/assets/screenshots/recap-month.png" alt="Le récap d'un mois"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Partager la soirée : Film</sub></td>
+    <td align="center"><sub>Partager la soirée : Polaroids</sub></td>
+    <td align="center"><sub>Ton mois</sub></td>
+  </tr>
+</table>
 
 ### Un éditeur qui ne touche pas à l'original
 
@@ -144,12 +165,18 @@ retouches sont gardées avec le clip, et le fichier d'origine n'est jamais modif
 
 <table>
   <tr>
-    <td width="33%"><img src="docs/assets/screenshots/editor-vertical.png" alt="Format vertical sur fond flouté"></td>
-    <td width="33%"><img src="docs/assets/screenshots/editor-look.png" alt="Looks : préréglage Cinéma, contraste, vignettage, grain"></td>
-    <td width="33%"><img src="docs/assets/screenshots/editor-export.png" alt="Exporter une copie"></td>
+    <td width="50%"><img src="docs/assets/screenshots/editor-vertical.png" alt="Format vertical sur fond flouté"></td>
+    <td width="50%"><img src="docs/assets/screenshots/editor-follow.png" alt="Recadrage vertical avec un cadre qui bouge au fil de la timeline"></td>
   </tr>
   <tr>
     <td align="center"><sub>Vertical, sur fond flouté</sub></td>
+    <td align="center"><sub>Vertical, en suivant l'action</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/screenshots/editor-look.png" alt="Looks : préréglage Cinéma, contraste, vignettage, grain"></td>
+    <td><img src="docs/assets/screenshots/editor-export.png" alt="Exporter une copie avec le préréglage Discord"></td>
+  </tr>
+  <tr>
     <td align="center"><sub>Looks et couleurs</sub></td>
     <td align="center"><sub>Exporter une copie</sub></td>
   </tr>
@@ -183,6 +210,10 @@ le Gestionnaire d'identification de Windows.
 Un plugin expérimental met Captuwured sur les touches : enregistrer un clip, prendre un screenshot, démarrer ou arrêter
 l'enregistrement, voir ta dernière capture. Il est joint à chaque
 [release](https://github.com/raidoudou/captuwured/releases/latest).
+
+<p align="center">
+  <img src="docs/assets/screenshots/stream-deck.png" alt="Illustration des quatre touches : enregistrer un clip, prendre un screenshot, démarrer ou arrêter l'enregistrement, dernière capture" width="760">
+</p>
 
 ### Des add-ons
 
@@ -223,7 +254,7 @@ que tu cliques sur Installer. Tu peux couper cette vérification dans Réglages 
 | `Alt+F1` | Screenshot |
 | `Alt+F2` · `Alt+F3` · `Alt+F5` | Screenshot ×2 · ×3 · ×4 |
 
-Ils se changent dans Réglages › Raccourcis (les captures ci-dessus en montrent des personnalisés). `Alt+F4` est sauté exprès, puisqu'il ferme les fenêtres.
+Ils se changent dans Réglages › Raccourcis (les captures du premier lancement en montrent des personnalisés). `Alt+F4` est sauté exprès, puisqu'il ferme les fenêtres.
 
 ## Bon à savoir
 

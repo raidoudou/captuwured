@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/captuwured-tour.gif" alt="A tour of Captuwured: the first launch, the library, the editor, screenshots, sharing and the store" width="720">
+  <img src="docs/assets/captuwured-tour.gif" alt="A tour of Captuwured: the first launch, the library, your evenings, the editor, screenshots and sharing" width="720">
 </p>
 
 Captuwured keeps the last 30 seconds of your game in memory. When something worth keeping happens, press `Alt+F10`
@@ -72,7 +72,7 @@ they are, then a theme. You can replay the tour any time from Settings › Gener
 
 ### Clips
 
-Thirty seconds at 60 fps by default, at the game's native resolution, in HEVC (H.264 and AV1 are there too). You
+Thirty seconds at 60 fps by default, at the game's native resolution, in HEVC (H.264 is there too). You
 can change the length, resolution, frame rate, bitrate and codec, and give each game its own settings. When you quit a
 game you still have 60 seconds to save the last moments.
 
@@ -122,11 +122,32 @@ upload.
 Star your best clips with `F` to find them again. When space runs short, the cleaning assistant in Settings › Cleanup
 proposes duplicates, old, poor and large files; you choose, and they go to the Recycle Bin.
 
+<p align="center">
+  <img src="docs/assets/screenshots/cleaning.png" alt="The cleaning assistant with duplicates, an old clip and a very short one" width="760">
+</p>
+
 ### Your evenings, told
 
 Each evening of play gets its page: the time you played, and a timeline of what you captured. Share it as an image, a
 video or a GIF, in one of three looks. The same goes for your week, your month or your year. All of it stays on your PC
 until you share it.
+
+<p align="center">
+  <img src="docs/assets/screenshots/session.png" alt="An evening's page: time played, timeline and captures" width="900">
+</p>
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/assets/screenshots/session-share.png" alt="Sharing the evening with the Film look"></td>
+    <td width="33%"><img src="docs/assets/screenshots/session-polaroids.png" alt="Sharing the evening with the Polaroids look"></td>
+    <td width="33%"><img src="docs/assets/screenshots/recap-month.png" alt="The recap of a month"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Share the evening: Film</sub></td>
+    <td align="center"><sub>Share the evening: Polaroids</sub></td>
+    <td align="center"><sub>Your month</sub></td>
+  </tr>
+</table>
 
 ### An editor that leaves your original alone
 
@@ -141,12 +162,18 @@ or audio only. Your edits are kept with the clip, and the original file is never
 
 <table>
   <tr>
-    <td width="33%"><img src="docs/assets/screenshots/editor-vertical.png" alt="Vertical format on a blurred background"></td>
-    <td width="33%"><img src="docs/assets/screenshots/editor-look.png" alt="Looks: Cinema preset, contrast, vignette, grain"></td>
-    <td width="33%"><img src="docs/assets/screenshots/editor-export.png" alt="Export a copy"></td>
+    <td width="50%"><img src="docs/assets/screenshots/editor-vertical.png" alt="Vertical format on a blurred background"></td>
+    <td width="50%"><img src="docs/assets/screenshots/editor-follow.png" alt="Vertical crop with a frame that moves along the timeline"></td>
   </tr>
   <tr>
     <td align="center"><sub>Vertical, on a blurred background</sub></td>
+    <td align="center"><sub>Vertical, following the action</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/screenshots/editor-look.png" alt="Looks: Cinema preset, contrast, vignette, grain"></td>
+    <td><img src="docs/assets/screenshots/editor-export.png" alt="Export a copy with the Discord preset"></td>
+  </tr>
+  <tr>
     <td align="center"><sub>Looks and colour</sub></td>
     <td align="center"><sub>Export a copy</sub></td>
   </tr>
@@ -178,6 +205,10 @@ Manager.
 
 An experimental plugin puts Captuwured on the keys: save a clip, take a screenshot, start or stop recording, see your
 latest capture. It comes with each [release](https://github.com/raidoudou/captuwured/releases/latest).
+
+<p align="center">
+  <img src="docs/assets/screenshots/stream-deck.png" alt="Illustration of the four keys: save a clip, take a screenshot, start or stop recording, latest capture" width="760">
+</p>
 
 ### Add-ons
 
@@ -217,7 +248,7 @@ click Install. You can turn that check off in Settings › General.
 | `Alt+F1` | Screenshot |
 | `Alt+F2` · `Alt+F3` · `Alt+F5` | Screenshot ×2 · ×3 · ×4 |
 
-You can change them in Settings › Shortcuts (the screenshots above show customised ones). `Alt+F4` is skipped on
+You can change them in Settings › Shortcuts (the first-launch screenshots above show customised ones). `Alt+F4` is skipped on
 purpose, since it closes windows.
 
 ## Good to know
