@@ -7,6 +7,7 @@
 //! next, so that neither the PC asleep nor a clock changed counts as played.
 //! What fails goes to the log: no message over a game for that.
 
+use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -82,10 +83,17 @@ impl PlayRecorder {
         *open = if on { begin(state, running, now) } else { None };
     }
 
-    /// Once a minute; `running`: the game that runs now.
-    pub(crate) fn tick(&self, state: &AppState, on: bool, running: Option<Running>, now: &Moment) {
+    /// Once a minute; `running`: the game that runs now, asked under the
+    /// lock. Read before it, a game started meanwhile would be closed.
+    pub(crate) fn tick(
+        &self,
+        state: &AppState,
+        on: bool,
+        running: impl FnOnce() -> Option<Running>,
+        now: &Moment,
+    ) {
         let mut open = lock(&self.open);
-        let Some(running) = running.filter(|_| on) else {
+        let Some(running) = running().filter(|_| on) else {
             // Turned off, or the game went without a word: the play ends
             // where it was last written.
             *open = None;
@@ -168,11 +176,13 @@ pub(crate) fn start(app: &AppHandle) {
         loop {
             std::thread::sleep(TICK);
             let state = app.state::<AppState>();
-            let status = state.host.status();
-            let running = status
-                .game
-                .zip(status.game_exe)
-                .map(|(game, exe)| Running { game, exe });
+            let running = || {
+                let status = state.host.status();
+                status
+                    .game
+                    .zip(status.game_exe)
+                    .map(|(game, exe)| Running { game, exe })
+            };
             let on = state.host.sessions_config().play_time;
             state.plays.tick(&state, on, running, &Moment::now());
         }
@@ -184,8 +194,9 @@ pub(crate) fn start(app: &AppHandle) {
 pub struct Teller {
     /// Changes at each start and stop of a game.
     turn: AtomicU64,
-    /// The session last announced, with its number of media.
-    told: Mutex<Option<(String, usize)>>,
+    /// The media of the session last announced. With their times: the index
+    /// gives the id of a deleted media again.
+    told: Mutex<HashSet<(i64, String)>>,
 }
 
 impl Teller {
@@ -207,15 +218,16 @@ impl Teller {
     /// Whether `session` is to be announced (then it counts as such): not
     /// twice without more media.
     pub(crate) fn tell(&self, session: &Session) -> bool {
+        let media: HashSet<_> = session
+            .media
+            .iter()
+            .map(|item| (item.id, item.taken_at.clone()))
+            .collect();
         let mut told = lock(&self.told);
-        let count = session.media.len();
-        if told
-            .as_ref()
-            .is_some_and(|(id, before)| *id == session.id && count <= *before)
-        {
+        if media.is_subset(&told) {
             return false;
         }
-        *told = Some((session.id.clone(), count));
+        *told = media;
         true
     }
 }
@@ -291,8 +303,8 @@ fn played(seconds: u64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use clipper_library::Library;
     use clipper_library::sessions::Play;
+    use clipper_library::{Library, MediaItem};
 
     use super::*;
 
@@ -335,9 +347,9 @@ mod tests {
         let state = state(temp.path());
         let recorder = PlayRecorder::default();
         recorder.started(&state, true, game("A"), &at(0));
-        recorder.tick(&state, true, Some(game("A")), &at(60));
+        recorder.tick(&state, true, || Some(game("A")), &at(60));
         assert_eq!(plays(&state)[0].seconds, 60);
-        recorder.tick(&state, true, Some(game("A")), &at(120));
+        recorder.tick(&state, true, || Some(game("A")), &at(120));
         recorder.stopped(&state, true, &at(150));
         let plays = plays(&state);
         assert_eq!(plays.len(), 1);
@@ -357,8 +369,8 @@ mod tests {
         let recorder = PlayRecorder::default();
         let morning = 9 * 3600;
         recorder.started(&state, true, game("A"), &at(0));
-        recorder.tick(&state, true, Some(game("A")), &at(60));
-        recorder.tick(&state, true, Some(game("A")), &at(morning));
+        recorder.tick(&state, true, || Some(game("A")), &at(60));
+        recorder.tick(&state, true, || Some(game("A")), &at(morning));
         recorder.stopped(&state, true, &at(morning + 60));
         let plays = plays(&state);
         assert_eq!(
@@ -375,11 +387,11 @@ mod tests {
         let state = state(temp.path());
         let recorder = PlayRecorder::default();
         recorder.started(&state, true, game("A"), &at(0));
-        recorder.tick(&state, true, Some(game("A")), &at(60));
-        recorder.tick(&state, true, Some(game("A")), &at(-3600));
+        recorder.tick(&state, true, || Some(game("A")), &at(60));
+        recorder.tick(&state, true, || Some(game("A")), &at(-3600));
         assert_eq!(plays(&state)[0].seconds, 60);
         assert_eq!(plays(&state)[0].ended_at, "2026-12-20 21:01:00");
-        recorder.tick(&state, true, Some(game("A")), &at(-3540));
+        recorder.tick(&state, true, || Some(game("A")), &at(-3540));
         assert_eq!((plays(&state).len(), plays(&state)[0].seconds), (1, 120));
     }
 
@@ -389,11 +401,11 @@ mod tests {
         let state = state(temp.path());
         let recorder = PlayRecorder::default();
         recorder.started(&state, true, game("A"), &at(0));
-        recorder.tick(&state, true, Some(game("A")), &at(60));
+        recorder.tick(&state, true, || Some(game("A")), &at(60));
         state
             .with_library(|library| library.erase_plays().unwrap())
             .unwrap();
-        recorder.tick(&state, true, Some(game("A")), &at(120));
+        recorder.tick(&state, true, || Some(game("A")), &at(120));
         recorder.stopped(&state, true, &at(150));
         let plays = plays(&state);
         assert_eq!(plays.len(), 1);
@@ -407,14 +419,14 @@ mod tests {
         let state = state(temp.path());
         let recorder = PlayRecorder::default();
         recorder.started(&state, false, game("A"), &at(0));
-        recorder.tick(&state, false, Some(game("A")), &at(60));
+        recorder.tick(&state, false, || Some(game("A")), &at(60));
         recorder.stopped(&state, false, &at(90));
         assert!(plays(&state).is_empty());
         // Turned off, then on again, during a play.
         recorder.started(&state, true, game("A"), &at(100));
-        recorder.tick(&state, true, Some(game("A")), &at(160));
-        recorder.tick(&state, false, Some(game("A")), &at(220));
-        recorder.tick(&state, true, Some(game("A")), &at(280));
+        recorder.tick(&state, true, || Some(game("A")), &at(160));
+        recorder.tick(&state, false, || Some(game("A")), &at(220));
+        recorder.tick(&state, true, || Some(game("A")), &at(280));
         recorder.stopped(&state, true, &at(300));
         let seconds: Vec<u64> = plays(&state).iter().map(|p| p.seconds).collect();
         assert_eq!(seconds, [60, 20]);
@@ -428,10 +440,33 @@ mod tests {
         recorder.started(&state, true, game("A"), &at(0));
         recorder.started(&state, true, game("B"), &at(40));
         // The game went without an event.
-        recorder.tick(&state, true, None, &at(100));
-        recorder.tick(&state, true, None, &at(160));
+        recorder.tick(&state, true, || None, &at(100));
+        recorder.tick(&state, true, || None, &at(160));
         let plays = plays(&state);
         assert_eq!(plays.iter().map(|p| p.seconds).collect::<Vec<_>>(), [40, 0]);
+    }
+
+    #[test]
+    fn a_game_started_during_a_tick_is_kept() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state(temp.path());
+        let recorder = PlayRecorder::default();
+        recorder.started(&state, true, game("A"), &at(0));
+        std::thread::scope(|scope| {
+            let before = || {
+                scope.spawn(|| recorder.started(&state, true, game("B"), &at(61)));
+                // Time for it to get there.
+                std::thread::sleep(Duration::from_millis(200));
+                Some(game("A"))
+            };
+            recorder.tick(&state, true, before, &at(60));
+        });
+        recorder.stopped(&state, true, &at(100));
+        let plays: Vec<_> = plays(&state)
+            .into_iter()
+            .map(|p| (p.game, p.seconds))
+            .collect();
+        assert_eq!(plays, [("A".to_string(), 61), ("B".to_string(), 39)]);
     }
 
     #[test]
@@ -440,7 +475,7 @@ mod tests {
         let state = AppState::for_tests(temp.path(), Err("no index".into()));
         let recorder = PlayRecorder::default();
         recorder.started(&state, true, game("A"), &at(0));
-        recorder.tick(&state, true, Some(game("A")), &at(60));
+        recorder.tick(&state, true, || Some(game("A")), &at(60));
         recorder.stopped(&state, true, &at(90));
     }
 
@@ -457,7 +492,8 @@ mod tests {
         assert!(teller.due(second));
     }
 
-    fn session(id: &str, end: &str, media: usize) -> Session {
+    /// `media`: the ids of its captures.
+    fn session(id: &str, end: &str, media: &[i64]) -> Session {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("lib");
         crate::commands::testing::write_png(&root.join("A").join("a.png"));
@@ -469,7 +505,15 @@ mod tests {
             end: end.into(),
             seconds: None,
             stretches: Vec::new(),
-            media: vec![item; media],
+            media: media
+                .iter()
+                .map(|&id| MediaItem {
+                    id,
+                    // Not that of the file, which changes from one call to the next.
+                    taken_at: "2026-12-20 20:00:00".into(),
+                    ..item.clone()
+                })
+                .collect(),
             copies: Vec::new(),
         }
     }
@@ -477,17 +521,51 @@ mod tests {
     #[test]
     fn a_session_is_told_again_only_with_new_media() {
         let teller = Teller::default();
-        let evening = |media| session("2026-12-20 19:00:00", "2026-12-20 21:00:00", media);
-        assert!(teller.tell(&evening(3)));
-        assert!(!teller.tell(&evening(3)));
-        assert!(!teller.tell(&evening(2)));
-        assert!(teller.tell(&evening(4)));
-        assert!(teller.tell(&session("2026-12-21 19:00:00", "2026-12-21 20:00:00", 2)));
+        let evening = |media: &[i64]| session("2026-12-20 19:00:00", "2026-12-20 21:00:00", media);
+        assert!(teller.tell(&evening(&[1, 2, 3])));
+        assert!(!teller.tell(&evening(&[1, 2, 3])));
+        assert!(!teller.tell(&evening(&[1, 2])));
+        assert!(teller.tell(&evening(&[1, 2, 3, 4])));
+        let next = session("2026-12-21 19:00:00", "2026-12-21 20:00:00", &[5, 6]);
+        assert!(teller.tell(&next));
+    }
+
+    #[test]
+    fn new_media_are_told_after_a_clean_up() {
+        let teller = Teller::default();
+        let evening = |media: &[i64]| session("2026-12-20 19:00:00", "2026-12-20 21:00:00", media);
+        assert!(teller.tell(&evening(&[1, 2, 3])));
+        // Two deleted, one taken since: fewer than before, but one is new.
+        assert!(teller.tell(&evening(&[1, 4])));
+    }
+
+    #[test]
+    fn a_session_whose_start_moved_is_not_told_again() {
+        let teller = Teller::default();
+        let end = "2026-12-20 21:00:00";
+        assert!(teller.tell(&session("2026-12-20 19:00:00", end, &[1, 2, 3])));
+        // Its first media deleted: it starts later, with another id.
+        assert!(!teller.tell(&session("2026-12-20 19:20:00", end, &[2, 3])));
+    }
+
+    #[test]
+    fn a_media_with_the_id_of_a_deleted_one_is_new() {
+        let teller = Teller::default();
+        let evening = session("2026-12-20 19:00:00", "2026-12-20 21:00:00", &[1, 2]);
+        assert!(teller.tell(&evening));
+        // SQLite gives the last id again.
+        let mut after = evening.clone();
+        after.media[1].taken_at = "2026-12-20 20:50:00".into();
+        assert!(teller.tell(&after));
     }
 
     #[test]
     fn only_the_session_just_played_is_told() {
-        let sessions = [session("2026-12-20 19:00:00", "2026-12-20 20:30:00", 2)];
+        let sessions = [session(
+            "2026-12-20 19:00:00",
+            "2026-12-20 20:30:00",
+            &[1, 2],
+        )];
         assert!(just_ended(&sessions, &at(0)).is_some());
         assert!(just_ended(&sessions, &at(3600)).is_none());
         assert!(just_ended(&[], &at(0)).is_none());

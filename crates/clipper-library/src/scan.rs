@@ -313,6 +313,17 @@ pub fn is_copy_name(stem: &str) -> bool {
     false
 }
 
+/// The name of the media the copy `stem` was made of: without the suffixes
+/// of [`is_copy_name`], a number that is part of that name kept.
+pub(crate) fn original_name(mut stem: &str) -> &str {
+    while is_copy_name(stem)
+        && let Some((before, _)) = split_suffix(stem)
+    {
+        stem = before;
+    }
+    stem
+}
+
 /// The name the user gave to the file `stem` of the game `game`, without
 /// the suffixes of the copies the app makes; `None` when it is the one the
 /// app gives (`<game> YYYY-MM-DD HH-MM-SS`).
