@@ -15,6 +15,9 @@ use crate::screenshot::{
     BgraImage, ScreenshotInfo, capture_once, copy_to_clipboard, encode_png, save_png,
 };
 
+/// How the warning ends of an enlarged screenshot that is a normal one.
+pub const NOT_ENLARGED: &str = "; taking a normal screenshot instead";
+
 /// Where a normal screenshot comes from.
 pub enum ShotSource {
     /// The latest frame of the recorder of the game window `hwnd`; if it
@@ -85,7 +88,7 @@ pub fn take_screenshot(
                 image
             }
             Err(HotsampleFailure { error, before }) => {
-                warn(format!("{error}; taking a normal screenshot instead"));
+                warn(format!("{error}{NOT_ENLARGED}"));
                 // The window as it was asked; else as it is now.
                 match before {
                     Some(image) => image,

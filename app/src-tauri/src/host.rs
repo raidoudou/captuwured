@@ -53,10 +53,10 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::titled;
 use crate::i18n::tr;
-use crate::shares::{Destination, ShareEnv};
 use crate::remote::protocol::Event;
+use crate::shares::{Destination, ShareEnv};
 use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
-use crate::status::{EngineStatus, Toast, media_path, refusal, toast_for};
+use crate::status::{EngineStatus, Toast, media_path, not_enlarged, refusal, toast_for};
 use crate::tray;
 
 /// Name of the event that carries the [`EngineStatus`].
@@ -131,6 +131,9 @@ pub(crate) trait EventSink: Clone + Send + 'static {
     /// What was asked was refused or failed: `message` says why (the other
     /// devices, [`crate::remote`]; the user has the toast).
     fn failed(&self, _message: &str) {}
+    /// The enlarged screenshot being taken will be a normal one (the other
+    /// devices, as above).
+    fn not_enlarged(&self) {}
 }
 
 /// What to do with an engine whose thread died.
@@ -180,6 +183,10 @@ impl EventSink for AppSink {
         self.0.state::<AppState>().remote.tell(&Event::Failed {
             message: message.into(),
         });
+    }
+
+    fn not_enlarged(&self) {
+        self.0.state::<AppState>().remote.tell(&Event::NotEnlarged);
     }
 
     fn media(&self, path: &Path) {
@@ -449,6 +456,9 @@ impl EngineHost {
         }
         if let Some(message) = refusal(event) {
             sink.failed(&message);
+        }
+        if not_enlarged(event) {
+            sink.not_enlarged();
         }
         if let Some(toast) = toast_for(event) {
             sink.toast(toast);

@@ -57,6 +57,7 @@ use crate::mux::ClipInfo;
 use crate::recorder::Recorder;
 use crate::screenshot::ScreenshotInfo;
 use crate::settings::{AudioSettings, Codec, Track};
+pub use crate::shot::NOT_ENLARGED;
 use crate::shot::{HotsampleRequest, ShotRequest, ShotSource, take_screenshot};
 use state::{
     Action, ClipSource, Input, RecordTarget, SessionState, ShotKind, ShotSubject, hotsample_factor,
@@ -77,7 +78,8 @@ pub const NO_BUFFER: &str = "no buffer running";
 pub const SHOT_BUSY: &str = "screenshot already in progress";
 /// The [`EngineEvent::Warning`] of a buffer asked by another device while the
 /// game cannot be recorded (minimized): it starts once the game is back.
-pub const GAME_NOT_READY: &str = "the game cannot be recorded yet: the buffer starts when it is back";
+pub const GAME_NOT_READY: &str =
+    "the game cannot be recorded yet: the buffer starts when it is back";
 /// The [`EngineEvent::Warning`] of recording settings (buffer length,
 /// resolution, frame rate, bitrate, codec, tracks, microphone, voice) that
 /// changed while the buffer runs: it goes on as it was started.
@@ -103,6 +105,10 @@ pub enum EngineAction {
     /// Take a screenshot for another device (a touch screen…): of the game
     /// wherever the focus is, else of the main monitor. Never enlarged.
     GameScreenshot,
+    /// [`EngineAction::GameScreenshot`], this many times (2, 3 or 4) as
+    /// large as the screen. A normal one, after a warning that ends with
+    /// [`NOT_ENLARGED`], if the game does not follow or is not there.
+    GameHotsampleScreenshot(u32),
     /// Start (`true`) or stop the buffer for another device; nothing if it
     /// is already so. Without a game, it records the main monitor.
     SetBuffer(bool),
@@ -736,7 +742,10 @@ impl Core {
             EngineAction::ToggleBuffer => self.feed(Input::Toggle, Instant::now()),
             EngineAction::SetBuffer(on) => self.feed(Input::SetBuffer(on), Instant::now()),
             EngineAction::SaveClip => self.save_clip(),
-            EngineAction::GameScreenshot => self.screenshot(ShotKind::Remote),
+            EngineAction::GameScreenshot => self.screenshot(ShotKind::Remote(None)),
+            EngineAction::GameHotsampleScreenshot(factor) => {
+                self.screenshot(ShotKind::Remote(Some(factor)))
+            }
             EngineAction::Screenshot => self.screenshot(ShotKind::Normal),
             EngineAction::HotsampleScreenshot(factor) => {
                 self.screenshot(ShotKind::Enlarged(factor))
@@ -1206,7 +1215,7 @@ impl Core {
         // The game only while it is in front: behind another window, what
         // the user sees, and wants, is the screen. Not so from another
         // device, which may itself be what is in front.
-        let remote = kind == ShotKind::Remote;
+        let remote = matches!(kind, ShotKind::Remote(_));
         let subject = if remote {
             remote_subject(self.session.game().is_some_and(|game| shows(game.hwnd)))
         } else {
@@ -1217,6 +1226,9 @@ impl Core {
             ShotSubject::Desktop => None,
         };
         let Some(game) = game else {
+            if let ShotKind::Remote(Some(_)) = kind {
+                self.warn(format!("no game window to enlarge{NOT_ENLARGED}"));
+            }
             let monitor = monitor_or_primary(if remote { None } else { monitor_under_cursor() });
             return common(
                 desktop_name(&self.library).to_string(),

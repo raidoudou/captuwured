@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::pipe::{Pipe, Signal};
-use super::protocol::{Event, PROTOCOL, RemoteStatus, line};
+use super::protocol::{Event, HOTSAMPLE, PROTOCOL, RemoteStatus, line};
 use crate::state::lock;
 
 pub const MAX_CLIENTS: u32 = 8;
@@ -173,6 +173,7 @@ impl Server {
         let hello = line(&Event::Hello {
             protocol: PROTOCOL,
             version: version.into(),
+            hotsample: HOTSAMPLE,
         });
         let mut server = Server {
             shared: Arc::new(Shared {

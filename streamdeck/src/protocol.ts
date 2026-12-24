@@ -32,6 +32,8 @@ export interface Capture {
 export type Order =
   | { do: "clip" }
   | { do: "screenshot" }
+  /** Enlarged 2, 3 or 4 times: no key asks for it yet. */
+  | { do: "hotsample"; factor: number }
   | { do: "recording"; on: boolean }
   | { do: "recent"; count: number }
   | { do: "thumb"; media: number; large: boolean }
@@ -49,4 +51,6 @@ export type LinkEvent =
   | ({ event: "status" } & Status)
   | ({ event: "saved" } & Capture)
   | { event: "failed"; message: string }
+  /** The enlarged screenshot asked will be a normal one. Not listened to: see above. */
+  | { event: "not_enlarged" }
   | { event: "library" };
