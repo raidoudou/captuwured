@@ -81,6 +81,7 @@ plural and number rules for packs other than French.
 | Settings | `%APPDATA%\Captuwured\config.toml` |
 | Per-game profiles | `%APPDATA%\Captuwured\profiles\<exe>.toml` |
 | Library index (SQLite), editor settings per clip and per screenshot | `%APPDATA%\Captuwured\library.db` |
+| Copy of the index made before an update changes its format (`N`: the old format), for going back to an older version | `%APPDATA%\Captuwured\library.db.schema-<N>.bak` |
 | User export presets | `%APPDATA%\Captuwured\presets\*.toml` |
 | User looks (editor) | `%APPDATA%\Captuwured\looks\*.toml` |
 | Logo images of the overlays (editor) | `%APPDATA%\Captuwured\overlays\` |

@@ -81,6 +81,7 @@ autres que le français.
 | Réglages | `%APPDATA%\Captuwured\config.toml` |
 | Profils par jeu | `%APPDATA%\Captuwured\profiles\<exe>.toml` |
 | Index de la bibliothèque (SQLite), réglages de l'éditeur par clip et par screenshot | `%APPDATA%\Captuwured\library.db` |
+| Copie de l'index faite avant qu'une mise à jour change son format (`N` : l'ancien format), pour revenir à une version plus ancienne | `%APPDATA%\Captuwured\library.db.schema-<N>.bak` |
 | Préréglages d'export de l'utilisateur | `%APPDATA%\Captuwured\presets\*.toml` |
 | Looks de l'utilisateur (éditeur) | `%APPDATA%\Captuwured\looks\*.toml` |
 | Images de logo des incrustations (éditeur) | `%APPDATA%\Captuwured\overlays\` |
