@@ -13,6 +13,10 @@ use crate::status::EngineStatus;
 /// understand the app.
 pub const PROTOCOL: u32 = 1;
 
+/// The factors of an enlarged screenshot. Told in `hello`: a client knows
+/// from it that the app has the order.
+pub const HOTSAMPLE: [u32; 3] = [2, 3, 4];
+
 /// Captures listed at most, and when the client does not say how many.
 const MAX_RECENT: u32 = 24;
 const DEFAULT_RECENT: u32 = 12;
@@ -23,6 +27,10 @@ const DEFAULT_RECENT: u32 = 12;
 pub enum Order {
     Clip,
     Screenshot,
+    /// A screenshot of the game, one of [`HOTSAMPLE`] times larger.
+    Hotsample {
+        factor: u32,
+    },
     Recording {
         on: bool,
     },
@@ -57,8 +65,10 @@ pub fn parse(line: &str) -> Result<Request, Option<u64>> {
     let value: Value = serde_json::from_str(line).map_err(|_| None)?;
     let id = value.get("id").and_then(Value::as_u64).ok_or(None)?;
     let mut order = serde_json::from_value(value).map_err(|_| Some(id))?;
-    if let Order::Recent { count } = &mut order {
-        *count = (*count).min(MAX_RECENT);
+    match &mut order {
+        Order::Recent { count } => *count = (*count).min(MAX_RECENT),
+        Order::Hotsample { factor } if !HOTSAMPLE.contains(factor) => return Err(Some(id)),
+        _ => {}
     }
     Ok(Request { id, order })
 }
@@ -142,6 +152,7 @@ pub enum Event {
     Hello {
         protocol: u32,
         version: String,
+        hotsample: [u32; 3],
     },
     Status(RemoteStatus),
     /// A clip or a screenshot is saved, and indexed.
@@ -150,6 +161,9 @@ pub enum Event {
     Failed {
         message: String,
     },
+    /// The enlarged screenshot being taken will be a normal one: the game
+    /// did not follow, or is not there. `Saved` comes next.
+    NotEnlarged,
     /// The captures changed: `recent` is to be asked again.
     Library,
 }
@@ -217,13 +231,14 @@ mod tests {
         }
     }
 
-    const REQUESTS: [&str; 6] = [
+    const REQUESTS: [&str; 7] = [
         r#"{"id":1,"do":"clip"}"#,
         r#"{"id":2,"do":"screenshot"}"#,
         r#"{"id":3,"do":"recording","on":true}"#,
         r#"{"id":4,"do":"recent","count":12}"#,
         r#"{"id":5,"do":"thumb","media":42,"large":false}"#,
         r#"{"id":6,"do":"open","media":42}"#,
+        r#"{"id":7,"do":"hotsample","factor":2}"#,
     ];
 
     fn events() -> Vec<Event> {
@@ -231,6 +246,7 @@ mod tests {
             Event::Hello {
                 protocol: PROTOCOL,
                 version: "0.1.3".into(),
+                hotsample: HOTSAMPLE,
             },
             Event::Status(RemoteStatus::from(&recording())),
             Event::Status(RemoteStatus {
@@ -242,6 +258,7 @@ mod tests {
             Event::Failed {
                 message: "No buffer running".into(),
             },
+            Event::NotEnlarged,
             Event::Library,
         ]
     }
@@ -281,6 +298,7 @@ mod tests {
                     }
                 ),
                 (6, Order::Open { media: 42 }),
+                (7, Order::Hotsample { factor: 2 }),
             ]
         );
     }
@@ -310,6 +328,10 @@ mod tests {
     fn what_is_not_understood_keeps_its_id_if_it_has_one() {
         assert_eq!(parse(r#"{"id":9,"do":"delete","media":1}"#), Err(Some(9)));
         assert_eq!(parse(r#"{"id":9,"do":"recording"}"#), Err(Some(9)));
+        for factor in ["0", "1", "5", "-2", "2.5", "\"2\""] {
+            let line = format!(r#"{{"id":9,"do":"hotsample","factor":{factor}}}"#);
+            assert_eq!(parse(&line), Err(Some(9)), "{line}");
+        }
         for line in [
             "",
             "clip",

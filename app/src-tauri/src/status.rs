@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use clipper_core::display::HDR_WARNING;
 use clipper_core::engine::{
-    EngineEvent, GAME_NOT_READY, HOTKEYS_BACK, NO_BUFFER, SETTINGS_PENDING, SHOT_BUSY,
+    EngineEvent, GAME_NOT_READY, HOTKEYS_BACK, NO_BUFFER, NOT_ENLARGED, SETTINGS_PENDING, SHOT_BUSY,
 };
 use clipper_core::hotkey::HOTKEY_ALONE;
 use clipper_core::settings::Codec;
@@ -269,6 +269,12 @@ pub fn refusal(event: &EngineEvent) -> Option<String> {
         .map(|toast| toast.body)
 }
 
+/// Whether `event` says that the enlarged screenshot being taken will be a
+/// normal one.
+pub fn not_enlarged(event: &EngineEvent) -> bool {
+    matches!(event, EngineEvent::Warning(message) if message.ends_with(NOT_ENLARGED))
+}
+
 /// Whether the engine's capture target (`BufferStarted.target`) is the
 /// desktop: `<desktop name> (monitor N)`.
 fn is_desktop_target(target: &str) -> bool {
@@ -366,6 +372,14 @@ mod tests {
     }
 
     #[test]
+    fn a_screenshot_that_will_not_be_enlarged_is_told_not_refused() {
+        let event = EngineEvent::Warning(format!("hotsampling: no{NOT_ENLARGED}"));
+        assert!(not_enlarged(&event));
+        assert_eq!(refusal(&event), None);
+        assert!(!not_enlarged(&EngineEvent::Warning(SHOT_BUSY.into())));
+    }
+
+    #[test]
     fn only_a_refusal_or_an_error_is_told_as_failed() {
         let warning = |message: &str| refusal(&EngineEvent::Warning(message.into()));
         assert_eq!(warning(NO_BUFFER), Some("No buffer running".into()));
@@ -379,7 +393,9 @@ mod tests {
             assert_eq!(warning(message), None, "{message}");
         }
         assert_eq!(
-            refusal(&EngineEvent::GameStopped { name: "Doom".into() }),
+            refusal(&EngineEvent::GameStopped {
+                name: "Doom".into()
+            }),
             None
         );
     }

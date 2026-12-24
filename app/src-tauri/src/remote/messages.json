@@ -45,6 +45,11 @@
   "events": [
     {
       "event": "hello",
+      "hotsample": [
+        2,
+        3,
+        4
+      ],
       "protocol": 1,
       "version": "0.1.3"
     },
@@ -87,6 +92,9 @@
       "message": "No buffer running"
     },
     {
+      "event": "not_enlarged"
+    },
+    {
       "event": "library"
     }
   ],
@@ -119,6 +127,11 @@
       "do": "open",
       "id": 6,
       "media": 42
+    },
+    {
+      "do": "hotsample",
+      "factor": 2,
+      "id": 7
     }
   ]
 }

@@ -22,7 +22,7 @@ the clip saved, what does it look like.
 
 - Control from a phone or another PC.
 - Deleting, renaming, sharing or editing from the Xeneon.
-- Playing the clips on the Xeneon; enlarged screenshots; favourites (later).
+- Playing the clips on the Xeneon; favourites (later).
 - Publishing: the Edge in the Store, the plugin on Elgato's Marketplace.
 
 ### Anti-goals
@@ -81,6 +81,7 @@ From a client; `id` is echoed in the answer:
 | `{"id":4,"do":"recent","count":12}` | The last captures, 24 at most |
 | `{"id":5,"do":"thumb","media":42,"large":false}` | Its JPEG thumbnail, in base64; `large`: sharp enough to fill the Xeneon |
 | `{"id":6,"do":"open","media":42}` | Shows it in Captuwured, on the PC |
+| `{"id":7,"do":"hotsample","factor":2}` | `screenshot`, enlarged 2, 3 or 4 times (added 2026-12-24) |
 
 An answer is `{"id":1,"ok":true,…}` or `{"id":1,"ok":false,"error":"…"}`, in
 the app's language. `ok` for a clip or a screenshot means **asked**: the
@@ -90,10 +91,11 @@ From Captuwured:
 
 | Event | Content |
 | --- | --- |
-| `hello` | `protocol: 1`, version of the app; first line |
+| `hello` | `protocol: 1`, version of the app, `hotsample`: the factors it takes (absent: no such order); first line |
 | `status` | running, error, game, recording or not, seconds kept; after `hello`, then at each change |
 | `saved` | clip or screenshot, media id, game, length, time |
 | `failed` | an order refused or failed (nothing recorded, one already running…): the text the app shows |
+| `not_enlarged` | the enlarged screenshot asked will be a normal one (the game did not follow, or is not there); `saved` comes next |
 | `library` | the captures changed: ask `recent` again |
 
 A media is an **id** of the index, never a path: the link gives no path and

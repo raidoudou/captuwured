@@ -272,7 +272,7 @@ test("the size of a JPEG is read from its header", () => {
 });
 
 test("the messages are those of the app", () => {
-  const known: Record<Order["do"], true> = { clip: true, screenshot: true, recording: true, recent: true, thumb: true, open: true };
+  const known: Record<Order["do"], true> = { clip: true, screenshot: true, hotsample: true, recording: true, recent: true, thumb: true, open: true };
   expect(new Set(messages.requests.map((request) => request.do))).toEqual(new Set(Object.keys(known)));
-  expect(new Set(messages.events.map((event) => event.event))).toEqual(new Set(["hello", "status", "saved", "failed", "library"]));
+  expect(new Set(messages.events.map((event) => event.event))).toEqual(new Set(["hello", "status", "saved", "failed", "not_enlarged", "library"]));
 });

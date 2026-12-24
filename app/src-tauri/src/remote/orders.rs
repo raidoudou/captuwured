@@ -83,6 +83,7 @@ impl Handler for Orders {
         let result = match order {
             Order::Clip => ask(EngineAction::SaveClip),
             Order::Screenshot => ask(EngineAction::GameScreenshot),
+            Order::Hotsample { factor } => ask(EngineAction::GameHotsampleScreenshot(factor)),
             Order::Recording { on } => ask(EngineAction::SetBuffer(on)),
             Order::Recent { count } => self.env.recent(count).map(Answer::Recent),
             Order::Thumb { media, large } => {
@@ -234,13 +235,15 @@ mod tests {
             r#"{"id":1,"do":"clip"}"#,
             r#"{"id":2,"do":"screenshot"}"#,
             r#"{"id":3,"do":"recording","on":false}"#,
+            r#"{"id":4,"do":"hotsample","factor":3}"#,
         ];
         assert_eq!(
-            answers(&orders, &lines, 3),
+            answers(&orders, &lines, 4),
             [
                 json!({"id": 1, "ok": true}),
                 json!({"id": 2, "ok": true}),
                 json!({"id": 3, "ok": true}),
+                json!({"id": 4, "ok": true}),
             ]
         );
         assert_eq!(
@@ -249,6 +252,7 @@ mod tests {
                 EngineAction::SaveClip,
                 EngineAction::GameScreenshot,
                 EngineAction::SetBuffer(false),
+                EngineAction::GameHotsampleScreenshot(3),
             ]
         );
     }

@@ -165,8 +165,9 @@ pub(crate) enum ShotKind {
     /// Larger than the screen (hotsampling), at this factor (2, 3 or 4: the
     /// hotkey pressed).
     Enlarged(u32),
-    /// Asked from another device ([`remote_subject`]): never enlarged.
-    Remote,
+    /// Asked from another device ([`remote_subject`]), enlarged by this
+    /// factor if there is one.
+    Remote(Option<u32>),
 }
 
 /// The hotsampling factor of a screenshot of `kind` showing `subject`: only
@@ -175,6 +176,7 @@ pub(crate) enum ShotKind {
 pub(crate) fn hotsample_factor(kind: ShotKind, subject: ShotSubject) -> Option<u32> {
     match (kind, subject) {
         (ShotKind::Enlarged(factor), ShotSubject::Game) => Some(factor),
+        (ShotKind::Remote(factor), ShotSubject::Game) => factor,
         _ => None,
     }
 }
@@ -1408,7 +1410,10 @@ mod tests {
     fn a_remote_screenshot_is_of_the_game_unless_it_is_minimized() {
         assert_eq!(remote_subject(true), ShotSubject::Game);
         assert_eq!(remote_subject(false), ShotSubject::Desktop);
-        assert_eq!(hotsample_factor(ShotKind::Remote, ShotSubject::Game), None);
+        let factor = |asked, subject| hotsample_factor(ShotKind::Remote(asked), subject);
+        assert_eq!(factor(None, ShotSubject::Game), None);
+        assert_eq!(factor(Some(3), ShotSubject::Game), Some(3));
+        assert_eq!(factor(Some(3), ShotSubject::Desktop), None);
     }
 
     #[test]
