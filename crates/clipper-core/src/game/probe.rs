@@ -274,13 +274,26 @@ pub fn product_name(path: &Path) -> Option<String> {
     ["ProductName", "FileDescription"].iter().find_map(|key| {
         tables.iter().find_map(|table| {
             let (value, len) = query(&format!("\\StringFileInfo\\{table}\\{key}"))?;
-            // SAFETY: `len` u16 (terminator included), inside `data`.
-            let text = unsafe { std::slice::from_raw_parts(value.cast::<u16>(), len as usize) };
-            let text = String::from_utf16_lossy(text);
-            let text = text.trim_end_matches('\0').trim();
-            (!text.is_empty()).then(|| text.to_string())
+            // Some executables count this length in bytes, not in u16: twice
+            // too long, it must not go past the end of `data`.
+            let rest = (data.as_ptr() as usize + data.len()).saturating_sub(value as usize);
+            let len = (len as usize).min(rest / size_of::<u16>());
+            // SAFETY: `value` points into `data`, which holds `len` u16 from
+            // there.
+            version_text(unsafe { std::slice::from_raw_parts(value.cast::<u16>(), len) })
         })
     })
+}
+
+/// The string at the start of `units`, a value of a version resource: up to
+/// its first NUL, trimmed; `None` when that is empty. What follows the NUL
+/// belongs to the next entries of the resource (Space Marine 2 announces its
+/// product name twice too long).
+fn version_text(units: &[u16]) -> Option<String> {
+    let text = units.split(|&unit| unit == 0).next()?;
+    let text = String::from_utf16_lossy(text);
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// A program with a window on the desktop.
@@ -519,6 +532,24 @@ mod tests {
         // The test binary has no version resource.
         assert_eq!(product_name(&std::env::current_exe().unwrap()), None);
         assert_eq!(window_title(0), "");
+    }
+
+    #[test]
+    fn a_version_text_stops_at_its_first_nul() {
+        let text = |raw: &str| version_text(&raw.encode_utf16().collect::<Vec<_>>());
+        // As read from Space Marine 2 (2026-12-23), its length in bytes.
+        assert_eq!(
+            text(
+                "Warhammer 40,000: Space Marine 2\0\0(\u{2}\u{1}ProductVersion\0\0\0D\0\0VarFileIn"
+            )
+            .as_deref(),
+            Some("Warhammer 40,000: Space Marine 2")
+        );
+        assert_eq!(text("  Elden Ring \0").as_deref(), Some("Elden Ring"));
+        assert_eq!(text("No terminator").as_deref(), Some("No terminator"));
+        for empty in ["", "\0", "  \0", "\0ProductVersion\0"] {
+            assert_eq!(text(empty), None, "{empty:?}");
+        }
     }
 
     #[test]
