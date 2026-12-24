@@ -8,7 +8,7 @@ Licence : GPL-3.0-or-later (voir `LICENSE`). FFmpeg est utilisé en build LGPL p
 
 ## Installer
 
-Lancer `Captuwured_0.1.3_x64-setup.exe` (voir « Compiler l'installeur » pour le produire). L'installation se fait
+Lancer `Captuwured_0.1.4_x64-setup.exe` (voir « Compiler l'installeur » pour le produire). L'installation se fait
 pour l'utilisateur courant, sans droits d'administrateur, dans `%LOCALAPPDATA%\Captuwured\`, avec un raccourci
 dans le menu Démarrer. Si WebView2 manque (Windows 11 l'a toujours), l'installeur télécharge son programme
 d'installation depuis Microsoft. Configuration : Windows 10 22H2 x64 ou Windows 11 x64, GPU AMD, NVIDIA ou Intel.
@@ -194,7 +194,7 @@ et ils doivent se reconnecter tous les 7 jours.
 
 ### Ce que contient l'installeur
 
-Résultat : `target\release\bundle\nsis\Captuwured_0.1.3_x64-setup.exe` (installeur NSIS, anglais et français).
+Résultat : `target\release\bundle\nsis\Captuwured_0.1.4_x64-setup.exe` (installeur NSIS, anglais et français).
 Au premier build, le CLI Tauri télécharge NSIS et ses greffons depuis les dépôts officiels de Tauri
 (`github.com/tauri-apps/binary-releases`) dans `%LOCALAPPDATA%\tauri\NSIS`. L'installeur embarque l'exe, les DLL de
 `third_party\ffmpeg\bin` (à côté de l'exe) et `app\src-tauri\licenses\` (dans `licenses\`) ; la configuration est
