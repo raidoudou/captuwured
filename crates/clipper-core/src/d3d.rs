@@ -11,7 +11,9 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1};
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIDevice, IDXGIFactory1,
+};
 use windows::core::Interface;
 
 use crate::CoreError;
@@ -73,6 +75,50 @@ pub fn default_vendor() -> u32 {
         }
     };
     vendor().unwrap_or(0)
+}
+
+/// A graphics card of this PC, as DXGI lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Adapter {
+    pub name: String,
+    /// PCI vendor and device.
+    pub vendor: u32,
+    pub device: u32,
+    /// Its own video memory.
+    pub memory_mb: u64,
+    /// Drawn by the processor (the basic driver of Windows).
+    pub software: bool,
+}
+
+/// The graphics cards of this PC, in the order of DXGI: the first is the
+/// one [`create_device`] takes. Empty when DXGI does not answer.
+pub fn adapters() -> Vec<Adapter> {
+    let mut found = Vec::new();
+    // SAFETY: plain COM calls on live interfaces.
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else {
+            return found;
+        };
+        // Ends at the first index without a card (DXGI_ERROR_NOT_FOUND).
+        for index in 0.. {
+            let Ok(desc) = factory.EnumAdapters1(index).and_then(|a| a.GetDesc1()) else {
+                break;
+            };
+            let len = desc
+                .Description
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(desc.Description.len());
+            found.push(Adapter {
+                name: String::from_utf16_lossy(&desc.Description[..len]),
+                vendor: desc.VendorId,
+                device: desc.DeviceId,
+                memory_mb: (desc.DedicatedVideoMemory / (1024 * 1024)) as u64,
+                software: desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0,
+            });
+        }
+    }
+    found
 }
 
 /// Creates an uninitialized BGRA texture usable as a copy destination and

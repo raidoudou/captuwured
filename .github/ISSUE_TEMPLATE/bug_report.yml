@@ -1,0 +1,39 @@
+name: Problem report
+description: Something does not work, or not as the guide says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. English or French, as you like.
+        NVIDIA and Intel cards are experimental: a report from one of them helps a lot, even when all goes well.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostic
+    attributes:
+      label: Diagnostic
+      description: >
+        In Captuwured: Settings > General > Diagnostic > Copy, then paste here. It holds the version of the app,
+        your Windows, your graphics cards and their encoders. Versions up to 0.1.3 do not have the button: give
+        the version of the app, your Windows and your graphics card instead.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game
+      description: If it happens in one game, or not in all of them.
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: >
+        A screenshot, or the lines of the log around the time it happened
+        (%LOCALAPPDATA%\Captuwured\logs). Read them before pasting: they can name your folders and your games.

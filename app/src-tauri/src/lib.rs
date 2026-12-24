@@ -432,6 +432,7 @@ pub fn run() {
             commands::settings::settings_reload,
             commands::settings::buffer_estimate,
             commands::settings::open_config_file,
+            commands::settings::diagnostic_copy,
             commands::settings::profiles_list,
             commands::settings::profile_add,
             commands::settings::profile_save,

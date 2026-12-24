@@ -4,7 +4,7 @@
   import Icon from '../lib/Icon.svelte'
   import { appUpdate, checkAppUpdate, followAppUpdate, installAppUpdate } from '../main/appUpdate.svelte'
   import { ONBOARDING_CONTEXT, type OnboardingControl } from '../main/onboarding'
-  import { pickFolder, playsErase } from '../lib/api'
+  import { diagnosticCopy, pickFolder, playsErase } from '../lib/api'
   import { languageOptions, t } from '../lib/i18n.svelte'
   import { withLibraryDir, type SettingsForm } from '../lib/settingsForm'
   import Select from '../lib/Select.svelte'
@@ -15,7 +15,8 @@
   // General: language, library folder (and whether its files follow),
   // start with Windows, sound, clipboard, the other devices, the play time (kept or not, erased
   // at once) and the session shown after a game, the updates of the app (check
-  // now, install) and the update check at start (app and add-ons).
+  // now, install), the update check at start (app and add-ons) and the
+  // diagnostic to copy for a problem report.
   // The theme is in Appearance.
   let {
     form = $bindable(),
@@ -73,6 +74,20 @@
       erased = true
     } catch (e) {
       eraseError = String(e)
+    }
+  }
+
+  // « Diagnostic »: what a problem report needs, in the clipboard.
+  let diagnosticCopied = $state(false)
+  let diagnosticError = $state<string | null>(null)
+  async function copyDiagnostic() {
+    diagnosticError = null
+    diagnosticCopied = false
+    try {
+      await diagnosticCopy()
+      diagnosticCopied = true
+    } catch (e) {
+      diagnosticError = String(e)
     }
   }
 
@@ -201,6 +216,17 @@
   description={t('settings.general.addon_updates.description')}
 >
   <Toggle id="addon-updates" bind:checked={form.checkUpdates} />
+</Row>
+
+<Row
+  id="diagnostic" icon="info"
+  title={t('settings.general.diagnostic.title')}
+  description={diagnosticCopied ? t('settings.general.diagnostic.copied') : t('settings.general.diagnostic.description')}
+  error={diagnosticError}
+>
+  <button id="diagnostic" class="btn" aria-describedby="diagnostic-d diagnostic-e" onclick={() => void copyDiagnostic()}>
+    <Icon name="clipboard" size={14} />{t('settings.general.diagnostic.button')}
+  </button>
 </Row>
 
 {#if welcome}
