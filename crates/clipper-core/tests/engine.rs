@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use clipper_core::config::{Config, ConfigPaths, load_config};
 use clipper_core::engine::{
-    EVENT_QUEUE, Engine, EngineAction, EngineEvent, HOTKEYS_BACK, NO_BUFFER, SETTINGS_PENDING,
-    StopReason,
+    CLIP_SAVING, EVENT_QUEUE, Engine, EngineAction, EngineEvent, HOTKEYS_BACK, NO_BUFFER,
+    SETTINGS_PENDING, StopReason,
 };
 use clipper_core::hotkey::Hotkey;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -174,6 +174,39 @@ fn engine_records_the_desktop_on_demand() {
     assert!(elapsed < Duration::from_secs(2), "stop took {elapsed:?}");
 }
 
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
+fn a_clip_key_pressed_again_and_again_saves_one_clip() {
+    const PRESSES: usize = 18;
+    let temp = tempfile::tempdir().unwrap();
+    let (config, paths, library) = test_config(temp.path());
+    let (engine, events) = Engine::start(config, paths).unwrap();
+    engine.request(EngineAction::ToggleBuffer);
+    wait_for(&events, Duration::from_secs(5), "BufferStarted", |e| {
+        matches!(e, EngineEvent::BufferStarted { .. })
+    });
+    std::thread::sleep(Duration::from_secs(5));
+    for _ in 0..PRESSES {
+        engine.request(EngineAction::SaveClip);
+    }
+    // Waits for the clips being written.
+    engine.stop();
+    let events: Vec<EngineEvent> = events.try_iter().collect();
+    let saved = events
+        .iter()
+        .filter(|e| matches!(e, EngineEvent::ClipSaved { .. }))
+        .count();
+    let told = events
+        .iter()
+        .filter(|e| **e == EngineEvent::Warning(CLIP_SAVING.into()))
+        .count();
+    println!("{saved} saved, {told} told");
+    // Two if the disk had finished the first one before the last press.
+    assert!((1..=2).contains(&saved), "{events:?}");
+    assert!(told >= PRESSES - saved, "{events:?}");
+    let files = std::fs::read_dir(library.join("Desktop")).unwrap().count();
+    assert_eq!(files, saved);
+}
 #[test]
 #[ignore = "needs desktop"]
 fn a_full_event_queue_never_blocks_the_engine() {

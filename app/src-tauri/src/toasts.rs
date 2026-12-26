@@ -132,12 +132,22 @@ pub(crate) struct ToastList {
 
 impl ToastList {
     /// Adds `toast`, come at `now`; the oldest card goes if there are too
-    /// many.
+    /// many. A plain message already shown is replaced, not stacked: a key
+    /// pressed again and again gets one card.
     pub(crate) fn push(&mut self, toast: Toast, now: Instant) -> u64 {
         self.next_id += 1;
         let id = self.next_id;
         let media = toast.media.is_some();
         let lifetime = lifetime(toast.error, media || toast.session.is_some());
+        if !toast.error && !media && toast.session.is_none() {
+            self.shown.retain(|card| {
+                card.error
+                    || card.media
+                    || card.session.is_some()
+                    || card.title != toast.title
+                    || card.body != toast.body
+            });
+        }
         self.shown.push(ShownToast {
             id,
             title: toast.title,
@@ -947,6 +957,22 @@ mod tests {
         assert!(!list.dismiss(ids[2]));
         assert!(!list.dismiss(ids[0]), "already gone");
         assert_eq!(list.cards().len(), MAX_SHOWN - 1);
+    }
+
+    #[test]
+    fn a_plain_message_shown_again_replaces_its_card() {
+        let mut list = ToastList::default();
+        let now = Instant::now();
+        list.push(toast("Saving the clip…"), now);
+        list.push(toast("other"), now);
+        let again = list.push(toast("Saving the clip…"), now);
+        let shown: Vec<_> = list.cards().into_iter().map(|c| (c.id, c.body)).collect();
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert_eq!(shown[1], (again, "Saving the clip…".to_string()));
+        // Two errors are two failures.
+        list.push(Toast::error("boom"), now);
+        list.push(Toast::error("boom"), now);
+        assert_eq!(list.cards().iter().filter(|c| c.error).count(), 2);
     }
 
     #[test]

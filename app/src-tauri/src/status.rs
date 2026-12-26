@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use clipper_core::display::HDR_WARNING;
 use clipper_core::engine::{
-    EngineEvent, GAME_NOT_READY, HOTKEYS_BACK, NO_BUFFER, NOT_ENLARGED, SETTINGS_PENDING, SHOT_BUSY,
+    CLIP_SAVING, EngineEvent, GAME_NOT_READY, HOTKEYS_BACK, NO_BUFFER, NOT_ENLARGED,
+    SETTINGS_PENDING, SHOT_BUSY,
 };
 use clipper_core::hotkey::HOTKEY_ALONE;
 use clipper_core::settings::Codec;
@@ -226,6 +227,7 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
         EngineEvent::Warning(message) => {
             let body = match message.as_str() {
                 NO_BUFFER => tr("toast.no_buffer", &[]),
+                CLIP_SAVING => tr("toast.clip_saving", &[]),
                 SHOT_BUSY => tr("toast.screenshot_busy", &[]),
                 GAME_NOT_READY => tr("toast.game_not_ready", &[]),
                 HDR_WARNING => tr("toast.hdr_unsupported", &[]),
@@ -389,7 +391,7 @@ mod tests {
             refusal(&EngineEvent::Error("clip not saved: disk full".into())),
             Some("clip not saved: disk full".into())
         );
-        for message in [SETTINGS_PENDING, HDR_WARNING, HOTKEYS_BACK] {
+        for message in [SETTINGS_PENDING, HDR_WARNING, HOTKEYS_BACK, CLIP_SAVING] {
             assert_eq!(warning(message), None, "{message}");
         }
         assert_eq!(
@@ -505,6 +507,7 @@ mod tests {
     fn the_warnings_that_answer_a_key_press_are_toasts() {
         let warning = |m: &str| toast_for(&EngineEvent::Warning(m.into()));
         assert_eq!(warning(NO_BUFFER), toast("Captuwured", "No buffer running"));
+        assert_eq!(warning(CLIP_SAVING), toast("Captuwured", "Saving the clip…"));
         assert_eq!(
             warning(SHOT_BUSY),
             toast("Captuwured", "A screenshot is already being taken")

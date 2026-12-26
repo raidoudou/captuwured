@@ -21,7 +21,7 @@
 //! changes, the encoder is recreated and the replay buffer emptied, unless
 //! the recorder is frozen ([`Recorder::freeze`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
@@ -302,6 +302,21 @@ impl AudioSink for Arc<Shared> {
     }
 }
 
+/// A clip taken from the buffer, to be written ([`Recorder::take_clip`]).
+pub struct TakenClip {
+    path: PathBuf,
+    streams: Vec<StreamParams>,
+    packets: Vec<EncodedPacket>,
+}
+
+impl TakenClip {
+    /// Writes the file, on the calling thread. Fails with
+    /// [`CoreError::NothingToSave`] if nothing was buffered.
+    pub fn write(self) -> Result<ClipInfo, CoreError> {
+        write_clip(&self.path, &self.streams, &self.packets)
+    }
+}
+
 /// Records a monitor or a window into an in-memory replay buffer, from
 /// which clips are saved.
 pub struct Recorder {
@@ -462,6 +477,13 @@ impl Recorder {
     /// The file is written on the calling thread while recording goes on.
     /// Fails with [`CoreError::NothingToSave`] if nothing is buffered yet.
     pub fn save_clip(&self, dir: &Path, name_prefix: &str) -> Result<ClipInfo, CoreError> {
+        self.take_clip(dir, name_prefix).write()
+    }
+
+    /// The clip [`save_clip`](Self::save_clip) would save now, named after
+    /// now, not written yet: what is recorded afterwards is not in it. Costs
+    /// a few milliseconds; it keeps its packets in memory until dropped.
+    pub fn take_clip(&self, dir: &Path, name_prefix: &str) -> TakenClip {
         let (streams, mut packets) = {
             let buffered = self.shared.buffered();
             (
@@ -470,8 +492,11 @@ impl Recorder {
             )
         };
         end_with_the_audio(&mut packets);
-        let path = dir.join(media_file_name(name_prefix, &local_now(), "mp4"));
-        write_clip(&path, &streams, &packets)
+        TakenClip {
+            path: dir.join(media_file_name(name_prefix, &local_now(), "mp4")),
+            streams,
+            packets,
+        }
     }
 
     /// Reads the latest captured frame, as displayed (not the encoded

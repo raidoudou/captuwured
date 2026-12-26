@@ -1397,6 +1397,7 @@
   "toast.buffer_started_text": "{game} · the last {seconds} s are kept",
   "toast.clip_saved": "Clip saved",
   "toast.clip_saved_text": "{file} · {seconds} s",
+  "toast.clip_saving": "Saving the clip…",
   "toast.discord_ready": "Ready — paste it in Discord (Ctrl+V)",
   "toast.engine_restarted": "The engine restarted after an error",
   "toast.error_title": "Captuwured: error",

@@ -73,6 +73,10 @@ pub const EVENT_QUEUE: usize = 256;
 /// The [`EngineEvent::Warning`] of a clip asked while no buffer holds
 /// anything.
 pub const NO_BUFFER: &str = "no buffer running";
+/// The [`EngineEvent::Warning`] of a clip that takes a while to write (slow
+/// disk, another clip being written), and of one asked again meanwhile, which
+/// is not saved twice.
+pub const CLIP_SAVING: &str = "the clip is being saved";
 /// The [`EngineEvent::Warning`] of a screenshot asked while another one is
 /// being taken.
 pub const SHOT_BUSY: &str = "screenshot already in progress";
@@ -179,6 +183,14 @@ const HOTKEY_TOGGLE: u32 = 3;
 const HOTKEY_HOTSAMPLE_X2: u32 = 4;
 const HOTKEY_HOTSAMPLE_X3: u32 = 5;
 const HOTKEY_HOTSAMPLE_X4: u32 = 6;
+
+/// A clip not saved after this long is announced ([`CLIP_SAVING`]): the user
+/// would think that the key press was lost.
+const CLIP_NOTICE: Duration = Duration::from_millis(500);
+
+/// A clip asked this soon after another one, which is still being written,
+/// is the same one: the user pressed again for want of an answer.
+const CLIP_REPEAT: Duration = Duration::from_secs(10);
 
 /// Detection poll, profile and recorder checks.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -636,6 +648,11 @@ struct Core {
     current: Option<Running>,
     /// The last buffer kept (see [`state::LAST_BUFFER_KEPT`]).
     last: Option<Running>,
+    /// When the last clip was asked, and whether it is still to be written.
+    last_clip: Option<(Instant, Arc<AtomicBool>)>,
+    /// Held while a clip is written: one at a time. Several at once would
+    /// share the disk, and a hard disk would finish none for minutes.
+    clip_writing: Arc<Mutex<()>>,
     /// A screenshot is being taken.
     shot_busy: Arc<AtomicBool>,
     /// The `clipper-save` and `clipper-shot` threads not yet seen ended:
@@ -671,6 +688,8 @@ impl Core {
             game_profile: None,
             current: None,
             last: None,
+            last_clip: None,
+            clip_writing: Arc::new(Mutex::new(())),
             shot_busy: Arc::new(AtomicBool::new(false)),
             workers: Vec::new(),
             hotkeys,
@@ -1138,7 +1157,14 @@ impl Core {
     }
 
     fn save_clip(&mut self) {
-        let mut source = self.session.clip_source(Instant::now());
+        let now = Instant::now();
+        if let Some((asked, pending)) = &self.last_clip
+            && repeats_clip(now - *asked, pending.load(Ordering::SeqCst))
+        {
+            self.warn(CLIP_SAVING);
+            return;
+        }
+        let mut source = self.session.clip_source(now);
         if source == ClipSource::Either
             && let (Some(current), Some(last)) = (&self.current, &self.last)
         {
@@ -1156,16 +1182,25 @@ impl Core {
             self.refuse(NO_BUFFER);
             return;
         };
-        let recorder = Arc::clone(&running.recorder);
-        let name = running.name.clone();
-        let dir = media_dir(&self.library, &name);
+        let dir = media_dir(&self.library, &running.name);
+        // Taken now: it may wait for another clip to be written.
+        let clip = running.recorder.take_clip(&dir, &running.name);
         let events = self.events.clone();
         let sound = self.config.feedback_sound;
+        let writing = Arc::clone(&self.clip_writing);
+        let pending = Arc::new(AtomicBool::new(true));
+        self.last_clip = Some((now, Arc::clone(&pending)));
+        let pending = BusyFlag(pending);
         let spawned = self.spawn_worker("clipper-save", move || {
+            let pending = pending;
             let start = Instant::now();
-            let saved = std::fs::create_dir_all(&dir)
-                .map_err(CoreError::from)
-                .and_then(|()| recorder.save_clip(&dir, &name));
+            let saved = announced_if_slow(&events, CLIP_NOTICE, || {
+                let _writing = writing.lock().unwrap_or_else(PoisonError::into_inner);
+                std::fs::create_dir_all(&dir)?;
+                clip.write()
+            });
+            // Before the event: asked again once told, it is a new clip.
+            drop(pending);
             let event = match saved {
                 Ok(info) => EngineEvent::ClipSaved {
                     info,
@@ -1263,7 +1298,31 @@ impl Core {
     }
 }
 
-/// Clears the "screenshot in progress" flag when dropped.
+/// Whether a clip asked `since` the last one, still `pending` or not, is that
+/// one asked again ([`CLIP_REPEAT`]).
+fn repeats_clip(since: Duration, pending: bool) -> bool {
+    pending && since < CLIP_REPEAT
+}
+
+/// Runs `save`, and sends [`CLIP_SAVING`] if it is not done after `notice`.
+fn announced_if_slow<T>(events: &Events, notice: Duration, save: impl FnOnce() -> T) -> T {
+    let (done, waiting) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        // Without the thread, the clip is saved all the same.
+        let _ = std::thread::Builder::new()
+            .name("clipper-save-notice".into())
+            .spawn_scoped(scope, move || {
+                if waiting.recv_timeout(notice) == Err(RecvTimeoutError::Timeout) {
+                    events.send(EngineEvent::Warning(CLIP_SAVING.into()));
+                }
+            });
+        // Dropped when `save` ends, by a panic too.
+        let _done = done;
+        save()
+    })
+}
+
+/// Clears an "in progress" flag (screenshot, clip) when dropped.
 struct BusyFlag(Arc<AtomicBool>);
 
 impl Drop for BusyFlag {
@@ -1462,6 +1521,31 @@ mod tests {
         );
         assert_eq!(hotkey_action(0), None);
         assert_eq!(hotkey_action(7), None);
+    }
+
+    #[test]
+    fn a_clip_asked_again_while_it_is_written_is_the_same_one() {
+        assert!(repeats_clip(Duration::from_millis(200), true));
+        assert!(repeats_clip(CLIP_REPEAT - Duration::from_millis(1), true));
+        // Later, something else happened: another clip, even if the disk is
+        // still busy with the first one.
+        assert!(!repeats_clip(CLIP_REPEAT, true));
+        // Written: pressing again asks for another one.
+        assert!(!repeats_clip(Duration::from_millis(200), false));
+    }
+
+    #[test]
+    fn only_a_slow_clip_is_announced_before_it_is_saved() {
+        let (events, received) = Events::new();
+        assert_eq!(announced_if_slow(&events, Duration::from_secs(20), || 1), 1);
+        assert_eq!(received.try_iter().count(), 0);
+
+        // Not finished until it is announced.
+        let told = announced_if_slow(&events, Duration::from_millis(20), || {
+            received.recv_timeout(Duration::from_secs(20))
+        });
+        assert_eq!(told, Ok(EngineEvent::Warning(CLIP_SAVING.into())));
+        assert_eq!(received.try_iter().count(), 0, "told once");
     }
 
     #[test]
