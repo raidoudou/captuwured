@@ -570,13 +570,9 @@
   <h2 data-part="dialog-title" id="share-title" class="display">{session.period ? t('sessions.period.share') : t('sessions.share.title')}</h2>
   <div class="body" data-part="session-share-body">
     <div class="left" data-part="session-share-preview">
-      <canvas
-        data-part="session-picture"
-        bind:this={canvas}
-        width={format.width}
-        height={format.height}
-        aria-label={t('sessions.share.preview')}
-      ></canvas>
+      <div class="picture" role="img" aria-label={t('sessions.share.preview')} data-part="session-picture-frame">
+        <canvas data-part="session-picture" bind:this={canvas} width={format.width} height={format.height}></canvas>
+      </div>
       {#if kind !== 'image'}
         <div class="tools" data-part="session-share-tools">
           <button class="btn ghost" disabled={!!job} onclick={() => play()}><Icon name="retry" size={14} />{t('sessions.share.replay')}</button>
@@ -740,7 +736,7 @@
       gap: 24px;
     }
 
-    .left > canvas {
+    .picture > canvas {
       display: block;
       width: auto;
       max-width: 100%;

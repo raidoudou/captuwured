@@ -3,10 +3,12 @@
 
   /// What the page shows; kept when it is left for a session and back.
   let shown = $state<'evenings' | PeriodKind>('evenings')
+  /// Where the list was when a session was opened from it, for the way back.
+  let left = 0
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
 
   import GameIcon from '../games/GameIcon.svelte'
@@ -33,6 +35,7 @@
   let loading = $state(true)
   let failure = $state<string | null>(null)
   let months = $derived(byMonth(sessions))
+  let scroll = $state<HTMLDivElement>()
   /// The sessions whose card is near the screen: their pictures are asked for.
   const near = new SvelteSet<string>()
 
@@ -49,6 +52,15 @@
     } finally {
       if (call === reading) loading = false
     }
+    if (call !== reading || !left || shown !== 'evenings') return
+    await tick()
+    scroll?.scrollTo({ top: left, behavior: 'instant' })
+    left = 0
+  }
+
+  function open(id: string) {
+    left = scroll?.scrollTop ?? 0
+    onopen(id)
   }
 
   onMount(() => {
@@ -85,7 +97,7 @@
       ]}
     />
   </div>
-  <div class="scroll" data-part="sessions-scroll" data-near-root>
+  <div class="scroll" data-part="sessions-scroll" data-near-root bind:this={scroll}>
     {#if shown !== 'evenings'}
       <PeriodView kind={shown} {onopen} />
     {:else if loading}
@@ -109,7 +121,7 @@
         <ul class="list" data-part="sessions-list">
           {#each list as session (session.id)}
             <li data-part="sessions-list-item" use:nearScreen={(isNear) => isNear && near.add(session.id)}>
-              <button class="card" data-part="session-card" onclick={() => onopen(session.id)}>
+              <button class="card" data-part="session-card" onclick={() => open(session.id)}>
                 <span class="text" data-part="session-card-text">
                   <span class="day" data-part="session-card-day">{dayText(session)}</span>
                   <span class="meta" data-part="session-card-meta">{meta(session)}</span>

@@ -558,6 +558,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `session-page` | sessions/SessionHead (`div`) | — |
 | `session-picture` | sessions/ShareDialog (`canvas`) | — |
 | `session-picture-choice` | sessions/ShareDialog (`button`) | `aria-pressed` |
+| `session-picture-frame` | sessions/ShareDialog (`div`) | — |
 | `session-picture-hint` | sessions/ShareDialog (`p`) | — |
 | `session-picture-item` | sessions/ShareDialog (`li`) | — |
 | `session-picture-mark` | sessions/ShareDialog (`span`) | — |

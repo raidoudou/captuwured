@@ -4,13 +4,13 @@
 //!
 //! Every time is local, `"YYYY-MM-DD HH:MM:SS"`, as `MediaItem::taken_at`.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use clipper_core::library::is_desktop;
 use serde::Serialize;
 
 use crate::model::MediaItem;
-use crate::scan::is_copy_name;
+use crate::scan::{is_copy_name, original_name};
 
 /// A break this long (seconds), or longer, starts another session.
 pub const BREAK_S: i64 = 90 * 60;
@@ -229,27 +229,38 @@ fn session_of(events: &[(i64, i64, Event)]) -> Option<Session> {
 }
 
 /// The captures, and the copies made of them. A copy has the time of its
-/// original; without it (deleted), the first of the copies is the capture.
+/// original, or its name when it was renamed (its time is then that of its
+/// file); without an original (deleted), the first of the copies is the
+/// capture.
 pub(crate) fn split_copies<'a>(
     items: impl Iterator<Item = &'a MediaItem> + Clone,
 ) -> (Vec<MediaItem>, Vec<MediaItem>) {
-    let key = |item: &MediaItem| (item.game.to_lowercase(), item.taken_at.clone());
-    let is_copy = |item: &MediaItem| {
-        item.path
-            .file_stem()
-            .is_some_and(|stem| is_copy_name(&stem.to_string_lossy()))
+    let stem = |item: &MediaItem| {
+        let stem = item.path.file_stem().unwrap_or_default();
+        stem.to_string_lossy().into_owned()
     };
-    // The capture the copies of a moment are counted with.
-    let mut capture: HashMap<(String, String), i64> = HashMap::new();
-    for item in items.clone().filter(|item| !is_copy(item)) {
-        capture.entry(key(item)).or_insert(item.id);
+    // What a capture and its copies share: a moment, or a name.
+    let moment = |item: &MediaItem| (item.game.to_lowercase(), item.taken_at.clone());
+    let name = |item: &MediaItem| {
+        let name = original_name(&stem(item)).to_lowercase();
+        (item.game.to_lowercase(), item.kind.as_str(), name)
+    };
+    let mut moments = HashSet::new();
+    let mut names = HashSet::new();
+    for item in items.clone().filter(|item| !is_copy_name(&stem(item))) {
+        moments.insert(moment(item));
+        names.insert(name(item));
     }
-    for item in items.clone() {
-        capture.entry(key(item)).or_insert(item.id);
-    }
-    items
-        .cloned()
-        .partition(|item| !is_copy(item) || capture.get(&key(item)) == Some(&item.id))
+    items.cloned().partition(|item| {
+        if !is_copy_name(&stem(item)) {
+            return true;
+        }
+        let known = moments.contains(&moment(item)) || names.contains(&name(item));
+        // The copies after this one are counted with it.
+        moments.insert(moment(item));
+        names.insert(name(item));
+        !known
+    })
 }
 
 /// The session `id`; when its start has changed since, the one around.
@@ -488,6 +499,39 @@ mod tests {
         );
         assert_eq!(ids(&list[0].media), [1, 3]);
         assert_eq!(ids(&list[0].copies), [2]);
+    }
+
+    #[test]
+    fn the_copy_of_a_renamed_media_is_no_capture() {
+        // Dated by their files, a little apart.
+        let list = sessions(
+            &[],
+            &[
+                named(1, "X", "2026-12-20 21:40:12", "Best shot.png"),
+                named(2, "X", "2026-12-20 21:40:14", "Best shot (edited).png"),
+                named(3, "X", "2026-12-20 21:40:15", "best shot (edited) (2).png"),
+                named(4, "X", "2026-12-20 21:50:00", "Best shot (2).png"),
+                named(5, "X", "2026-12-20 21:50:03", "Best shot (2) (edited).png"),
+            ],
+        );
+        assert_eq!(ids(&list[0].media), [1, 4]);
+        assert_eq!(ids(&list[0].copies), [2, 3, 5]);
+    }
+
+    #[test]
+    fn a_copy_belongs_to_the_media_of_its_name_only() {
+        let list = sessions(
+            &[],
+            &[
+                named(1, "X", "2026-12-20 21:40:12", "Best shot.png"),
+                named(2, "X", "2026-12-20 21:45:00", "Other (edited).png"),
+                named(3, "X", "2026-12-20 21:45:02", "Other (Discord).png"),
+                named(4, "Y", "2026-12-20 21:46:00", "Best shot (edited).png"),
+            ],
+        );
+        // The original of the others is gone: the first of them counts.
+        assert_eq!(ids(&list[0].media), [1, 2, 4]);
+        assert_eq!(ids(&list[0].copies), [3]);
     }
 
     #[test]
