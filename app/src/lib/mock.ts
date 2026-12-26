@@ -1099,6 +1099,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     return ((mbps * 1_000_000) / 8) * (merged.buffer_seconds ?? 30)
   },
   open_config_file: () => undefined,
+  diagnostic_copy: () => undefined,
   profiles_list: () => profiles,
   profile_add: (args): GameProfile => {
     const exe = String(args.exe).split(/[\\/]/).pop()!.trim()

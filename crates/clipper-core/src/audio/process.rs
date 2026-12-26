@@ -5,7 +5,6 @@ use windows::Win32::Foundation::{CloseHandle, HWND};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
 /// First Windows build with per-process loopback capture (Windows 10 2004).
@@ -49,16 +48,8 @@ pub fn process_id_by_exe(name: &str) -> Option<u32> {
 /// Whether this Windows can capture the audio of a process tree
 /// (build 19041 and later).
 pub fn process_loopback_supported() -> bool {
-    windows::core::link!("ntdll.dll" "system" fn RtlGetVersion(info: *mut OSVERSIONINFOW) -> i32);
-    let mut info = OSVERSIONINFOW {
-        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: `info` is a valid OSVERSIONINFOW with its size set.
-    // RtlGetVersion reports the real version, whatever the manifest of the
-    // executable (GetVersionEx does not).
-    let status = unsafe { RtlGetVersion(&mut info) };
-    status >= 0 && info.dwBuildNumber >= PROCESS_LOOPBACK_MIN_BUILD
+    crate::diagnostic::windows_version()
+        .is_some_and(|(_, _, build)| build >= PROCESS_LOOPBACK_MIN_BUILD)
 }
 
 fn root_process(processes: &[ProcessEntry], exe_names: &[&str]) -> Option<u32> {

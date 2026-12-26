@@ -922,6 +922,41 @@ pub async fn open_config_file(app: AppHandle) -> Result<(), String> {
     .await
 }
 
+/// Lines of the log about the encoders in a diagnostic.
+const DIAGNOSTIC_LOG_LINES: usize = 20;
+
+/// The diagnostic to paste in a problem report: the version of the app,
+/// this Windows, the graphics cards, the encoders tried and what the log
+/// says of them. In English whatever the language of the app, and without
+/// the folder of the user.
+pub(crate) fn diagnostic_text(system: &str, log: &[String]) -> String {
+    let mut text = format!("Captuwured {}\n{system}", env!("CARGO_PKG_VERSION"));
+    if log.is_empty() {
+        text.push_str("Encoder lines of the log: none\n");
+    } else {
+        text.push_str("Encoder lines of the log:\n");
+    }
+    for line in log {
+        text.push_str(line);
+        text.push('\n');
+    }
+    text
+}
+
+/// Puts the diagnostic in the clipboard.
+#[tauri::command]
+pub async fn diagnostic_copy(app: AppHandle) -> Result<(), String> {
+    blocking(app, |_| {
+        let text = diagnostic_text(
+            &clipper_core::diagnostic::system(),
+            &crate::logging::encoder_lines(DIAGNOSTIC_LOG_LINES),
+        );
+        clipper_core::clipboard::copy_text(&text)
+            .map_err(|e| titled(&tr("error.settings.diagnostic_not_copied", &[]), e))
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn profiles_list(app: AppHandle) -> Result<ProfilesView, String> {
     blocking(app, |app| {
@@ -1005,6 +1040,21 @@ mod tests {
     use clipper_library::{LibraryError, MediaItem, RecycleReport};
 
     use super::*;
+
+    #[test]
+    fn the_diagnostic_starts_with_the_version_and_ends_with_the_log() {
+        let system = "Windows 10.0.26100\nEncoders tried, in order: mf, mf-memory\n";
+        let log = ["a INFO encoder hevc_mf (Nv12) for 1920x1080".to_owned()];
+        assert_eq!(
+            diagnostic_text(system, &log),
+            format!(
+                "Captuwured {}\n{system}Encoder lines of the log:\n{}\n",
+                env!("CARGO_PKG_VERSION"),
+                log[0]
+            )
+        );
+        assert!(diagnostic_text(system, &[]).ends_with("Encoder lines of the log: none\n"));
+    }
     use crate::commands::library::library_rescan_impl;
     use crate::commands::testing::{Recorder, indexed, state_with_library, write_png};
 

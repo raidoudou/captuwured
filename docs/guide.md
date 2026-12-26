@@ -30,6 +30,11 @@ fails gives way to the next; the log says which one is used (`encoder hevc_nvenc
 `CAPTUWURED_ENCODER` environment variable to `amf`, `nvenc`, `mf` or `mf-memory` (Media Foundation with the pictures
 read back from the card, slower) before starting the app.
 
+To report a card that gives trouble: Settings > General > Diagnostic > Copy puts in the clipboard the version of the
+app, your Windows, your graphics cards, the encoders tried in order and the last lines of the log that speak of an
+encoder (your user folder is replaced by `%USERPROFILE%`). Paste it in your issue on GitHub. Nothing is sent by the
+app.
+
 The app lives in the notification area. The "Start with Windows" option (Settings, General) starts it at sign-in,
 without a window.
 
@@ -81,6 +86,7 @@ plural and number rules for packs other than French.
 | Settings | `%APPDATA%\Captuwured\config.toml` |
 | Per-game profiles | `%APPDATA%\Captuwured\profiles\<exe>.toml` |
 | Library index (SQLite), editor settings per clip and per screenshot | `%APPDATA%\Captuwured\library.db` |
+| Copy of the index made before an update changes its format (`N`: the old format), for going back to an older version | `%APPDATA%\Captuwured\library.db.schema-<N>.bak` |
 | User export presets | `%APPDATA%\Captuwured\presets\*.toml` |
 | User looks (editor) | `%APPDATA%\Captuwured\looks\*.toml` |
 | Logo images of the overlays (editor) | `%APPDATA%\Captuwured\overlays\` |
