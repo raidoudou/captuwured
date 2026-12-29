@@ -126,13 +126,13 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     // could not be taken over. Told in the language of Windows: the
     // settings are not read.
     if migration_blocked(&migrated) {
-        i18n::apply(clipper_core::config::LANGUAGE_SYSTEM);
+        i18n::apply(clipper_core::config::LANGUAGE_SYSTEM, false);
         return Err(i18n::tr("fatal.legacy_settings", &[]));
     }
     let autostart = is_autostart(std::env::args());
 
     let paths = ConfigPaths::default_dir().map_err(|e| {
-        i18n::apply(clipper_core::config::LANGUAGE_SYSTEM);
+        i18n::apply(clipper_core::config::LANGUAGE_SYSTEM, false);
         titled(&i18n::tr("fatal.settings_folder", &[]), e)
     })?;
     // A theme not chosen yet (first launch) is chosen now, once.
@@ -150,7 +150,7 @@ fn setup(app: &AppHandle) -> Result<(), String> {
     let language = config
         .as_ref()
         .map_or(clipper_core::config::LANGUAGE_SYSTEM, |c| c.ui.language.as_str());
-    i18n::apply(language);
+    i18n::apply(language, config.as_ref().is_ok_and(|c| c.ui.anti_uwu));
     tracing::info!(
         "language {} (setting \"{language}\", Windows {:?})",
         i18n::language(),

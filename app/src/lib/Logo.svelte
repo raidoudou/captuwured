@@ -1,17 +1,22 @@
 <script lang="ts">
+  import { appName } from './i18n.svelte'
+
   // The logo of the app: 003 « Anneau tranché » (docs/design/logo/). It
   // follows the theme, in the three colours of its palette: --logo (left
   // half), --logo-arc (inner arc), --logo-acc (lifted half). The base
   // themes give the three the ink: Mono in light, Mono inversé in dark.
   //
   // variant « title » (logo-title, docs/design/logo/logo-title.svg): the
-  // mark followed by the name in --logo, « UwU » in --logo-acc. `size` is
+  // mark followed by the name in --logo, « UwU » in --logo-acc (« UuU »
+  // with « Anti-UwU »). `size` is
   // then the height of the mark; the name is sized from it.
   let {
     size = 16,
     label,
     variant = 'mark',
   }: { size?: number; label?: string; variant?: 'mark' | 'title' } = $props()
+
+  let name = $derived(appName())
 </script>
 
 {#snippet mark(aria: boolean)}
@@ -39,7 +44,7 @@
 {#if variant === 'title'}
   <!-- The name is real text: it is what reads the logo aloud. -->
   <span class="logo-title" style:font-size="{size * 0.56}px" data-part="logo-title">
-    {@render mark(false)}<span class="name" data-part="logo-name">Capt<span class="uwu">UwU</span>red</span>
+    {@render mark(false)}<span class="name" data-part="logo-name">{name[0]}<span class="uwu">{name[1]}</span>{name[2]}</span>
   </span>
 {:else}
   {@render mark(true)}

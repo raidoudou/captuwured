@@ -558,6 +558,7 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
                     ("tray.settings".into(), "Settings…".into()),
                 ]
                 .into(),
+                anti_uwu: false,
             }),
         ),
         (

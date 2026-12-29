@@ -675,12 +675,13 @@ fn page(connected: bool) -> String {
         ("youtube.page.not_connected", "youtube.page.see_app")
     };
     format!(
-        "<!doctype html><html lang=\"{}\"><meta charset=\"utf-8\"><title>Captuwured</title>\
+        "<!doctype html><html lang=\"{}\"><meta charset=\"utf-8\"><title>{}</title>\
          <style>:root{{color-scheme:light dark}}body{{font:16px/1.5 'Segoe UI Variable','Segoe UI',\
          sans-serif;display:grid;place-content:center;min-height:90vh;margin:0;padding:24px;\
          text-align:center}}h1{{font-size:22px;font-weight:600;margin:0 0 8px}}p{{margin:0}}</style>\
          <h1>{}</h1><p>{}</p></html>",
         escaped(&i18n::language()),
+        i18n::app_name(),
         escaped(&tr(title, &[])),
         escaped(&tr(text, &[])),
     )

@@ -77,7 +77,7 @@ const CONFIG_KEYS: &[(Option<&str>, &[&str])] = &[
             "youtube_visibility",
         ],
     ),
-    (Some("ui"), &["theme", "style", "language", "onboarded"]),
+    (Some("ui"), &["theme", "style", "language", "anti_uwu", "onboarded"]),
     (Some("sessions"), &["play_time", "notify", "look", "recap_sound"]),
     (Some("cleaning"), &["duplicates", "poor", "old_months", "large_mb"]),
     (Some("remote"), &["enabled"]),
@@ -474,7 +474,7 @@ mod tests {
              [share]\ndefault_destination = \"fireshare\"\ndiscord_limit_mib = 20\n\
              upload_limit_mbps = 5.0\npublic_ok = []\n\n\
              [ui]\ntheme = \"system-dark\"\nstyle = \"windows11\"\nlanguage = \"system\"\n\
-             onboarded = false\n\n\
+             anti_uwu = false\nonboarded = false\n\n\
              [sessions]\nplay_time = true\nnotify = true\n\
              look = \"film\"\nrecap_sound = true\n\n\
              [cleaning]\nduplicates = true\npoor = true\nold_months = 12\nlarge_mb = 500\n\n\

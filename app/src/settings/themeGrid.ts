@@ -49,7 +49,7 @@ export function families(css: string, addons: readonly ThemeChoice[]): Family[] 
     view ? { ...(blocks.get(view.base) ?? {}), ...view.tokens } : null
   return [
     builtin('system', t('settings.appearance.system')),
-    builtin('captuwured', 'Captuwured'),
+    builtin('captuwured', t('settings.appearance.captuwured')),
     ...addons.map((choice): Family => {
       const light = mode(choice.modes.light)
       const dark = mode(choice.modes.dark)

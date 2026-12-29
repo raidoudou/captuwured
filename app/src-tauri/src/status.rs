@@ -14,10 +14,7 @@ use clipper_core::hotkey::HOTKEY_ALONE;
 use clipper_core::settings::Codec;
 use serde::Serialize;
 
-use crate::i18n::tr;
-
-/// Title of the toasts that are not about a saved file.
-const APP_TITLE: &str = "Captuwured";
+use crate::i18n::{app_name, tr};
 
 /// End of the engine's warning `"<n> engine events dropped"` (its event
 /// queue was full).
@@ -176,7 +173,7 @@ impl Toast {
 
     /// A toast of the app itself, under its name.
     pub fn info(body: impl Into<String>) -> Toast {
-        Toast::new(APP_TITLE, body)
+        Toast::new(app_name(), body)
     }
 }
 
@@ -220,7 +217,7 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
         EngineEvent::Warning(message) if message.starts_with(HOTKEY_ALONE) => {
             let combo = &message[HOTKEY_ALONE.len()..];
             Some(Toast::new(
-                APP_TITLE,
+                app_name(),
                 tr("toast.hotkey_alone", &[("combo", &combo)]),
             ))
         }
@@ -235,7 +232,7 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
                 HOTKEYS_BACK => tr("toast.hotkeys_back", &[]),
                 _ => return None,
             };
-            Some(Toast::new(APP_TITLE, body))
+            Some(Toast::new(app_name(), body))
         }
         // A game's buffer starts: the player knows clips can be saved. The
         // desktop's does not ask for it (`<desktop> (monitor N)`).

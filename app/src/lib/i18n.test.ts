@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import en from '../../locales/en.json'
 import fr from '../../locales/fr.json'
-import { formatNumber, language, languageOptions, setLanguage, t, tn } from './i18n.svelte'
+import { appName, formatNumber, language, languageOptions, setLanguage, t, tn } from './i18n.svelte'
 import type { LanguageView } from './types'
 
 const strip = (catalog: Record<string, string>) =>
@@ -17,7 +17,7 @@ const LANGUAGES = [
 ]
 
 function view(code: string, catalog: Record<string, string>, system = 'en'): LanguageView {
-  return { code, system, languages: LANGUAGES, catalog: strip(catalog), fallback: strip(en) }
+  return { code, system, languages: LANGUAGES, catalog: strip(catalog), fallback: strip(en), anti_uwu: false }
 }
 
 afterEach(() => setLanguage(view('en', en)))
@@ -33,6 +33,12 @@ describe('i18n', () => {
     expect(language().code).toBe('fr')
     expect(t('settings.general.theme.title')).toBe('Thème')
     expect(t('tray.save_clip', { hotkey: 'Alt+F10' })).toBe('Enregistrer un clip (Alt+F10)')
+  })
+
+  it('writes the name of the app as « Anti-UwU » asks', () => {
+    expect(appName().join('')).toBe('CaptUwUred')
+    setLanguage({ ...view('en', en), anti_uwu: true })
+    expect(appName().join('')).toBe('CaptUuURed')
   })
 
   it('fills the parameters, once', () => {

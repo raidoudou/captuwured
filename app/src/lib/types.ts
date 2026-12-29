@@ -454,7 +454,8 @@ export interface Config {
   /// `style`: `windows11` (built in) or `addon:<id>`.
   /// `onboarded`: the welcome screens were seen or skipped (`false`: the
   /// window opens on them).
-  ui: { theme: Theme; style: Style; language: string; onboarded: boolean }
+  /// `anti_uwu`: the app calls itself CaptUuURed.
+  ui: { theme: Theme; style: Style; language: string; anti_uwu: boolean; onboarded: boolean }
   /// `play_time`: keep when games run; `notify`: announce the session
   /// after the game; `look`: how a session is told; `recap_sound`: whether
   /// its video has the sound of the clips.
@@ -486,6 +487,8 @@ export interface LanguageView {
   catalog: Record<string, string>
   /// The English texts, for the keys `catalog` lacks.
   fallback: Record<string, string>
+  /// « Anti-UwU »: the texts already have the other name (`appName`).
+  anti_uwu: boolean
 }
 
 /// `SettingsView` of `settings_get` / `settings_save` / `settings_reset`.

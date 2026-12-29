@@ -400,12 +400,13 @@ pub(crate) fn settings_save_impl(
     Ok((settings_view(state, autostart), relocation))
 }
 
-/// The language of the app follows `config` at once: when it changes, the
+/// The language of the app, and the name it gives itself (« Anti-UwU »),
+/// follow `config` at once: when one changes, the
 /// windows get the new catalog ([`LANGUAGE_CHANGED`]); the commands then
 /// rebuild the tray menu (`republish`), and the toasts shown from now on
 /// are in that language.
 fn follow_language(events: &dyn Events, config: &Config) {
-    if i18n::apply(&config.ui.language) {
+    if i18n::apply(&config.ui.language, config.ui.anti_uwu) {
         send(events, LANGUAGE_CHANGED, &i18n::view());
     }
 }
@@ -1266,6 +1267,26 @@ mod tests {
         settings_save_impl(&state, &host, &events, config, false, false).unwrap();
         assert_eq!(events.names(), [LANGUAGE_CHANGED, CONFIG_CHANGED]);
         assert_eq!(crate::i18n::language(), "en");
+    }
+
+    #[test]
+    fn anti_uwu_applies_at_once_and_is_announced() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_config(temp.path(), MINE);
+        let host = FakeHost::running();
+        let events = Recorder::default();
+        let mut config = Config::default();
+        config.ui.anti_uwu = true;
+        settings_save_impl(&state, &host, &events, config.clone(), false, false).unwrap();
+        assert_eq!(events.names(), [LANGUAGE_CHANGED, CONFIG_CHANGED]);
+        let view = &events.payloads(LANGUAGE_CHANGED)[0];
+        assert_eq!(view["anti_uwu"], true);
+        assert_eq!(view["catalog"]["toast.error_title"], "CaptUuURed: error");
+        assert_eq!(crate::i18n::app_name(), "CaptUuURed");
+
+        config.ui.anti_uwu = false;
+        settings_save_impl(&state, &host, &events, config, false, false).unwrap();
+        assert_eq!(crate::i18n::app_name(), "Captuwured");
     }
 
     #[test]

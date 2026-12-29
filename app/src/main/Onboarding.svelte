@@ -8,7 +8,7 @@
   import WindowControls from '../lib/WindowControls.svelte'
   import { engineStatus, onConfigChanged, onEngineStatus, pickFolder, settingsSave, type Unlisten } from '../lib/api'
   import { hotkeyKeys } from '../lib/format'
-  import { languageOptions, t } from '../lib/i18n.svelte'
+  import { appName, languageOptions, t } from '../lib/i18n.svelte'
   import { toForm, withLibraryDir, type SettingsForm } from '../lib/settingsForm'
   import themeCss from '../lib/theme.css?raw'
   import type { Config, EngineStatus, HotkeyConfig, SettingsView, Theme } from '../lib/types'
@@ -193,10 +193,7 @@
   // The levels of the strip of the buffer: fixed, so the strip loops.
   const LEVELS = [0.35, 0.6, 0.45, 0.8, 0.55, 0.3, 0.7, 0.9, 0.5, 0.4, 0.65, 0.85, 0.45, 0.6, 0.3, 0.75, 0.5, 0.95, 0.6, 0.4, 0.7, 0.55, 0.35, 0.8]
 
-  const NAME = [...'Capt'].map((c) => ({ c, uwu: false })).concat(
-    [...'UwU'].map((c) => ({ c, uwu: true })),
-    [...'red'].map((c) => ({ c, uwu: false })),
-  )
+  const NAME = $derived(appName().flatMap((part, i) => [...part].map((c) => ({ c, uwu: i === 1 }))))
 </script>
 
 <svelte:window onkeydown={keydown} />
@@ -236,7 +233,7 @@
             </svg>
             <span class="spark k1">✦</span><span class="spark k2">✦</span><span class="spark k3">✧</span>
           </div>
-          <h1 id="ob-title" tabindex="-1" use:focusTitle aria-label={t('onboarding.welcome.title', { name: 'CaptUwUred' })}>
+          <h1 id="ob-title" tabindex="-1" use:focusTitle aria-label={t('onboarding.welcome.title', { name: appName().join('') })}>
             <span class="hello" aria-hidden="true">{t('onboarding.welcome.hello')}</span>
             <span class="name" aria-hidden="true">
               {#each NAME as letter, i (i)}<span class="letter" class:uwu={letter.uwu} style:--i={i}>{letter.c}</span>{/each}

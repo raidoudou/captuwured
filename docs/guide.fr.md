@@ -66,6 +66,9 @@ dialogues et messages d'erreur. Au premier lancement, elle suit Windows (frança
 le français, anglais sinon) ; Réglages › Général › Langue la change (« Système », English, Français, puis les packs de
 langue), aussitôt, sans redémarrage.
 
+Réglages › Général › Mode anti-UwU : l'app s'appelle CaptUuURed partout où elle affiche son nom (fenêtres,
+notifications, zone de notification, récaps partagés). Le programme, ses dossiers et ses raccourcis gardent leur nom.
+
 Un **pack de langue** est un fichier `<code>.json` dans `%APPDATA%\Captuwured\languages\`, lu au démarrage. Son nom est
 une étiquette BCP 47 (`de.json`, `pt-BR.json`) ; il ajoute une langue, ou remplace des clés du français (`fr.json`).
 L'anglais est la source et ne se remplace pas (`en.json` est refusé ; un anglais régional est `en-GB.json`). Le format

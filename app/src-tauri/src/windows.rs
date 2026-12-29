@@ -40,7 +40,6 @@ pub(crate) struct WindowSpec {
     pub label: &'static str,
     /// Page of the front (`app/<page>`).
     pub page: &'static str,
-    pub title: &'static str,
     pub size: (f64, f64),
     pub min_size: (f64, f64),
     /// The title bar of Windows; without it, the page draws its own (logo,
@@ -53,7 +52,6 @@ pub(crate) struct WindowSpec {
 pub(crate) const MAIN: WindowSpec = WindowSpec {
     label: "main",
     page: "index.html",
-    title: "Captuwured",
     size: (1440.0, 900.0),
     min_size: (960.0, 600.0),
     decorations: false,
@@ -186,7 +184,7 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
     let (width, height) = fitted_size(&MAIN, primary_work_area(app));
     // Closing it destroys it: the default of Tauri, nothing keeps it hidden.
     let window = WebviewWindowBuilder::new(app, MAIN.label, WebviewUrl::App(MAIN.page.into()))
-        .title(MAIN.title)
+        .title(crate::i18n::app_name())
         .inner_size(width, height)
         .min_inner_size(MAIN.min_size.0, MAIN.min_size.1)
         .center()
@@ -195,6 +193,15 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     crate::icons::set_window_icon(&window);
     Ok(())
+}
+
+/// The window takes the name of the app again (« Anti-UwU » changed).
+pub fn retitle(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN.label)
+        && let Err(e) = window.set_title(crate::i18n::app_name())
+    {
+        tracing::warn!("window title not set: {e}");
+    }
 }
 
 /// Shows the window on `page`.
@@ -295,7 +302,6 @@ mod tests {
             WindowSpec {
                 label: "main",
                 page: "index.html",
-                title: "Captuwured",
                 size: (1440.0, 900.0),
                 min_size: (960.0, 600.0),
                 decorations: false,

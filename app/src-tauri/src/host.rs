@@ -493,11 +493,12 @@ impl EngineHost {
         sink.status(&status);
     }
 
-    /// Tells the icon and the windows the state and the hotkeys as they are
-    /// now, e.g. after the settings changed. Never waits for the engine;
+    /// Tells the icon and the windows the state, the hotkeys and the name of
+    /// the app as they are now, e.g. after the settings changed. Never waits for the engine;
     /// the caller must not hold the `config` lock of the [`AppState`].
     pub fn republish(&self, app: &AppHandle) {
         self.publish(&AppSink(app.clone()));
+        crate::windows::retitle(app);
     }
 
     /// The engine does not run because of `message` (invalid settings…):

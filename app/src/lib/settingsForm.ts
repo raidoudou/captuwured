@@ -106,6 +106,8 @@ export interface SettingsForm {
   style: Style
   /// `system` or a language code (`en`, `fr`, a pack's).
   language: string
+  /// `[ui] anti_uwu`: the app calls itself CaptUuURed.
+  antiUwu: boolean
   /// `null`: the default folder.
   library_dir: string | null
   autostart: boolean
@@ -148,6 +150,7 @@ export function toForm(config: Config, autostart = false): SettingsForm {
     theme: config.ui.theme,
     style: config.ui.style,
     language: config.ui.language,
+    antiUwu: config.ui.anti_uwu,
     library_dir: config.library_dir,
     autostart,
     moveFiles: false,
@@ -210,7 +213,7 @@ export function fromForm(form: SettingsForm, base: Config): Config {
     sessions: { ...base.sessions, play_time: form.playTime, notify: form.sessionNotify },
     cleaning: { ...form.cleaning },
     remote: { ...base.remote, enabled: form.remote },
-    ui: { ...base.ui, theme: form.theme, style: form.style, language: form.language },
+    ui: { ...base.ui, theme: form.theme, style: form.style, language: form.language, anti_uwu: form.antiUwu },
     addons: { ...base.addons, check_updates: form.checkUpdates },
   }
 }

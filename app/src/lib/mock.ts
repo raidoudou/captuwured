@@ -450,8 +450,13 @@ function emit(event: string, payload: unknown): void {
 /// The catalogs built in the app (no packs here).
 const CATALOGS: Record<string, Record<string, string>> = { en: enCatalog, fr: frCatalog }
 
-const withoutMeta = (catalog: Record<string, string>) =>
-  Object.fromEntries(Object.entries(catalog).filter(([key]) => !key.startsWith('_')))
+/// The texts of `catalog`, with the name of the app « Anti-UwU » asks for.
+const textsOf = (catalog: Record<string, string>, antiUwu: boolean) =>
+  Object.fromEntries(
+    Object.entries(catalog)
+      .filter(([key]) => !key.startsWith('_'))
+      .map(([key, text]) => [key, antiUwu ? text.replaceAll('Captuwured', 'CaptUuURed') : text]),
+  )
 
 /// What `language_get` answers: `system` is the language of the browser
 /// when the app has it, as the app follows Windows.
@@ -460,23 +465,26 @@ function languageView(): LanguageView {
   const system = browser in CATALOGS ? browser : 'en'
   const setting = settings.config?.ui.language ?? 'system'
   const code = setting === 'system' ? system : setting in CATALOGS ? setting : 'en'
+  const antiUwu = settings.config?.ui.anti_uwu ?? false
   return {
     code,
     system,
     languages: Object.entries(CATALOGS).map(([code, catalog]) => ({ code, name: catalog._language })),
-    catalog: withoutMeta(CATALOGS[code]),
-    fallback: withoutMeta(enCatalog),
+    catalog: textsOf(CATALOGS[code], antiUwu),
+    fallback: textsOf(enCatalog, antiUwu),
+    anti_uwu: antiUwu,
   }
 }
 
-/// The language the windows were last given.
+/// The language (and the name of the app) the windows were last given.
 let shownLanguage: string | null = null
+const spoken = (view: LanguageView) => `${view.code} ${view.anti_uwu}`
 
 /// As the app: `language-changed` when the settings change the language.
 function followLanguage(): void {
   const view = languageView()
-  if (view.code === shownLanguage) return
-  shownLanguage = view.code
+  if (spoken(view) === shownLanguage) return
+  shownLanguage = spoken(view)
   emit('language-changed', view)
 }
 
@@ -1049,7 +1057,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   settings_get: () => settings,
   language_get: (): LanguageView => {
     const view = languageView()
-    shownLanguage = view.code
+    shownLanguage = spoken(view)
     return view
   },
   settings_save: async (args): Promise<SettingsView> => {

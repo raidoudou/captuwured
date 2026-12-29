@@ -76,6 +76,11 @@ const BUILTIN: [(&str, &str); 2] = [
 /// `Intl.PluralRules`).
 const PLURAL_CATEGORIES: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
 
+/// The name of the app as the catalogs write it, and with « Anti-UwU »
+/// (`[ui] anti_uwu`).
+const NAME: &str = "Captuwured";
+const ANTI_UWU_NAME: &str = "CaptUuURed";
+
 /// Named parameters of a text: `&[("hotkey", &"Alt+F10"), ("count", &3)]`.
 pub type Params<'a> = [(&'a str, &'a dyn Display)];
 
@@ -102,6 +107,9 @@ pub struct LanguageView {
     pub catalog: BTreeMap<String, String>,
     /// The English texts, for the keys `catalog` lacks.
     pub fallback: BTreeMap<String, String>,
+    /// « Anti-UwU »: the texts already have the other name, the front
+    /// draws it in the logo.
+    pub anti_uwu: bool,
 }
 
 /// One language: its texts by key.
@@ -125,6 +133,7 @@ pub struct Catalogs {
 #[derive(Debug, Clone)]
 pub struct Translator {
     code: String,
+    anti_uwu: bool,
     own: Arc<HashMap<String, String>>,
     english: Arc<HashMap<String, String>>,
 }
@@ -438,6 +447,7 @@ impl Catalogs {
         let language = self.find(code).map_or(english, |i| &self.languages[i]);
         Translator {
             code: language.code.clone(),
+            anti_uwu: false,
             own: Arc::new(language.entries.clone()),
             english: Arc::new(english.entries.clone()),
         }
@@ -559,6 +569,22 @@ impl Translator {
         &self.code
     }
 
+    /// These texts with the name of « Anti-UwU » when it is on. In the
+    /// texts, not in what fills them: a path keeps its folder.
+    fn named(mut self, anti_uwu: bool) -> Self {
+        if anti_uwu {
+            for texts in [&mut self.own, &mut self.english] {
+                for text in Arc::make_mut(texts).values_mut() {
+                    if text.contains(NAME) {
+                        *text = text.replace(NAME, ANTI_UWU_NAME);
+                    }
+                }
+            }
+        }
+        self.anti_uwu = anti_uwu;
+        self
+    }
+
     /// The text of `key` with `params` in it; English when this language
     /// lacks it, and the key itself when English does too (logged).
     pub fn text(&self, key: &str, params: &Params) -> String {
@@ -639,6 +665,7 @@ impl Translator {
             languages: catalogs.choices(),
             catalog: sorted(&self.own),
             fallback: sorted(&self.english),
+            anti_uwu: self.anti_uwu,
         }
     }
 }
@@ -687,12 +714,12 @@ pub fn init(packs_dir: &Path, addon_packs: &[(String, PathBuf)]) {
 /// caller sends [`LANGUAGE_CHANGED`] with [`view`].
 pub fn reload(packs_dir: &Path, addon_packs: &[(String, PathBuf)]) {
     let catalogs = Arc::new(Catalogs::load(packs_dir, addon_packs));
-    let code = current().code.clone();
+    let Translator { code, anti_uwu, .. } = (*current()).clone();
     let kept = catalogs.find(&code).map_or_else(
         || ENGLISH.to_owned(),
         |i| catalogs.languages[i].code.clone(),
     );
-    let translator = Arc::new(catalogs.translator(&kept));
+    let translator = Arc::new(catalogs.translator(&kept).named(anti_uwu));
     set_catalogs(catalogs);
     replace_current(translator);
     tracing::info!("languages read again; language: {kept}");
@@ -758,12 +785,18 @@ fn current() -> Arc<Translator> {
     })
 }
 
-/// Puts `translator` in use unless its language already is: whether it
-/// changed. The check and the change are one step.
+/// Whether `translator` speaks as the one in use (`None`: English).
+fn same_as(current: Option<&Arc<Translator>>, translator: &Translator) -> bool {
+    current.map_or((ENGLISH, false), |c| (c.code.as_str(), c.anti_uwu))
+        == (translator.code.as_str(), translator.anti_uwu)
+}
+
+/// Puts `translator` in use unless its language (and name of the app)
+/// already is: whether it changed. The check and the change are one step.
 #[cfg(test)]
 fn swap(translator: Arc<Translator>) -> bool {
     TEST_CURRENT.with_borrow_mut(|current| {
-        let same = current.as_ref().map_or(ENGLISH, |c| c.code.as_str()) == translator.code;
+        let same = same_as(current.as_ref(), &translator);
         if !same {
             *current = Some(translator);
         }
@@ -771,13 +804,13 @@ fn swap(translator: Arc<Translator>) -> bool {
     })
 }
 
-/// Puts `translator` in use unless its language already is: whether it
-/// changed. The check and the change are one step, under the write lock:
+/// Puts `translator` in use unless its language (and name of the app)
+/// already is: whether it changed. The check and the change are one step, under the write lock:
 /// two callers at once never both report a change, nor lose one.
 #[cfg(not(test))]
 fn swap(translator: Arc<Translator>) -> bool {
     let mut current = CURRENT.write().unwrap_or_else(|e| e.into_inner());
-    let same = current.as_ref().map_or(ENGLISH, |c| c.code.as_str()) == translator.code;
+    let same = same_as(current.as_ref(), &translator);
     if !same {
         *current = Some(translator);
     }
@@ -851,6 +884,11 @@ pub fn long_date(taken_at: &str) -> String {
     }
 }
 
+/// The name of the app, as it calls itself now.
+pub fn app_name() -> &'static str {
+    if current().anti_uwu { ANTI_UWU_NAME } else { NAME }
+}
+
 /// The code of the language in use.
 pub fn language() -> String {
     current().code.clone()
@@ -861,13 +899,19 @@ pub fn language() -> String {
 /// of two callers switching to the same language only one is told it
 /// changed. Callers that send [`LANGUAGE_CHANGED`] after it (the settings
 /// commands) hold `AppState::saving`, so the events go out in the order of
-/// the changes.
+/// the changes. The name of the app stays.
+#[cfg(test)]
 pub fn set_language(code: &str) -> bool {
-    let translator = Arc::new(catalogs().translator(code));
+    speak(code, current().anti_uwu)
+}
+
+/// Puts the language `code` in use, with the name `anti_uwu` asks for.
+fn speak(code: &str, anti_uwu: bool) -> bool {
+    let translator = Arc::new(catalogs().translator(code).named(anti_uwu));
     let code = translator.code.clone();
     let changed = swap(translator);
     if changed {
-        tracing::info!("language: {code}");
+        tracing::info!("language: {code}, anti-uwu: {anti_uwu}");
     }
     changed
 }
@@ -878,11 +922,11 @@ pub fn resolve(setting: &str) -> String {
     catalogs().resolve(setting, system_language().as_deref())
 }
 
-/// Sets the language in use from the `language` setting. Whether it
-/// changed: then the app sends [`LANGUAGE_CHANGED`] and rebuilds the tray
+/// Sets the language in use from the `language` setting, and the name of
+/// the app from `anti_uwu`. Whether either changed: then the app sends [`LANGUAGE_CHANGED`] and rebuilds the tray
 /// menu.
-pub fn apply(setting: &str) -> bool {
-    set_language(&resolve(setting))
+pub fn apply(setting: &str, anti_uwu: bool) -> bool {
+    speak(&resolve(setting), anti_uwu)
 }
 
 /// What the front needs to translate, in the language in use.
@@ -1443,9 +1487,36 @@ mod tests {
         assert!(set_language("xx"));
         assert_eq!(language(), "en");
         // `system` is English in the tests (Windows taken as en-US).
-        assert!(apply("fr"));
-        assert!(apply(LANGUAGE_SYSTEM));
+        assert!(apply("fr", false));
+        assert!(apply(LANGUAGE_SYSTEM, false));
         assert_eq!(language(), "en");
+    }
+
+    #[test]
+    fn anti_uwu_renames_the_app_in_the_texts_only() {
+        assert_eq!(app_name(), "Captuwured");
+        assert!(!view().anti_uwu);
+        assert!(apply("fr", true));
+        assert!(!apply("fr", true), "already so");
+        assert_eq!(app_name(), "CaptUuURed");
+        assert_eq!(tr("toast.error_title", &[]), "CaptUuURed : erreur");
+        // What fills a text is left alone: a folder keeps its name.
+        let folder = r"C:\Captuwured";
+        assert_eq!(
+            tr("tray.tooltip.stopped_because", &[("error", &folder)]),
+            r"CaptUuURed — moteur arrêté : C:\Captuwured"
+        );
+        let shown = view();
+        assert!(shown.anti_uwu);
+        for texts in [&shown.catalog, &shown.fallback] {
+            assert!(texts.values().all(|text| !text.contains("Captuwured")));
+        }
+        // It stays with another language, or with the languages read again.
+        assert!(set_language("en"));
+        reload(Path::new("no such folder"), &[]);
+        assert_eq!(tr("toast.error_title", &[]), "CaptUuURed: error");
+        assert!(apply("en", false));
+        assert_eq!(tr("toast.error_title", &[]), "Captuwured: error");
     }
 
     #[test]

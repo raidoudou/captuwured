@@ -46,12 +46,14 @@ let current = $state.raw<{
   languages: LanguageChoice[]
   catalog: Record<string, string>
   fallback: Record<string, string>
+  antiUwu: boolean
 }>({
   code: 'en',
   system: 'en',
   languages: [{ code: 'en', name: (en as Record<string, string>)._language }],
   catalog: english,
   fallback: english,
+  antiUwu: false,
 })
 
 /// Formatters by language; `Intl` objects are costly to build.
@@ -128,6 +130,12 @@ export function language(): { code: string; system: string; languages: LanguageC
   return { code: current.code, system: current.system, languages: current.languages }
 }
 
+/// The name of the app as its logo writes it, in three parts: the middle
+/// one has the accent. « Anti-UwU » changes it. Reactive.
+export function appName(): [start: string, face: string, end: string] {
+  return current.antiUwu ? ['Capt', 'UuU', 'Red'] : ['Capt', 'UwU', 'red']
+}
+
 /// The choices of the Language setting: « System (<its language>) », then
 /// each language by its own name; `saved`, the value of `config.toml`, is
 /// added as it is when no catalog has it, whatever the case (a pack
@@ -151,6 +159,7 @@ export function setLanguage(view: LanguageView): void {
     languages: view.languages,
     catalog: view.catalog,
     fallback: view.fallback,
+    antiUwu: view.anti_uwu,
   }
   if (typeof document !== 'undefined') document.documentElement.lang = view.code
 }

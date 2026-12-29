@@ -20,6 +20,7 @@ export function speak(code: keyof typeof CATALOGS): void {
     ],
     catalog: strip(CATALOGS[code]),
     fallback: strip(en),
+    anti_uwu: false,
   })
 }
 

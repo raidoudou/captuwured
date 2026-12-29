@@ -12,7 +12,7 @@
   import Row from './Row.svelte'
   import Toggle from './Toggle.svelte'
 
-  // General: language, library folder (and whether its files follow),
+  // General: language, « Anti-UwU », library folder (and whether its files follow),
   // start with Windows, sound, clipboard, the other devices, the play time (kept or not, erased
   // at once) and the session shown after a game, the updates of the app (check
   // now, install), the update check at start (app and add-ons) and the
@@ -113,6 +113,14 @@
   description={t('settings.general.language.description')}
 >
   <Select id="language" class="choice" bind:value={form.language} options={languages} describedby="language-d language-e" />
+</Row>
+
+<Row
+  id="anti-uwu" icon="rename"
+  title={t('settings.general.anti_uwu.title')}
+  description={t('settings.general.anti_uwu.description')}
+>
+  <Toggle id="anti-uwu" bind:checked={form.antiUwu} />
 </Row>
 
 <Row

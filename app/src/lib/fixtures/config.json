@@ -63,6 +63,7 @@
     "youtube_visibility": null
   },
   "ui": {
+    "anti_uwu": false,
     "language": "system",
     "onboarded": false,
     "style": "windows11",

@@ -1,4 +1,5 @@
 {
+  "anti_uwu": false,
   "catalog": {
     "common.clip_count.one": "{count} clip",
     "tray.quit": "Quitter"

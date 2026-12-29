@@ -223,6 +223,8 @@ pub struct UiConfig {
     /// else English) or a language code (`en`, `fr`, a pack's). A code the
     /// app has no catalog for shows English: never an error.
     pub language: String,
+    /// The app is called CaptUuURed wherever it shows its name.
+    pub anti_uwu: bool,
     /// The welcome screens were seen (or skipped). The model says `false`:
     /// a new install shows them; a file without the key (written by 0.1.x)
     /// is that of someone who knows the app already.
@@ -244,6 +246,7 @@ impl Default for UiConfig {
             theme: Theme::default(),
             style: Style::default(),
             language: LANGUAGE_SYSTEM.into(),
+            anti_uwu: false,
             onboarded: false,
         }
     }
@@ -1206,6 +1209,19 @@ mod tests {
         let installed = |id: &str| (id == "style-retro95").then_some(1);
         let (kept, dropped) = settle_addon_style(&paths, config.clone(), &installed, 1).unwrap();
         assert_eq!((kept, dropped), (config, None));
+    }
+
+    #[test]
+    fn anti_uwu_is_off_until_asked_for() {
+        let (_temp, paths) = temp_paths();
+        assert!(!load_config(&paths).unwrap().ui.anti_uwu);
+        // A file of an earlier version.
+        write_config(&paths, "[ui]\nlanguage = \"fr\"\n");
+        let mut config = load_config(&paths).unwrap();
+        assert!(!config.ui.anti_uwu);
+        config.ui.anti_uwu = true;
+        edit::save_config(&paths, &config).unwrap();
+        assert_eq!(load_config(&paths).unwrap(), config);
     }
 
     #[test]

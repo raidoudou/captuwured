@@ -3,7 +3,7 @@
 // preview, the image, the video and the GIF are the same drawing.
 
 import { gameLabel } from '../../games/tiles'
-import { tn, t } from '../../lib/i18n.svelte'
+import { appName, tn, t } from '../../lib/i18n.svelte'
 import type { MediaItem, Rect } from '../../lib/types'
 import { weight, type Told } from '../period'
 import type { Context, Loaded, PictureTheme } from '../picture'
@@ -232,6 +232,6 @@ export function legend(g: Context, scene: Scene, x: number, y: number, size: num
 
 export function signature(g: Context, scene: Scene, y: number): void {
   g.globalAlpha = 0.85
-  write(g, scene, 'CaptUwUred', 952, y, { size: 14, colour: scene.theme.muted, weight: 600, align: 'right' })
+  write(g, scene, appName().join(''), 952, y, { size: 14, colour: scene.theme.muted, weight: 600, align: 'right' })
   g.globalAlpha = 1
 }

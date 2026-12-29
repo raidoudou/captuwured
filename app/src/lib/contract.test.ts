@@ -370,7 +370,7 @@ describe('fixtures of the core', () => {
 
   it('the language and its catalog (language_get, language-changed)', () => {
     const view = fixtures.languageView
-    expectKeys<LanguageView>(view, { code: true, system: true, languages: true, catalog: true, fallback: true })
+    expectKeys<LanguageView>(view, { code: true, system: true, languages: true, catalog: true, fallback: true, anti_uwu: true })
     for (const choice of view.languages) expectKeys<LanguageChoice>(choice, { code: true, name: true })
     expect(view.languages.map((l) => l.code)).toEqual(['en', 'fr'])
     for (const texts of [view.catalog, view.fallback]) {
