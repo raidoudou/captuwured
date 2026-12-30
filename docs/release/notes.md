@@ -16,6 +16,8 @@ English · [Français](#français)
   beside it.
 - **A diagnostic to copy.** Settings › General › Diagnostic copies the version, your graphics cards and the encoders tried,
   ready to paste in a problem report. Nothing is sent.
+- **An Anti-UwU mode.** Settings › General › Anti-UwU mode makes the app call itself CaptuuuRed. Off by default.
+
 ## Install or update
 
 From 0.1.2 or later, the app offers this version by itself: click "Install and restart". From 0.1.0 or 0.1.1, or for a first
@@ -65,6 +67,8 @@ Captuwured is under GPL-3.0-or-later. This version comes with the same reduced L
   l'ancien est gardé à côté.
 - **Un diagnostic à copier.** Réglages › Général › Diagnostic copie la version, tes cartes graphiques et les encodeurs
   essayés, prêts à coller dans un signalement de problème. Rien n'est envoyé.
+- **Un mode anti-UwU.** Réglages › Général › Mode anti-UwU : l'app s'appelle CaptuuuRed. Désactivé par défaut.
+
 ### Installer ou mettre à jour
 
 Depuis la 0.1.2 ou une version plus récente, l'app te propose cette version toute seule : clique sur « Installer et redémarrer ». Depuis la 0.1.0 ou
