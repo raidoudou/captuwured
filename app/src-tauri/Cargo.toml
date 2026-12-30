@@ -40,6 +40,10 @@ tracing-appender = "0.2"
 tracing-subscriber.workspace = true
 # The message box of an app that cannot start.
 windows.workspace = true
+# The permission the page needs to choose an audio output, with the `windows`
+# of wry (both already dependencies of the tree).
+webview2-com = "0.39"
+webview2-core = { package = "windows-core", version = "0.62" }
 
 [dev-dependencies]
 clipper-addons = { path = "../../crates/clipper-addons", features = ["sign"] }

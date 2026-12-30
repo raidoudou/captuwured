@@ -16,6 +16,7 @@ import addonFilePreviewFixture from './fixtures/addon_file_preview.json'
 import addonsInstalledFixture from './fixtures/addons_installed.json'
 import addonsStoreFixture from './fixtures/addons_store.json'
 import addonsThemesFixture from './fixtures/addons_themes.json'
+import audioDevicesFixture from './fixtures/audio_devices.json'
 import appUpdateJson from './fixtures/app_update.json'
 import editorViewFixture from './fixtures/editor_view.json'
 import engineStatusFixture from './fixtures/engine_status.json'
@@ -32,6 +33,7 @@ import youtubeStatusFixture from './fixtures/youtube_status.json'
 import type {
   AppUpdate,
   AssignResult,
+  AudioDevicesView,
   Config,
   FileInstallPreview,
   InstalledAddon,
@@ -1165,6 +1167,11 @@ const commands: Record<string, (args: Args) => unknown> = {
       await sleep(120)
     }
   },
+  audio_devices: (): AudioDevicesView => ({
+    inputs: [...audioDevicesFixture.inputs, { id: '{webcam}', name: 'Microphone (HD Webcam)' }],
+    outputs: [...audioDevicesFixture.outputs, { id: '{screen}', name: 'Speakers (Monitor)' }],
+  }),
+  audio_output_allow: () => {},
   running_programs: (): RunningProgram[] => {
     const programs = [
       { exe: 'StarCitizen.exe', title: 'Star Citizen' },

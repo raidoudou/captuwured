@@ -431,7 +431,9 @@ fn daemon(config_dir: &ConfigDirArg) -> Result<ExitCode, String> {
     let print = |event: &EngineEvent| {
         let line = format!("{} {}", clock(), describe(event));
         match event {
-            EngineEvent::Warning(_) | EngineEvent::Error(_) => eprintln!("{line}"),
+            EngineEvent::Warning(_)
+            | EngineEvent::MicrophoneMissing { .. }
+            | EngineEvent::Error(_) => eprintln!("{line}"),
             _ => println!("{line}"),
         }
     };
@@ -522,6 +524,17 @@ fn describe(event: &EngineEvent) -> String {
                 elapsed.as_millis(),
                 info.bytes as f64 / 1_000_000.0
             )
+        }
+        EngineEvent::MicrophoneMissing { name, instead } => match instead {
+            Some(instead) => {
+                format!("Warning: the microphone {name} is not plugged in, recording {instead}")
+            }
+            None => {
+                format!("Warning: the microphone {name} is not plugged in, and there is no other")
+            }
+        },
+        EngineEvent::MicrophoneBack { name } => {
+            format!("Microphone plugged in again: {name}")
         }
         EngineEvent::Warning(message) => format!("Warning: {message}"),
         EngineEvent::Error(message) => format!("Error: {message}"),

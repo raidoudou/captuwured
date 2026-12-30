@@ -19,6 +19,7 @@ import type {
   AppNavigate,
   AppUpdate,
   AssignResult,
+  AudioDevicesView,
   FileInstallPreview,
   InstalledAddon,
   InstalledView,
@@ -391,6 +392,10 @@ export const appUpdateInstall = () => call<void>('app_update_install')
 /// The programs that have a window, the detected game first (« Jeux en
 /// cours » of the exclusions).
 export const runningPrograms = () => call<RunningProgram[]>('running_programs')
+/// The audio devices plugged in now.
+export const audioDevices = () => call<AudioDevicesView>('audio_devices')
+/// Lets the page see the audio outputs (`enumerateDevices`), to play on one.
+export const audioOutputAllow = () => call<void>('audio_output_allow')
 /// Shows the window on `page` (every page asks through the core: the`n/// window follows `onAppNavigate`, whoever asked).
 export const openPage = (page: Page) => call<void>('open_window', { page })
 /// For the window when it mounts: the page asked before it listened, once.

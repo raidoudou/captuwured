@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use clipper_core::audio::devices::{AudioFlow, default_device};
 use clipper_core::config::{Config, ConfigPaths, load_config};
 use clipper_core::engine::{
     CLIP_SAVING, EVENT_QUEUE, Engine, EngineAction, EngineEvent, HOTKEYS_BACK, NO_BUFFER,
@@ -397,6 +398,44 @@ fn a_hotkey_swap_is_applied() {
     for event in events.try_iter() {
         assert!(!matches!(event, EngineEvent::Error(_)), "{event:?}");
     }
+}
+
+#[test]
+#[ignore = "needs a GPU + desktop + microphone"]
+fn a_microphone_chosen_but_not_plugged_in_is_told_and_replaced() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut config, paths, _library) = test_config(temp.path());
+    config.profile.fps = Some(30);
+    config.audio.input = Some("{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}".into());
+    config.audio.input_name = Some("Unplugged".into());
+    let (mut engine, events) = Engine::start(config.clone(), paths).unwrap();
+    engine.request(EngineAction::ToggleBuffer);
+    let started = wait_for(&events, Duration::from_secs(5), "BufferStarted", |e| {
+        matches!(e, EngineEvent::BufferStarted { .. })
+    });
+    let EngineEvent::BufferStarted { audio_tracks, .. } = started else {
+        unreachable!()
+    };
+    assert!(audio_tracks.contains(&"Mic".into()), "{audio_tracks:?}");
+    let missing = wait_for(&events, Duration::from_secs(6), "MicrophoneMissing", |e| {
+        matches!(e, EngineEvent::MicrophoneMissing { .. })
+    });
+    let default = default_device(AudioFlow::Input).expect("a microphone");
+    assert_eq!(
+        missing,
+        EngineEvent::MicrophoneMissing {
+            name: "Unplugged".into(),
+            instead: Some(default.name),
+        }
+    );
+
+    // Another microphone waits for the next start of the buffer.
+    config.audio.input = None;
+    engine.apply_config(config).unwrap();
+    wait_for(&events, Duration::from_secs(3), "SETTINGS_PENDING", |e| {
+        *e == EngineEvent::Warning(SETTINGS_PENDING.into())
+    });
+    engine.stop();
 }
 
 #[test]

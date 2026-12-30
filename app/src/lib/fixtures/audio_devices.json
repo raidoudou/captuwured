@@ -1,0 +1,14 @@
+{
+  "inputs": [
+    {
+      "id": "{0.0.1.00000000}.{6a1f3b52-0c7e-4d0e-9d55-1f0f8a5b7c21}",
+      "name": "Microphone (Yeti GX)"
+    }
+  ],
+  "outputs": [
+    {
+      "id": "{0.0.0.00000000}.{c2d9e6a4-7b13-4f58-8a60-93b1d47e5f02}",
+      "name": "Headphones (A50)"
+    }
+  ]
+}

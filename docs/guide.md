@@ -349,7 +349,7 @@ moves the next ones up):
 | 1 | Mix | `mix` | everything you hear (the system except Captuwured) + the mic; the only track played by default |
 | 2 | Game | `game` | the game process and its children |
 | 3 | Voice | `voice` | Discord (`Discord.exe`, `DiscordPTB.exe` or `DiscordCanary.exe`, started before recording) |
-| 4 | Mic | `mic` | the default Windows microphone (reopened on the new default mic if it changes) |
+| 4 | Mic | `mic` | the microphone chosen in the app (see "Audio input and output"), otherwise the default Windows one (reopened on the new default mic if it changes) |
 | 5 | Game + Voice + Mic | `gvm` | game, voice and mic mixed, without the other PC sounds (music, notifications) |
 
 The track titles written in the file are the English ones above; clips recorded by earlier versions, with French
@@ -497,6 +497,24 @@ Profile keys: `auto_buffer`, `buffer_seconds`, `resolution`, `fps`, `bitrate_mbp
 `hotsampling = true|false` and `hotsampling_factor` are still read without error, but ignored (one enlarged screenshot
 key per factor replaces them) and removed the next time the profile is saved. `resolution = "900p"` sits between 720p and 1080p: the
 image is reduced to 900 pixels high, aspect ratio kept, and never enlarged (a smaller source stays as it is).
+
+### Audio input and output
+
+Settings › Recording, at the bottom. Both start on "Windows default".
+
+- **Audio input**: the microphone recorded, in the Mic, Mix and Game + Voice + Mic tracks. Another choice applies the
+  next time the buffer starts, like the other recording settings.
+- **Audio output**: where the app plays the sound of your clips (the editor, "Hear the sound" of a session). It applies
+  at once. It does not change the recordings: they have the sound of the PC whatever output it goes to.
+
+A chosen device that is not connected does not stop anything: the Windows default one is used, and the app says so (a
+notification for the microphone while the buffer runs, a notice in the editor for the output). It goes back to the
+chosen device within a few seconds of its return.
+
+The section `[audio]` of `config.toml` keeps them by the identifier Windows gives each device (`input`, `output`), with
+their names (`input_name`, `output_name`), only used to show a device that is not connected. A key left out: the
+Windows default. The recordings of `clipper-cli` without a subcommand always use the default microphone; `daemon` reads
+`[audio]`.
 
 ### Sessions
 

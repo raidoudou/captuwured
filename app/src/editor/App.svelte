@@ -168,6 +168,8 @@
   let saveError = $state<string | null>(null)
   let actionError = $state<string | null>(null)
   let refused = $state<string | null>(null)
+  /// The output of the settings, while it is not there.
+  let outputMissing = $state<string | null>(null)
   let saving: Promise<void> = Promise.resolve()
   /// The series of steps going on, and its save to come.
   let lastStep: { key: string; at: number } | null = null
@@ -284,6 +286,14 @@
       list.push({ key: 'action', tone: 'danger', text: actionError, dismiss: () => (actionError = null) })
     }
     if (refused) list.push({ key: 'refused', tone: 'info', text: refused, dismiss: () => (refused = null) })
+    if (outputMissing && view) {
+      list.push({
+        key: 'output',
+        tone: 'info',
+        text: t('editor.sound.output_missing', { name: outputMissing }),
+        dismiss: () => (outputMissing = null),
+      })
+    }
     return list
   })
 
@@ -829,11 +839,13 @@
       shot = null
       shotName = null
       player?.destroy()
+      outputMissing = null
       player = new Player(
         loaded.tracks.flatMap((t) => (t.track === 'gvm' ? [] : [{ track: t.track, url: t.url }])),
       )
       player.onTime = (ms) => (position = ms)
       player.onPlaying = (p) => (playing = p)
+      player.onOutputMissing = (name) => (outputMissing = name)
       view = loaded
       presets = loaded.presets
       edit = loaded.state

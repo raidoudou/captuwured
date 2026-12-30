@@ -63,6 +63,10 @@ const CONFIG_KEYS: &[(Option<&str>, &[&str])] = &[
     ),
     (Some("screenshots"), &["clipboard"]),
     (Some("detection"), &["exclude"]),
+    (
+        Some("audio"),
+        &["input", "input_name", "output", "output_name"],
+    ),
     (Some("profile"), PROFILE_KEYS),
     (
         Some("share"),

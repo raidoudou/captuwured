@@ -73,6 +73,29 @@ describe('toForm / fromForm', () => {
     expect(fromForm(form, config).addons).toEqual({ check_updates: false, last_check: '2026-12-17' })
   })
 
+  it('carry the audio devices, those of Windows by default', () => {
+    const config = defaults()
+    const form = toForm(config)
+    expect(form.audioInput).toBeNull()
+    expect(form.audioOutput).toBeNull()
+    form.audioInput = { id: '{yeti}', name: 'Yeti' }
+    form.audioOutput = { id: '{a50}', name: 'A50' }
+    const chosen = fromForm(form, config)
+    expect(chosen.audio).toEqual({ input: '{yeti}', input_name: 'Yeti', output: '{a50}', output_name: 'A50' })
+    expect(toForm(chosen)).toEqual(form)
+    // Back to the one of Windows: the name goes too.
+    form.audioInput = null
+    expect(fromForm(form, chosen).audio).toEqual({ input: null, input_name: null, output: '{a50}', output_name: 'A50' })
+  })
+
+  it('leave alone a device written by hand without its name', () => {
+    const config = defaults()
+    config.audio.input = '{yeti}'
+    const form = toForm(config)
+    expect(form.audioInput).toEqual({ id: '{yeti}', name: '{yeti}' })
+    expect(fromForm(form, config)).toEqual(config)
+  })
+
   it('carry the style, Windows 11 by default', () => {
     const config = defaults()
     expect(toForm(config).style).toBe('windows11')

@@ -339,7 +339,7 @@ absente fait remonter les suivantes) :
 | 1 | Mix | `mix` | tout ce que vous entendez (le système sauf Captuwured) + le micro ; seule piste lue par défaut |
 | 2 | Jeu | `game` | le processus du jeu et ses enfants |
 | 3 | Voix | `voice` | Discord (`Discord.exe`, `DiscordPTB.exe` ou `DiscordCanary.exe`, lancé avant l'enregistrement) |
-| 4 | Micro | `mic` | le micro par défaut de Windows (rouvert sur le nouveau micro par défaut s'il change) |
+| 4 | Micro | `mic` | le micro choisi dans l'app (voir « Entrée et sortie audio »), sinon celui par défaut de Windows (rouvert sur le nouveau micro par défaut s'il change) |
 | 5 | Jeu + Voix + Micro | `gvm` | jeu, voix et micro mélangés, sans les autres sons du PC (musique, notifications) |
 
 Les titres de piste écrits dans le fichier sont en anglais (Mix, Game, Voice, Mic, Game + Voice + Mic) ; les clips des
@@ -492,6 +492,24 @@ Les anciennes clés `hotsampling = true|false` et `hotsampling_factor` sont enco
 touche de capture agrandie par facteur les remplace) et retirées à la prochaine sauvegarde du profil. `resolution = "900p"` se place entre 720p et
 1080p : l'image est réduite à 900 pixels de haut, format d'image gardé, et jamais agrandie (une source plus petite reste
 telle quelle).
+
+### Entrée et sortie audio
+
+Réglages › Enregistrement, en bas. Les deux sont au départ sur « Par défaut de Windows ».
+
+- **Entrée audio** : le micro enregistré, dans les pistes Micro, Mix et Jeu + Voix + Micro. Un autre choix s'applique au
+  prochain démarrage du buffer, comme les autres réglages d'enregistrement.
+- **Sortie audio** : où l'app joue le son de vos clips (l'éditeur, « Écouter le son » d'une session). Elle s'applique
+  tout de suite. Elle ne change pas les enregistrements : ils ont le son du PC, quelle que soit la sortie utilisée.
+
+Un appareil choisi mais non connecté n'arrête rien : celui par défaut de Windows prend sa place, et l'app le dit (une
+notification pour le micro pendant que le buffer tourne, un message dans l'éditeur pour la sortie). L'appareil choisi
+est repris quelques secondes après son retour.
+
+La section `[audio]` de `config.toml` les garde par l'identifiant que Windows donne à chaque appareil (`input`,
+`output`), avec leurs noms (`input_name`, `output_name`), qui ne servent qu'à montrer un appareil non connecté. Une clé
+absente : celui par défaut de Windows. Les enregistrements de `clipper-cli` sans sous-commande prennent toujours le
+micro par défaut ; `daemon` lit `[audio]`.
 
 ### Sessions
 

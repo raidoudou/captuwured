@@ -5,6 +5,7 @@
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use clipper_core::audio::devices::{self, AudioDevice, AudioFlow, list_devices};
 use clipper_core::audio::wasapi::{AudioCapture, AudioChunk, AudioSource};
 use clipper_core::audio::{CHANNELS, SAMPLE_RATE};
 use clipper_core::clock::Clock;
@@ -14,6 +15,7 @@ use windows::Win32::Media::Audio::{
     MMDeviceEnumerator, WAVEFORMATEX, eConsole, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+use windows::core::HSTRING;
 
 const TONE_HZ: f32 = 1_000.0;
 /// -30 dBFS peak, so about -33 dBFS RMS.
@@ -25,6 +27,11 @@ const POLL: Duration = Duration::from_millis(10);
 /// Plays a 1 kHz sine on the default output from this process, on its own
 /// thread, for `duration`.
 fn play_tone(duration: Duration) -> JoinHandle<()> {
+    play_tone_on(None, duration)
+}
+
+/// [`play_tone`], on the output `id` (`None`: the default one).
+fn play_tone_on(id: Option<String>, duration: Duration) -> JoinHandle<()> {
     thread::spawn(move || {
         clipper_core::init_com();
         let block_align = (CHANNELS * size_of::<f32>()) as u16;
@@ -44,9 +51,12 @@ fn play_tone(duration: Duration) -> JoinHandle<()> {
         unsafe {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).unwrap();
-            let device = enumerator
-                .GetDefaultAudioEndpoint(eRender, eConsole)
-                .expect("default audio output");
+            let device = match id {
+                Some(id) => enumerator.GetDevice(&HSTRING::from(id)).unwrap(),
+                None => enumerator
+                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .expect("default audio output"),
+            };
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None).unwrap();
             client
                 .Initialize(
@@ -291,10 +301,81 @@ fn a_process_that_does_not_exist_delivers_nothing() {
 #[test]
 #[ignore = "needs a microphone"]
 fn the_default_microphone_has_a_stable_id() {
-    let id = clipper_core::audio::wasapi::default_microphone_id().expect("a microphone");
-    assert!(!id.is_empty());
+    let microphone = devices::default_device(AudioFlow::Input).expect("a microphone");
+    assert!(!microphone.id.is_empty() && !microphone.name.is_empty());
     assert_eq!(
-        clipper_core::audio::wasapi::default_microphone_id(),
-        Some(id)
+        devices::default_device(AudioFlow::Input),
+        Some(microphone.clone())
     );
+    // It is in the list the settings show, under the same name.
+    assert!(list_devices(AudioFlow::Input).contains(&microphone));
+}
+
+#[test]
+#[ignore = "needs a microphone"]
+fn each_microphone_can_be_chosen() {
+    let microphones = list_devices(AudioFlow::Input);
+    assert!(!microphones.is_empty());
+    let clock = Clock::start();
+    for microphone in &microphones {
+        let now = devices::endpoint(AudioFlow::Input, Some(microphone));
+        assert_eq!(now.id.as_ref(), Some(&microphone.id));
+        assert_eq!(now.missing, None);
+        match AudioCapture::open_on(AudioSource::Microphone, Some(microphone)) {
+            Ok(mut capture) => {
+                let chunks = poll(&mut [&mut capture], &clock, Duration::from_millis(500));
+                println!(
+                    "{}: {} frames in 500 ms",
+                    microphone.name,
+                    frames(&chunks[0])
+                );
+            }
+            // Virtual or held in exclusive mode by another program.
+            Err(e) => println!("{}: {e}", microphone.name),
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a microphone"]
+fn a_chosen_microphone_not_plugged_in_gives_way_to_the_default_one() {
+    let gone = AudioDevice {
+        id: "{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}".into(),
+        name: "Gone".into(),
+    };
+    let default = devices::default_device(AudioFlow::Input).expect("a microphone");
+    let now = devices::endpoint(AudioFlow::Input, Some(&gone));
+    assert_eq!(now.id, Some(default.id));
+    let missing = now.missing.expect("told missing");
+    assert_eq!(
+        (missing.name.as_str(), missing.instead),
+        ("Gone", Some(default.name))
+    );
+    let clock = Clock::start();
+    let mut capture = AudioCapture::open_on(AudioSource::Microphone, Some(&gone)).unwrap();
+    let chunks = poll(&mut [&mut capture], &clock, Duration::from_millis(500));
+    assert!(frames(&chunks[0]) > 0);
+}
+
+/// Why no output has to be chosen to record the sound of the PC: a process
+/// loopback is not tied to a device.
+#[test]
+#[ignore = "needs desktop with audio output"]
+fn a_process_loopback_hears_every_output() {
+    let clock = Clock::start();
+    for output in list_devices(AudioFlow::Output) {
+        let mut capture = AudioCapture::open(AudioSource::ProcessTree(std::process::id())).unwrap();
+        let tone = play_tone_on(Some(output.id), Duration::from_millis(400));
+        let chunks = poll(&mut [&mut capture], &clock, Duration::from_millis(800)).remove(0);
+        let played = tone.join();
+        println!(
+            "{}: played {}, 1 kHz at {:.1} dBFS",
+            output.name,
+            played.is_ok(),
+            tone_dbfs(&chunks)
+        );
+        if played.is_ok() {
+            assert!(tone_dbfs(&chunks) > -45.0, "{} is not heard", output.name);
+        }
+    }
 }

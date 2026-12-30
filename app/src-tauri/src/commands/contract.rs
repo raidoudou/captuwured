@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use clipper_core::audio::devices::AudioDevice;
 use clipper_core::config::Config;
 use clipper_core::config::profile::{Bitrate, GameProfile, ProfileOverrides, Resolution};
 use clipper_core::settings::Codec;
@@ -31,6 +32,7 @@ use super::addons::{
     FileInstallPreview, InstalledItem, InstalledView, Replaced, StoreAvailability, StoreItem,
     StoreView, StyleChoice, StyleCssView, ThemeChoice, ThemeModes, ThemeTokensView,
 };
+use super::audio::AudioDevicesView;
 use super::editor::{
     EditorView, ImageEditorView, ImageExport, LookLeftOut, LookView, LooksView, TrackView,
 };
@@ -643,6 +645,19 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
                     icon: None,
                 },
             ]),
+        ),
+        (
+            "audio_devices",
+            json(AudioDevicesView {
+                inputs: vec![AudioDevice {
+                    id: "{0.0.1.00000000}.{6a1f3b52-0c7e-4d0e-9d55-1f0f8a5b7c21}".into(),
+                    name: "Microphone (Yeti GX)".into(),
+                }],
+                outputs: vec![AudioDevice {
+                    id: "{0.0.0.00000000}.{c2d9e6a4-7b13-4f58-8a60-93b1d47e5f02}".into(),
+                    name: "Headphones (A50)".into(),
+                }],
+            }),
         ),
         (
             "running_programs",

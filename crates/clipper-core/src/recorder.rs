@@ -38,6 +38,7 @@ use windows::Win32::System::Threading::{
 use windows::core::PCWSTR;
 
 use crate::CoreError;
+use crate::audio::devices::MissingDevice;
 use crate::audio::process::window_process_id;
 use crate::audio::recorder::{self as audio_recorder, AudioBackend, AudioSink, WasapiBackend};
 use crate::capture::{CaptureSession, CaptureTarget, CapturedFrame};
@@ -85,6 +86,8 @@ pub struct RecorderStatus {
     pub audio_tracks: Vec<String>,
     /// Audio problems: missing tracks, failed sources. The video goes on.
     pub audio_warnings: Vec<String>,
+    /// The microphone chosen, while it is not plugged in.
+    pub missing_microphone: Option<MissingDevice>,
 }
 
 /// Size of the latest frame the recorder captured (the capture, not the
@@ -221,6 +224,7 @@ const FREEZE_POLL: Duration = Duration::from_millis(50);
 struct AudioStatus {
     tracks: Vec<String>,
     warnings: Vec<String>,
+    missing_microphone: Option<MissingDevice>,
 }
 
 /// How long [`Recorder::screenshot`] waits for a whole frame.
@@ -295,6 +299,10 @@ impl AudioSink for Arc<Shared> {
         self.audio().warnings.push(message);
     }
 
+    fn missing_microphone(&self, missing: Option<MissingDevice>) {
+        self.audio().missing_microphone = missing;
+    }
+
     /// Asked to stop, or the video stopped on an error: audio alone would
     /// grow the buffer forever (only video keyframes evict it).
     fn stopping(&self) -> bool {
@@ -337,7 +345,10 @@ impl Recorder {
         video: VideoSettings,
         audio: AudioSettings,
     ) -> Result<Self, CoreError> {
-        Self::start_with_audio_backend(target, video, audio, Arc::new(WasapiBackend))
+        let backend = Arc::new(WasapiBackend {
+            input: audio.input.clone(),
+        });
+        Self::start_with_audio_backend(target, video, audio, backend)
     }
 
     /// [`start`](Self::start), with the audio sources taken from `backend`
@@ -619,9 +630,13 @@ impl Recorder {
             let buffered = self.shared.buffered();
             (buffered.packets.span_us(), buffered.packets.len_bytes())
         };
-        let (audio_tracks, audio_warnings) = {
+        let (audio_tracks, audio_warnings, missing_microphone) = {
             let audio = self.shared.audio();
-            (audio.tracks.clone(), audio.warnings.clone())
+            (
+                audio.tracks.clone(),
+                audio.warnings.clone(),
+                audio.missing_microphone.clone(),
+            )
         };
         let frozen = {
             let freeze = self.shared.freeze();
@@ -640,6 +655,7 @@ impl Recorder {
             last_error: progress.last_error.clone(),
             audio_tracks,
             audio_warnings,
+            missing_microphone,
         }
     }
 

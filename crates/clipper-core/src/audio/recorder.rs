@@ -11,8 +11,9 @@
 //!   never blocks: WASAPI only keeps about 200 ms of audio.
 //! - `clipper-audio-open` opens the sources (a process loopback can take
 //!   seconds to activate) and hands them over through a channel. It also
-//!   polls the default microphone, since choosing another one raises no error
-//!   on the open stream.
+//!   polls the device of the microphone, since neither choosing another
+//!   default one nor plugging the chosen one back in raises an error on the
+//!   open stream.
 //!
 //! A source that fails is silence from then on, with a warning, and is
 //! reopened at most once per second. Every track keeps its stream for the
@@ -23,8 +24,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use super::devices::{self, AudioDevice, AudioFlow, Endpoint, MissingDevice};
 use super::process::{find_root_process, process_loopback_supported};
-use super::wasapi::{self, AudioCapture, AudioChunk, AudioSource};
+use super::wasapi::{AudioCapture, AudioChunk, AudioSource};
 use super::{AacEncoder, AudioTimeline, CHANNELS, mix_into};
 use crate::CoreError;
 use crate::clock::Clock;
@@ -39,8 +41,8 @@ pub const POLL_PERIOD: Duration = Duration::from_millis(10);
 pub const PULL_MARGIN_US: i64 = 100_000;
 /// Smallest delay between two opening attempts of a failed source.
 const REOPEN_INTERVAL_US: i64 = 1_000_000;
-/// How often the default microphone is checked for a change.
-const MICROPHONE_POLL: Duration = Duration::from_secs(2);
+/// How often the device of the microphone is checked for a change.
+const DEVICE_POLL: Duration = Duration::from_secs(2);
 /// Chunks dated further than this in the future are bogus and dropped.
 const MAX_AHEAD_US: i64 = 2_000_000;
 /// Chunks dated further than this in the past are bogus and dropped.
@@ -69,8 +71,9 @@ pub trait AudioBackend: Send + Sync {
     /// Opens a source. May block for seconds: only called on the opener
     /// thread, which is not single-threaded COM.
     fn open(&self, source: AudioSource) -> Result<Box<dyn AudioInput>, CoreError>;
-    /// ID of the default microphone, `None` when there is none. Cheap.
-    fn default_microphone_id(&self) -> Option<String>;
+    /// The microphone [`AudioSource::Microphone`] is taken from now: the
+    /// chosen one if it is plugged in, else the default one. Cheap.
+    fn microphone(&self) -> Endpoint;
     /// Whether this Windows can capture the audio of a process tree.
     fn loopback_supported(&self) -> bool {
         process_loopback_supported()
@@ -81,16 +84,23 @@ pub trait AudioBackend: Send + Sync {
     }
 }
 
-/// The real sources: WASAPI loopbacks and the default microphone.
-pub struct WasapiBackend;
+/// The real sources: WASAPI loopbacks and a microphone.
+#[derive(Debug, Clone, Default)]
+pub struct WasapiBackend {
+    /// The microphone chosen; `None`: the default one of Windows.
+    pub input: Option<AudioDevice>,
+}
 
 impl AudioBackend for WasapiBackend {
     fn open(&self, source: AudioSource) -> Result<Box<dyn AudioInput>, CoreError> {
-        Ok(Box::new(AudioCapture::open(source)?))
+        Ok(Box::new(AudioCapture::open_on(
+            source,
+            self.input.as_ref(),
+        )?))
     }
 
-    fn default_microphone_id(&self) -> Option<String> {
-        wasapi::default_microphone_id()
+    fn microphone(&self) -> Endpoint {
+        devices::endpoint(AudioFlow::Input, self.input.as_ref())
     }
 }
 
@@ -103,7 +113,8 @@ pub(crate) struct Environment {
     pub game_pid: Option<u32>,
     /// Root Discord process.
     pub voice_pid: Option<u32>,
-    /// Whether there is a default microphone.
+    /// Whether there is a microphone, or one is chosen: it is recorded once
+    /// it is plugged in.
     pub microphone: bool,
 }
 
@@ -234,7 +245,10 @@ pub(crate) fn plan_for(
         } else {
             None
         },
-        microphone: audio.mic && backend.default_microphone_id().is_some(),
+        microphone: audio.mic && {
+            let microphone = backend.microphone();
+            microphone.id.is_some() || microphone.missing.is_some()
+        },
     };
     plan_tracks(&wanted, &environment)
 }
@@ -269,6 +283,9 @@ pub(crate) trait AudioSink: Send + 'static {
     fn push(&self, packets: Vec<EncodedPacket>);
     /// A problem worth showing to the user.
     fn warn(&self, message: String);
+    /// The microphone chosen, while it is not plugged in; each time that
+    /// changes.
+    fn missing_microphone(&self, missing: Option<MissingDevice>);
     /// Whether the audio thread should end.
     fn stopping(&self) -> bool;
 }
@@ -283,6 +300,13 @@ struct OpenRequest {
 struct Opened {
     slot: usize,
     result: Result<Box<dyn AudioInput>, CoreError>,
+}
+
+/// What the opener thread tells the audio one.
+enum Answer {
+    Opened(Opened),
+    /// The microphone chosen is no longer plugged in, or is back.
+    Missing(Option<MissingDevice>),
 }
 
 /// One source on its timeline.
@@ -313,7 +337,7 @@ pub(crate) struct Worker<S: AudioSink> {
     /// Time the timelines are pulled up to.
     pulled_us: i64,
     requests: Sender<OpenRequest>,
-    opened: Receiver<Opened>,
+    opened: Receiver<Answer>,
     sink: S,
     warnings: Vec<String>,
 }
@@ -326,7 +350,7 @@ impl<S: AudioSink> Worker<S> {
         start_us: i64,
         sink: S,
         requests: Sender<OpenRequest>,
-        opened: Receiver<Opened>,
+        opened: Receiver<Answer>,
     ) -> Result<Self, CoreError> {
         let tracks = plan
             .tracks
@@ -401,7 +425,8 @@ impl<S: AudioSink> Worker<S> {
     fn receive_opened(&mut self) {
         loop {
             match self.opened.try_recv() {
-                Ok(Opened { slot, result }) => {
+                Ok(Answer::Missing(missing)) => self.sink.missing_microphone(missing),
+                Ok(Answer::Opened(Opened { slot, result })) => {
                     let label = source_label(self.slots[slot].source);
                     self.slots[slot].opening = false;
                     match result {
@@ -578,17 +603,17 @@ fn request_wait(has_microphone: bool, next_poll: Instant, now: Instant) -> Optio
 }
 
 /// Opens the sources the worker asks for, and reopens the microphone when
-/// the default one changes (checked every `poll`). Ends when the worker is
-/// gone.
+/// its device changes (checked every `poll`): another default one, the
+/// chosen one unplugged or back. Ends when the worker is gone.
 fn opener_loop(
     backend: Arc<dyn AudioBackend>,
     requests: Receiver<OpenRequest>,
-    opened: Sender<Opened>,
+    opened: Sender<Answer>,
     microphone_slot: Option<usize>,
     poll: Duration,
 ) {
     crate::init_com();
-    let mut microphone_id: Option<String> = None;
+    let mut microphone = Endpoint::default();
     let mut next_poll = Instant::now() + poll;
     loop {
         let received = match request_wait(microphone_slot.is_some(), next_poll, Instant::now()) {
@@ -598,10 +623,19 @@ fn opener_loop(
         match received {
             Ok(OpenRequest { slot, source }) => {
                 if source == AudioSource::Microphone {
-                    microphone_id = backend.default_microphone_id();
+                    let now = backend.microphone();
+                    if now.missing != microphone.missing
+                        && opened.send(Answer::Missing(now.missing.clone())).is_err()
+                    {
+                        return;
+                    }
+                    microphone = now;
                 }
                 let result = backend.open(source);
-                if opened.send(Opened { slot, result }).is_err() {
+                if opened
+                    .send(Answer::Opened(Opened { slot, result }))
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -617,16 +651,21 @@ fn opener_loop(
             continue;
         }
         next_poll = Instant::now() + poll;
-        let id = backend.default_microphone_id();
-        if id == microphone_id {
-            continue;
+        let now = backend.microphone();
+        if now.missing != microphone.missing
+            && opened.send(Answer::Missing(now.missing.clone())).is_err()
+        {
+            return;
         }
-        let plugged = id.is_some();
-        microphone_id = id;
-        if plugged {
-            tracing::info!("default microphone changed: reopening it");
+        let reopen = now.id.is_some() && now.id != microphone.id;
+        microphone = now;
+        if reopen {
+            tracing::info!("the microphone changed: reopening it");
             let result = backend.open(AudioSource::Microphone);
-            if opened.send(Opened { slot, result }).is_err() {
+            if opened
+                .send(Answer::Opened(Opened { slot, result }))
+                .is_err()
+            {
                 return;
             }
         }
@@ -666,15 +705,7 @@ pub(crate) fn spawn<S: AudioSink>(
     // when a pending activation times out.
     std::thread::Builder::new()
         .name("clipper-audio-open".into())
-        .spawn(move || {
-            opener_loop(
-                backend,
-                request_rx,
-                opened_tx,
-                microphone_slot,
-                MICROPHONE_POLL,
-            )
-        })?;
+        .spawn(move || opener_loop(backend, request_rx, opened_tx, microphone_slot, DEVICE_POLL))?;
     let thread = std::thread::Builder::new()
         .name("clipper-audio".into())
         .spawn(move || worker.run())?;
@@ -836,8 +867,11 @@ mod tests {
         fn open(&self, _source: AudioSource) -> Result<Box<dyn AudioInput>, CoreError> {
             Ok(Box::new(Scripted(VecDeque::new())))
         }
-        fn default_microphone_id(&self) -> Option<String> {
-            Some("headset".into())
+        fn microphone(&self) -> Endpoint {
+            Endpoint {
+                id: Some("headset".into()),
+                missing: None,
+            }
         }
         fn loopback_supported(&self) -> bool {
             true
@@ -905,6 +939,7 @@ mod tests {
     struct SinkState {
         packets: Vec<EncodedPacket>,
         warnings: Vec<String>,
+        missing: Vec<Option<MissingDevice>>,
     }
 
     #[derive(Clone, Default)]
@@ -924,6 +959,9 @@ mod tests {
         fn warn(&self, message: String) {
             self.state().warnings.push(message);
         }
+        fn missing_microphone(&self, missing: Option<MissingDevice>) {
+            self.state().missing.push(missing);
+        }
         fn stopping(&self) -> bool {
             false
         }
@@ -942,7 +980,7 @@ mod tests {
         worker: Worker<FakeSink>,
         sink: FakeSink,
         requests: Receiver<OpenRequest>,
-        opened: Sender<Opened>,
+        opened: Sender<Answer>,
     }
 
     impl Harness {
@@ -984,7 +1022,9 @@ mod tests {
 
         fn open(&self, slot: usize, input: impl AudioInput + 'static) {
             let result = Ok(Box::new(input) as Box<dyn AudioInput>);
-            self.opened.send(Opened { slot, result }).unwrap();
+            self.opened
+                .send(Answer::Opened(Opened { slot, result }))
+                .unwrap();
         }
 
         /// Steps every 10 ms from `from_us` (included) to `to_us` (excluded).
@@ -1074,10 +1114,10 @@ mod tests {
         assert_eq!(h.requested(), [(1, AudioSource::Microphone)]);
         // The reopen fails: one more warning, retried a second later.
         h.opened
-            .send(Opened {
+            .send(Answer::Opened(Opened {
                 slot: 1,
                 result: Err(CoreError::Audio("no default microphone".into())),
-            })
+            }))
             .unwrap();
         h.run(1_030_000, 2_020_000);
         assert!(h.requested().is_empty());
@@ -1144,12 +1184,70 @@ mod tests {
         assert_eq!(request_wait(true, past, now), Some(Duration::ZERO));
     }
 
-    /// A backend whose default microphone the test changes; records what is
-    /// opened.
+    #[test]
+    fn a_chosen_microphone_not_plugged_in_keeps_its_track() {
+        struct Unplugged;
+        impl AudioBackend for Unplugged {
+            fn open(&self, _source: AudioSource) -> Result<Box<dyn AudioInput>, CoreError> {
+                Err(CoreError::Audio("no default microphone".into()))
+            }
+            fn microphone(&self) -> Endpoint {
+                Endpoint {
+                    id: None,
+                    missing: Some(missing_headset(None)),
+                }
+            }
+            fn loopback_supported(&self) -> bool {
+                true
+            }
+        }
+        let plan = plan_for(
+            &AudioSettings {
+                tracks: vec![Track::Mic],
+                ..AudioSettings::default()
+            },
+            None,
+            &Unplugged,
+        );
+        assert_eq!(titles(&plan), ["Mic"]);
+        assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+    }
+
+    fn missing_headset(instead: Option<&str>) -> MissingDevice {
+        MissingDevice {
+            name: "headset".into(),
+            instead: instead.map(String::from),
+        }
+    }
+
+    #[test]
+    fn a_missing_microphone_is_told_to_the_recorder() {
+        let mut h = Harness::new();
+        for missing in [Some(missing_headset(Some("webcam"))), None] {
+            h.opened.send(Answer::Missing(missing)).unwrap();
+        }
+        h.worker.step(0);
+        assert_eq!(
+            h.sink.state().missing,
+            [Some(missing_headset(Some("webcam"))), None]
+        );
+        assert!(h.sink.state().warnings.is_empty());
+    }
+
+    /// A backend whose microphone the test changes; records what is opened.
     #[derive(Default)]
     struct SwitchingMicrophones {
-        id: Mutex<Option<String>>,
+        microphone: Mutex<Endpoint>,
         opened: Mutex<Vec<AudioSource>>,
+    }
+
+    impl SwitchingMicrophones {
+        fn set(&self, id: Option<&str>, missing: Option<MissingDevice>) {
+            *self.microphone.lock().unwrap() = Endpoint {
+                id: id.map(String::from),
+                missing,
+            };
+        }
     }
 
     impl AudioBackend for SwitchingMicrophones {
@@ -1157,63 +1255,131 @@ mod tests {
             self.opened.lock().unwrap().push(source);
             Ok(Box::new(Scripted(VecDeque::new())))
         }
-        fn default_microphone_id(&self) -> Option<String> {
-            self.id.lock().unwrap().clone()
+        fn microphone(&self) -> Endpoint {
+            self.microphone.lock().unwrap().clone()
+        }
+    }
+
+    /// The opener thread on a [`SwitchingMicrophones`], its microphone in
+    /// slot 1 and asked for.
+    struct Opener {
+        backend: Arc<SwitchingMicrophones>,
+        requests: Sender<OpenRequest>,
+        answers: Receiver<Answer>,
+        thread: JoinHandle<()>,
+    }
+
+    impl Opener {
+        fn start(id: Option<&str>, missing: Option<MissingDevice>) -> Self {
+            let backend = Arc::new(SwitchingMicrophones::default());
+            backend.set(id, missing);
+            let (requests, request_rx) = mpsc::channel();
+            let (answers_tx, answers) = mpsc::channel();
+            let thread = {
+                let backend = Arc::clone(&backend) as Arc<dyn AudioBackend>;
+                std::thread::spawn(move || {
+                    opener_loop(
+                        backend,
+                        request_rx,
+                        answers_tx,
+                        Some(1),
+                        Duration::from_millis(20),
+                    )
+                })
+            };
+            requests
+                .send(OpenRequest {
+                    slot: 1,
+                    source: AudioSource::Microphone,
+                })
+                .unwrap();
+            Opener {
+                backend,
+                requests,
+                answers,
+                thread,
+            }
+        }
+
+        fn expect_opened(&self) {
+            match self.answers.recv_timeout(Duration::from_secs(2)) {
+                Ok(Answer::Opened(Opened { slot: 1, result })) => assert!(result.is_ok()),
+                Ok(Answer::Opened(other)) => panic!("slot {} opened", other.slot),
+                Ok(Answer::Missing(missing)) => panic!("missing: {missing:?}"),
+                Err(e) => panic!("nothing opened: {e}"),
+            }
+        }
+
+        fn expect_missing(&self, expected: Option<MissingDevice>) {
+            match self.answers.recv_timeout(Duration::from_secs(2)) {
+                Ok(Answer::Missing(missing)) => assert_eq!(missing, expected),
+                Ok(Answer::Opened(_)) => panic!("opened, the missing microphone not told"),
+                Err(e) => panic!("nothing told: {e}"),
+            }
+        }
+
+        fn expect_quiet(&self) {
+            assert!(
+                self.answers
+                    .recv_timeout(Duration::from_millis(200))
+                    .is_err()
+            );
+        }
+
+        /// Ends the thread, and gives what it opened.
+        fn end(self) -> Vec<AudioSource> {
+            drop(self.requests);
+            self.thread.join().unwrap();
+            self.backend.opened.lock().unwrap().clone()
         }
     }
 
     #[test]
     fn the_opener_reopens_the_microphone_when_the_default_one_changes() {
-        let backend = Arc::new(SwitchingMicrophones::default());
-        *backend.id.lock().unwrap() = Some("headset".into());
-        let (requests, request_rx) = mpsc::channel();
-        let (opened_tx, opened) = mpsc::channel();
-        let thread = {
-            let backend = Arc::clone(&backend) as Arc<dyn AudioBackend>;
-            std::thread::spawn(move || {
-                opener_loop(
-                    backend,
-                    request_rx,
-                    opened_tx,
-                    Some(1),
-                    Duration::from_millis(20),
-                )
-            })
-        };
-        let next = || opened.recv_timeout(Duration::from_secs(2)).expect("opened");
-        let quiet = || {
-            opened
-                .recv_timeout(Duration::from_millis(200))
-                .map(|o| o.slot)
-                .err()
-        };
-
-        requests
-            .send(OpenRequest {
-                slot: 1,
-                source: AudioSource::Microphone,
-            })
-            .unwrap();
-        assert_eq!(next().slot, 1);
+        let opener = Opener::start(Some("headset"), None);
+        opener.expect_opened();
         // Same default microphone: nothing more.
-        assert!(quiet().is_some());
+        opener.expect_quiet();
         // Another default microphone: reopened, unasked.
-        *backend.id.lock().unwrap() = Some("webcam".into());
-        let reopened = next();
-        assert_eq!(reopened.slot, 1);
-        assert!(reopened.result.is_ok());
+        opener.backend.set(Some("webcam"), None);
+        opener.expect_opened();
         // Unplugged: nothing to open (the stream itself reports the loss).
-        *backend.id.lock().unwrap() = None;
-        assert!(quiet().is_some());
+        opener.backend.set(None, None);
+        opener.expect_quiet();
         // Plugged back: reopened.
-        *backend.id.lock().unwrap() = Some("headset".into());
-        assert_eq!(next().slot, 1);
-        assert_eq!(
-            *backend.opened.lock().unwrap(),
-            [AudioSource::Microphone; 3]
-        );
+        opener.backend.set(Some("headset"), None);
+        opener.expect_opened();
+        assert_eq!(opener.end(), [AudioSource::Microphone; 3]);
+    }
 
-        drop(requests);
-        thread.join().unwrap();
+    #[test]
+    fn a_chosen_microphone_gives_way_to_the_default_one_until_it_is_back() {
+        let opener = Opener::start(Some("headset"), None);
+        opener.expect_opened();
+        // Unplugged: told, and the default one opened.
+        opener
+            .backend
+            .set(Some("webcam"), Some(missing_headset(Some("webcam"))));
+        opener.expect_missing(Some(missing_headset(Some("webcam"))));
+        opener.expect_opened();
+        opener.expect_quiet();
+        // Back: told, and opened again.
+        opener.backend.set(Some("headset"), None);
+        opener.expect_missing(None);
+        opener.expect_opened();
+        opener.expect_quiet();
+        assert_eq!(opener.end(), [AudioSource::Microphone; 3]);
+    }
+
+    #[test]
+    fn a_chosen_microphone_missing_from_the_start_is_told_then_opened_once_there() {
+        let opener = Opener::start(None, Some(missing_headset(None)));
+        opener.expect_missing(Some(missing_headset(None)));
+        opener.expect_opened();
+        opener.expect_quiet();
+        opener.backend.set(Some("headset"), None);
+        opener.expect_missing(None);
+        opener.expect_opened();
+        opener.end();
     }
 }

@@ -5,7 +5,7 @@
 
 import { formatNumber, t } from './i18n.svelte'
 import { applyShareForm, rebaseShare, toShareForm, validateShare, type ShareForm } from './shareForm'
-import type {   CleaningRules,
+import type { AudioDevice, CleaningRules,
 Codec, Config, HotkeyConfig, ProfileOverrides, Resolution, Style, Theme, Track } from './types'
 
 /// A track and its title in the language in use (a getter: it follows a
@@ -138,10 +138,19 @@ export interface SettingsForm {
   tracks: { track: Track; on: boolean }[]
   mic: boolean
   voice: boolean
+  /// `[audio]`: the microphone recorded, and where the app plays the clips;
+  /// `null`: the default one of Windows.
+  audioInput: AudioDevice | null
+  audioOutput: AudioDevice | null
   /// Executables never taken for a game.
   exclude: string[]
   /// Partage: `[share]` and the default Fireshare visibility. No secret.
   share: ShareForm
+}
+
+/// A device of `[audio]`; its ID stands for a name that is not there.
+export function deviceOf(id: string | null, name: string | null): AudioDevice | null {
+  return id ? { id, name: name ?? id } : null
 }
 
 export function toForm(config: Config, autostart = false): SettingsForm {
@@ -172,6 +181,8 @@ export function toForm(config: Config, autostart = false): SettingsForm {
     tracks: TRACKS.map((x) => ({ track: x.track, on: p.tracks.includes(x.track) })),
     mic: p.mic,
     voice: p.voice,
+    audioInput: deviceOf(config.audio.input, config.audio.input_name),
+    audioOutput: deviceOf(config.audio.output, config.audio.output_name),
     exclude: [...config.detection.exclude],
     share: toShareForm(config),
   }
@@ -181,6 +192,20 @@ const sameTracks = (a: SettingsForm, b: SettingsForm) => a.tracks.every((t, i) =
 
 const sameBitrate = (a: SettingsForm, b: SettingsForm) =>
   a.bitrateAuto === b.bitrateAuto && (a.bitrateAuto || a.bitrateMbps === b.bitrateMbps)
+
+/// `[audio]` with the devices of `form`, once changed.
+function audioOf(form: SettingsForm, before: SettingsForm, base: Config['audio']): Config['audio'] {
+  const audio = { ...base }
+  if (form.audioInput?.id !== before.audioInput?.id) {
+    audio.input = form.audioInput?.id ?? null
+    audio.input_name = form.audioInput?.name ?? null
+  }
+  if (form.audioOutput?.id !== before.audioOutput?.id) {
+    audio.output = form.audioOutput?.id ?? null
+    audio.output_name = form.audioOutput?.name ?? null
+  }
+  return audio
+}
 
 /// `base` with the values of `form`. A key of `[profile]` is only written
 /// when the form changed it, so a key the file leaves out stays out.
@@ -210,6 +235,7 @@ export function fromForm(form: SettingsForm, base: Config): Config {
     hotkeys: { ...form.hotkeys },
     screenshots: { ...base.screenshots, clipboard: form.clipboard },
     detection: { ...base.detection, exclude: [...form.exclude] },
+    audio: audioOf(form, before, base.audio),
     sessions: { ...base.sessions, play_time: form.playTime, notify: form.sessionNotify },
     cleaning: { ...form.cleaning },
     remote: { ...base.remote, enabled: form.remote },

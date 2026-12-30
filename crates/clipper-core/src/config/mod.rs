@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::CoreError;
+use crate::audio::devices::AudioDevice;
 use crate::hotkey::Hotkey;
 use crate::settings::{Codec, Track};
 use profile::{Bitrate, ProfileOverrides, Resolution};
@@ -71,6 +72,7 @@ pub struct Config {
     pub hotkeys: HotkeyConfig,
     pub screenshots: ScreenshotConfig,
     pub detection: DetectionConfig,
+    pub audio: AudioConfig,
     /// The default profile, inherited by every game.
     pub profile: ProfileOverrides,
     pub share: ShareConfig,
@@ -506,6 +508,33 @@ impl Default for RemoteConfig {
     }
 }
 
+/// `[audio]`: the audio devices chosen, by the endpoint ID Windows gives
+/// them. None: the default ones of Windows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AudioConfig {
+    /// The microphone recorded.
+    pub input: Option<String>,
+    /// Its name when it was chosen, shown while it is not plugged in.
+    pub input_name: Option<String>,
+    /// Where the app plays the sound of the clips. The recordings do not
+    /// depend on it: they hear every output.
+    pub output: Option<String>,
+    /// As `input_name`.
+    pub output_name: Option<String>,
+}
+
+impl AudioConfig {
+    /// The microphone chosen; its ID stands for a name that is not there.
+    pub fn input_device(&self) -> Option<AudioDevice> {
+        let id = self.input.clone().filter(|id| !id.is_empty())?;
+        Some(AudioDevice {
+            name: self.input_name.clone().unwrap_or_else(|| id.clone()),
+            id,
+        })
+    }
+}
+
 /// `[addons]`: the store of add-ons.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -751,6 +780,7 @@ impl Default for Config {
             hotkeys: HotkeyConfig::default(),
             screenshots: ScreenshotConfig::default(),
             detection: DetectionConfig::default(),
+            audio: AudioConfig::default(),
             profile: ProfileOverrides {
                 auto_buffer: Some(true),
                 buffer_seconds: Some(30),
@@ -837,6 +867,7 @@ struct ConfigFile {
     hotkeys: HotkeyFile,
     screenshots: ScreenshotConfig,
     detection: DetectionConfig,
+    audio: AudioConfig,
     /// `None`: no `[profile]`, the model's.
     profile: Option<profile::OverridesFile>,
     share: ShareConfig,
@@ -855,6 +886,7 @@ impl Default for ConfigFile {
             hotkeys: _,
             screenshots,
             detection,
+            audio,
             profile: _,
             share,
             ui,
@@ -869,6 +901,7 @@ impl Default for ConfigFile {
             hotkeys: HotkeyFile::default(),
             screenshots,
             detection,
+            audio,
             profile: None,
             share,
             ui,
@@ -896,6 +929,7 @@ impl From<ConfigFile> for Config {
             hotkeys,
             screenshots: file.screenshots,
             detection: file.detection,
+            audio: file.audio,
             profile,
             share: file.share,
             ui: file.ui,
@@ -1077,6 +1111,47 @@ mod tests {
             load_config(&paths).unwrap().ui.theme,
             Theme::CaptuwuredLight
         );
+    }
+
+    #[test]
+    fn the_audio_devices_are_those_of_windows_until_chosen() {
+        let (_temp, paths) = temp_paths();
+        // A file of an earlier version.
+        write_config(&paths, "[ui]\nonboarded = true\n");
+        let mut config = load_config(&paths).unwrap();
+        assert_eq!(config.audio, AudioConfig::default());
+        assert_eq!(config.audio.input_device(), None);
+
+        config.audio.input = Some("{0.0.1.00000000}.{yeti}".into());
+        config.audio.input_name = Some("Microphone (Yeti \"GX\")".into());
+        config.audio.output = Some("{0.0.0.00000000}.{a50}".into());
+        config.audio.output_name = Some("Écouteurs (A50)".into());
+        edit::save_config(&paths, &config).unwrap();
+        assert_eq!(load_config(&paths).unwrap(), config);
+        assert_eq!(
+            config.audio.input_device(),
+            Some(AudioDevice {
+                id: "{0.0.1.00000000}.{yeti}".into(),
+                name: "Microphone (Yeti \"GX\")".into(),
+            })
+        );
+
+        // Back to those of Windows: nothing is left in the file.
+        config.audio = AudioConfig::default();
+        edit::save_config(&paths, &config).unwrap();
+        assert_eq!(load_config(&paths).unwrap(), config);
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(!text.contains("yeti") && !text.contains("a50"), "{text}");
+    }
+
+    #[test]
+    fn a_microphone_written_by_hand_needs_no_name() {
+        let audio = |input: &str| AudioConfig {
+            input: Some(input.into()),
+            ..AudioConfig::default()
+        };
+        assert_eq!(audio("").input_device(), None);
+        assert_eq!(audio("{mic}").input_device().unwrap().name, "{mic}");
     }
 
     #[test]

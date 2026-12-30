@@ -62,6 +62,8 @@ windows = { version = "0.101", features = [
     "Graphics_Capture",
     "Graphics_DirectX_Direct3D11",
     "Security_Authorization_AppCapabilityAccess",
+    # Names of the audio devices.
+    "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
@@ -100,6 +102,7 @@ windows = { version = "0.101", features = [
     # Library: files sent to the recycle bin (IFileOperation).
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",

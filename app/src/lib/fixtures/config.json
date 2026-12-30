@@ -2,6 +2,12 @@
   "addons": {
     "check_updates": true
   },
+  "audio": {
+    "input": null,
+    "input_name": null,
+    "output": null,
+    "output_name": null
+  },
   "cleaning": {
     "duplicates": true,
     "large_mb": 500,

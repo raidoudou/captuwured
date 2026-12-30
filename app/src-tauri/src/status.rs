@@ -116,6 +116,8 @@ impl EngineStatus {
             }
             EngineEvent::ClipSaved { .. }
             | EngineEvent::ScreenshotSaved { .. }
+            | EngineEvent::MicrophoneMissing { .. }
+            | EngineEvent::MicrophoneBack { .. }
             | EngineEvent::Warning(_)
             | EngineEvent::Error(_) => {}
         }
@@ -244,6 +246,17 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
                 "toast.buffer_started_text",
                 &[("game", target), ("seconds", seconds)],
             ),
+        )),
+        EngineEvent::MicrophoneMissing { name, instead } => Some(Toast::new(
+            &tr("toast.microphone_missing", &[("name", name)]),
+            match instead {
+                Some(instead) => tr("toast.microphone_instead", &[("instead", instead)]),
+                None => tr("toast.microphone_silent", &[]),
+            },
+        )),
+        EngineEvent::MicrophoneBack { name } => Some(Toast::new(
+            app_name(),
+            tr("toast.microphone_back", &[("name", name)]),
         )),
         EngineEvent::GameStarted { .. }
         | EngineEvent::GameStopped { .. }
@@ -512,6 +525,46 @@ mod tests {
         assert_eq!(
             warning(HDR_WARNING),
             toast("Captuwured", "HDR isn't supported in V1")
+        );
+    }
+
+    #[test]
+    fn a_microphone_unplugged_and_back_is_announced() {
+        let missing = |instead: Option<&str>| {
+            toast_for(&EngineEvent::MicrophoneMissing {
+                name: "Yeti".into(),
+                instead: instead.map(String::from),
+            })
+        };
+        let back = EngineEvent::MicrophoneBack {
+            name: "Yeti".into(),
+        };
+        assert_eq!(
+            missing(Some("Webcam")),
+            toast(
+                "Microphone not connected: Yeti",
+                "Recording Webcam, the Windows default, until it's back."
+            )
+        );
+        assert_eq!(
+            missing(None),
+            toast(
+                "Microphone not connected: Yeti",
+                "There is no other microphone: your voice isn't recorded until it's back."
+            )
+        );
+        assert_eq!(
+            toast_for(&back),
+            toast("Captuwured", "Microphone connected again: Yeti")
+        );
+        assert_eq!(refusal(&back), None);
+        crate::i18n::set_language("fr");
+        assert_eq!(
+            missing(Some("Webcam")),
+            toast(
+                "Micro non connecté : Yeti",
+                "Webcam, le micro par défaut de Windows, est enregistré en attendant son retour."
+            )
         );
     }
 

@@ -1,5 +1,5 @@
 //! WASAPI audio sources: loopback of a process tree (or of everything but a
-//! process tree) and the default microphone.
+//! process tree) and the microphone.
 //!
 //! Every source delivers 48 kHz stereo float samples, read by polling:
 //! [`AudioCapture::read`] never blocks and returns whatever the system has
@@ -17,21 +17,21 @@ use windows::Win32::Media::Audio::{
     AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync,
     IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
     IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
-    IMMDeviceEnumerator, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE,
-    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+    PROCESS_LOOPBACK_MODE, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-    WAVEFORMATEX, eCapture, eConsole,
+    WAVEFORMATEX,
 };
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
 use windows::Win32::System::Com::{
     APTTYPE_CURRENT, APTTYPE_MAINSTA, APTTYPE_STA, APTTYPEQUALIFIER_NONE, BLOB, CLSCTX_ALL,
-    CoCreateInstance, CoGetApartmentType, CoTaskMemFree,
+    CoGetApartmentType,
 };
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{HRESULT, IUnknown, Interface, Ref, implement};
 
+use super::devices::{AudioDevice, AudioFlow, active_endpoint, default_endpoint};
 use super::{CHANNELS, SAMPLE_RATE};
 use crate::CoreError;
 use crate::clock::Clock;
@@ -52,7 +52,7 @@ pub enum AudioSource {
     /// Everything played on the system, except by this process and its
     /// descendants.
     AllExceptProcessTree(u32),
-    /// The default microphone (console role).
+    /// The microphone: the chosen one, or the default one (console role).
     Microphone,
 }
 
@@ -94,6 +94,12 @@ impl AudioCapture {
     /// the interface pointers would belong to that thread alone, and the
     /// capture is read from another one.
     pub fn open(source: AudioSource) -> Result<Self, CoreError> {
+        Self::open_on(source, None)
+    }
+
+    /// [`open`](Self::open), a microphone being `device` if it is plugged
+    /// in, else the default one.
+    pub fn open_on(source: AudioSource, device: Option<&AudioDevice>) -> Result<Self, CoreError> {
         // Before any COM call, `init_com` included.
         if on_sta_thread() {
             return Err(CoreError::Audio(
@@ -110,7 +116,7 @@ impl AudioCapture {
                 activate_process_loopback(pid, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE)?,
                 true,
             ),
-            AudioSource::Microphone => (activate_microphone()?, false),
+            AudioSource::Microphone => (activate_microphone(device)?, false),
         };
 
         let block_align = (CHANNELS * size_of::<f32>()) as u16;
@@ -263,42 +269,18 @@ fn audio_error(what: &str, e: &windows::core::Error) -> CoreError {
     }
 }
 
-/// Endpoint ID of the default microphone (console role), or `None` when
-/// there is none. Cheap: used to notice that the user picked another default
-/// microphone, which WASAPI does not report as an error on the open stream.
-pub fn default_microphone_id() -> Option<String> {
-    crate::init_com();
-    // SAFETY: COM is initialized (`init_com`, or the caller's own apartment:
-    // the objects are created and released on this thread). `GetId` returns
-    // a COM-allocated string, read once then freed with `CoTaskMemFree`.
-    unsafe {
-        let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-        let device = enumerator
-            .GetDefaultAudioEndpoint(eCapture, eConsole)
-            .ok()?;
-        let id = device.GetId().ok()?;
-        let text = id.to_string().ok();
-        CoTaskMemFree(Some(id.0.cast_const().cast()));
-        text
-    }
-}
-
-/// The default microphone, not initialized.
-fn activate_microphone() -> Result<IAudioClient, CoreError> {
-    // SAFETY: COM is initialized (`init_com`); plain COM calls on live
-    // objects.
-    unsafe {
-        let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                .map_err(|e| audio_error("cannot list the audio devices", &e))?;
-        let device = enumerator
-            .GetDefaultAudioEndpoint(eCapture, eConsole)
-            .map_err(|e| audio_error("no default microphone", &e))?;
-        device
-            .Activate(CLSCTX_ALL, None)
-            .map_err(|e| audio_error("cannot open the default microphone", &e))
-    }
+/// The microphone `chosen` if it is plugged in, else the default one, not
+/// initialized.
+fn activate_microphone(chosen: Option<&AudioDevice>) -> Result<IAudioClient, CoreError> {
+    let device = match chosen.and_then(|chosen| active_endpoint(&chosen.id)) {
+        Some(device) => device,
+        None => default_endpoint(AudioFlow::Input)
+            .map_err(|e| audio_error("no default microphone", &e))?,
+    };
+    // SAFETY: COM is initialized (`init_com`); plain COM call on a live
+    // device.
+    unsafe { device.Activate(CLSCTX_ALL, None) }
+        .map_err(|e| audio_error("cannot open the microphone", &e))
 }
 
 /// Signals the end of an asynchronous activation. `#[implement]` makes the

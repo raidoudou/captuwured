@@ -13,6 +13,7 @@ import addonsStore from './fixtures/addons_store.json'
 import addonsThemes from './fixtures/addons_themes.json'
 import appUpdate from './fixtures/app_update.json'
 import appUpdateProgress from './fixtures/app_update_progress.json'
+import audioDevices from './fixtures/audio_devices.json'
 import assignResult from './fixtures/assign_result.json'
 import commandError from './fixtures/command_error.json'
 import config from './fixtures/config.json'
@@ -65,6 +66,8 @@ import type {
   ThemeChoice,
   ThemeTokensView,
   AudioCodec,
+  AudioDevice,
+  AudioDevicesView,
   CommandError,
   AudioMode,
   Codec,
@@ -173,6 +176,7 @@ const fixtures = {
   presets: presets satisfies Loose<Preset[]>,
   looksView: looksView satisfies Loose<LooksView>,
   profilesView: profilesView satisfies Loose<ProfilesView>,
+  audioDevices: audioDevices satisfies Loose<AudioDevicesView>,
   runningPrograms: runningPrograms satisfies Loose<RunningProgram[]>,
   libraryRescan: libraryRescan satisfies Loose<LibraryRescan>,
   settingsView: settingsView satisfies Loose<SettingsView>,
@@ -385,6 +389,7 @@ describe('fixtures of the core', () => {
       hotkeys: true,
       screenshots: true,
       detection: true,
+      audio: true,
       profile: true,
       share: true,
       ui: true,
@@ -394,6 +399,7 @@ describe('fixtures of the core', () => {
       addons: true,
     })
     expect(fixtures.config.remote).toEqual({ enabled: true })
+    expect(fixtures.config.audio).toEqual({ input: null, input_name: null, output: null, output_name: null })
     expectKeys<CleaningRules>(fixtures.config.cleaning, { duplicates: true, poor: true, old_months: true, large_mb: true })
     expect(fixtures.config.addons).toEqual({ check_updates: true })
     expectKeys<ShareConfig>(fixtures.config.share, {
@@ -463,6 +469,10 @@ describe('fixtures of the core', () => {
     expectKeys<Cover>(fixtures.gameTiles[0].cover!, { key: true, mtime_ms: true })
     expectKeys<ExeIcon>(fixtures.gameTiles[0].icon!, { key: true, mtime_ms: true })
     expect(fixtures.gameTiles[1]).toMatchObject({ latest: null, cover: null, exe: null, icon: null })
+    expectKeys<AudioDevicesView>(fixtures.audioDevices, { inputs: true, outputs: true })
+    for (const device of [...fixtures.audioDevices.inputs, ...fixtures.audioDevices.outputs]) {
+      expectKeys<AudioDevice>(device, { id: true, name: true })
+    }
     for (const program of fixtures.runningPrograms) {
       expectKeys<RunningProgram>(program, { exe: true, title: true, current: true, icon: true })
     }

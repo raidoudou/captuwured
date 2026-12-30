@@ -455,6 +455,8 @@ pub fn run() {
             commands::engine::engine_request,
             commands::engine::engine_status,
             commands::engine::running_programs,
+            commands::audio::audio_devices,
+            commands::audio::audio_output_allow,
             commands::engine::open_window,
             commands::engine::app_pending_page,
             commands::editor::editor_open,

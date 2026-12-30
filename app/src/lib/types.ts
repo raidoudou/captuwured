@@ -295,6 +295,18 @@ export interface UpdateProgress {
   total: number | null
 }
 
+/// `AudioDevice`: a microphone or an output, by the ID Windows gives it.
+export interface AudioDevice {
+  id: string
+  name: string
+}
+
+/// `AudioDevicesView` of `audio_devices`: those plugged in now, by name.
+export interface AudioDevicesView {
+  inputs: AudioDevice[]
+  outputs: AudioDevice[]
+}
+
 /// `RunningProgram` of `running_programs`: a program with a window. The
 /// game the engine follows comes first, `current`.
 export interface RunningProgram {
@@ -447,6 +459,10 @@ export interface Config {
   hotkeys: HotkeyConfig
   screenshots: { clipboard: boolean }
   detection: { exclude: string[] }
+  /// `[audio]`: the devices chosen (IDs), and their names when they were;
+  /// `null`: the default ones of Windows. `input`: the microphone recorded;
+  /// `output`: where the app plays the clips.
+  audio: { input: string | null; input_name: string | null; output: string | null; output_name: string | null }
   /// The default profile, inherited by every game.
   profile: ProfileOverrides
   share: ShareConfig

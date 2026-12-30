@@ -1,5 +1,7 @@
 //! Video and audio settings, and default bitrate computation.
 
+use crate::audio::devices::AudioDevice;
+
 /// Reference point: 50 Mbps at 3440x1440@60.
 const REFERENCE_BITRATE_BPS: u128 = 50_000_000;
 const REFERENCE_PIXEL_RATE: u128 = 3440 * 1440 * 60;
@@ -72,7 +74,7 @@ pub enum Track {
     Game,
     /// The Discord process tree.
     Voice,
-    /// The default microphone.
+    /// The microphone.
     Mic,
     /// Game, voice and microphone summed (without the other system sounds).
     #[serde(rename = "gvm")]
@@ -144,6 +146,9 @@ pub struct AudioSettings {
     /// Discord in [`Track::GameVoiceMic`]. It stays in [`Track::Mix`], which
     /// is everything the user hears.
     pub voice: bool,
+    /// The microphone chosen; `None`, or while it is not plugged in: the
+    /// default one of Windows.
+    pub input: Option<AudioDevice>,
 }
 
 impl Default for AudioSettings {
@@ -154,6 +159,7 @@ impl Default for AudioSettings {
             game_pid: None,
             mic: true,
             voice: true,
+            input: None,
         }
     }
 }
@@ -176,16 +182,20 @@ impl AudioSettings {
             game_pid,
             mic,
             voice,
+            input: None,
         }
+    }
+
+    /// These settings, with the microphone `input`.
+    pub fn with_input(self, input: Option<AudioDevice>) -> AudioSettings {
+        AudioSettings { input, ..self }
     }
 
     /// No audio at all.
     pub fn disabled() -> Self {
         AudioSettings {
             tracks: Vec::new(),
-            game_pid: None,
-            mic: true,
-            voice: true,
+            ..AudioSettings::default()
         }
     }
 }
@@ -304,8 +314,7 @@ mod tests {
             AudioSettings {
                 tracks: Track::ALL.to_vec(),
                 game_pid: Some(7),
-                mic: true,
-                voice: true,
+                ..AudioSettings::default()
             }
         );
         let some = AudioSettings::with_tracks(

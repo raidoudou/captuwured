@@ -11,6 +11,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use clipper_core::CoreError;
+use clipper_core::audio::devices::Endpoint;
 use clipper_core::audio::recorder::{AudioBackend, AudioInput};
 use clipper_core::audio::wasapi::{AudioChunk, AudioSource};
 use clipper_core::audio::{CHANNELS, SAMPLE_RATE};
@@ -671,8 +672,7 @@ fn clip_has_synced_audio_tracks() {
     let audio = AudioSettings {
         tracks: vec![Track::Mix, Track::Game, Track::Mic],
         game_pid: Some(std::process::id()),
-        mic: true,
-        voice: true,
+        ..AudioSettings::default()
     };
     let started = Instant::now();
     let rec = Recorder::start(CaptureTarget::Monitor(primary.index), video, audio).unwrap();
@@ -757,8 +757,11 @@ impl AudioBackend for BrokenBackend {
         Ok(Box::new(Broken))
     }
 
-    fn default_microphone_id(&self) -> Option<String> {
-        Some("simulated microphone".into())
+    fn microphone(&self) -> Endpoint {
+        Endpoint {
+            id: Some("simulated microphone".into()),
+            missing: None,
+        }
     }
 
     fn loopback_supported(&self) -> bool {
@@ -777,9 +780,7 @@ fn audio_failure_never_stops_video() {
     let video = VideoSettings::default_for(primary.width, primary.height);
     let audio = AudioSettings {
         tracks: vec![Track::Mix, Track::Mic],
-        game_pid: None,
-        mic: true,
-        voice: true,
+        ..AudioSettings::default()
     };
     let backend = Arc::new(BrokenBackend::default());
     let rec = Recorder::start_with_audio_backend(

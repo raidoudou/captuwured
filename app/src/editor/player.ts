@@ -1,10 +1,11 @@
 // The player of the editor: the clip's video in a muted `<video>`, and each
 // audio track in an `<audio>` of its own → `MediaElementAudioSourceNode` →
-// `GainNode` (0 to 2) → the speakers. The `<audio>` follow the video's clock:
+// `GainNode` (0 to 2) → the output of the settings. The `<audio>` follow the video's clock:
 // aligned after every jump, pause or start, then checked every 200 ms while
 // playing (`syncAction`). The removed passages are skipped as the frames come
 // (`requestVideoFrameCallback`), and playing stops at the end of what is kept.
 
+import { followOutput, type Following } from '../lib/audioDevices'
 import type { GainTrack } from './edit'
 import { nextKeptIn, speedAtIn, type Ranges, type SpeedSpan } from './timeline'
 
@@ -55,8 +56,11 @@ export class Player {
   onTime: ((ms: number) => void) | null = null
   /// Playing started or stopped.
   onPlaying: ((playing: boolean) => void) | null = null
+  /// The output chosen in the settings is not there (its name), or is back.
+  onOutputMissing: ((name: string | null) => void) | null = null
 
   #context: AudioContext | null
+  #output: Following | null = null
   #lanes = new Map<GainTrack, Lane>()
   #video: FrameVideo | null = null
   #ranges: Ranges = []
@@ -72,6 +76,7 @@ export class Player {
 
   constructor(tracks: readonly PlayerTrack[]) {
     this.#context = tracks.length > 0 && typeof AudioContext !== 'undefined' ? new AudioContext() : null
+    if (this.#context) this.#output = followOutput(this.#context, (name) => this.onOutputMissing?.(name))
     for (const { track, url } of tracks) {
       const element = new Audio()
       // The page and `edit.localhost` are not the same origin: without CORS,
@@ -207,6 +212,8 @@ export class Player {
       element.load()
     })
     this.#lanes.clear()
+    this.#output?.stop()
+    this.#output = null
     void this.#context?.close()
     this.#context = null
   }

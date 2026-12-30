@@ -5,6 +5,7 @@
   import { FPS_CHOICES, RESOLUTIONS, estimateWarning, trackTitle, type SettingsForm } from '../lib/settingsForm'
   import type { Codec } from '../lib/types'
   import Select from '../lib/Select.svelte'
+  import AudioDevices from './AudioDevices.svelte'
   import Row from './Row.svelte'
   import Segmented from './Segmented.svelte'
   import Toggle from './Toggle.svelte'
@@ -141,6 +142,8 @@
 <Row id="voice" icon="headset" title={t('profile.field.voice')} description={t('settings.recording.voice.description')}>
   <Toggle id="voice" bind:checked={form.voice} />
 </Row>
+
+<AudioDevices bind:form {saved} />
 
 <style>
   @layer windows11 {

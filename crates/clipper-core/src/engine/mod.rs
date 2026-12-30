@@ -37,6 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::CoreError;
+use crate::audio::devices::MissingDevice;
 use crate::audio::process::window_process_id;
 use crate::capture::{CaptureTarget, list_monitors};
 use crate::config::profile::{
@@ -87,7 +88,8 @@ pub const SHOT_BUSY: &str = "screenshot already in progress";
 pub const GAME_NOT_READY: &str =
     "the game cannot be recorded yet: the buffer starts when it is back";
 /// The [`EngineEvent::Warning`] of recording settings (buffer length,
-/// resolution, frame rate, bitrate, codec, tracks, microphone, voice) that
+/// resolution, frame rate, bitrate, codec, tracks, microphone and which
+/// one, voice) that
 /// changed while the buffer runs: it goes on as it was started.
 pub const SETTINGS_PENDING: &str =
     "recording settings changed: they apply when the buffer restarts";
@@ -180,6 +182,17 @@ pub enum EngineEvent {
         /// Taken larger than the screen ([`crate::hotsample`]).
         hotsampled: bool,
         elapsed: Duration,
+    },
+    /// The microphone chosen in the settings is not plugged in: `instead`,
+    /// the default one of Windows, is recorded until it is back (`None`:
+    /// there is no other, the microphone is silent).
+    MicrophoneMissing {
+        name: String,
+        instead: Option<String>,
+    },
+    /// It is plugged in again, and recorded.
+    MicrophoneBack {
+        name: String,
     },
     Warning(String),
     Error(String),
@@ -634,6 +647,21 @@ struct Running {
     /// Folder and file-name prefix of its clips.
     name: String,
     captured: Captured,
+    /// The name of its microphone, reported as not plugged in.
+    missing_microphone: Option<String>,
+}
+
+/// What a recorder is started with, as far as the settings go.
+struct RecordingSettings {
+    profile: Profile,
+    /// ID of the microphone chosen; `None` too when none is recorded.
+    microphone: Option<String>,
+}
+
+impl RecordingSettings {
+    fn same(&self, other: &RecordingSettings) -> bool {
+        self.profile.same_recording(&other.profile) && self.microphone == other.microphone
+    }
 }
 
 /// The engine thread's state.
@@ -799,7 +827,7 @@ impl Core {
         self.retry_hotkeys(now);
         // A file added, removed, or rewritten in place.
         if profiles_stamp(&self.paths.profiles_dir()) != self.profiles_stamp {
-            let before = self.recording_profile();
+            let before = self.recording_settings();
             self.reload_profiles();
             self.follow_game_name();
             self.settings_changed(before);
@@ -814,9 +842,24 @@ impl Core {
                     .last_error
                     .unwrap_or_else(|| "the recorder stopped".into());
                 self.feed(Input::RecorderFailed(error), now);
+            } else {
+                self.follow_microphone(status.missing_microphone);
             }
         }
         self.feed(Input::Tick, now);
+    }
+
+    /// Tells that the microphone chosen is not plugged in (`missing`), or
+    /// that it is back.
+    fn follow_microphone(&mut self, missing: Option<MissingDevice>) {
+        let Some(running) = &mut self.current else {
+            return;
+        };
+        let event = microphone_event(running.missing_microphone.as_deref(), missing.as_ref());
+        running.missing_microphone = missing.map(|device| device.name);
+        if let Some(event) = event {
+            self.emit(event);
+        }
     }
 
     /// Whether the current recorder still records something that exists:
@@ -913,19 +956,27 @@ impl Core {
         )
     }
 
-    /// The profile the current recorder would be started with now; `None`
+    /// The settings the current recorder would be started with now; `None`
     /// without one.
-    fn recording_profile(&self) -> Option<Profile> {
+    fn recording_settings(&self) -> Option<RecordingSettings> {
         let running = self.current.as_ref()?;
-        Some(match (running.captured, &self.game_profile) {
+        let profile = match (running.captured, &self.game_profile) {
             (Captured::GameWindow(_) | Captured::GameMonitor(_), Some(profile)) => profile.clone(),
             _ => resolve(&self.config.profile, None),
+        };
+        Some(RecordingSettings {
+            microphone: profile
+                .mic
+                .then(|| self.config.audio.input_device())
+                .flatten()
+                .map(|device| device.id),
+            profile,
         })
     }
 
     /// New settings from [`Engine::apply_config`].
     fn apply_config(&mut self, config: Config, library: PathBuf) {
-        let before = self.recording_profile();
+        let before = self.recording_settings();
         self.config = config;
         self.library = library;
         self.detector.set_lists(GameLists::new(
@@ -939,14 +990,14 @@ impl Core {
     /// profile of the current game again (its hotsampling counts from the
     /// next screenshot; its `auto_buffer` does not start or stop anything,
     /// it is read when a game starts), and warns if the recorder that runs,
-    /// whose profile was `before`, would now be started differently. It is
+    /// whose settings were `before`, would now be started differently. It is
     /// left running: the new settings wait for its next start.
-    fn settings_changed(&mut self, before: Option<Profile>) {
+    fn settings_changed(&mut self, before: Option<RecordingSettings>) {
         if let Some(game) = self.session.game() {
             self.game_profile = Some(self.profile_of(&game.exe));
         }
-        if let (Some(before), Some(after)) = (before, self.recording_profile())
-            && !before.same_recording(&after)
+        if let (Some(before), Some(after)) = (before, self.recording_settings())
+            && !before.same(&after)
         {
             self.warn(SETTINGS_PENDING);
         }
@@ -1079,7 +1130,9 @@ impl Core {
                 }
                 let size = client_size(hwnd)
                     .ok_or_else(|| StartError::retry("the game window has no size"))?;
-                let audio = profile.audio_settings(Some(game.pid));
+                let audio = profile
+                    .audio_settings(Some(game.pid))
+                    .with_input(self.config.audio.input_device());
                 match Recorder::start(
                     CaptureTarget::Window(hwnd),
                     profile.video_settings(size),
@@ -1143,7 +1196,8 @@ impl Core {
                     .copied()
                     .filter(|t| !matches!(t, Track::Game | Track::GameVoiceMic))
                     .collect();
-                let audio = AudioSettings::with_tracks(&tracks, profile.mic, profile.voice, None);
+                let audio = AudioSettings::with_tracks(&tracks, profile.mic, profile.voice, None)
+                    .with_input(self.config.audio.input_device());
                 let recorder = Recorder::start(
                     CaptureTarget::Monitor(monitor),
                     profile.video_settings(size),
@@ -1198,6 +1252,8 @@ impl Core {
             recorder: Arc::new(recorder),
             name,
             captured,
+            // Told at the next poll, once the audio has looked for it.
+            missing_microphone: None,
         });
     }
 
@@ -1340,6 +1396,20 @@ impl Core {
             hotsample,
             monitor_of_window(game.hwnd),
         )
+    }
+}
+
+/// What to report of the microphone chosen, reported missing under the name
+/// `told` (`None`: it was there), now that it is `missing` or not.
+fn microphone_event(told: Option<&str>, missing: Option<&MissingDevice>) -> Option<EngineEvent> {
+    match (told, missing) {
+        (None, Some(device)) => Some(EngineEvent::MicrophoneMissing {
+            name: device.name.clone(),
+            instead: device.instead.clone(),
+        }),
+        (Some(name), None) => Some(EngineEvent::MicrophoneBack { name: name.into() }),
+        // Another default one meanwhile: nothing the user has to know.
+        (Some(_), Some(_)) | (None, None) => None,
     }
 }
 
@@ -1566,6 +1636,40 @@ mod tests {
         );
         assert_eq!(hotkey_action(0), None);
         assert_eq!(hotkey_action(7), None);
+    }
+
+    #[test]
+    fn a_microphone_unplugged_is_told_once_then_once_back() {
+        let missing = |instead: Option<&str>| MissingDevice {
+            name: "Yeti".into(),
+            instead: instead.map(String::from),
+        };
+        assert_eq!(microphone_event(None, None), None);
+        assert_eq!(
+            microphone_event(None, Some(&missing(Some("Webcam")))),
+            Some(EngineEvent::MicrophoneMissing {
+                name: "Yeti".into(),
+                instead: Some("Webcam".into()),
+            })
+        );
+        assert_eq!(microphone_event(Some("Yeti"), Some(&missing(None))), None);
+        assert_eq!(
+            microphone_event(Some("Yeti"), None),
+            Some(EngineEvent::MicrophoneBack {
+                name: "Yeti".into()
+            })
+        );
+    }
+
+    #[test]
+    fn another_microphone_waits_for_the_next_start() {
+        let settings = |microphone: Option<&str>| RecordingSettings {
+            profile: resolve(&Config::default().profile, None),
+            microphone: microphone.map(String::from),
+        };
+        assert!(settings(None).same(&settings(None)));
+        assert!(settings(Some("yeti")).same(&settings(Some("yeti"))));
+        assert!(!settings(Some("yeti")).same(&settings(None)));
     }
 
     #[test]

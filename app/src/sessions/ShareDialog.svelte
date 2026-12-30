@@ -20,6 +20,7 @@
     sessionPictureSave,
     sessionRecapSet,
   } from '../lib/api'
+  import { followOutput, type Following } from '../lib/audioDevices'
   import { formatBytes, formatDuration, formatTakenAt, formatTime } from '../lib/format'
   import { language, t, tn } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
@@ -292,6 +293,8 @@
 
   let hearing = $state(false)
   let audio: AudioContext | null = null
+  /// It plays on the output of the settings.
+  let output: Following | null = null
   let track: { key: string; buffer: Promise<AudioBuffer | null> } | null = null
   let parts = $derived(soundParts(items.map((item) => ({ item, startMs: startOf(item) })), pace))
   let heard = $derived(kind === 'video' && sound && parts.length > 0)
@@ -303,6 +306,8 @@
     const key = JSON.stringify([asks, withVoices, end])
     audio ??= new AudioContext()
     const out = audio
+    output ??= followOutput(out)
+    const placed = output.ready
     if (track?.key !== key) {
       const buffer = inOrder(
         () => recapSound(asks, withVoices, Math.round(end * 1000)),
@@ -312,8 +317,8 @@
     }
     let source: AudioBufferSourceNode | null = null
     let over = false
-    track.buffer.then(
-      (buffer) => {
+    Promise.all([track.buffer, placed]).then(
+      ([buffer]) => {
         if (over || !buffer) return
         source = out.createBufferSource()
         source.buffer = buffer
@@ -543,6 +548,7 @@
     return () => {
       cancel()
       for (const id of [...extracts.keys(), ...players.keys()]) forget(id)
+      output?.stop()
       void audio?.close()
       minimized()
       void events.then((stop) => stop())

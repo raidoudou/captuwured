@@ -29,6 +29,14 @@ clipboard = false
 # Executables never taken for a game, on top of the built-in list.
 exclude = []
 
+# Audio devices, chosen in the settings of the app. Left out: the default ones
+# of Windows, also used while a chosen one is not plugged in.
+[audio]
+# input = "{0.0.1.00000000}.{…}"  # the microphone recorded
+# input_name = "Microphone (…)"   # its name, shown while it is not plugged in
+# output = "{0.0.0.00000000}.{…}" # where the app plays the clips (recordings hear every output)
+# output_name = "Headphones (…)"
+
 # Default profile, inherited by every game.
 [profile]
 auto_buffer = true       # start the buffer when the game is detected
