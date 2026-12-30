@@ -454,7 +454,7 @@ export interface Config {
   /// `style`: `windows11` (built in) or `addon:<id>`.
   /// `onboarded`: the welcome screens were seen or skipped (`false`: the
   /// window opens on them).
-  /// `anti_uwu`: the app calls itself CaptUuURed.
+  /// `anti_uwu`: the app calls itself CaptuuuRed.
   ui: { theme: Theme; style: Style; language: string; anti_uwu: boolean; onboarded: boolean }
   /// `play_time`: keep when games run; `notify`: announce the session
   /// after the game; `look`: how a session is told; `recap_sound`: whether

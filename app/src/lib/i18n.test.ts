@@ -38,7 +38,7 @@ describe('i18n', () => {
   it('writes the name of the app as « Anti-UwU » asks', () => {
     expect(appName().join('')).toBe('CaptUwUred')
     setLanguage({ ...view('en', en), anti_uwu: true })
-    expect(appName().join('')).toBe('CaptUuURed')
+    expect(appName().join('')).toBe('CaptuuuRed')
   })
 
   it('fills the parameters, once', () => {

@@ -106,7 +106,7 @@ export interface SettingsForm {
   style: Style
   /// `system` or a language code (`en`, `fr`, a pack's).
   language: string
-  /// `[ui] anti_uwu`: the app calls itself CaptUuURed.
+  /// `[ui] anti_uwu`: the app calls itself CaptuuuRed.
   antiUwu: boolean
   /// `null`: the default folder.
   library_dir: string | null

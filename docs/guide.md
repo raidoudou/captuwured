@@ -68,7 +68,7 @@ dialogs and error messages. At first launch it follows Windows (French if the Wi
 English otherwise); Settings › General › Language changes it ("System", English, Français, then the language packs),
 at once, without a restart.
 
-Settings › General › Anti-UwU mode makes the app call itself CaptUuURed everywhere it shows its name (windows,
+Settings › General › Anti-UwU mode makes the app call itself CaptuuuRed everywhere it shows its name (windows,
 notifications, notification area, shared recaps). The program, its folders and its shortcuts keep their names.
 
 A **language pack** is a `<code>.json` file in `%APPDATA%\Captuwured\languages\`, read at start-up. Its name is a

@@ -7,7 +7,7 @@
   // themes give the three the ink: Mono in light, Mono inversé in dark.
   //
   // variant « title » (logo-title, docs/design/logo/logo-title.svg): the
-  // mark followed by the name in --logo, « UwU » in --logo-acc (« UuU »
+  // mark followed by the name in --logo, « UwU » in --logo-acc (« uuu »
   // with « Anti-UwU »). `size` is
   // then the height of the mark; the name is sized from it.
   let {

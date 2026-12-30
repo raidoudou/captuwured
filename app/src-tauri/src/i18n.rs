@@ -79,7 +79,7 @@ const PLURAL_CATEGORIES: [&str; 6] = ["zero", "one", "two", "few", "many", "othe
 /// The name of the app as the catalogs write it, and with « Anti-UwU »
 /// (`[ui] anti_uwu`).
 const NAME: &str = "Captuwured";
-const ANTI_UWU_NAME: &str = "CaptUuURed";
+const ANTI_UWU_NAME: &str = "CaptuuuRed";
 
 /// Named parameters of a text: `&[("hotkey", &"Alt+F10"), ("count", &3)]`.
 pub type Params<'a> = [(&'a str, &'a dyn Display)];
@@ -1498,13 +1498,13 @@ mod tests {
         assert!(!view().anti_uwu);
         assert!(apply("fr", true));
         assert!(!apply("fr", true), "already so");
-        assert_eq!(app_name(), "CaptUuURed");
-        assert_eq!(tr("toast.error_title", &[]), "CaptUuURed : erreur");
+        assert_eq!(app_name(), "CaptuuuRed");
+        assert_eq!(tr("toast.error_title", &[]), "CaptuuuRed : erreur");
         // What fills a text is left alone: a folder keeps its name.
         let folder = r"C:\Captuwured";
         assert_eq!(
             tr("tray.tooltip.stopped_because", &[("error", &folder)]),
-            r"CaptUuURed — moteur arrêté : C:\Captuwured"
+            r"CaptuuuRed — moteur arrêté : C:\Captuwured"
         );
         let shown = view();
         assert!(shown.anti_uwu);
@@ -1514,7 +1514,7 @@ mod tests {
         // It stays with another language, or with the languages read again.
         assert!(set_language("en"));
         reload(Path::new("no such folder"), &[]);
-        assert_eq!(tr("toast.error_title", &[]), "CaptUuURed: error");
+        assert_eq!(tr("toast.error_title", &[]), "CaptuuuRed: error");
         assert!(apply("en", false));
         assert_eq!(tr("toast.error_title", &[]), "Captuwured: error");
     }

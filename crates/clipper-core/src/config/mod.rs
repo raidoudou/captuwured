@@ -223,7 +223,7 @@ pub struct UiConfig {
     /// else English) or a language code (`en`, `fr`, a pack's). A code the
     /// app has no catalog for shows English: never an error.
     pub language: String,
-    /// The app is called CaptUuURed wherever it shows its name.
+    /// The app is called CaptuuuRed wherever it shows its name.
     pub anti_uwu: bool,
     /// The welcome screens were seen (or skipped). The model says `false`:
     /// a new install shows them; a file without the key (written by 0.1.x)

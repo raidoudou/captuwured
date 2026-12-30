@@ -455,7 +455,7 @@ const textsOf = (catalog: Record<string, string>, antiUwu: boolean) =>
   Object.fromEntries(
     Object.entries(catalog)
       .filter(([key]) => !key.startsWith('_'))
-      .map(([key, text]) => [key, antiUwu ? text.replaceAll('Captuwured', 'CaptUuURed') : text]),
+      .map(([key, text]) => [key, antiUwu ? text.replaceAll('Captuwured', 'CaptuuuRed') : text]),
   )
 
 /// What `language_get` answers: `system` is the language of the browser

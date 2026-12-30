@@ -1281,8 +1281,8 @@ mod tests {
         assert_eq!(events.names(), [LANGUAGE_CHANGED, CONFIG_CHANGED]);
         let view = &events.payloads(LANGUAGE_CHANGED)[0];
         assert_eq!(view["anti_uwu"], true);
-        assert_eq!(view["catalog"]["toast.error_title"], "CaptUuURed: error");
-        assert_eq!(crate::i18n::app_name(), "CaptUuURed");
+        assert_eq!(view["catalog"]["toast.error_title"], "CaptuuuRed: error");
+        assert_eq!(crate::i18n::app_name(), "CaptuuuRed");
 
         config.ui.anti_uwu = false;
         settings_save_impl(&state, &host, &events, config, false, false).unwrap();

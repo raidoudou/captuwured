@@ -801,7 +801,7 @@
   "settings.error.fps": "Entre {min} et {max} images par seconde.",
   "settings.error.still_broken": "config.toml contient toujours une erreur.",
   "settings.general.anti_uwu.title": "Mode anti-UwU",
-  "settings.general.anti_uwu.description": "L'app s'appelle CaptUuURed au lieu de CaptUwUred.",
+  "settings.general.anti_uwu.description": "L'app s'appelle CaptuuuRed au lieu de CaptUwUred.",
   "settings.general.autostart.description": "Captuwured démarre réduit dans la zone de notification.",
   "settings.general.autostart.title": "Démarrer avec Windows",
   "settings.general.clipboard.description": "Prêts à coller dans Discord.",

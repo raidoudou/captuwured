@@ -801,7 +801,7 @@
   "settings.error.fps": "Between {min} and {max} frames per second.",
   "settings.error.still_broken": "config.toml still has an error.",
   "settings.general.anti_uwu.title": "Anti-UwU mode",
-  "settings.general.anti_uwu.description": "The app calls itself CaptUuURed instead of CaptUwUred.",
+  "settings.general.anti_uwu.description": "The app calls itself CaptuuuRed instead of CaptUwUred.",
   "settings.general.autostart.description": "Captuwured starts minimized in the notification area.",
   "settings.general.autostart.title": "Start with Windows",
   "settings.general.clipboard.description": "Ready to paste in Discord.",

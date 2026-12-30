@@ -133,7 +133,7 @@ export function language(): { code: string; system: string; languages: LanguageC
 /// The name of the app as its logo writes it, in three parts: the middle
 /// one has the accent. « Anti-UwU » changes it. Reactive.
 export function appName(): [start: string, face: string, end: string] {
-  return current.antiUwu ? ['Capt', 'UuU', 'Red'] : ['Capt', 'UwU', 'red']
+  return current.antiUwu ? ['Capt', 'uuu', 'Red'] : ['Capt', 'UwU', 'red']
 }
 
 /// The choices of the Language setting: « System (<its language>) », then
