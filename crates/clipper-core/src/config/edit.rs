@@ -368,7 +368,7 @@ fn finish(original: &str, doc: &DocumentMut) -> String {
 /// Writes `text` to `<file>.part`, flushed to disk, then renames it over
 /// `file`: a crash leaves the old file or the new one, never half of one.
 /// The `.part` is removed when anything fails.
-pub(super) fn write_atomically(file: &Path, text: &str) -> Result<(), CoreError> {
+pub(crate) fn write_atomically(file: &Path, text: &str) -> Result<(), CoreError> {
     let mut name = file.file_name().unwrap_or_default().to_os_string();
     name.push(".part");
     let part: PathBuf = file.with_file_name(name);

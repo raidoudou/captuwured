@@ -15,6 +15,9 @@ pub(crate) const LAST_BUFFER_KEPT: Duration = Duration::from_secs(60);
 /// Delay between two attempts at starting the recorder of a game whose
 /// window cannot be captured yet (minimized, no size).
 pub(crate) const START_RETRY: Duration = Duration::from_secs(2);
+/// Delay before trying again to record the screen that the buffer left on
+/// records on its own (screen unplugged, Windows still starting).
+pub(crate) const DESKTOP_RETRY: Duration = Duration::from_secs(10);
 /// Restarts after failures allowed within [`FAILURE_WINDOW`].
 const MAX_RESTARTS: usize = 3;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
@@ -29,6 +32,10 @@ pub(crate) enum RecordTarget {
     Desktop {
         main_monitor: bool,
     },
+    /// The monitor last recorded, with the default profile: the buffer was
+    /// left on, and nobody asks for it just now (the app starts, a game
+    /// ended), so the cursor says nothing.
+    LastDesktop,
 }
 
 /// What happened.
@@ -57,6 +64,11 @@ pub(crate) enum Input {
     /// [`super::EngineAction::SetBuffer`]: on or off, nothing if it is
     /// already so.
     SetBuffer(bool),
+    /// [`super::EngineAction::PauseBuffer`]: off for now, but still left on.
+    Pause,
+    /// The app starts, and the buffer was left on when it last ran. The next
+    /// [`Input::Tick`] records the screen, unless a game started before it.
+    Resume,
     /// The recorder asked by the last [`Action::StartRecorder`] runs.
     RecorderStarted,
     /// It could not start. `retry`: the game window cannot be captured
@@ -194,6 +206,10 @@ enum Recording {
 #[derive(Debug)]
 pub(crate) struct SessionState {
     game: Option<DetectedGame>,
+    /// The user turned the buffer on and has not turned it off since: it
+    /// runs for every game, on the screen between games, and again when the
+    /// app starts.
+    left_on: bool,
     /// Whether the buffer should run for the current game: its
     /// `auto_buffer`, then whatever the last [`Input::Toggle`] said.
     wanted: bool,
@@ -224,6 +240,7 @@ impl SessionState {
     pub(crate) fn new() -> Self {
         SessionState {
             game: None,
+            left_on: false,
             wanted: false,
             recording: Recording::Idle,
             last_until: None,
@@ -239,6 +256,11 @@ impl SessionState {
     /// The game running, if any.
     pub(crate) fn game(&self) -> Option<&DetectedGame> {
         self.game.as_ref()
+    }
+
+    /// Whether the buffer was left on: to be remembered for the next start.
+    pub(crate) fn left_on(&self) -> bool {
+        self.left_on
     }
 
     /// The game running takes the name `name` (its profile was renamed).
@@ -294,6 +316,15 @@ impl SessionState {
                     self.tick(now, &mut actions);
                 }
             }
+            Input::Pause => {
+                if self.is_on() {
+                    self.turn_off(&mut actions);
+                }
+            }
+            Input::Resume => {
+                self.left_on = true;
+                self.retry_at = Some(now);
+            }
             Input::RecorderStarted => {
                 if let Recording::Starting(target) = &self.recording {
                     self.recording = Recording::Running(target.clone());
@@ -326,9 +357,9 @@ impl SessionState {
         // The buffer never runs on the desktop while a game is there.
         self.replace(recorder_live, now, actions);
         self.game = Some(game.clone());
-        self.wanted = auto_buffer;
+        self.wanted = auto_buffer || self.left_on;
         self.reset_attempts();
-        if auto_buffer {
+        if self.wanted {
             self.start(RecordTarget::Game(game), actions);
         }
     }
@@ -364,6 +395,11 @@ impl SessionState {
             } else {
                 self.keep_last(StopReason::GameExited, now, actions);
             }
+        }
+        if self.left_on {
+            // Back to the screen, at the tick that ends this poll: another
+            // game may start before it.
+            self.retry_at = Some(now);
         }
     }
 
@@ -419,17 +455,11 @@ impl SessionState {
     /// [`RecordTarget::Desktop`].
     fn toggle(&mut self, main_monitor: bool, actions: &mut Vec<Action>) {
         if self.is_on() {
-            if self.recording != Recording::Idle {
-                self.stop(StopReason::Toggled, actions);
-            } else {
-                actions.push(Action::Emit(EngineEvent::BufferStopped {
-                    reason: StopReason::Toggled,
-                }));
-            }
-            self.wanted = false;
-            self.retry_at = None;
+            self.left_on = false;
+            self.turn_off(actions);
             return;
         }
+        self.left_on = true;
         self.reset_attempts();
         match self.game.clone() {
             Some(game) => {
@@ -438,6 +468,19 @@ impl SessionState {
             }
             None => self.start(RecordTarget::Desktop { main_monitor }, actions),
         }
+    }
+
+    /// The buffer, which is on, stops at the user's request.
+    fn turn_off(&mut self, actions: &mut Vec<Action>) {
+        if self.recording != Recording::Idle {
+            self.stop(StopReason::Toggled, actions);
+        } else {
+            actions.push(Action::Emit(EngineEvent::BufferStopped {
+                reason: StopReason::Toggled,
+            }));
+        }
+        self.wanted = false;
+        self.retry_at = None;
     }
 
     fn start_failed(
@@ -475,6 +518,16 @@ impl SessionState {
             RecordTarget::Desktop { .. } => actions.push(Action::Emit(EngineEvent::Error(format!(
                 "cannot start the buffer: {message}"
             )))),
+            // Nobody is there to ask again: tried until it works, told once.
+            RecordTarget::LastDesktop => {
+                self.retry_at = Some(now + DESKTOP_RETRY);
+                if !self.start_warned {
+                    self.start_warned = true;
+                    actions.push(Action::Emit(EngineEvent::Error(format!(
+                        "cannot start the buffer: {message}"
+                    ))));
+                }
+            }
         }
     }
 
@@ -494,6 +547,10 @@ impl SessionState {
                 self.closed_at = Some(now);
             } else {
                 self.keep_last(reason, now, actions);
+                if self.left_on {
+                    // The monitor went away: it, or the main one.
+                    self.retry_at = Some(now + DESKTOP_RETRY);
+                }
             }
             return;
         }
@@ -529,11 +586,12 @@ impl SessionState {
         }
         if self.retry_at.is_some_and(|at| now >= at) {
             self.retry_at = None;
-            if let Some(game) = self.game.clone()
-                && self.wanted
-                && self.recording == Recording::Idle
-            {
-                self.start(RecordTarget::Game(game), actions);
+            if self.recording == Recording::Idle {
+                match self.game.clone() {
+                    Some(game) if self.wanted => self.start(RecordTarget::Game(game), actions),
+                    None if self.left_on => self.start(RecordTarget::LastDesktop, actions),
+                    _ => {}
+                }
             }
         }
     }
@@ -797,7 +855,7 @@ mod tests {
     }
 
     #[test]
-    fn a_game_without_auto_buffer_stops_the_desktop_recording_and_nothing_restarts() {
+    fn a_buffer_left_on_records_a_game_without_auto_buffer() {
         let t0 = Instant::now();
         let mut s = SessionState::new();
         s.on(Input::Toggle, t0);
@@ -805,8 +863,112 @@ mod tests {
         let actions = s.on(started_live(1, false), t0);
         assert!(actions.contains(&Action::StopRecorder(StopReason::Replaced)));
         assert!(!kept(&actions));
+        // Its clips go to the game's folder.
+        assert_eq!(starts(&actions), vec![RecordTarget::Game(game(1, 100))]);
+    }
+
+    #[test]
+    fn a_buffer_left_on_goes_back_to_the_screen_after_the_game() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        s.on(Input::Toggle, t0);
+        s.on(Input::RecorderStarted, t0);
+        s.on(started_live(1, true), t0);
+        s.on(Input::RecorderStarted, t0);
+        let actions = s.on(ev(GameEvent::Stopped(game(1, 100))), t0);
+        assert!(kept(&actions));
         assert!(starts(&actions).is_empty());
-        assert_eq!(s.clip_source(t0), ClipSource::None);
+        assert_eq!(
+            starts(&s.on(Input::Tick, t0)),
+            vec![RecordTarget::LastDesktop]
+        );
+        s.on(Input::RecorderStarted, t0);
+        // The end of the game can still be saved, from its own buffer.
+        assert_eq!(s.clip_source(t0), ClipSource::Either);
+        assert!(s.left_on());
+    }
+
+    #[test]
+    fn a_buffer_left_on_goes_from_a_game_to_the_next_without_the_screen() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        s.on(Input::Resume, t0);
+        s.on(started(1, true), t0);
+        s.on(Input::RecorderStarted, t0);
+        assert!(starts(&s.on(ev_live(GameEvent::Stopped(game(1, 100))), t0)).is_empty());
+        assert_eq!(
+            starts(&s.on(started(2, true), t0)),
+            vec![RecordTarget::Game(game(2, 100))]
+        );
+        s.on(Input::RecorderStarted, t0);
+        assert!(starts(&s.on(Input::Tick, t0)).is_empty());
+    }
+
+    #[test]
+    fn a_buffer_left_on_starts_with_the_app() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        assert!(!s.left_on());
+        assert_eq!(s.on(Input::Resume, t0), vec![]);
+        assert_eq!(
+            s.on(Input::Tick, t0),
+            vec![Action::StartRecorder(RecordTarget::LastDesktop)]
+        );
+        s.on(Input::RecorderStarted, t0);
+        // Turned off: it stays off, after a game too.
+        s.on(Input::Toggle, t0);
+        assert!(!s.left_on());
+        s.on(started(1, false), t0);
+        s.on(ev(GameEvent::Stopped(game(1, 100))), t0);
+        assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(60))).is_empty());
+    }
+
+    #[test]
+    fn a_buffer_left_on_waits_for_the_screen_and_says_so_once() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        s.on(Input::Resume, t0);
+        let failed = || Input::RecorderStartFailed {
+            message: "no monitor".into(),
+            retry: false,
+        };
+        let mut told = 0;
+        for i in 0..3 {
+            let t = t0 + DESKTOP_RETRY * i;
+            assert_eq!(
+                starts(&s.on(Input::Tick, t)),
+                vec![RecordTarget::LastDesktop]
+            );
+            told += errors(&s.on(failed(), t));
+            assert!(starts(&s.on(Input::Tick, t + Duration::from_secs(9))).is_empty());
+        }
+        assert_eq!(told, 1);
+        // It starts, then its monitor goes away.
+        let t = t0 + DESKTOP_RETRY * 3;
+        s.on(Input::Tick, t);
+        s.on(Input::RecorderStarted, t);
+        assert!(kept(&s.on(Input::RecorderFailed(TARGET_CLOSED.into()), t)));
+        assert_eq!(
+            starts(&s.on(Input::Tick, t + DESKTOP_RETRY)),
+            vec![RecordTarget::LastDesktop]
+        );
+    }
+
+    #[test]
+    fn a_paused_buffer_is_off_but_still_left_on() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        assert_eq!(s.on(Input::Pause, t0), vec![]);
+        assert!(!s.left_on());
+        s.on(Input::Toggle, t0);
+        s.on(Input::RecorderStarted, t0);
+        let actions = s.on(Input::Pause, t0);
+        assert!(actions.contains(&Action::StopRecorder(StopReason::Toggled)));
+        assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(60))).is_empty());
+        assert!(s.left_on());
+        // On again by hand, or with the next game.
+        assert_eq!(starts(&s.on(Input::Toggle, t0)), vec![UNDER_CURSOR]);
+        assert!(s.left_on());
     }
 
     #[test]

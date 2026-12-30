@@ -434,7 +434,9 @@ game, candidate), the 3D usage, the decision and the current game.
   title; then the buffer starts with the game's profile (`auto_buffer = true`). Game closed: the buffer stops, but can
   still be saved for 60 s (`Alt+F10`).
 - `Alt+F9` starts or stops the buffer; without a game, it records the monitor under the mouse into the `Desktop`
-  folder.
+  folder. Left on, it stays on until you turn it off: every game is recorded into its own folder (even with
+  `auto_buffer = false`), the monitor again between games, and the buffer comes back when the app or the PC restarts
+  (`buffer.toml`, beside `config.toml`; tick "Start with Windows" for the PC).
 - `Alt+F1`: in game, a screenshot of the game window, at the monitor's size; outside a game, of the monitor under the
   mouse. Lossless PNG, cursor never drawn.
 - `Alt+F2`, `Alt+F3`, `Alt+F5`: in game, an enlarged screenshot (hotsampling) 2, 3 or 4 times the size of the screen

@@ -250,7 +250,7 @@ que tu cliques sur Installer. Tu peux couper cette vérification dans Réglages 
 | Touches | Effet |
 |---|---|
 | `Alt+F10` | Enregistrer un clip |
-| `Alt+F9` | Démarrer ou arrêter le buffer (hors jeu, il enregistre l'écran sous la souris) |
+| `Alt+F9` | Démarrer ou arrêter le buffer (hors jeu, il enregistre l'écran sous la souris) ; laissé actif, il le reste après un redémarrage |
 | `Alt+F1` | Screenshot |
 | `Alt+F2` · `Alt+F3` · `Alt+F5` | Screenshot ×2 · ×3 · ×4 |
 

@@ -1956,7 +1956,7 @@ pub async fn editor_export_cancel(app: AppHandle) -> Result<(), String> {
 pub async fn editor_pause_buffer(app: AppHandle) -> Result<(), String> {
     blocking(app, |app| {
         let host = &app.state::<AppState>().host;
-        exports::pause_buffer(host, || host.request(EngineAction::ToggleBuffer))
+        exports::pause_buffer(host, || host.request(EngineAction::PauseBuffer))
     })
     .await
 }

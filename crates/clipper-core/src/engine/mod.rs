@@ -18,6 +18,7 @@
 //! for them, and what it cannot change while running waits for its next
 //! start ([`SETTINGS_PENDING`]).
 
+mod left_on;
 mod state;
 
 use std::collections::{HashSet, VecDeque};
@@ -59,6 +60,7 @@ use crate::screenshot::ScreenshotInfo;
 use crate::settings::{AudioSettings, Codec, Track};
 pub use crate::shot::NOT_ENLARGED;
 use crate::shot::{HotsampleRequest, ShotRequest, ShotSource, take_screenshot};
+use left_on::LeftOn;
 use state::{
     Action, ClipSource, Input, RecordTarget, SessionState, ShotKind, ShotSubject, hotsample_factor,
     keeps_older_buffer, pick_clip_source, remote_subject, screenshot_subject,
@@ -104,8 +106,14 @@ pub enum EngineAction {
     /// only, a normal one otherwise), else a normal one of the monitor
     /// under the cursor.
     HotsampleScreenshot(u32),
-    /// Start or stop the buffer (of the game, or of the desktop).
+    /// Start or stop the buffer (of the game, or of the desktop). Started,
+    /// it is left on until it is stopped the same way: for every game, on
+    /// the desktop between games, and when the app starts again.
     ToggleBuffer,
+    /// Stop the buffer for now, without forgetting that it was left on: it
+    /// comes back with the next game, after the current one, or when the app
+    /// starts again. Nothing if it is off.
+    PauseBuffer,
     /// Take a screenshot for another device (a touch screen…): of the game
     /// wherever the focus is, else of the main monitor. Never enlarged.
     GameScreenshot,
@@ -114,7 +122,8 @@ pub enum EngineAction {
     /// [`NOT_ENLARGED`], if the game does not follow or is not there.
     GameHotsampleScreenshot(u32),
     /// Start (`true`) or stop the buffer for another device; nothing if it
-    /// is already so. Without a game, it records the main monitor.
+    /// is already so. Without a game, it records the main monitor. Left on
+    /// like [`EngineAction::ToggleBuffer`].
     SetBuffer(bool),
 }
 
@@ -634,6 +643,10 @@ struct Core {
     library: PathBuf,
     events: Events,
     session: SessionState,
+    /// What the settings folder remembers of the buffer left on.
+    saved_left_on: LeftOn,
+    /// The monitor last recorded without a game.
+    desktop_monitor: Option<usize>,
     detector: Detector,
     profiles: Vec<GameProfile>,
     /// Warnings of the last profile reading (only new ones are reported).
@@ -674,12 +687,15 @@ impl Core {
         requests: Sender<Request>,
     ) -> Self {
         let lists = GameLists::new(&[], &config.detection.exclude);
+        let saved_left_on = LeftOn::load(&paths);
         let mut core = Core {
             config,
             paths,
             library,
             events,
             session: SessionState::new(),
+            desktop_monitor: saved_left_on.monitor,
+            saved_left_on,
             detector: Detector::new(lists),
             profiles: Vec::new(),
             profile_warnings: Vec::new(),
@@ -696,6 +712,9 @@ impl Core {
             requests,
         };
         core.reload_profiles();
+        if core.saved_left_on.on {
+            core.feed(Input::Resume, Instant::now());
+        }
         core
     }
 
@@ -759,6 +778,7 @@ impl Core {
     fn act(&mut self, action: EngineAction) {
         match action {
             EngineAction::ToggleBuffer => self.feed(Input::Toggle, Instant::now()),
+            EngineAction::PauseBuffer => self.feed(Input::Pause, Instant::now()),
             EngineAction::SetBuffer(on) => self.feed(Input::SetBuffer(on), Instant::now()),
             EngineAction::SaveClip => self.save_clip(),
             EngineAction::GameScreenshot => self.screenshot(ShotKind::Remote(None)),
@@ -984,6 +1004,23 @@ impl Core {
                 }
             }
         }
+        self.remember_left_on();
+    }
+
+    /// Writes whether the buffer is left on, and on which monitor, when that
+    /// changed. A failure is logged: the buffer works all the same.
+    fn remember_left_on(&mut self) {
+        let now = LeftOn {
+            on: self.session.left_on(),
+            monitor: self.desktop_monitor,
+        };
+        if now != self.saved_left_on {
+            if let Err(e) = now.save(&self.paths) {
+                tracing::warn!("the state of the buffer is not remembered: {e}");
+            }
+            // Not tried again every second.
+            self.saved_left_on = now;
+        }
     }
 
     fn apply(&mut self, action: Action) -> Option<Input> {
@@ -1085,12 +1122,17 @@ impl Core {
                     }
                 }
             }
-            RecordTarget::Desktop { main_monitor } => {
+            target @ (RecordTarget::Desktop { .. } | RecordTarget::LastDesktop) => {
                 let profile = resolve(&self.config.profile, None);
-                let monitor = monitor_or_primary(if main_monitor {
-                    None
-                } else {
-                    monitor_under_cursor()
+                let monitor = monitor_or_primary(match target {
+                    RecordTarget::Desktop {
+                        main_monitor: false,
+                    } => monitor_under_cursor(),
+                    // Unplugged since: the main one, until it is back.
+                    RecordTarget::LastDesktop => self
+                        .desktop_monitor
+                        .filter(|&monitor| monitor_size(monitor).is_some()),
+                    _ => None,
                 });
                 let size = monitor_size(monitor)
                     .ok_or_else(|| StartError::fatal(format!("monitor {monitor} not found")))?;
@@ -1117,6 +1159,9 @@ impl Core {
                     desktop.to_string(),
                     Some(monitor),
                 );
+                if target != RecordTarget::LastDesktop {
+                    self.desktop_monitor = Some(monitor);
+                }
                 Ok(())
             }
         }

@@ -427,6 +427,9 @@ pas un jeu, candidat), l'utilisation 3D, la décision et le jeu courant.
   fenêtre ; puis le buffer démarre avec le profil du jeu (`auto_buffer = true`). Jeu quitté : le buffer s'arrête, mais
   reste sauvegardable 60 s (`Alt+F10`).
 - `Alt+F9` démarre ou arrête le buffer ; sans jeu, il enregistre l'écran sous la souris dans le dossier `Desktop`.
+  Laissé actif, il le reste jusqu'à ce que tu l'arrêtes : chaque jeu est enregistré dans son propre dossier (même avec
+  `auto_buffer = false`), l'écran à nouveau entre deux jeux, et le buffer revient quand l'app ou le PC redémarre
+  (`buffer.toml`, à côté de `config.toml` ; pour le PC, coche « Démarrer avec Windows »).
 - `Alt+F1` : en jeu, screenshot de la fenêtre du jeu, à la taille de l'écran ; hors jeu, de l'écran sous la souris.
   PNG sans perte, curseur jamais dessiné.
 - `Alt+F2`, `Alt+F3`, `Alt+F5` : en jeu, capture agrandie (hotsampling) 2, 3 ou 4 fois la taille de l'écran (×3 et ×4

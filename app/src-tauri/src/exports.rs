@@ -913,16 +913,14 @@ pub(crate) fn index(env: &dyn ExportEnv, path: &Path, created: Option<SystemTime
 }
 
 /// « Mettre le buffer en pause » of the editor: the buffer is stopped if it
-/// runs (`toggle`, as its hotkey would), never started. The engine only
-/// offers a toggle (`EngineAction::ToggleBuffer`, no « stop »): a buffer
-/// stopped by its hotkey between the check and the toggle would be started
-/// again. A window of a few milliseconds, left as is.
+/// runs (`pause`: `EngineAction::PauseBuffer`), never started. One that was
+/// left on by its hotkey still is, for the next game or start of the app.
 pub(crate) fn pause_buffer(
     buffer: &dyn BufferWatch,
-    toggle: impl FnOnce() -> Result<(), String>,
+    pause: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     if buffer.buffer_running() {
-        toggle()
+        pause()
     } else {
         Ok(())
     }

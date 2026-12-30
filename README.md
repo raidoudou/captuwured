@@ -244,7 +244,7 @@ click Install. You can turn that check off in Settings › General.
 | Keys | What they do |
 |---|---|
 | `Alt+F10` | Save a clip |
-| `Alt+F9` | Start or stop the buffer (outside a game, it records the screen under the mouse) |
+| `Alt+F9` | Start or stop the buffer (outside a game, it records the screen under the mouse); left on, it stays on after a restart |
 | `Alt+F1` | Screenshot |
 | `Alt+F2` · `Alt+F3` · `Alt+F5` | Screenshot ×2 · ×3 · ×4 |
 

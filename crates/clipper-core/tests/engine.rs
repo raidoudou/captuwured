@@ -176,6 +176,43 @@ fn engine_records_the_desktop_on_demand() {
 
 #[test]
 #[ignore = "needs AMD GPU + desktop"]
+fn a_buffer_left_on_comes_back_with_the_engine() {
+    let temp = tempfile::tempdir().unwrap();
+    let (config, paths, _library) = test_config(temp.path());
+    let is_start = |e: &EngineEvent| matches!(e, EngineEvent::BufferStarted { .. });
+    let target = |e: EngineEvent| match e {
+        EngineEvent::BufferStarted { target, .. } => target,
+        _ => unreachable!(),
+    };
+    let limit = Duration::from_secs(5);
+
+    let (engine, events) = Engine::start(config.clone(), paths.clone()).unwrap();
+    engine.request(EngineAction::ToggleBuffer);
+    let first = target(wait_for(&events, limit, "BufferStarted", is_start));
+    engine.stop();
+
+    // Nothing asked: the same monitor again. A pause does not forget it.
+    for _ in 0..2 {
+        let (engine, events) = Engine::start(config.clone(), paths.clone()).unwrap();
+        let again = target(wait_for(&events, limit, "BufferStarted", is_start));
+        assert_eq!(again, first);
+        engine.request(EngineAction::PauseBuffer);
+        engine.stop();
+    }
+
+    // Turned off: off at the next start.
+    let (engine, events) = Engine::start(config.clone(), paths.clone()).unwrap();
+    wait_for(&events, limit, "BufferStarted", is_start);
+    engine.request(EngineAction::ToggleBuffer);
+    engine.stop();
+    let (engine, events) = Engine::start(config, paths).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    engine.stop();
+    assert!(!events.try_iter().any(|e| is_start(&e)));
+}
+
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
 fn a_clip_key_pressed_again_and_again_saves_one_clip() {
     const PRESSES: usize = 18;
     let temp = tempfile::tempdir().unwrap();
