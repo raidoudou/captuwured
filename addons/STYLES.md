@@ -393,6 +393,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `media-group-toggle` | library/Grid (`button`) | `aria-expanded` |
 | `media-hit` | library/MediaCard, library/MediaRow (`button`) | `aria-pressed` |
 | `media-list` | library/Grid (`div`) | — |
+| `media-game` | library/MediaCard, library/MediaRow (`div`, `span`) | — |
 | `media-meta` | library/MediaCard, library/MediaRow (`div`, `span`) | — |
 | `media-more` | library/MediaCard, library/MediaRow (`button`) | — |
 | `media-more-cell` | library/MediaRow (`span`) | — |
@@ -494,6 +495,10 @@ page has its own header part (`library-header`, `settings-header`,
 | `play-bar` | editor/App (`div`) | — |
 | `play-button` | editor/App (`button`) | — |
 | `playhead` | editor/Timeline (`div`) | — |
+| `preset-delete` | editor/ExportPanel (`button`) | — |
+| `preset-delete-confirm` | editor/ExportPanel (`div`) | — |
+| `preset-form` | editor/PresetForm (`form`) | — |
+| `preset-new` | editor/ExportPanel (`button`) | — |
 | `preview` | editor/Preview (`div`) | — |
 | `preview-layer` | editor/Preview (`div`) | — |
 | `preview-message` | editor/Preview (`div`) | — |
@@ -704,6 +709,12 @@ page has its own header part (`library-header`, `settings-header`,
 | `timeline-piece` | editor/Timeline (`button`) | `aria-pressed` |
 | `timeline-piece-speed` | editor/Timeline (`span`) | — |
 | `timeline-row` | editor/App (`div`) | — |
+| `timeline-scroll` | editor/Timeline (`div`) | — |
+| `timeline-scroll-thumb` | editor/Timeline (`div`) | — |
+| `timeline-zoom` | editor/App (`div`) | — |
+| `timeline-zoom-all` | editor/App (`button`) | `disabled` |
+| `timeline-zoom-in` | editor/App (`button`) | `disabled` |
+| `timeline-zoom-out` | editor/App (`button`) | `disabled` |
 | `timeline-ruler` | editor/Timeline (`div`) | — |
 | `timeline-start-handle` | editor/Timeline (`div`) | — |
 | `timeline-strip` | editor/Timeline (`div`) | — |
@@ -754,6 +765,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `view-menu` | library/ViewMenu (`div`) | — |
 | `view-menu-button` | library/ViewMenu (`button`) | `aria-expanded` |
 | `view-menu-panel` | library/ViewMenu (`div`) | — |
+| `view-menu-group` | library/ViewMenu (`label`) | — |
 | `view-menu-slider` | library/ViewMenu (`input`) | — |
 | `view-menu-stop` | library/ViewMenu (`button`) | — |
 | `view-menu-stops` | library/ViewMenu (`div`) | — |

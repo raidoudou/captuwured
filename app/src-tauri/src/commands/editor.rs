@@ -14,10 +14,11 @@ use clipper_core::settings::{Codec, Track};
 use clipper_edit::{
     Container, EditError, EditState, ExportPlan, FormatKind, ImageEditState, ImageOutput,
     ImageStamp, Look, LookError, LookValues, MAX_LOOK_BYTES, MAX_PRESET_BYTES, Overlay,
-    OverlayContent, Preset, SourceInfo, SourceStamp, analyze, builtin_looks, builtin_presets,
-    delete_look, delete_look_file, export, export_edited_image, extract_track, filmstrip,
-    import_look, import_preset, load_looks_reserving, load_presets, make_proxy, parse_look,
-    plan_export, preview_edited_image, save_look, tidy_saved, waveform,
+    OverlayContent, Preset, PresetError, PresetFile, SourceInfo, SourceStamp, analyze,
+    builtin_looks, builtin_presets, delete_look, delete_look_file, delete_preset, export,
+    export_edited_image, extract_track, filmstrip, import_look, import_preset,
+    load_looks_reserving, load_presets, make_proxy, parse_look, plan_export, preview_edited_image,
+    save_look, save_preset, tidy_saved, waveform,
 };
 use clipper_library::{LibraryError, MediaItem, MediaKind, rename_no_replace};
 use serde::Serialize;
@@ -756,6 +757,46 @@ pub(crate) fn editor_import_preset_impl(
         import_preset(&presets_dir(state), file)
             .map_err(|e| titled(&not_imported(), words::preset(&e)))?;
     }
+    Ok(presets_shown(presets(state)))
+}
+
+/// « Save as a preset »: `file`, in the user's presets ([`save_preset`]);
+/// answers the presets read again. One that is not valid, or whose name is
+/// taken (a built-in preset's in any language included), is refused with
+/// the reason.
+pub(crate) fn editor_save_preset_impl(
+    state: &AppState,
+    file: &PresetFile,
+) -> Result<Vec<Preset>, String> {
+    let not_saved = |e: &PresetError| {
+        titled(
+            &tr("error.editor.preset_not_saved", &[]),
+            match e {
+                PresetError::EmptyName => tr("error.look.empty_name", &[]),
+                e => words::preset(e),
+            },
+        )
+    };
+    let name = file.name.trim();
+    if !name.is_empty() && is_builtin_name(name) {
+        return Err(not_saved(&PresetError::NameTaken(name.into())));
+    }
+    save_preset(&presets_dir(state), file).map_err(|e| not_saved(&e))?;
+    Ok(presets_shown(presets(state)))
+}
+
+/// Deletes the user's preset `name` (its file goes to the recycle bin);
+/// answers the presets read again. A built-in preset is never deleted.
+pub(crate) fn editor_delete_preset_impl(
+    state: &AppState,
+    name: &str,
+) -> Result<Vec<Preset>, String> {
+    delete_preset(&presets_dir(state), name).map_err(|e| {
+        titled(
+            &tr("error.editor.preset_not_deleted", &[]),
+            words::preset(&e),
+        )
+    })?;
     Ok(presets_shown(presets(state)))
 }
 
@@ -1788,6 +1829,22 @@ pub async fn editor_import_preset(app: AppHandle) -> Result<Vec<Preset>, String>
             None => None,
         };
         editor_import_preset_impl(&app.state::<AppState>(), picked.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn editor_save_preset(app: AppHandle, file: PresetFile) -> Result<Vec<Preset>, String> {
+    blocking(app, move |app| {
+        editor_save_preset_impl(&app.state::<AppState>(), &file)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn editor_delete_preset(app: AppHandle, name: String) -> Result<Vec<Preset>, String> {
+    blocking(app, move |app| {
+        editor_delete_preset_impl(&app.state::<AppState>(), &name)
     })
     .await
 }
@@ -2869,12 +2926,13 @@ pub(crate) mod tests {
         };
         let view = load(&state, id).unwrap();
         let free = Some(clipper_core::config::DISCORD_FREE_LIMIT_MIB);
-        assert_eq!(
-            limits(&view.presets),
-            [None, None, None, free, free, free]
-        );
+        assert_eq!(limits(&view.presets), [None, None, None, free, free, free]);
 
-        lock(&state.config).as_mut().unwrap().share.discord_limit_mib = 1;
+        lock(&state.config)
+            .as_mut()
+            .unwrap()
+            .share
+            .discord_limit_mib = 1;
         let presets = editor_import_preset_impl(&state, None).unwrap();
         assert_eq!(
             limits(&presets),
@@ -3424,10 +3482,7 @@ pub(crate) mod tests {
             left_out,
             [
                 ("bad.toml", "grain: between 0 and 1"),
-                (
-                    "froid.toml",
-                    "the name “Froid” is that of a built-in look"
-                ),
+                ("froid.toml", "the name “Froid” is that of a built-in look"),
                 (
                     "nb.toml",
                     "the name “NOIR ET BLANC” is that of a built-in look"

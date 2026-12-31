@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use clipper_library::move_to_recycle_bin;
+use clipper_library::{bring_back, move_to_recycle_bin};
 use windows::Win32::System::Com::{
     APTTYPE, APTTYPE_MAINSTA, APTTYPE_STA, APTTYPEQUALIFIER, COINIT_APARTMENTTHREADED,
     CoGetApartmentType, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -194,4 +194,42 @@ fn a_volume_without_recycle_bin_keeps_the_file() {
     assert_eq!(in_recycle_bin(&last_stem), 1);
     assert_eq!(in_recycle_bin(&stem_a), 0);
     assert_eq!(in_recycle_bin(&stem_b), 0);
+}
+
+#[test]
+#[ignore = "needs desktop shell; leaves files in the recycle bin"]
+fn a_file_is_brought_back_from_the_recycle_bin() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("game");
+    std::fs::create_dir(&folder).unwrap();
+    let (path, stem) = test_file(&folder);
+    let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let report = move_to_recycle_bin(std::slice::from_ref(&path)).unwrap();
+    let [(from, place)] = report.places.as_slice() else {
+        panic!("{report:?}");
+    };
+    assert_eq!(from, &path);
+    assert!(place.is_file(), "{place:?}");
+
+    // Another file took its name: neither is touched.
+    std::fs::write(&path, b"other").unwrap();
+    let taken = bring_back(place, &path).unwrap_err();
+    assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&path).unwrap(), b"other");
+    std::fs::remove_file(&path).unwrap();
+    // Its folder went too.
+    std::fs::remove_dir(&folder).unwrap();
+
+    bring_back(place, &path).unwrap();
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"Captuwured recycle bin test"
+    );
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        before
+    );
+    assert_eq!(in_recycle_bin(&stem), 0);
+    let gone = bring_back(place, &path).unwrap_err();
+    assert_eq!(gone.kind(), std::io::ErrorKind::NotFound);
 }

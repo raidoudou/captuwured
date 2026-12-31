@@ -311,6 +311,8 @@ pub(crate) fn preset(error: &PresetError) -> String {
         ),
         PresetError::Unreadable(detail) => tr("error.preset.unreadable", &[("detail", detail)]),
         PresetError::NotWritten(detail) => tr("error.preset.not_written", &[("detail", detail)]),
+        PresetError::NotFound(name) => tr("error.preset.not_found", &[("name", name)]),
+        PresetError::NotDeleted(detail) => tr("error.preset.not_deleted", &[("detail", detail)]),
     }
 }
 
@@ -914,6 +916,14 @@ mod tests {
             (
                 PresetError::Unreadable("Access is denied.".into()),
                 "file not readable: Access is denied.",
+            ),
+            (
+                PresetError::NotFound("TikTok".into()),
+                "no preset is named “TikTok”",
+            ),
+            (
+                PresetError::NotDeleted("access denied".into()),
+                "the file wasn't deleted: access denied",
             ),
             (
                 PresetError::NotWritten("Access is denied.".into()),

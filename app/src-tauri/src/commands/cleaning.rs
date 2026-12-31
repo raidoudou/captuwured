@@ -241,7 +241,7 @@ mod tests {
             std::fs::remove_file(&paths[0]).unwrap();
             Ok(RecycleReport {
                 recycled: paths.to_vec(),
-                kept: Vec::new(),
+                ..RecycleReport::default()
             })
         };
         let events = Recorder::default();

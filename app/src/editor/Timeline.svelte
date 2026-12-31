@@ -3,7 +3,8 @@
   import type { EditState, FrameKey } from '../lib/types'
   import { NEAR_MS } from './moves'
   import { pieceAt, pieces, speedOf, speedText } from './edit'
-  import { formatClock, gaps, msToX, rulerTicks, xToMs, type Ranges } from './timeline'
+  import { formatClock, gaps, rulerTicks, type Ranges } from './timeline'
+  import { panBy, WHEEL_STEP, whole, zoomBy, zoomOf, type Shown } from './zoom'
 
   // The timeline (mockup B): the ruler, the filmstrip, the start and end
   // handles, the removed passages hatched, the playhead. A click (or a
@@ -12,8 +13,12 @@
   // parts the export plan of the core writes (starts moved to keyframes).
   // Moving a handle only shows it; the change is given at the end of the
   // drag (`onstart`, `onend`), the image follows meanwhile (`onseek`).
+  // Zoomed, it draws the part `shown` of the clip: Ctrl+wheel zooms where
+  // the pointer is, the wheel (or the bar at the foot) moves along.
   let {
     duration,
+    shown = whole(duration),
+    onshown,
     edit,
     ranges,
     filmstrip,
@@ -27,6 +32,9 @@
     onend,
   }: {
     duration: number
+    /// The part of the clip drawn (the whole clip without it).
+    shown?: Shown
+    onshown?: (shown: Shown) => void
     edit: EditState
     ranges: Ranges
     filmstrip: string
@@ -58,13 +66,15 @@
   let start = $derived(drag?.what === 'start' ? drag.ms : edit.start_ms)
   let end = $derived(drag?.what === 'end' ? drag.ms : edit.end_ms)
   let list = $derived(pieces(edit))
-  let ticks = $derived(rulerTicks(duration, Math.max(2, Math.floor(width / 90))))
+  let ticks = $derived(rulerTicks(duration, Math.max(2, Math.floor(width / 90)), shown.from, shown.to))
+  let span = $derived(Math.max(1, shown.to - shown.from))
+  let zoomed = $derived(zoomOf(shown, duration) > 1)
   /// What the copy leaves out: outside the start and end (dimmed), or a
   /// passage removed (hatched).
   let zones = $derived.by(() => {
     const out: { from: number; to: number; kind: 'out' | 'cut' }[] = []
-    const shown = drag && drag.what !== 'head' ? previewRanges(ranges, start, end) : ranges
-    for (const [from, to] of gaps(shown, duration)) {
+    const kept = drag && drag.what !== 'head' ? previewRanges(ranges, start, end) : ranges
+    for (const [from, to] of gaps(kept, duration)) {
       const parts: [number, number, 'out' | 'cut'][] = [
         [from, Math.min(to, start), 'out'],
         [Math.max(from, start), Math.min(to, end), 'cut'],
@@ -80,11 +90,65 @@
     return r.map(([a, b]): [number, number] => [Math.max(a, from), Math.min(b, to)]).filter(([a, b]) => b > a)
   }
 
-  const pct = (ms: number) => `${msToX(ms, 100, duration)}%`
+  /// Where `ms` is, and how wide `ms` are, in the part shown.
+  const pct = (ms: number) => `${((ms - shown.from) / span) * 100}%`
+  const wide = (ms: number) => `${(ms / span) * 100}%`
 
-  function msAt(event: PointerEvent): number {
+  /// The position under the pointer: past the edges too (a drag goes on
+  /// there, the part shown follows it), but inside the clip.
+  function msAt(event: MouseEvent): number {
     const rect = strip.getBoundingClientRect()
-    return xToMs(event.clientX - rect.left, rect.width, duration)
+    if (rect.width <= 0) return 0
+    const ms = shown.from + ((event.clientX - rect.left) / rect.width) * span
+    return Math.round(Math.min(duration, Math.max(0, ms)))
+  }
+
+  /// Brings the edge the drag went past to `ms`.
+  function follow(ms: number): void {
+    if (ms < shown.from) onshown?.(panBy(shown, duration, ms - shown.from))
+    else if (ms > shown.to) onshown?.(panBy(shown, duration, ms - shown.to))
+  }
+
+  function wheel(event: WheelEvent): void {
+    if (!onshown || drag) return
+    if (event.ctrlKey) {
+      event.preventDefault()
+      if (event.deltaY) onshown(zoomBy(shown, duration, event.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP, msAt(event)))
+    } else if (zoomed) {
+      event.preventDefault()
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+      onshown(panBy(shown, duration, (delta / Math.max(1, width)) * span))
+    }
+  }
+
+  /// `wheel` cancels the event: Svelte's own `onwheel` is passive.
+  function wheeled(node: HTMLElement) {
+    node.addEventListener('wheel', wheel, { passive: false })
+    return { destroy: () => node.removeEventListener('wheel', wheel) }
+  }
+
+  /// The bar at the foot, dragged: where it was taken.
+  let bar: { x: number; from: number } | null = null
+
+  function barDown(event: PointerEvent & { currentTarget: HTMLElement }): void {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    // Beside the thumb: it comes under the pointer.
+    const at = msAt0(event)
+    if (at < shown.from || at > shown.to) onshown?.(panBy(shown, duration, at - (shown.from + shown.to) / 2))
+    bar = { x: event.clientX, from: shown.from }
+  }
+
+  /// The position under the pointer on the bar (the whole clip).
+  function msAt0(event: MouseEvent): number {
+    const rect = strip.getBoundingClientRect()
+    return rect.width > 0 ? ((event.clientX - rect.left) / rect.width) * duration : 0
+  }
+
+  function barMove(event: PointerEvent): void {
+    if (!bar || width <= 0) return
+    onshown?.(panBy(shown, duration, bar.from + ((event.clientX - bar.x) / width) * duration - shown.from))
   }
 
   function grab(event: PointerEvent, what: 'start' | 'end' | 'head'): void {
@@ -108,6 +172,7 @@
     if (drag.what === 'start') ms = Math.min(ms, edit.end_ms - 100)
     if (drag.what === 'end') ms = Math.max(ms, edit.start_ms + 100)
     drag = { ...drag, ms }
+    follow(ms)
     onseek(ms)
   }
 
@@ -137,7 +202,7 @@
   }
 </script>
 
-<div class="tl" data-part="timeline">
+<div class="tl" data-part="timeline" use:wheeled>
   <div class="ruler" data-part="timeline-ruler" aria-hidden="true">
     {#each ticks as tick (tick)}
       <span
@@ -145,7 +210,7 @@
         data-part="timeline-tick"
         class:first={tick === 0}
         class:last={tick === duration}
-        style:left={pct(tick)}>{formatClock(tick).replace(/\.\d$/, '')}</span
+        style:left={pct(tick)}>{formatClock(tick).replace(/\.0$/, '')}</span
       >
     {/each}
   </div>
@@ -161,10 +226,10 @@
     role="presentation"
   >
     {#if !filmstripBroken}
-      <img class="film" data-part="timeline-filmstrip" src={filmstrip} alt="" draggable="false" onerror={() => (filmstripBroken = true)} />
+      <img class="film" data-part="timeline-filmstrip" src={filmstrip} alt="" draggable="false" style:left={pct(0)} style:width={wide(duration)} onerror={() => (filmstripBroken = true)} />
     {/if}
     {#each zones as zone (zone.from)}
-      <div class="zone {zone.kind}" data-part="timeline-zone" style:left={pct(zone.from)} style:width={pct(zone.to - zone.from)}></div>
+      <div class="zone {zone.kind}" data-part="timeline-zone" style:left={pct(zone.from)} style:width={wide(zone.to - zone.from)}></div>
     {/each}
     {#each list as piece, i (piece.from)}
       {@const speed = speedOf(edit, piece.from)}
@@ -176,7 +241,7 @@
         data-part="timeline-piece"
         class:on={selected === i}
         style:left={pct(piece.from)}
-        style:width={pct(piece.to - piece.from)}
+        style:width={wide(piece.to - piece.from)}
         aria-pressed={selected === i}
         aria-label={speed === 1 ? name : t('editor.timeline.piece_speed', { piece: name, speed: speedText(speed) })}
         onpointerdown={(e) => e.button === 0 && grab(e, 'head')}
@@ -239,6 +304,19 @@
     ></div>
     <div class="head" data-part="playhead" style:left={pct(drag?.what === 'head' ? drag.ms : position)} aria-hidden="true"></div>
   </div>
+  <!-- The wheel and the keys do the same: nothing to say to a reader. -->
+  <div
+    class="bar"
+    data-part="timeline-scroll"
+    class:zoomed
+    aria-hidden="true"
+    onpointerdown={barDown}
+    onpointermove={barMove}
+    onpointerup={() => (bar = null)}
+    onpointercancel={() => (bar = null)}
+  >
+    <div class="thumb" data-part="timeline-scroll-thumb" style:left="{(shown.from / duration) * 100}%" style:width="{(span / duration) * 100}%"></div>
+  </div>
 </div>
 
 <style>
@@ -248,6 +326,26 @@
     .tl {
       position: relative !important;
       user-select: none !important;
+      /* What is outside the part shown is cut, with room for the handles
+         at the very ends. */
+      overflow-x: clip !important;
+      margin: 0 -6px !important;
+      padding: 0 6px !important;
+    }
+
+    .bar {
+      position: relative !important;
+      touch-action: none !important;
+    }
+
+    .bar:not(.zoomed) {
+      visibility: hidden !important;
+    }
+
+    .thumb {
+      position: absolute !important;
+      top: 0 !important;
+      bottom: 0 !important;
     }
 
     .ruler {
@@ -265,7 +363,9 @@
 
     .film {
       position: absolute !important;
-      inset: 0 !important;
+      top: 0 !important;
+      bottom: 0 !important;
+      max-width: none !important;
       pointer-events: none !important;
     }
 
@@ -330,8 +430,24 @@
       cursor: pointer;
     }
 
+    .bar {
+      height: 6px;
+      margin-top: 7px;
+      border-radius: 3px;
+      background: var(--sub);
+    }
+
+    .thumb {
+      min-width: 12px;
+      border-radius: 3px;
+      background: var(--dim);
+    }
+
+    .bar:hover .thumb {
+      background: var(--mut);
+    }
+
     .film {
-      width: 100%;
       height: 100%;
       border-radius: 5px;
       object-fit: fill;

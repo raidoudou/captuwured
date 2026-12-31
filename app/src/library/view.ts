@@ -2,7 +2,7 @@
 // details in columns. One scale goes from the largest cards to the details
 // (the slider of the « Affichage » menu, Ctrl + wheel, Ctrl + / Ctrl −).
 
-import type { SortKey } from '../lib/filters'
+import { SORT_KEYS, type SortKey } from '../lib/filters'
 import { t } from '../lib/i18n.svelte'
 
 export type ViewMode = 'grid' | 'list' | 'details'
@@ -98,6 +98,35 @@ export function saveView(view: View, storage: Pick<Storage, 'setItem'> | undefin
     storage?.setItem(STORAGE_KEY, JSON.stringify(view))
   } catch {
     // Storage full or refused: the view is only lost at the next start.
+  }
+}
+
+/// The order of the list, and whether it is cut by game.
+export type Arrangement = { sort: SortKey; grouped: boolean }
+
+const ARRANGEMENT_KEY = 'clipper.library.arrangement'
+
+/// The arrangement kept by the last session, else the newest first, by game.
+export function loadArrangement(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): Arrangement {
+  const kept: Arrangement = { sort: 'newest', grouped: true }
+  try {
+    const raw = JSON.parse(storage?.getItem(ARRANGEMENT_KEY) ?? 'null')
+    if (SORT_KEYS.includes(raw?.sort)) kept.sort = raw.sort
+    if (typeof raw?.grouped === 'boolean') kept.grouped = raw.grouped
+  } catch {
+    // A value written by hand: the default.
+  }
+  return kept
+}
+
+export function saveArrangement(
+  arrangement: Arrangement,
+  storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage,
+) {
+  try {
+    storage?.setItem(ARRANGEMENT_KEY, JSON.stringify(arrangement))
+  } catch {
+    // Storage full or refused: only lost at the next start.
   }
 }
 

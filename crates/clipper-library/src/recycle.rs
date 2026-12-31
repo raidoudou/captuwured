@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{E_ABORT, S_OK};
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx,
-    CoUninitialize,
+    CoTaskMemFree, CoUninitialize,
 };
 use windows::Win32::UI::Shell::{
     COPYENGINE_E_ACCESS_DENIED_SRC, COPYENGINE_E_PATH_NOT_FOUND_SRC,
@@ -25,12 +25,13 @@ use windows::Win32::UI::Shell::{
     COPYENGINE_E_RECYCLE_UNKNOWN_ERROR, COPYENGINE_E_REQUIRES_ELEVATION,
     COPYENGINE_E_SHARING_VIOLATION_SRC, COPYENGINE_E_USER_CANCELLED, FOF_ALLOWUNDO, FOF_NO_UI,
     FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IFileOperationProgressSink,
-    IFileOperationProgressSink_Impl, IShellItem, SHCreateItemFromParsingName,
+    IFileOperationProgressSink_Impl, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
     TSF_DELETE_RECYCLE_IF_POSSIBLE,
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR, Ref, implement};
 
 use crate::LibraryError;
+use crate::relocate::rename_no_replace;
 
 /// Reason given for a file that left its folder without reaching the recycle bin.
 const NOT_IN_BIN: &str = "deleted without going to the recycle bin";
@@ -43,6 +44,9 @@ const NO_RECYCLE_BIN: &str = "the recycle bin cannot take this file; it was not 
 pub struct RecycleReport {
     /// Files now in the recycle bin, in the order they were given.
     pub recycled: Vec<PathBuf>,
+    /// Where the recycle bin keeps them: `(path it had, path in the bin)`,
+    /// for [`bring_back`]. One the shell does not tell is left out.
+    pub places: Vec<(PathBuf, PathBuf)>,
     /// Files still in place, each with the reason, in the order they were given.
     pub kept: Vec<(PathBuf, String)>,
 }
@@ -89,7 +93,12 @@ pub fn move_to_recycle_bin(paths: &[PathBuf]) -> Result<RecycleReport, LibraryEr
     let mut report = RecycleReport::default();
     for (path, fate) in fates {
         match fate {
-            Fate::Recycled => report.recycled.push(path),
+            Fate::Recycled(place) => {
+                if let Some(place) = place {
+                    report.places.push((path.clone(), place));
+                }
+                report.recycled.push(path);
+            }
             Fate::Kept(why) => report.kept.push((path, why)),
             Fate::Undecided => report.kept.push((path, "not handled by the shell".into())),
         }
@@ -101,7 +110,8 @@ pub fn move_to_recycle_bin(paths: &[PathBuf]) -> Result<RecycleReport, LibraryEr
 #[derive(Debug)]
 enum Fate {
     Undecided,
-    Recycled,
+    /// With its place in the recycle bin, when known.
+    Recycled(Option<PathBuf>),
     Kept(String),
 }
 
@@ -179,7 +189,10 @@ fn recycle_on_this_thread(fates: &mut [(PathBuf, Fate)]) -> Result<(), LibraryEr
     for one in again {
         let index = one.0;
         fates[index].1 = match run_operation(std::slice::from_ref(&one)) {
-            Ok((outcomes, result)) => settle(&fates[index].0, outcomes[0], result),
+            Ok((outcomes, result)) => {
+                let outcome = outcomes.into_iter().next().unwrap_or(Outcome::NotReached);
+                settle(&fates[index].0, outcome, result)
+            }
             Err(e) => Fate::Kept(e.to_string()),
         };
     }
@@ -195,8 +208,8 @@ fn settle(path: &Path, outcome: Outcome, result: HRESULT) -> Fate {
         Outcome::NotReached => Fate::Kept("not handled by the shell".into()),
         Outcome::Done { result, .. } if result.is_err() => Fate::Kept(reason(result)),
         // Reported as recycled only once it has left its folder for the recycle bin.
-        Outcome::Done { in_bin, .. } => match std::fs::symlink_metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && in_bin => Fate::Recycled,
+        Outcome::Done { in_bin, place, .. } => match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && in_bin => Fate::Recycled(place),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 tracing::error!(
                     "{} was deleted without going to the recycle bin",
@@ -210,15 +223,19 @@ fn settle(path: &Path, outcome: Outcome, result: HRESULT) -> Fate {
 }
 
 /// What the shell did with one item of an operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Outcome {
     /// No delete was attempted (the operation ended before this item).
     NotReached,
     /// The shell was about to delete it for good: refused by [`Sink`].
     Vetoed,
     /// The result of the delete, and whether the shell handed back the item
-    /// that now stands for the file in the recycle bin.
-    Done { result: HRESULT, in_bin: bool },
+    /// that now stands for the file in the recycle bin, with its path.
+    Done {
+        result: HRESULT,
+        in_bin: bool,
+        place: Option<PathBuf>,
+    },
 }
 
 /// What the sinks of one operation saw.
@@ -279,6 +296,7 @@ fn run_operation(items: &[(usize, IShellItem)]) -> Result<(Vec<Outcome>, HRESULT
                     seen(&shared).items[slot] = Outcome::Done {
                         result: e.code(),
                         in_bin: false,
+                        place: None,
                     }
                 }
             }
@@ -308,6 +326,40 @@ fn run_operation(items: &[(usize, IShellItem)]) -> Result<(Vec<Outcome>, HRESULT
         }
     }
     Ok((seen.items.clone(), result))
+}
+
+/// The path of a file of the shell.
+fn path_of(item: &IShellItem) -> Option<PathBuf> {
+    // SAFETY: a live item; the string it gives is freed once copied.
+    unsafe {
+        let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(name.0 as *const _));
+        path.filter(|path| path.is_absolute())
+    }
+}
+
+/// Takes a file back out of the recycle bin: from `place` (one of
+/// [`RecycleReport::places`]) to `path`, where it was. A file at `path` now
+/// is never replaced (`AlreadyExists`); one no longer in the bin (emptied,
+/// restored by hand) is `NotFound`. The folder is made again when it is gone.
+pub fn bring_back(place: &Path, path: &Path) -> std::io::Result<()> {
+    std::fs::symlink_metadata(place)?;
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    rename_no_replace(place, path)?;
+    // The bin keeps, beside each file `$Rxxx`, a note `$Ixxx` of where it
+    // was: without its file, it stands for nothing.
+    if let Some(rest) = place
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("$R"))
+        && let Err(e) = std::fs::remove_file(place.with_file_name(format!("$I{rest}")))
+    {
+        tracing::debug!("note of the recycle bin left behind: {e}");
+    }
+    Ok(())
 }
 
 /// Vetoes every delete the shell does not announce as a recycling. With a
@@ -356,6 +408,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
             Outcome::Done {
                 result: hrdelete,
                 in_bin: in_recycle_bin.is_some(),
+                place: in_recycle_bin.as_ref().and_then(path_of),
             }
         };
         Ok(())

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::LibraryError;
+use crate::forgotten::{self, MIGRATE_V6};
 use crate::model::{
     GameCount, LibraryQuery, MediaItem, MediaKind, RescanReport, Share, ShareStage, UploadStatus,
 };
@@ -15,7 +16,7 @@ use crate::scan::{self, DiskFile, game_of, path_key};
 use crate::sessions::Play;
 
 /// Schema version (`PRAGMA user_version`).
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 6;
 
 /// Schema 1, as the first version created it (frozen: a new index runs it,
 /// then the migrations).
@@ -100,7 +101,7 @@ ALTER TABLE media ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0;
 PRAGMA user_version = 5;
 ";
 
-const SHARE_COLUMNS: &str = "id, media_id, destination, settings, manual, stage, progress, error, \
+pub(crate) const SHARE_COLUMNS: &str = "id, media_id, destination, settings, manual, stage, progress, error, \
                              attempts, next_try_ms, chunks_confirmed, chunk_key, copy_path, \
                              remote_id, url, note, created_ms, updated_ms";
 
@@ -333,7 +334,7 @@ impl Library {
                 // An incomplete listing may have missed where it went.
                 None if !walk.incomplete.is_empty() => {}
                 None => {
-                    tx.execute("DELETE FROM media WHERE id = ?1", [row.id])?;
+                    forgotten::drop_row(&tx, row.id)?;
                     report.removed.push(row.id);
                 }
             }
@@ -344,6 +345,8 @@ impl Library {
         for file in new_files {
             let p = probe_of(&file);
             let item = insert_row(&tx, &file, &scan::taken_at(&file.path, file.created), p)?;
+            // Gone a moment ago under another name, and back with its id.
+            report.removed.retain(|id| *id != item.id);
             report.added.push(item);
         }
         tx.commit()?;
@@ -396,7 +399,12 @@ impl Library {
                 update_row(&self.conn, &item)?;
                 with_name(item)
             }
-            None => insert_row(&self.conn, &file, &scan::taken_at(path, file.created), p)?,
+            None => {
+                let tx = self.conn.transaction()?;
+                let item = insert_row(&tx, &file, &scan::taken_at(path, file.created), p)?;
+                tx.commit()?;
+                item
+            }
         };
         Ok(Some(item))
     }
@@ -427,7 +435,8 @@ impl Library {
         sql.push_str(" ORDER BY taken_at DESC, id DESC");
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(&args), read_row)?;
-        // Done here rather than with LIKE: SQLite only folds the case of ASCII.
+        // In the name of the file or of its game. Done here rather than with
+        // LIKE: SQLite only folds the case of ASCII.
         let search = query
             .search
             .as_deref()
@@ -436,10 +445,9 @@ impl Library {
         let mut items = Vec::new();
         for item in rows {
             let item = item?;
-            if search
-                .as_deref()
-                .is_none_or(|s| item.name.to_lowercase().contains(s))
-            {
+            if search.as_deref().is_none_or(|s| {
+                item.name.to_lowercase().contains(s) || item.game.to_lowercase().contains(s)
+            }) {
                 items.push(item);
             }
         }
@@ -612,11 +620,12 @@ impl Library {
     }
 
     /// Removes rows from the index (the files are not touched), and their
-    /// edit settings.
+    /// edit settings. What they had is noted, and given back to a file that
+    /// comes back (out of the recycle bin…).
     pub fn forget(&mut self, ids: &[i64]) -> Result<(), LibraryError> {
         let tx = self.conn.transaction()?;
         for id in ids {
-            tx.execute("DELETE FROM media WHERE id = ?1", [id])?;
+            forgotten::drop_row(&tx, *id)?;
         }
         tx.commit()?;
         Ok(())
@@ -921,6 +930,9 @@ fn open_conn(db: &Path) -> rusqlite::Result<Connection> {
         if version < 5 {
             tx.execute_batch(MIGRATE_V5)?;
         }
+        if version < 6 {
+            tx.execute_batch(MIGRATE_V6)?;
+        }
         tx.commit()?;
     }
     // Detects a damaged file that still has a valid header.
@@ -1000,7 +1012,7 @@ fn backup_name(db: &Path, version: i32) -> PathBuf {
 }
 
 /// Now in milliseconds since the Unix epoch.
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
@@ -1056,7 +1068,7 @@ fn read_row(r: &Row<'_>) -> rusqlite::Result<MediaItem> {
     }))
 }
 
-fn read_share(r: &Row<'_>) -> rusqlite::Result<Share> {
+pub(crate) fn read_share(r: &Row<'_>) -> rusqlite::Result<Share> {
     let stage: String = r.get(5)?;
     Ok(Share {
         id: r.get(0)?,
@@ -1090,7 +1102,7 @@ fn share_by_id(conn: &Connection, id: i64) -> Result<Share, LibraryError> {
     .ok_or(LibraryError::NotFound(id))
 }
 
-fn query_shares<P: rusqlite::Params>(
+pub(crate) fn query_shares<P: rusqlite::Params>(
     conn: &Connection,
     sql: &str,
     args: P,
@@ -1134,15 +1146,33 @@ fn with_name(mut item: MediaItem) -> MediaItem {
     item
 }
 
+/// Indexes `file`, taken at `taken_at`. A file that left the index and comes
+/// back finds again what it had ([`crate::forgotten`]). In a transaction.
 fn insert_row(
     conn: &Connection,
     file: &DiskFile,
     taken_at: &str,
     p: Probe,
 ) -> Result<MediaItem, LibraryError> {
+    let kept = forgotten::recall(conn, file)?;
+    let id = match &kept {
+        Some(kept) if forgotten::id_free(conn, kept.media_id)? => Some(kept.media_id),
+        _ => None,
+    };
+    let stem = file.path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let taken_at = match &kept {
+        Some(kept) if scan::taken_at_from_name(stem).is_none() => kept.taken_at.as_str(),
+        _ => taken_at,
+    };
+    let (favourite, upload_status, share_url) = kept
+        .as_ref()
+        .map_or((false, UploadStatus::None, None), |kept| {
+            (kept.favourite, kept.upload_status, kept.share_url.clone())
+        });
     conn.execute(
         "INSERT INTO media (path, game, kind, taken_at, duration_ms, bytes, width, height, hdr, \
-         mtime_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+         mtime_ms, id, favourite, upload_status, share_url) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             path_str(&file.path)?,
             file.game,
@@ -1154,10 +1184,18 @@ fn insert_row(
             p.height,
             p.hdr,
             file.mtime_ms,
+            id,
+            favourite,
+            upload_status.as_str(),
+            share_url,
         ],
     )?;
+    let id = conn.last_insert_rowid();
+    if let Some(kept) = &kept {
+        forgotten::give_back(conn, id, kept)?;
+    }
     Ok(with_name(MediaItem {
-        id: conn.last_insert_rowid(),
+        id,
         path: file.path.clone(),
         name: String::new(),
         game: file.game.clone(),
@@ -1168,10 +1206,10 @@ fn insert_row(
         width: p.width,
         height: p.height,
         hdr: p.hdr,
-        upload_status: UploadStatus::None,
-        share_url: None,
+        upload_status,
+        share_url,
         mtime_ms: file.mtime_ms,
-        favourite: false,
+        favourite,
     }))
 }
 
@@ -1481,7 +1519,7 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, SCHEMA_VERSION);
-        assert_eq!(v, 5);
+        assert_eq!(v, 6);
         assert_eq!(lib.edit(items[0].id).unwrap(), None);
         assert!(lib.shares_of(items[0].id).unwrap().is_empty());
         let fk: i32 = lib
@@ -1490,7 +1528,7 @@ mod tests {
             .unwrap();
         assert_eq!(fk, 1);
         drop(lib);
-        // Opened again: already at 5, nothing to do.
+        // Opened again: already at 6, nothing to do.
         let lib = Library::open(&db, dir.path().join("Lib")).unwrap();
         assert_eq!(lib.list(&LibraryQuery::default()).unwrap().len(), 1);
     }
@@ -1529,7 +1567,7 @@ mod tests {
             assert_eq!(shares, 0);
         }
         let mut lib = Library::open(&db, dir.path().join("Lib")).unwrap();
-        assert_eq!(user_version(&lib.conn).unwrap(), 5);
+        assert_eq!(user_version(&lib.conn).unwrap(), 6);
         let item = lib.get(1).unwrap();
         assert_eq!(item.path, path);
         assert_eq!(item.upload_status, UploadStatus::Done);
@@ -1584,7 +1622,7 @@ mod tests {
         drop(lib);
         // Opened again: already at 5.
         let lib = Library::open(&db, dir.path().join("Lib")).unwrap();
-        assert_eq!(user_version(&lib.conn).unwrap(), 5);
+        assert_eq!(user_version(&lib.conn).unwrap(), 6);
     }
 
     #[test]
@@ -1616,7 +1654,7 @@ mod tests {
             .unwrap();
         }
         let mut lib = Library::open(&db, dir.path().join("Lib")).unwrap();
-        assert_eq!(user_version(&lib.conn).unwrap(), 5);
+        assert_eq!(user_version(&lib.conn).unwrap(), 6);
         assert_eq!(lib.get(1).unwrap().path, path);
         assert_eq!(lib.edit(1).unwrap().as_deref(), Some("{\"a\":1}"));
         assert_eq!(lib.shares_of(1).unwrap().len(), 1);
@@ -1644,7 +1682,7 @@ mod tests {
             .unwrap();
         }
         let mut lib = Library::open(&db, dir.path().join("Lib")).unwrap();
-        assert_eq!(user_version(&lib.conn).unwrap(), 5);
+        assert_eq!(user_version(&lib.conn).unwrap(), 6);
         assert!(!lib.get(1).unwrap().favourite);
         assert!(lib.set_favourite(&[1], true).unwrap()[0].favourite);
         drop(lib);

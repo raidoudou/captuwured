@@ -32,6 +32,7 @@
 //!   that state). Its threads take `library` and `config` on their own,
 //!   for a few statements.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -66,6 +67,8 @@ pub struct AppState {
     pub library: Mutex<Result<Library, String>>,
     /// [`Thumbnailer::get`] blocks: not for the UI thread.
     pub thumbs: Thumbnailer,
+    /// The last media sent to the recycle bin, for « Undo ».
+    pub deleted: Mutex<Deleted>,
     /// The library is being moved to another folder ([`MoveGuard`]): no
     /// rescan meanwhile, it would drop the rows of the files in transit.
     pub moving: Arc<AtomicBool>,
@@ -116,6 +119,48 @@ pub struct AppState {
     /// The catalogue of the store last read and its previews
     /// (`%LOCALAPPDATA%\Captuwured\addons-cache`).
     pub addons_cache: PathBuf,
+}
+
+/// The deletions « Undo » can take back, the last ones, until the app quits
+/// (the recycle bin keeps the files longer).
+#[derive(Debug, Default)]
+pub struct Deleted {
+    last: u64,
+    batches: VecDeque<(u64, Vec<InBin>)>,
+}
+
+/// A file in the recycle bin: where it was, and where the bin keeps it.
+pub type InBin = (PathBuf, PathBuf);
+
+impl Deleted {
+    const KEPT: usize = 10;
+
+    /// Notes files that went together: the number to take them back with;
+    /// `None` when there are none.
+    pub fn note(&mut self, files: Vec<InBin>) -> Option<u64> {
+        if files.is_empty() {
+            return None;
+        }
+        self.last += 1;
+        self.batches.push_back((self.last, files));
+        while self.batches.len() > Self::KEPT {
+            self.batches.pop_front();
+        }
+        Some(self.last)
+    }
+
+    /// The files of the deletion `number`, no longer noted.
+    pub fn take(&mut self, number: u64) -> Option<Vec<InBin>> {
+        let at = self.batches.iter().position(|(n, _)| *n == number)?;
+        self.batches.remove(at).map(|(_, files)| files)
+    }
+
+    /// Those of `number` that could not come back: to try again.
+    pub fn put_back(&mut self, number: u64, files: Vec<InBin>) {
+        if !files.is_empty() {
+            self.batches.push_back((number, files));
+        }
+    }
 }
 
 /// Held while the library moves to another folder; dropped, the move is
@@ -280,6 +325,7 @@ impl AppState {
             host: EngineHost::default(),
             library: Mutex::new(library),
             thumbs: Thumbnailer::new(dir.join("thumbs")),
+            deleted: Mutex::default(),
             moving: Arc::default(),
             saving: Mutex::default(),
             editor: Mutex::default(),
@@ -319,6 +365,7 @@ mod tests {
             recap: Mutex::default(),
             shares: ShareQueue::new(thumbs.with_file_name("shares")),
             thumbs: Thumbnailer::new(thumbs),
+            deleted: Mutex::default(),
             moving: Arc::default(),
             saving: Mutex::default(),
             editor: Mutex::default(),

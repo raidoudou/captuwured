@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use clipper_library::{
     GameCount, LibraryError, LibraryQuery, MediaItem, MediaKind, RecycleReport, RescanReport,
-    move_to_recycle_bin,
+    bring_back, move_to_recycle_bin,
 };
 
 use clipper_core::CoreError;
@@ -36,6 +36,9 @@ pub struct DeleteResult {
     pub deleted: Vec<i64>,
     /// Still in place, and still in the index.
     pub kept: Vec<KeptMedia>,
+    /// What `library_undelete` takes them back with; `None` when nothing
+    /// went, or the recycle bin did not say where it keeps them.
+    pub undo: Option<u64>,
 }
 
 /// A media that could not go to the recycle bin.
@@ -293,7 +296,108 @@ pub(crate) fn library_delete_impl(
     for id in &result.deleted {
         state.thumbs.forget(*id);
     }
+    result.undo = lock(&state.deleted).note(report.places);
     Ok(result)
+}
+
+/// « Undo » of a deletion (`undo` of [`DeleteResult`]): its files come out
+/// of the recycle bin, back where they were, with what the index knew of
+/// them (edit, shares, favourite). Those back are sent to the windows as
+/// added, and answered. When some stay in the bin (another file took their
+/// name…), the error names them; the others are back all the same.
+pub(crate) fn library_undelete_impl(
+    state: &AppState,
+    events: &dyn Events,
+    undo: u64,
+) -> Result<Vec<MediaItem>, String> {
+    let title = tr("error.library.undelete", &[]);
+    if state.is_moving() {
+        return Err(titled(&title, tr("error.library.undelete_moving", &[])));
+    }
+    let Some(files) = lock(&state.deleted).take(undo) else {
+        return Err(titled(&title, tr("error.library.undelete_over", &[])));
+    };
+    let root = match state.with_library(|library| library.root().to_path_buf()) {
+        Ok(root) => root,
+        Err(e) => {
+            lock(&state.deleted).put_back(undo, files);
+            return Err(e);
+        }
+    };
+    let mut back = Vec::new();
+    let mut left = Vec::new();
+    let mut reasons = Vec::new();
+    for (path, place) in files {
+        // The library may have moved to another folder since.
+        let target = match (path.parent().and_then(Path::file_name), path.file_name()) {
+            (Some(game), Some(name)) if !path.starts_with(&root) => root.join(game).join(name),
+            _ => path.clone(),
+        };
+        match bring_back(&place, &target) {
+            Ok(()) => back.push(target),
+            Err(e) => {
+                let name = target.file_name().unwrap_or_default().to_string_lossy();
+                let reason = match e.kind() {
+                    std::io::ErrorKind::NotFound => tr("error.library.not_in_bin", &[]),
+                    std::io::ErrorKind::AlreadyExists => tr("error.library.name_in_use", &[]),
+                    _ => e.to_string(),
+                };
+                reasons.push(titled(&name, reason));
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    left.push((path, place));
+                }
+            }
+        }
+    }
+    lock(&state.deleted).put_back(undo, left);
+    let mut items = Vec::new();
+    for path in &back {
+        match state.with_library(|library| library.add_file(path))? {
+            Ok(Some(item)) => items.push(item),
+            Ok(None) => {}
+            // The file is back: the next rescan indexes it.
+            Err(e) => tracing::warn!("{} restored but not indexed: {e}", path.display()),
+        }
+    }
+    if !items.is_empty() {
+        let change = LibraryChange {
+            added: items.clone(),
+            ..LibraryChange::default()
+        };
+        send(events, LIBRARY_CHANGED, &change);
+    }
+    if reasons.is_empty() {
+        Ok(items)
+    } else {
+        Err(titled(&title, reasons.join(" · ")))
+    }
+}
+
+/// Puts the files on the clipboard ([`clipper_core::clipboard::copy_files`],
+/// or a fake in the tests).
+pub(crate) type CopyFiles<'a> = &'a dyn Fn(&[PathBuf]) -> Result<(), String>;
+
+/// Ctrl+C: the files of `ids` on the clipboard, to paste in a folder or a
+/// conversation. Answers how many; those no longer there are left out, and
+/// none at all is an error.
+pub(crate) fn library_copy_files_impl(
+    state: &AppState,
+    ids: &[i64],
+    copy: CopyFiles<'_>,
+) -> Result<usize, String> {
+    let files: Vec<PathBuf> = state.with_library(|library| {
+        ids.iter()
+            .filter_map(|&id| library.get(id).ok())
+            .map(|item| item.path)
+            .collect()
+    })?;
+    // Outside the library lock: a drive asleep answers slowly.
+    let files: Vec<PathBuf> = files.into_iter().filter(|path| path.is_file()).collect();
+    if files.is_empty() {
+        return Err(media_gone());
+    }
+    copy(&files).map_err(|e| titled(&tr("error.library.copy", &[]), e))?;
+    Ok(files.len())
 }
 
 /// What `library_assign_game` did.
@@ -579,6 +683,24 @@ pub async fn library_set_favourite(
 pub async fn library_delete(app: AppHandle, ids: Vec<i64>) -> Result<DeleteResult, String> {
     blocking(app, move |app| {
         library_delete_impl(&app.state::<AppState>(), &ids, &move_to_recycle_bin)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn library_undelete(app: AppHandle, undo: u64) -> Result<Vec<MediaItem>, String> {
+    blocking(app, move |app| {
+        library_undelete_impl(&app.state::<AppState>(), app, undo)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn library_copy_files(app: AppHandle, ids: Vec<i64>) -> Result<usize, String> {
+    blocking(app, move |app| {
+        library_copy_files_impl(&app.state::<AppState>(), &ids, &|files| {
+            clipper_core::clipboard::copy_files(files).map_err(|e| e.to_string())
+        })
     })
     .await
 }
@@ -1029,10 +1151,91 @@ mod tests {
                     id: b.id,
                     reason: IN_USE.into()
                 }],
+                undo: None,
             }
         );
         assert_eq!(indexed(&state), std::slice::from_ref(&b));
         assert!(b.path.is_file());
+    }
+
+    #[test]
+    fn a_deletion_is_taken_back_with_what_the_media_had() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        let bin = temp.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        for name in ["a.png", "b.png"] {
+            write_png(&root.join("Jeu").join(name));
+        }
+        let state = state_with_library(temp.path(), &root);
+        let [a, b] = <[MediaItem; 2]>::try_from(indexed(&state)).unwrap();
+        state
+            .with_library(|library| {
+                library.set_edit(a.id, Some("{}")).unwrap();
+                library.set_favourite(&[a.id], true).unwrap();
+            })
+            .unwrap();
+        let before = indexed(&state);
+        let recycle = |paths: &[PathBuf]| -> Result<RecycleReport, LibraryError> {
+            let mut report = RecycleReport::default();
+            for path in paths {
+                let place = bin.join(path.file_name().unwrap());
+                fs::rename(path, &place).unwrap();
+                report.recycled.push(path.clone());
+                report.places.push((path.clone(), place));
+            }
+            Ok(report)
+        };
+        let result = library_delete_impl(&state, &[a.id, b.id], &recycle).unwrap();
+        let undo = result.undo.unwrap();
+        assert!(indexed(&state).is_empty());
+
+        // A file took the name of one of them: it stays in the bin, the
+        // other is back.
+        fs::write(&b.path, b"other").unwrap();
+        let events = Recorder::default();
+        let error = library_undelete_impl(&state, &events, undo).unwrap_err();
+        assert!(error.contains("b.png"), "{error}");
+        assert!(!error.contains("a.png"), "{error}");
+        assert_eq!(fs::read(&b.path).unwrap(), b"other");
+        assert_eq!(events.payloads(LIBRARY_CHANGED).len(), 1);
+        let edit = state.with_library(|library| library.edit(a.id).unwrap());
+        assert_eq!(edit.unwrap().as_deref(), Some("{}"));
+
+        // The name free again: the same button takes the rest back.
+        fs::remove_file(&b.path).unwrap();
+        let back = library_undelete_impl(&state, &events, undo).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(indexed(&state), before);
+        assert!(library_undelete_impl(&state, &events, undo).is_err());
+    }
+
+    #[test]
+    fn only_the_files_still_there_are_copied() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("lib");
+        for name in ["a.png", "b.png"] {
+            write_png(&root.join("Jeu").join(name));
+        }
+        let state = state_with_library(temp.path(), &root);
+        let [a, b] = <[MediaItem; 2]>::try_from(indexed(&state)).unwrap();
+        fs::remove_file(&b.path).unwrap();
+        let given = std::cell::RefCell::new(Vec::new());
+        let copy = |files: &[PathBuf]| {
+            given.borrow_mut().extend_from_slice(files);
+            Ok(())
+        };
+        assert_eq!(
+            library_copy_files_impl(&state, &[a.id, b.id, 999], &copy),
+            Ok(1)
+        );
+        assert_eq!(*given.borrow(), std::slice::from_ref(&a.path));
+        assert_eq!(
+            library_copy_files_impl(&state, &[b.id], &copy),
+            Err(media_gone())
+        );
+        let refused = library_copy_files_impl(&state, &[a.id], &|_| Err("busy".into()));
+        assert!(refused.unwrap_err().ends_with("busy"));
     }
 
     #[test]

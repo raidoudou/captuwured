@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
-import { actionsFor, editShortcut, editTarget, favouriteAsk, favouriteShortcut } from './actions'
+import { actionsFor, copyShortcut, editShortcut, editTarget, favouriteAsk, favouriteShortcut, undoShortcut } from './actions'
 
 const clip = (id: number) => ({ id, kind: 'clip' as const })
 const shot = (id: number) => ({ id, kind: 'screenshot' as const })
 
 describe('actions of the selection', () => {
   it('a clip alone can be opened, edited, shared, renamed, revealed and deleted', () => {
-    expect(actionsFor([clip(1)])).toEqual(['open', 'edit', 'favourite', 'share', 'rename', 'assign', 'reveal', 'delete'])
+    expect(actionsFor([clip(1)])).toEqual(['open', 'edit', 'favourite', 'share', 'copy', 'rename', 'assign', 'reveal', 'delete'])
   })
 
   it('a screenshot is edited too, shared, and exported in another format after « Ouvrir le dossier »', () => {
-    expect(actionsFor([shot(2)])).toEqual(['open', 'edit', 'favourite', 'share', 'rename', 'assign', 'reveal', 'export', 'delete'])
+    expect(actionsFor([shot(2)])).toEqual(['open', 'edit', 'favourite', 'share', 'copy', 'rename', 'assign', 'reveal', 'export', 'delete'])
   })
 
   it('« Exporter en… » is for a screenshot alone', () => {
@@ -20,8 +20,8 @@ describe('actions of the selection', () => {
   })
 
   it('two media, clips or not, are shared together, given to a game, revealed or deleted', () => {
-    expect(actionsFor([clip(1), clip(3)])).toEqual(['favourite', 'share', 'assign', 'reveal', 'delete'])
-    expect(actionsFor([clip(1), shot(2)])).toEqual(['favourite', 'share', 'assign', 'reveal', 'delete'])
+    expect(actionsFor([clip(1), clip(3)])).toEqual(['favourite', 'share', 'copy', 'assign', 'reveal', 'delete'])
+    expect(actionsFor([clip(1), shot(2)])).toEqual(['favourite', 'share', 'copy', 'assign', 'reveal', 'delete'])
   })
 
   it('nothing selected: nothing to do', () => {
@@ -33,6 +33,32 @@ describe('actions of the selection', () => {
     expect(editTarget([shot(7)])).toBe(7)
     expect(editTarget([clip(7), clip(8)])).toBeNull()
     expect(editTarget([])).toBeNull()
+  })
+})
+
+describe('Ctrl+C and Ctrl+Z', () => {
+  const ctrl = (key: string, mods = {}) => ({
+    key,
+    ctrlKey: true,
+    shiftKey: false,
+    altKey: false,
+    metaKey: false,
+    repeat: false,
+    ...mods,
+  })
+
+  it('copies the files selected, but not in place of a selected text', () => {
+    expect(copyShortcut(ctrl('c'), [clip(1), shot(2)])).toEqual([1, 2])
+    expect(copyShortcut(ctrl('c'), [])).toBeNull()
+    expect(copyShortcut(ctrl('c'), [clip(1)], 'a name')).toBeNull()
+    expect(copyShortcut(ctrl('c', { ctrlKey: false }), [clip(1)])).toBeNull()
+    expect(copyShortcut(ctrl('c', { repeat: true }), [clip(1)])).toBeNull()
+  })
+
+  it('takes the last deletion back', () => {
+    expect(undoShortcut(ctrl('z'))).toBe(true)
+    expect(undoShortcut(ctrl('Z', { shiftKey: true }))).toBe(false)
+    expect(undoShortcut(ctrl('z', { ctrlKey: false }))).toBe(false)
   })
 })
 

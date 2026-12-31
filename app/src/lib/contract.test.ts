@@ -311,6 +311,7 @@ function expectPreset(preset: Loose<Preset>): void {
     max_duration_s: true,
     max_size_mb: true,
     audio: true,
+    own: true,
   })
   expect(FORMAT_KINDS).toContain(preset.format)
   expect(PRESET_CODECS).toContain(preset.codec)
@@ -458,6 +459,7 @@ describe('fixtures of the core', () => {
   })
 
   it('deleting, moving, rescanning', () => {
+    expectKeys<DeleteResult>(fixtures.deleteResult, { deleted: true, kept: true, undo: true })
     expect(fixtures.deleteResult.kept[0]).toEqual({ id: 43, reason: 'the file is open in another program' })
     expectKeys<AssignResult>(fixtures.assignResult, { moved: true, kept: true })
     for (const item of fixtures.assignResult.moved) expectMedia(item)
@@ -764,6 +766,7 @@ describe('fixtures of the editor', () => {
       'Vertical · blurred background · Discord',
     ])
     expect(fixtures.presets.map((p) => p.max_size_mb)).toEqual([null, null, null, 20, 20, 20])
+    expect(fixtures.presets.every((p) => p.own === false)).toBe(true)
   })
 
   it('a load overtaken by another clip, told by its code', () => {

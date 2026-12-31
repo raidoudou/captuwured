@@ -148,6 +148,12 @@ describe('matchesQuery', () => {
     expect(ids({ game: 'Star Citizen', kind: 'screenshot', search: 'CITIZEN' })).toEqual([2])
   })
 
+  it('searches the name of the game too', () => {
+    const renamed = media(9, { name: 'Atterrissage.mp4', game: 'Élite Dangerous' })
+    expect(matchesQuery(renamed, { search: 'élite' })).toBe(true)
+    expect(matchesQuery(renamed, { search: 'citizen' })).toBe(false)
+  })
+
   it('keeps the favourites alone', () => {
     const [one, two] = [media(1, { favourite: true }), media(2)]
     expect([one, two].filter((item) => matchesQuery(item, { favourites: true }))).toEqual([one])
@@ -199,7 +205,7 @@ describe('applyChange', () => {
   })
 
   it('drops an updated media that no longer passes the filter', () => {
-    const renamed = { ...older, name: 'Atterrissage.mp4' }
+    const renamed = { ...older, name: 'Atterrissage.mp4', game: 'Bureau' }
     expect(applyChange(list, change({ updated: [renamed] }), { search: 'citizen' })).toEqual([newer])
   })
 

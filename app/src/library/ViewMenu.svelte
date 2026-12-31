@@ -7,8 +7,18 @@
 
   // « Affichage »: the button of the command bar names the view; its panel
   // has the slider (top: the largest cards; bottom: the list, then the
-  // details) and, beside it, the named points of the scale.
-  let { view = $bindable() }: { view: View } = $props()
+  // details) and, beside it, the named points of the scale; under them,
+  // whether the list is cut by game.
+  let {
+    view = $bindable(),
+    grouped = $bindable(),
+    canGroup = true,
+  }: {
+    view: View
+    grouped: boolean
+    /// Not on the page of one game nor of a session.
+    canGroup?: boolean
+  } = $props()
 
   let open = $state(false)
   let root: HTMLDivElement
@@ -100,6 +110,12 @@
         }}
         onkeydown={sliderKey}
       />
+      {#if canGroup}
+        <label class="group" data-part="view-menu-group">
+          {t('library.view.grouped')}
+          <input type="checkbox" role="switch" class="tg" bind:checked={grouped} />
+        </label>
+      {/if}
     </div>
   {/if}
 </div>
@@ -160,7 +176,8 @@
       z-index: 10;
       top: calc(100% + 6px);
       right: 0;
-      display: flex;
+      display: grid;
+      grid-template-columns: 190px 20px;
       gap: 10px;
       padding: 12px 10px 12px 6px;
       background: var(--menu);
@@ -215,7 +232,18 @@
       background: var(--acc);
     }
 
-    input {
+    .group {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 0 0 8px;
+      border-top: 1px solid var(--line);
+      font-size: 13px;
+    }
+
+    input[type='range'] {
       writing-mode: vertical-lr;
       width: 20px;
       height: 240px;

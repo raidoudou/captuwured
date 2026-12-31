@@ -202,7 +202,7 @@ pub struct LibraryQuery {
     pub from: Option<String>,
     /// Last day included, `"YYYY-MM-DD"`.
     pub to: Option<String>,
-    /// Part of the file name, case ignored.
+    /// Part of the file name or of the game, case ignored.
     pub search: Option<String>,
     /// The favourites alone.
     pub favourites: bool,

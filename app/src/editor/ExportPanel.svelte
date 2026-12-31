@@ -4,9 +4,10 @@
   import Icon from '../lib/Icon.svelte'
   import { t } from '../lib/i18n.svelte'
   import Select from '../lib/Select.svelte'
-  import type { Container, EditorView, EditState, ExportPlan, Preset, Quality } from '../lib/types'
+  import type { Container, EditorView, EditState, ExportPlan, Preset, PresetFile, Quality } from '../lib/types'
   import { formatTag } from './edit'
   import { CONTAINERS, describeCopy, extension, fastGap, fastRefusal, refusal } from './exporting'
+  import PresetForm from './PresetForm.svelte'
 
   // « Exporter… » (spec, Export): the format (from the bar), the file (MP4,
   // MKV, WebM, GIF, the sound alone), the preset of that format, Rapide |
@@ -27,6 +28,8 @@
     oncontainer,
     onpreset,
     onimport,
+    onsave,
+    ondelete,
     onexport,
     onclose,
   }: {
@@ -43,6 +46,10 @@
     onpreset: (name: string) => void
     /// « Importer… » a preset file; rejects with the reason.
     onimport: () => Promise<void>
+    /// « Save as a preset… », and the deletion of one of the user's; both
+    /// reject with the reason.
+    onsave: (file: PresetFile) => Promise<void>
+    ondelete: (name: string) => Promise<void>
     /// Starts the export; rejects with the reason.
     onexport: (name: string) => Promise<void>
     onclose: () => void
@@ -61,6 +68,10 @@
   let failure = $state<string | null>(null)
   let importing = $state(false)
   let importFailure = $state<string | null>(null)
+  /// The form of a new preset is open; the preset whose deletion is asked.
+  let saving = $state(false)
+  let confirming = $state<string | null>(null)
+  let deleting = $state(false)
 
   let presets = $derived(all.filter((p) => p.format === edit.format.kind))
   let preset = $derived(presets.find((p) => p.name === edit.preset) ?? presets[0])
@@ -101,11 +112,27 @@
     }
   }
 
+  async function deletePreset(name: string): Promise<void> {
+    if (deleting) return
+    deleting = true
+    importFailure = null
+    try {
+      await ondelete(name)
+    } catch (e) {
+      importFailure = String(e)
+    } finally {
+      deleting = false
+      confirming = null
+    }
+  }
+
   function onKey(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      onclose()
+      if (saving) saving = false
+      else if (confirming) confirming = null
+      else onclose()
     }
   }
 
@@ -157,7 +184,30 @@
         >
           {importing ? t('editor.export.importing') : t('editor.export.import')}
         </button>
+        {#if preset?.own}
+          {@const own = preset.name}
+          <button
+            class="btn sm"
+            data-part="preset-delete"
+            aria-label={t('editor.look.delete', { name: own })}
+            title={t('editor.look.delete', { name: own })}
+            onclick={() => (confirming = own)}><Icon name="trash" size={12} /></button
+          >
+        {/if}
       </div>
+      {#if confirming && confirming === preset?.name}
+        {@const own = confirming}
+        <div class="confirm" data-part="preset-delete-confirm" role="group" aria-labelledby="preset-del-t">
+          <p id="preset-del-t">{t('editor.export.preset.delete_ask', { name: own })}</p>
+          <button class="btn sm danger" disabled={deleting} onclick={() => void deletePreset(own)}>{t('editor.export.preset.delete')}</button>
+          <button class="btn sm" onclick={() => (confirming = null)}>{t('editor.look.delete_keep')}</button>
+        </div>
+      {/if}
+      {#if saving && preset}
+        <PresetForm from={preset} {onsave} onclose={() => (saving = false)} />
+      {:else if preset}
+        <button class="btn sm new" data-part="preset-new" onclick={() => (saving = true)}>{t('editor.export.preset.new')}</button>
+      {/if}
       {#if preset?.max_size_mb}
         <p class="note" data-part="export-max-size">{t('editor.export.max_size', { max: preset.max_size_mb })}</p>
       {/if}
@@ -374,6 +424,23 @@
 
     .preset + .error {
       margin-top: 4px;
+    }
+
+    .new {
+      margin-top: 6px;
+    }
+
+    .confirm {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+
+    .confirm p {
+      flex-basis: 100%;
+      margin: 0;
+      font-size: 12.5px;
     }
 
     .name {

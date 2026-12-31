@@ -28,6 +28,9 @@ pub struct Preset {
     #[serde(default)]
     pub max_size_mb: Option<u32>,
     pub audio: PresetAudio,
+    /// One of the user's (a file of the presets folder): it may be deleted.
+    #[serde(default)]
+    pub own: bool,
 }
 
 /// Video codec of the copy.
@@ -69,6 +72,7 @@ pub fn builtin_presets() -> Vec<Preset> {
         max_duration_s: None,
         max_size_mb: None,
         audio: PresetAudio::MixOnly,
+        own: false,
     };
     let discord = |preset: Preset| Preset {
         name: format!("{} · Discord", preset.name),
@@ -88,6 +92,7 @@ pub fn builtin_presets() -> Vec<Preset> {
             max_duration_s: None,
             max_size_mb: None,
             audio: PresetAudio::AllTracks,
+            own: false,
         },
         vertical("Vertical · rognage", FormatKind::VerticalCrop),
         vertical("Vertical · fond flou", FormatKind::VerticalBlur),
@@ -114,19 +119,20 @@ const MAX_SIZE_MB: u32 = 10_000;
 
 /// A preset file, as written (README, « Préréglages d'export »). Every field
 /// but `name` and `format` may be left out: the built-in preset of the
-/// format gives it.
-#[derive(Deserialize)]
+/// format gives it. Also what the window sends to save one
+/// ([`save_preset`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PresetFile {
-    name: String,
-    format: String,
-    width: Option<u32>,
-    height: Option<u32>,
-    codec: Option<String>,
-    video_bitrate_mbps: Option<u32>,
-    max_duration_s: Option<u32>,
-    max_size_mb: Option<u32>,
-    audio: Option<String>,
+pub struct PresetFile {
+    pub name: String,
+    pub format: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub codec: Option<String>,
+    pub video_bitrate_mbps: Option<u32>,
+    pub max_duration_s: Option<u32>,
+    pub max_size_mb: Option<u32>,
+    pub audio: Option<String>,
 }
 
 /// Why a preset file is refused; the app tells the user. The values the
@@ -185,11 +191,21 @@ pub enum PresetError {
     /// The copy of an import could not be written: the system's message.
     #[error("file not written: {0}")]
     NotWritten(String),
+    /// No preset of the user has this name.
+    #[error("no preset is named \"{0}\"")]
+    NotFound(String),
+    /// The file did not go to the recycle bin: why.
+    #[error("file not deleted: {0}")]
+    NotDeleted(String),
 }
 
 /// The preset of the TOML `text`, or why it is refused.
 pub fn parse_preset(text: &str) -> Result<Preset, PresetError> {
-    let file: PresetFile = toml::from_str(text).map_err(|e| PresetError::Toml(e.to_string()))?;
+    preset_of(toml::from_str(text).map_err(|e| PresetError::Toml(e.to_string()))?)
+}
+
+/// The preset `file` describes, or why it is refused.
+fn preset_of(file: PresetFile) -> Result<Preset, PresetError> {
     let name = file.name.trim().to_string();
     if name.is_empty() {
         return Err(PresetError::EmptyName);
@@ -278,13 +294,16 @@ pub fn parse_preset(text: &str) -> Result<Preset, PresetError> {
         max_duration_s: file.max_duration_s,
         max_size_mb: file.max_size_mb,
         audio,
+        own: true,
     })
 }
 
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
 fn taken(presets: &[Preset], name: &str) -> bool {
-    presets
-        .iter()
-        .any(|preset| preset.name.to_lowercase() == name.to_lowercase())
+    presets.iter().any(|preset| same_name(&preset.name, name))
 }
 
 /// Largest preset file read: a preset is a few hundred bytes; anything
@@ -313,7 +332,18 @@ fn read_preset_file(path: &Path) -> Result<String, PresetError> {
 /// left out and listed with the reason; none stops the others. No folder:
 /// the built-in presets alone.
 pub fn load_presets(dir: &Path) -> (Vec<Preset>, Vec<(PathBuf, PresetError)>) {
+    let (own, errors) = own_presets(dir);
     let mut presets = builtin_presets();
+    presets.extend(own.into_iter().map(|(_, preset)| preset));
+    (presets, errors)
+}
+
+/// A preset of the user, with its file.
+type OwnPreset = (PathBuf, Preset);
+
+/// The user's presets of `dir`, by name, and the files left out.
+fn own_presets(dir: &Path) -> (Vec<OwnPreset>, Vec<(PathBuf, PresetError)>) {
+    let builtins = builtin_presets();
     let mut errors = Vec::new();
     let mut files: Vec<PathBuf> = match std::fs::read_dir(dir) {
         Ok(entries) => entries
@@ -327,20 +357,24 @@ pub fn load_presets(dir: &Path) -> (Vec<Preset>, Vec<(PathBuf, PresetError)>) {
         }
     };
     files.sort();
-    let mut own = Vec::new();
+    let mut own: Vec<OwnPreset> = Vec::new();
     for path in files {
         let read = read_preset_file(&path).and_then(|text| parse_preset(&text));
         match read {
-            Ok(preset) if taken(&presets, &preset.name) || taken(&own, &preset.name) => {
+            Ok(preset)
+                if taken(&builtins, &preset.name)
+                    || own
+                        .iter()
+                        .any(|(_, other)| same_name(&other.name, &preset.name)) =>
+            {
                 errors.push((path, PresetError::NameTaken(preset.name)));
             }
-            Ok(preset) => own.push(preset),
+            Ok(preset) => own.push((path, preset)),
             Err(why) => errors.push((path, why)),
         }
     }
-    own.sort_by_key(|preset| preset.name.to_lowercase());
-    presets.extend(own);
-    (presets, errors)
+    own.sort_by_key(|(_, preset)| preset.name.to_lowercase());
+    (own, errors)
 }
 
 fn is_toml(path: &Path) -> bool {
@@ -360,13 +394,59 @@ pub fn import_preset(dir: &Path, file: &Path) -> Result<PathBuf, PresetError> {
     if taken(&load_presets(dir).0, &preset.name) {
         return Err(PresetError::NameTaken(preset.name));
     }
-    let not_written = |e: std::io::Error| PresetError::NotWritten(e.to_string());
-    std::fs::create_dir_all(dir).map_err(not_written)?;
     let stem = file
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .filter(|stem| !stem.trim().is_empty())
         .unwrap_or_else(|| "preset".into());
+    write_new(dir, &stem, &text)
+}
+
+/// « Save as a preset »: `file`, checked as a preset file is, written into
+/// `dir` under a file name made of its name (a file there is never
+/// overwritten). Refused when it is not valid or its name is already taken.
+/// Returns the preset.
+pub fn save_preset(dir: &Path, file: &PresetFile) -> Result<Preset, PresetError> {
+    let preset = preset_of(file.clone())?;
+    if taken(&load_presets(dir).0, &preset.name) {
+        return Err(PresetError::NameTaken(preset.name));
+    }
+    let file = PresetFile {
+        name: preset.name.clone(),
+        ..file.clone()
+    };
+    let text = toml::to_string(&file).map_err(|e| PresetError::Toml(e.to_string()))?;
+    write_new(
+        dir,
+        &clipper_core::library::sanitize_name(&preset.name),
+        &text,
+    )?;
+    Ok(preset)
+}
+
+/// Deletes the user's preset `name` (case aside) of `dir`: its file goes to
+/// the recycle bin. A built-in preset is none of them.
+pub fn delete_preset(dir: &Path, name: &str) -> Result<(), PresetError> {
+    let Some((path, _)) = own_presets(dir)
+        .0
+        .into_iter()
+        .find(|(_, preset)| same_name(&preset.name, name))
+    else {
+        return Err(PresetError::NotFound(name.into()));
+    };
+    let report = clipper_library::move_to_recycle_bin(std::slice::from_ref(&path))
+        .map_err(|e| PresetError::NotDeleted(e.to_string()))?;
+    match report.kept.into_iter().next() {
+        Some((_, why)) => Err(PresetError::NotDeleted(why)),
+        None => Ok(()),
+    }
+}
+
+/// Writes `text` as `<stem>.toml` in `dir`, or ` (2)`, ` (3)`… when that
+/// name is taken. Returns where.
+fn write_new(dir: &Path, stem: &str, text: &str) -> Result<PathBuf, PresetError> {
+    let not_written = |e: std::io::Error| PresetError::NotWritten(e.to_string());
+    std::fs::create_dir_all(dir).map_err(not_written)?;
     for n in 1u32.. {
         let name = if n == 1 {
             format!("{stem}.toml")
@@ -431,6 +511,7 @@ audio = "mix"              # mix, all
                 max_duration_s: Some(60),
                 max_size_mb: None,
                 audio: PresetAudio::MixOnly,
+                own: true,
             }
         );
         // A size in place of a bitrate.
@@ -441,6 +522,7 @@ audio = "mix"              # mix, all
             Preset {
                 name: "Nitro".into(),
                 max_size_mb: Some(500),
+                own: true,
                 ..builtin_preset(FormatKind::Original)
             }
         );
@@ -451,6 +533,7 @@ audio = "mix"              # mix, all
             minimal,
             Preset {
                 name: "Mon original".into(),
+                own: true,
                 ..builtin_preset(FormatKind::Original)
             }
         );
@@ -654,6 +737,45 @@ audio = "mix"              # mix, all
         let (presets, errors) = load_presets(&dir);
         assert_eq!(presets.len(), builtin_presets().len() + 2);
         assert!(errors.is_empty());
+    }
+
+    #[test]
+    fn a_preset_is_saved_as_a_file_read_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("presets");
+        let asked = PresetFile {
+            name: " Montage : 8 Mbit/s ".into(),
+            format: "vertical_crop".into(),
+            codec: Some("hevc".into()),
+            video_bitrate_mbps: Some(8),
+            ..PresetFile::default()
+        };
+        let saved = save_preset(&dir, &asked).unwrap();
+        assert_eq!(saved.name, "Montage : 8 Mbit/s");
+        assert!(saved.own);
+        let (presets, errors) = load_presets(&dir);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(presets.last(), Some(&saved));
+        assert_eq!(presets.iter().filter(|preset| preset.own).count(), 1);
+
+        // Its name again, in other letters; a built-in one's; an invalid one.
+        let refused = |name: &str, max_size_mb| {
+            let file = PresetFile {
+                name: name.into(),
+                max_size_mb,
+                ..asked.clone()
+            };
+            save_preset(&dir, &file).unwrap_err()
+        };
+        for name in ["montage : 8 mbit/S", "original"] {
+            assert_eq!(refused(name, None), PresetError::NameTaken(name.into()));
+        }
+        assert_eq!(refused("Autre", Some(10)), PresetError::SizeAndBitrate);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(
+            delete_preset(&dir, "Original").unwrap_err(),
+            PresetError::NotFound("Original".into())
+        );
     }
 
     #[test]

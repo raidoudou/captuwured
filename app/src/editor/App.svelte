@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
 
   import {
     editorExport,
     editorExportCancel,
+    editorDeletePreset,
     editorImportPreset,
     editorLeave,
     EDITOR_IMAGE,
@@ -15,6 +16,7 @@
     editorPlan,
     editorReset,
     editorSave,
+    editorSavePreset,
     editorShare,
     errorCode,
     errorText,
@@ -40,7 +42,7 @@
   import ConfirmPublic from '../library/ConfirmPublic.svelte'
   import { requestShare } from '../library/share'
   import Icon from '../lib/Icon.svelte'
-  import { t } from '../lib/i18n.svelte'
+  import { formatNumber, t } from '../lib/i18n.svelte'
   import Opening from './Opening.svelte'
   import { openedAs, type Opened } from './opening'
   import Notices, { type Notice } from '../lib/Notices.svelte'
@@ -57,6 +59,7 @@
     LookView,
     Overlay,
     Preset,
+    PresetFile,
     Rect,
     ShareItem,
   } from '../lib/types'
@@ -88,7 +91,7 @@
   import { ExportEvents, extension, followShare, refusal, sameCuts, shareAnswer, shareOffer } from './exporting'
   import { aspectCrop, cropOrNull, verticalFrame } from './frame'
   import FrameOverlay from './FrameOverlay.svelte'
-  import { editorKey } from './keys'
+  import { editorKey, REPEATED } from './keys'
   import FadeSelect from './FadeSelect.svelte'
   import Lanes from './Lanes.svelte'
   import { cssPreview, isNeutral, lookGone, sameValues, withoutLookName } from './look'
@@ -114,6 +117,7 @@
   import Timeline from './Timeline.svelte'
   import { formatClock, lengthChange, outputMsIn, planRanges, totalMs } from './timeline'
   import Toolbar from './Toolbar.svelte'
+  import { MIN_SPAN_MS, reveal, stepFrames, whole as wholeClip, ZOOM_STEP, zoomBy, zoomOf, type Shown } from './zoom'
 
   // The editor page (mockup B): the tools, the preview, the play bar, the
   // timeline, the tracks. The edit lives here: every change made (end of a
@@ -157,6 +161,8 @@
   let player = $state.raw<Player | null>(null)
   let position = $state(0)
   let playing = $state(false)
+  /// The part of the clip the timeline shows; `null`: all of it.
+  let zoom = $state.raw<Shown | null>(null)
   /// The piece selected on the timeline, by its start (an index would move
   /// with a new cut before it).
   let selectedFrom = $state<number | null>(null)
@@ -230,6 +236,8 @@
   /// Fast mode shows what the core will write; meanwhile, the cuts asked.
   let fastPlan = $derived(edit?.quality === 'fast' && cutPlan?.quality === 'fast' ? cutPlan : null)
   let ranges = $derived(fastPlan ? planRanges(fastPlan.segments_us) : edit ? keptRanges(edit) : [])
+  let part = $derived(zoom ?? wholeClip(view?.duration_ms ?? 0))
+  let zoomed = $derived(zoomOf(part, view?.duration_ms ?? 0))
   let busy = $derived(exportEvent?.phase === 'waiting' || exportEvent?.phase === 'running')
   /// The pieces played faster or slower: the length of the copy follows.
   let spans = $derived(edit ? speedSpans(edit) : [])
@@ -322,6 +330,33 @@
   async function importPreset(): Promise<void> {
     presets = await editorImportPreset()
   }
+
+  /// « Save as a preset… »: saved, then chosen. Rejects with the reason.
+  async function savePreset(file: PresetFile): Promise<void> {
+    presets = await editorSavePreset(file)
+    if (edit?.format.kind === file.format) commit(setPreset(edit, file.name))
+  }
+
+  /// One of the user's, to the Recycle Bin: an edit that chose it goes back
+  /// to the built-in one (`presetOf`).
+  async function deletePreset(name: string): Promise<void> {
+    presets = await editorDeletePreset(name)
+  }
+
+  /// `factor` times closer, around the playhead (when it is in sight).
+  function zoomIn(factor: number): void {
+    if (!view) return
+    const seen = position >= part.from && position <= part.to
+    zoom = zoomBy(part, view.duration_ms, factor, seen ? position : (part.from + part.to) / 2)
+  }
+
+  // Zoomed, the timeline follows the playhead when it leaves.
+  $effect(() => {
+    const at = position
+    untrack(() => {
+      if (zoom && view) zoom = reveal(zoom, view.duration_ms, at)
+    })
+  })
 
   // The plan follows the edit (a little after the last change).
   $effect(() => {
@@ -794,9 +829,14 @@
     const command = editorKey(event)
     if (!command) return
     event.preventDefault()
-    // A key held down repeats Annuler / Rétablir, nothing else.
-    if (event.repeat && command !== 'undo' && command !== 'redo') return
+    if (event.repeat && !REPEATED.has(command)) return
     const at = player.position
+    const { fps, duration_ms: duration } = view
+    /// To see one frame, playback stops.
+    const step = (count: number) => {
+      player?.pause()
+      player?.seek(stepFrames(at, count, fps, duration))
+    }
     switch (command) {
       case 'play':
         player.toggle()
@@ -820,6 +860,33 @@
         break
       case 'redo':
         redo()
+        break
+      case 'frame_back':
+        step(-1)
+        break
+      case 'frame_on':
+        step(1)
+        break
+      case 'second_back':
+        player.seek(at - 1000)
+        break
+      case 'second_on':
+        player.seek(Math.min(duration, at + 1000))
+        break
+      case 'go_start':
+        player.seek(edit.start_ms)
+        break
+      case 'go_end':
+        player.seek(edit.end_ms)
+        break
+      case 'zoom_in':
+        zoomIn(ZOOM_STEP)
+        break
+      case 'zoom_out':
+        zoomIn(1 / ZOOM_STEP)
+        break
+      case 'zoom_all':
+        zoom = null
         break
     }
   }
@@ -847,6 +914,7 @@
       player.onPlaying = (p) => (playing = p)
       player.onOutputMissing = (name) => (outputMissing = name)
       view = loaded
+      zoom = null
       presets = loaded.presets
       edit = loaded.state
       history.reset(loaded.state)
@@ -1008,6 +1076,8 @@
             oncontainer={(c) => edit && edit.container !== c && commit({ ...edit, container: c })}
             onpreset={(name) => edit && commit(setPreset(edit, name))}
             onimport={importPreset}
+            onsave={savePreset}
+            ondelete={deletePreset}
             onexport={startExport}
             onclose={closeExport}
           />
@@ -1162,9 +1232,36 @@
       </div>
 
       <div class="track-grid" data-part="timeline-row">
-        <span></span>
+        <div class="zoom" data-part="timeline-zoom" role="group" aria-label={t('editor.zoom')}>
+          <button
+            class="btn sm"
+            data-part="timeline-zoom-out"
+            aria-label={t('editor.zoom.out')}
+            title={t('common.with_shortcut', { label: t('editor.zoom.out'), shortcut: 'Ctrl+-' })}
+            disabled={zoomed <= 1}
+            onclick={() => zoomIn(1 / ZOOM_STEP)}>−</button
+          >
+          <button
+            class="btn sm level"
+            data-part="timeline-zoom-all"
+            aria-label={t('editor.zoom.all')}
+            title={t('common.with_shortcut', { label: t('editor.zoom.all'), shortcut: 'Ctrl+0' })}
+            disabled={zoomed <= 1}
+            onclick={() => (zoom = null)}>×{formatNumber(zoomed, { maximumFractionDigits: zoomed < 10 ? 1 : 0 })}</button
+          >
+          <button
+            class="btn sm"
+            data-part="timeline-zoom-in"
+            aria-label={t('editor.zoom.in')}
+            title={t('common.with_shortcut', { label: t('editor.zoom.in'), shortcut: 'Ctrl++' })}
+            disabled={part.to - part.from <= MIN_SPAN_MS}
+            onclick={() => zoomIn(ZOOM_STEP)}>+</button
+          >
+        </div>
         <Timeline
           duration={shown.duration_ms}
+          shown={part}
+          onshown={(next) => (zoom = next)}
           edit={state}
           {ranges}
           filmstrip={shown.filmstrip_url}
@@ -1180,7 +1277,7 @@
       </div>
 
       {#if tracks.length > 0}
-        <Lanes {tracks} edit={state} {ranges} duration={shown.duration_ms} oncommit={commit} onlive={live} />
+        <Lanes {tracks} edit={state} {ranges} duration={shown.duration_ms} {part} oncommit={commit} onlive={live} />
       {/if}
     </div>
   {:else}
@@ -1350,6 +1447,25 @@
       grid-template-columns: 170px 1fr;
       gap: 10px;
       align-items: end;
+    }
+
+    /* Beside the filmstrip (42 px over the bar). */
+    .zoom {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: 42px;
+      margin-bottom: 13px;
+    }
+
+    .zoom .btn {
+      justify-content: center;
+      min-width: 28px;
+      padding: 0 6px;
+    }
+
+    .zoom .level {
+      min-width: 48px;
     }
 
     .empty {

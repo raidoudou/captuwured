@@ -27,6 +27,34 @@ describe('editorKey', () => {
     expect(editorKey(press('z', { ctrlKey: true, shiftKey: true }))).toBe('redo')
   })
 
+  it('moves the playhead and zooms the timeline', () => {
+    expect(editorKey(press('ArrowLeft'))).toBe('frame_back')
+    expect(editorKey(press('ArrowRight'))).toBe('frame_on')
+    expect(editorKey(press('ArrowLeft', { shiftKey: true }))).toBe('second_back')
+    expect(editorKey(press('ArrowRight', { shiftKey: true }))).toBe('second_on')
+    expect(editorKey(press('Home'))).toBe('go_start')
+    expect(editorKey(press('End'))).toBe('go_end')
+    expect(editorKey(press('+', { ctrlKey: true }))).toBe('zoom_in')
+    expect(editorKey(press('=', { ctrlKey: true }))).toBe('zoom_in')
+    expect(editorKey(press('-', { ctrlKey: true }))).toBe('zoom_out')
+    expect(editorKey(press('0', { ctrlKey: true }))).toBe('zoom_all')
+  })
+
+  it('leaves the arrows to what they already move', () => {
+    const role = (name: string) => ({ tagName: 'DIV', getAttribute: (a: string) => (a === 'role' ? name : null) })
+    const targets = [
+      { tagName: 'INPUT', type: 'range' },
+      { tagName: 'INPUT', type: 'radio' },
+      { tagName: 'INPUT', type: 'text' },
+      role('slider'),
+      role('listbox'),
+    ]
+    for (const target of targets) {
+      for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End']) expect(editorKey(press(key, { target }))).toBeNull()
+    }
+    expect(editorKey(press('ArrowLeft', { target: { tagName: 'BUTTON' } }))).toBe('frame_back')
+  })
+
   it('gives nothing for other keys and other combinations', () => {
     expect(editorKey(press('a'))).toBeNull()
     expect(editorKey(press('Enter'))).toBeNull()

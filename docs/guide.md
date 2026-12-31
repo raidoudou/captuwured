@@ -559,6 +559,15 @@ A **recap** tells a week, a month or a year the same way: time played, favorite 
 marked) and moments, your favorites first. "Share the recap" makes its picture, video or GIF. Nothing of it is stored: it
 is worked out from the plays and the library each time.
 
+### Library: list, copy, undo
+
+The search box looks in the names and in the games. The order chosen in the bar is kept for the next start. The "View"
+menu has a "Group by game" switch: off, every game is in one list, in that order, and each item says its game.
+
+`Ctrl+C` copies the selected files, to paste in a folder or a conversation. After "Move to Recycle Bin", "Undo" (or
+`Ctrl+Z`) puts the files back where they were, with their edit, their shares and their star. It works for the last
+deletion, until the app quits. Later, restoring them from the Windows Recycle Bin does the same.
+
 ### Favorites and cleaning
 
 A star on a card, or the `F` key on the selection, makes a favorite; the "Favorites" filter shows only them.
@@ -632,7 +641,13 @@ inside the clip, with a warning.
 | `Del` | remove or restore the chosen section |
 | `Ctrl+Z` | undo |
 | `Ctrl+Y` or `Ctrl+Shift+Z` | redo |
+| `←` / `→` | previous / next frame (`Shift`: one second) |
+| `Home` / `End` | go to the start / the end of the clip |
+| `Ctrl` with `+`, `-`, `0` | zoom the timeline in, out, back to the whole clip |
 | Arrows (`Shift`: big step) | move the focused handle or frame |
+
+Over the timeline, `Ctrl` with the wheel zooms where the pointer is and the wheel alone moves along a zoomed timeline;
+the waveforms follow.
 
 ### Export
 
@@ -685,6 +700,10 @@ file per preset in
 one (` (2)`, ` (3)`… if the file name is taken). An invalid file, or one whose preset name is already taken (case
 ignored, built-in ones included), is refused with the reason on import, and ignored (noted in the log) if dropped
 there by hand.
+
+"New preset…" writes such a file from the panel, starting from the preset shown: a name, the codec, a limit (file size
+or bitrate) and, in the Original format, the tracks kept. A preset of yours is deleted from the panel too (its file goes
+to the Recycle Bin).
 
 Example, `presets\TikTok.toml`:
 

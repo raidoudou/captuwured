@@ -81,6 +81,7 @@ import type {
   PeriodKind,
   PeriodRecap,
   Preset,
+  PresetFile,
   ProfileOverrides,
   ProfilesView,
   RunningProgram,
@@ -546,6 +547,8 @@ const edits = new Map<number, EditState>()
 /// The presets: the built-in ones; « Importer… » adds the example of the
 /// README (once: then its name is taken).
 const presets: Preset[] = clone(editorViewFixture.presets as Preset[])
+/// The media of each deletion, for « Undo ».
+const deletions: MediaItem[][] = []
 const IMPORTED: Preset = {
   name: 'TikTok 60 s',
   format: 'vertical_crop',
@@ -556,6 +559,7 @@ const IMPORTED: Preset = {
   max_duration_s: 60,
   max_size_mb: null,
   audio: 'mix_only',
+  own: true,
 }
 
 /// The looks: those of the fixture (the built-in ones, then « Moody »);
@@ -1006,14 +1010,27 @@ const commands: Record<string, (args: Args) => unknown> = {
     const deleted = ids.length ? ids : [held]
     for (const id of deleted) media.splice(media.findIndex((m) => m.id === id), 1)
     emit('library-changed', { added: [], updated: [], removed: deleted, reset: false, root_missing: null })
-    return { deleted, kept: ids.length ? [{ id: held, reason: 'the file is open in another program' }] : [] }
+    return { deleted, kept: ids.length ? [{ id: held, reason: 'the file is open in another program' }] : [], undo: null }
   },
   library_delete: (args): DeleteResult => {
     const ids = args.ids as number[]
     const deleted = ids.filter((id) => media.some((m) => m.id === id))
+    const gone = media.filter((m) => deleted.includes(m.id))
     for (const id of deleted) media.splice(media.findIndex((m) => m.id === id), 1)
-    return { deleted, kept: [] }
+    if (!gone.length) return { deleted, kept: [], undo: null }
+    deletions.push(gone)
+    return { deleted, kept: [], undo: deletions.length }
   },
+  library_undelete: (args): MediaItem[] => {
+    const back = deletions[Number(args.undo) - 1] ?? []
+    if (!back.length) throw "Some files couldn't be put back: restore them from the Windows Recycle Bin"
+    deletions[Number(args.undo) - 1] = []
+    media.push(...back)
+    media.sort((a, b) => b.taken_at.localeCompare(a.taken_at) || b.id - a.id)
+    emit('library-changed', { added: clone(back), updated: [], removed: [], reset: false, root_missing: null })
+    return clone(back)
+  },
+  library_copy_files: (args): number => (args.ids as number[]).filter((id) => media.some((m) => m.id === id)).length,
   library_assign_game: (args): AssignResult => {
     const game = String(args.game).trim()
     if (!game) throw "This game name isn't valid"
@@ -1242,6 +1259,33 @@ const commands: Record<string, (args: Args) => unknown> = {
       throw `The preset wasn't imported: the name “${IMPORTED.name}” is already taken`
     }
     presets.push(clone(IMPORTED))
+    return clone(presets)
+  },
+  editor_save_preset: (args): Preset[] => {
+    const file = args.file as PresetFile
+    const name = file.name.trim()
+    if (!name) throw "The preset wasn't saved: the name is empty"
+    if (presets.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+      throw `The preset wasn't saved: the name “${name}” is already taken`
+    }
+    presets.push({
+      name,
+      format: file.format,
+      width: file.width ?? null,
+      height: file.height ?? null,
+      codec: file.codec ?? 'h264',
+      video_bitrate_bps: file.video_bitrate_mbps ? file.video_bitrate_mbps * 1_000_000 : null,
+      max_duration_s: file.max_duration_s ?? null,
+      max_size_mb: file.max_size_mb ?? null,
+      audio: file.audio === 'all' ? 'all_tracks' : 'mix_only',
+      own: true,
+    })
+    return clone(presets)
+  },
+  editor_delete_preset: (args): Preset[] => {
+    const at = presets.findIndex((p) => p.own && p.name === args.name)
+    if (at < 0) throw `The preset wasn't deleted: no preset is named “${String(args.name)}”`
+    presets.splice(at, 1)
     return clone(presets)
   },
   editor_proxy: async (args): Promise<string> => {

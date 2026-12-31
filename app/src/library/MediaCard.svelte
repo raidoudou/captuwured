@@ -7,6 +7,7 @@
   import Icon from '../lib/Icon.svelte'
   import { formatBytes, formatDuration, formatResolution, formatTakenAt, stem } from '../lib/format'
   import { t } from '../lib/i18n.svelte'
+  import { gameLabel } from '../games/tiles'
   import type { MediaItem } from '../lib/types'
   import { itemKeydown } from './itemKeys'
   import { nearScreen } from './nearScreen'
@@ -23,6 +24,7 @@
   // favourite always shows; the others have theirs on hover (keyboard: F).
   let {
     item,
+    showGame = false,
     badge,
     selected,
     tabbable,
@@ -34,6 +36,8 @@
     onkey,
   }: {
     item: MediaItem
+    /// Under its name, the game it is from (one list of every game).
+    showGame?: boolean
     /// Its share (`badgeFor`), if any.
     badge: Badge | null
     selected: boolean
@@ -69,7 +73,7 @@
   }
 </script>
 
-<div class="card" data-part="media-card" class:sel={selected} data-id={item.id} title={tooltip} use:nearScreen={(isNear) => (near = isNear)} in:arrive>
+<div class="card" data-part="media-card" class:sel={selected} class:game={showGame} data-id={item.id} title={tooltip} use:nearScreen={(isNear) => (near = isNear)} in:arrive>
   <button
     class="hit"
     data-part="media-hit"
@@ -119,6 +123,7 @@
   </div>
   <div class="tx" data-part="media-text">
     <div class="n" data-part="media-name">{stem(item.name)}</div>
+    {#if showGame}<div class="g" data-part="media-game">{gameLabel(item.game)}</div>{/if}
     <div class="m" data-part="media-meta"><span data-part="media-date">{formatTakenAt(item.taken_at, THIS_YEAR)}</span><span data-part="media-size">{formatBytes(item.bytes)}</span></div>
   </div>
 </div>
@@ -146,6 +151,10 @@
       user-select: none;
       content-visibility: auto;
       contain-intrinsic-size: auto calc(var(--card-size, 160px) * 9 / 16 + 52px);
+    }
+
+    .card.game {
+      contain-intrinsic-size: auto calc(var(--card-size, 160px) * 9 / 16 + 72px);
     }
 
     .card:hover,
@@ -314,6 +323,14 @@
     .n {
       font-weight: 600;
       font-size: 13px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .g {
+      color: var(--mut);
+      font-size: 12px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;

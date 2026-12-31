@@ -114,13 +114,14 @@ export function formatClock(ms: number): string {
   return hours > 0 ? `${hours}:${pad(minutes)}:${seconds}` : `${minutes}:${seconds}`
 }
 
-const STEPS = [1_000, 2_000, 5_000, 10_000, 15_000, 20_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000]
+const STEPS = [100, 200, 500, 1_000, 2_000, 5_000, 10_000, 15_000, 20_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000]
 
-/// Round positions for the ruler, at most `max` of them, 0 first.
-export function rulerTicks(duration: number, max: number): number[] {
+/// Round positions for the ruler, at most `max` of them, in the part shown
+/// (`from` to `to`, the whole clip without them).
+export function rulerTicks(duration: number, max: number, from = 0, to = duration): number[] {
   if (duration <= 0 || max < 2) return [0]
-  const step = STEPS.find((s) => duration / s <= max - 1) ?? STEPS[STEPS.length - 1]
+  const step = STEPS.find((s) => (to - from) / s <= max - 1) ?? STEPS[STEPS.length - 1]
   const ticks: number[] = []
-  for (let t = 0; t <= duration; t += step) ticks.push(t)
+  for (let t = Math.ceil(from / step) * step; t <= to; t += step) ticks.push(t)
   return ticks
 }

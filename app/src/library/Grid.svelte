@@ -24,6 +24,7 @@
     onsort,
     onzoom,
     groups,
+    flat = false,
     badge,
     folded,
     selected,
@@ -45,6 +46,9 @@
     /// Ctrl + wheel: `1` larger, `-1` smaller.
     onzoom: (direction: 1 | -1) => void
     groups: GameGroup[]
+    /// One list of every game (`inOneGroup`): no header, and each media
+    /// says its game.
+    flat?: boolean
     /// The share badge of a card (`badgeFor`).
     badge: (item: MediaItem) => Badge | null
     /// Games folded by their header: their cards are not shown.
@@ -153,7 +157,9 @@
     </div>
   {/if}
   {#each groups as group (group.game)}
-    <section data-part="media-group">
+    {@const label = flat ? t('library.title') : gameLabel(group.game)}
+    <section data-part="media-group" class:flat>
+      {#if !flat}
       <h2 class="gh" data-part="media-group-header">
         <button class="fold" data-part="media-group-toggle" aria-expanded={!folded.has(group.game)} onclick={() => onfold(group.game)}>
           <Icon name={folded.has(group.game) ? 'chevr' : 'chev'} size={14} />
@@ -167,14 +173,16 @@
           >
         {/if}
       </h2>
+      {/if}
       {#if !folded.has(group.game)}
         <!-- A click beside the cards clears the selection (Escape does it from the keyboard). -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
         {#if view.mode === 'grid'}
-          <div class="grid" data-part="media-grid" role="group" aria-label={gameLabel(group.game)} onclick={(e) => e.target === e.currentTarget && onclear()}>
+          <div class="grid" data-part="media-grid" role="group" aria-label={label} onclick={(e) => e.target === e.currentTarget && onclear()}>
             {#each group.items as item (item.id)}
               <MediaCard
                 {item}
+                showGame={flat}
                 badge={badge(item)}
                 selected={selected.has(item.id)}
                 tabbable={item.id === tabStop}
@@ -188,10 +196,11 @@
             {/each}
           </div>
         {:else}
-          <div class="rows" data-part="media-list" role="group" aria-label={gameLabel(group.game)}>
+          <div class="rows" data-part="media-list" role="group" aria-label={label}>
             {#each group.items as item (item.id)}
               <MediaRow
                 {item}
+                showGame={flat}
                 details={view.mode === 'details'}
                 badge={badge(item)}
                 selected={selected.has(item.id)}
@@ -223,6 +232,10 @@
       flex: 1;
       padding: 0 32px 32px;
       min-height: 0;
+    }
+
+    .flat {
+      padding-top: 16px;
     }
 
     .gh {

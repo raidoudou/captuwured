@@ -4,7 +4,8 @@
 //! the deletion to the recycle bin ([`move_to_recycle_bin`]). The index also
 //! keeps the edit settings of each media ([`Library::edit`],
 //! [`Library::set_edit`]), tied to its `id`: kept when the file is renamed
-//! or moved, removed with its row. So are its shares ([`Share`],
+//! or moved, removed with its row (and given back with the rest when the same
+//! file is indexed again: out of the recycle bin…). So are its shares ([`Share`],
 //! [`Library::add_share`]): at most one open or done per media and
 //! destination. The upload status and link of a media are written only by
 //! [`Library::set_upload_state`], and whether it is a favourite by
@@ -41,6 +42,7 @@
 mod assign;
 pub mod cleaning;
 mod db;
+mod forgotten;
 mod model;
 pub mod periods;
 mod probe;
@@ -57,7 +59,7 @@ pub use db::{Library, ProbeCache, RescanPlan};
 pub use model::{
     GameCount, LibraryQuery, MediaItem, MediaKind, RescanReport, Share, ShareStage, UploadStatus,
 };
-pub use recycle::{RecycleReport, move_to_recycle_bin};
+pub use recycle::{RecycleReport, bring_back, move_to_recycle_bin};
 pub use relocate::{Move, MoveProgress, MoveReport, move_files, rename_no_replace};
 pub use scan::{given_name, is_copy_name, volume_offline};
 #[doc(hidden)]

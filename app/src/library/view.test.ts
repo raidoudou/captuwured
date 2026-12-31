@@ -7,7 +7,9 @@ import {
   SLIDER_MAX,
   columnSort,
   fromSlider,
+  loadArrangement,
   loadView,
+  saveArrangement,
   saveView,
   sortByColumn,
   step,
@@ -82,6 +84,22 @@ describe('the view kept between sessions', () => {
     expect(loadView({ getItem: () => '{oops' })).toEqual(DEFAULT_VIEW)
     expect(loadView({ getItem: () => '{"mode":"huge","size":200}' })).toEqual(DEFAULT_VIEW)
     expect(loadView({ getItem: () => '{"mode":"grid","size":9000}' })).toEqual(grid(MAX_SIZE))
+  })
+})
+
+describe('the order kept between sessions', () => {
+  it('comes back as it was saved', () => {
+    const store = new Map<string, string>()
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) }
+    saveArrangement({ sort: 'largest', grouped: false }, storage)
+    expect(loadArrangement(storage)).toEqual({ sort: 'largest', grouped: false })
+  })
+
+  it('is the newest first, by game, when missing or damaged', () => {
+    const start = { sort: 'newest', grouped: true }
+    for (const raw of [null, '{oops', '"x"', '{"sort":"random","grouped":3}']) {
+      expect(loadArrangement({ getItem: () => raw })).toEqual(start)
+    }
   })
 })
 

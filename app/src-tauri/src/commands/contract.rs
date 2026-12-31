@@ -586,6 +586,7 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
         (
             "delete_result",
             json(DeleteResult {
+                undo: Some(1),
                 deleted: vec![42],
                 kept: vec![KeptMedia {
                     id: 43,

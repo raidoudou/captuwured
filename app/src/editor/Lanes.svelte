@@ -13,6 +13,7 @@
   } from './edit'
   import FadeSelect from './FadeSelect.svelte'
   import { type Ranges } from './timeline'
+  import { whole, type Shown } from './zoom'
 
   // The sound (mockup B): « Son d'origine | Pistes séparées », then one line
   // per track of the clip: name, mute, volume from 0 to 200 %, waveform
@@ -27,6 +28,7 @@
     edit,
     ranges,
     duration,
+    part = whole(duration),
     oncommit,
     onlive,
   }: {
@@ -34,6 +36,8 @@
     edit: EditState
     ranges: Ranges
     duration: number
+    /// The part of the clip the timeline above shows.
+    part?: Shown
     /// `merge`: the steps of an arrow key on one slider make one change.
     oncommit: (next: EditState, merge?: string) => void
     onlive: (track: GainTrack, gain: number) => void
@@ -85,26 +89,29 @@
     oncommit(setGain(edit, track, percent / 100), keyed === track ? `gain-${track}` : undefined)
   }
 
-  /// Draws `levels` (0..255 over the whole clip) as bars, in the color of the
-  /// canvas (`color` of its CSS); what the copy leaves out is fainter.
-  function draw(canvas: HTMLCanvasElement, levels: number[], kept: Ranges): void {
+  /// Draws the part `shown` of `levels` (0..255 over the whole clip) as bars,
+  /// in the color of the canvas (`color` of its CSS); what the copy leaves
+  /// out is fainter.
+  function draw(canvas: HTMLCanvasElement, levels: number[], kept: Ranges, shown: Shown): void {
     const ratio = window.devicePixelRatio || 1
     const width = canvas.clientWidth
     const height = canvas.clientHeight
     canvas.width = Math.round(width * ratio)
     canvas.height = Math.round(height * ratio)
     const g = canvas.getContext('2d')
-    if (!g || width === 0 || levels.length === 0) return
+    if (!g || width === 0 || levels.length === 0 || duration <= 0) return
     g.scale(ratio, ratio)
     g.fillStyle = getComputedStyle(canvas).color
     const BAR = 2
     const PITCH = 3
+    const msAt = (x: number) => shown.from + (x / width) * (shown.to - shown.from)
+    const levelAt = (x: number) => Math.floor((msAt(x) / duration) * levels.length)
     for (let x = 0; x < width; x += PITCH) {
-      const from = Math.floor((x / width) * levels.length)
-      const to = Math.max(from + 1, Math.floor(((x + PITCH) / width) * levels.length))
+      const from = levelAt(x)
+      const to = Math.max(from + 1, levelAt(x + PITCH))
       let level = 0
       for (let i = from; i < to && i < levels.length; i++) level = Math.max(level, levels[i])
-      const ms = ((x + BAR / 2) / width) * duration
+      const ms = msAt(x + BAR / 2)
       const inside = kept.some(([a, b]) => ms >= a && ms < b)
       const h = Math.max(1, (level / 255) * (height - 6))
       g.globalAlpha = inside ? 1 : 0.3
@@ -113,16 +120,16 @@
   }
 
   /// Keeps the waveform drawn: at its size, in the colors of the theme.
-  function wave(canvas: HTMLCanvasElement, args: { levels: number[]; kept: Ranges }) {
+  function wave(canvas: HTMLCanvasElement, args: { levels: number[]; kept: Ranges; shown: Shown }) {
     let current = args
-    const redraw = () => draw(canvas, current.levels, current.kept)
+    const redraw = () => draw(canvas, current.levels, current.kept, current.shown)
     const sized = new ResizeObserver(redraw)
     sized.observe(canvas)
     const themed = new MutationObserver(redraw)
     themed.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     redraw()
     return {
-      update(next: { levels: number[]; kept: Ranges }) {
+      update(next: { levels: number[]; kept: Ranges; shown: Shown }) {
         current = next
         redraw()
       },
@@ -218,7 +225,7 @@
           <span class="pct" data-part="lane-volume-value">{muted ? t('editor.sound.muted') : percentText(percent)}</span>
         </div>
       </div>
-      <canvas class="wave" data-part="lane-wave" use:wave={{ levels: lane.waveform, kept: ranges }} aria-hidden="true"></canvas>
+      <canvas class="wave" data-part="lane-wave" use:wave={{ levels: lane.waveform, kept: ranges, shown: part }} aria-hidden="true"></canvas>
     </div>
   {/each}
 </section>

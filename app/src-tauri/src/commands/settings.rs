@@ -2212,7 +2212,7 @@ mod tests {
             }
             Ok(RecycleReport {
                 recycled: files.to_vec(),
-                kept: Vec::new(),
+                ..RecycleReport::default()
             })
         };
         profile_delete_impl(&paths, "GAME.EXE", &recycle).unwrap();
@@ -2221,8 +2221,8 @@ mod tests {
 
         let keep = |files: &[PathBuf]| -> Result<RecycleReport, LibraryError> {
             Ok(RecycleReport {
-                recycled: Vec::new(),
                 kept: vec![(files[0].clone(), "access denied".into())],
+                ..RecycleReport::default()
             })
         };
         profile_add_impl(&paths, "Game.exe", None).unwrap();

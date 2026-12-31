@@ -405,6 +405,12 @@ fn queries_filter_by_game_kind_dates_and_name() {
         ["Remise 50% 2026-03-10 12-00-00.png"]
     );
     assert!(names(&lib, search("_")).is_empty());
+    // The name of the game too, whatever the file is called.
+    let game = lib.games().unwrap()[0].clone();
+    assert_eq!(
+        names(&lib, search(&game.game.to_uppercase())).len() as u64,
+        game.count
+    );
     assert_eq!(
         names(
             &lib,
@@ -867,4 +873,86 @@ fn share_stages_are_snake_case() {
     for stage in [ShareStage::Done, ShareStage::Failed, ShareStage::Cancelled] {
         assert!(!stage.is_open(), "{stage:?}");
     }
+}
+
+/// A media deleted, its file kept aside with its dates, as in the bin.
+fn set_aside(path: &Path) -> PathBuf {
+    let aside = path.ancestors().nth(3).unwrap().join("aside");
+    std::fs::rename(path, &aside).unwrap();
+    aside
+}
+
+#[test]
+fn a_media_that_comes_back_finds_what_it_had() {
+    let (dir, root, mut lib, [id, other]) = two_shots();
+    lib.set_favourite(&[id], true).unwrap();
+    lib.set_edit(id, Some("{\"a\":1}")).unwrap();
+    let mut done = lib.add_share(id, "catbox", "{}", true).unwrap();
+    done.stage = ShareStage::Done;
+    done.url = Some("https://example.invalid/x".into());
+    lib.update_share(&done).unwrap();
+    let done = lib.share(done.id).unwrap();
+    lib.add_share(id, "discord", "{}", true).unwrap();
+    lib.set_upload_state(id, UploadStatus::Done, Some("https://example.invalid/x"))
+        .unwrap();
+    let before = lib.get(id).unwrap();
+    let aside = set_aside(&before.path);
+    lib.forget(&[id]).unwrap();
+    assert_eq!(lib.edit(id).unwrap(), None);
+    assert!(lib.shares_of(id).unwrap().is_empty());
+
+    // The index is opened again meanwhile.
+    drop(lib);
+    let mut lib = open(dir.path(), &root);
+    std::fs::rename(&aside, &before.path).unwrap();
+    let back = lib.add_file(&before.path).unwrap().unwrap();
+    assert_eq!(back, before);
+    assert_eq!(lib.get(id).unwrap(), before);
+    assert_eq!(lib.edit(id).unwrap().as_deref(), Some("{\"a\":1}"));
+    // The share that was under way ended with the media.
+    assert_eq!(lib.shares_of(id).unwrap(), [done]);
+    assert!(!lib.get(other).unwrap().favourite);
+}
+
+#[test]
+fn a_file_restored_by_hand_finds_what_it_had_at_the_next_rescan() {
+    let (_dir, root, mut lib, [id, _]) = two_shots();
+    lib.set_favourite(&[id], true).unwrap();
+    let path = lib.get(id).unwrap().path;
+    let aside = set_aside(&path);
+    assert_eq!(lib.rescan().unwrap().removed, [id]);
+
+    // Back under another name, in another game.
+    let elsewhere = root.join("Ailleurs").join("retour.png");
+    std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+    std::fs::rename(&aside, &elsewhere).unwrap();
+    let report = lib.rescan().unwrap();
+    assert_eq!(report.added.len(), 1);
+    assert!(report.removed.is_empty());
+    let back = lib.get(id).unwrap();
+    assert!(back.favourite);
+    assert_eq!((back.path, back.game.as_str()), (elsewhere, "Ailleurs"));
+}
+
+#[test]
+fn a_media_that_comes_back_leaves_its_id_to_the_one_that_took_it() {
+    let (_dir, root, mut lib, [a, b]) = two_shots();
+    let last = a.max(b);
+    lib.set_favourite(&[last], true).unwrap();
+    lib.set_edit(last, Some("{}")).unwrap();
+    let path = lib.get(last).unwrap().path;
+    let aside = set_aside(&path);
+    lib.forget(&[last]).unwrap();
+    let new = root.join("G1").join("nouveau.png");
+    write_png(&new, 7, 7, [9, 9, 9]);
+    let taken = lib.add_file(&new).unwrap().unwrap();
+    assert_eq!(taken.id, last, "SQLite gives the last id again");
+    assert!(!taken.favourite);
+
+    std::fs::rename(&aside, &path).unwrap();
+    let back = lib.add_file(&path).unwrap().unwrap();
+    assert_ne!(back.id, last);
+    assert!(back.favourite);
+    assert_eq!(lib.edit(back.id).unwrap().as_deref(), Some("{}"));
+    assert_eq!(lib.edit(last).unwrap(), None);
 }

@@ -8,6 +8,7 @@
     editorOpen,
     engineStatus,
     libraryAssignGame,
+    libraryCopyFiles,
     libraryDelete,
     libraryExportImage,
     libraryGames,
@@ -20,6 +21,7 @@
     libraryShow,
     libraryRevealPath,
     librarySetFavourite,
+    libraryUndelete,
     onConfigChanged,
     onEngineStatus,
     onLibraryChanged,
@@ -48,6 +50,7 @@
     NO_FILTERS,
     applyChange,
     groupByGame,
+    inOneGroup,
     isFiltered,
     localDay,
     rootMissingAfter,
@@ -73,7 +76,16 @@
     ShareItem,
     ShareStartResult,
   } from '../lib/types'
-  import { actionsFor, editShortcut, editTarget, favouriteAsk, favouriteShortcut, type Action } from './actions'
+  import {
+    actionsFor,
+    copyShortcut,
+    editShortcut,
+    editTarget,
+    favouriteAsk,
+    favouriteShortcut,
+    undoShortcut,
+    type Action,
+  } from './actions'
   import ConfirmDelete from './ConfirmDelete.svelte'
   import ConfirmPublic from './ConfirmPublic.svelte'
   import SharesPanel from './SharesPanel.svelte'
@@ -100,7 +112,7 @@
   import Notices, { type Notice } from '../lib/Notices.svelte'
   import RenameDialog from './RenameDialog.svelte'
   import AssignGameDialog from './AssignGameDialog.svelte'
-  import { DEFAULT_VIEW, loadView, saveView, step, type View } from './view'
+  import { DEFAULT_VIEW, loadArrangement, loadView, saveArrangement, saveView, step, type View } from './view'
   import ViewMenu from './ViewMenu.svelte'
   import {
     MOVE_KEYS,
@@ -179,7 +191,11 @@
   let items = $state.raw<MediaItem[]>([])
   let games = $state.raw<GameCount[]>([])
   let filters = $state<FilterState>({ ...NO_FILTERS })
-  let sort = $state<SortKey>('newest')
+  const arrangement = loadArrangement()
+  let sort = $state<SortKey>(arrangement.sort)
+  /// The list cut by game; else every game in one list. Both kept for the
+  /// next session.
+  let grouped = $state(arrangement.grouped)
   /// Cards of a size, list or details; kept for the next session.
   let view = $state<View>(loadView())
   let today = $state(localDay())
@@ -195,7 +211,9 @@
     if (!lockedIds) lockedSort = 'oldest'
   })
   let shownSort = $derived(lockedIds ? lockedSort : sort)
-  let groups = $derived(groupByGame(sortItems(listed, shownSort)))
+  /// One list of every game: not on the page of a game nor of a session.
+  let flat = $derived(!grouped && !lockedGame && !lockedIds)
+  let groups = $derived((flat ? inOneGroup : groupByGame)(sortItems(listed, shownSort)))
   /// Games folded by their header: out of the keyboard moves, the Shift
   /// ranges and the actions.
   let folded = $state.raw<ReadonlySet<string>>(new Set())
@@ -242,6 +260,9 @@
   /// The last copy « Exporter en… » wrote (not indexed: « Ouvrir le
   /// dossier » shows it).
   let exported = $state<string | null>(null)
+  /// The last deletion « Undo » can take back, and whether its notice shows
+  /// (Ctrl+Z works without it).
+  let deleted = $state<{ undo: number; count: number; shown: boolean } | null>(null)
 
   // Selection, keyboard focus, menu, dialogs.
   let sel = $state.raw<Selection>(NONE)
@@ -385,6 +406,7 @@
   })
 
   $effect(() => saveView({ mode: view.mode, size: view.size }))
+  $effect(() => saveArrangement({ sort, grouped }))
 
   /// Ctrl + wheel, Ctrl + / Ctrl −: one step along the scale of the view
   /// (`0`: back to the default view). The card or row that had the focus
@@ -636,11 +658,43 @@
       onedited?.()
       keptBy = 'delete'
       kept = result.kept.map((k) => ({ name: names.get(k.id) ?? `#${k.id}`, reason: k.reason }))
+      if (result.undo !== null) deleted = { undo: result.undo, count: result.deleted.length, shown: true }
       if (lostFocus) {
         focused = next
         await restoreFocus()
       }
       void loadGames()
+    })
+  }
+
+  /// « Undo » (the notice, Ctrl+Z): the media of the last deletion back
+  /// where they were, selected. They come through `library-changed`.
+  let undoing = false
+  async function undelete() {
+    if (!deleted || undoing) return
+    undoing = true
+    try {
+      await attempt(async () => {
+        const back = await libraryUndelete(deleted!.undo)
+        deleted = null
+        await tick()
+        const ids = back.map((item) => item.id).filter((id) => byId.has(id))
+        sel = { ids: new Set(ids), anchor: ids[0] ?? null }
+        if (ids.length) focusOn(ids[0])
+      })
+    } finally {
+      undoing = false
+    }
+    onedited?.()
+    void loadShares()
+  }
+
+  /// Ctrl+C: the files, to paste in a folder or a conversation.
+  async function copyFiles(ids: number[]) {
+    shareInfo = null
+    await attempt(async () => {
+      const count = await libraryCopyFiles(ids)
+      shareInfo = () => tn('library.notice.copied_files', count)
     })
   }
 
@@ -871,6 +925,7 @@
               ...(hasLink(item) ? [{ label: t('library.action.copy_link'), icon: 'link', run: () => void copyLink(item.id) } as const] : []),
               null,
             ],
+      copy: [{ label: tn('library.action.copy', targets.length), icon: 'copy', shortcut: 'Ctrl+C', run: () => void copyFiles(targets) }],
       rename: [{ label: t('library.action.rename'), icon: 'rename', shortcut: 'F2', run: () => (renaming = item) }],
       assign: [{ label: t('library.action.assign'), icon: 'game', run: () => (assigning = targets) }],
       reveal: [{ label: t('library.action.reveal'), icon: 'folder', run: () => reveal(item) }],
@@ -930,7 +985,14 @@
     const toEdit = editShortcut(event, selection)
     const toShare = shareShortcut(event, selection)
     const toStar = favouriteShortcut(event, selection)
-    if (toEdit !== null) {
+    const toCopy = copyShortcut(event, selection, getSelection()?.toString())
+    if (toCopy) {
+      event.preventDefault()
+      void copyFiles(toCopy)
+    } else if (undoShortcut(event) && deleted) {
+      event.preventDefault()
+      void undelete()
+    } else if (toEdit !== null) {
       event.preventDefault()
       focused = toEdit
       void edit(toEdit)
@@ -989,6 +1051,14 @@
         text: keptBy === 'delete' ? t('library.notice.kept_delete.text') : t('library.notice.kept_assign.text'),
         lines: kept,
         dismiss: () => (kept = []),
+      })
+    if (deleted?.shown)
+      list.push({
+        key: 'deleted',
+        tone: 'info',
+        text: tn('library.notice.deleted', deleted.count),
+        action: { label: t('library.action.undo'), run: () => void undelete() },
+        dismiss: () => deleted && (deleted.shown = false),
       })
     if (shareInfo) list.push({ key: 'share', tone: 'info', text: shareInfo(), dismiss: () => (shareInfo = null) })
     if (batch) {
@@ -1059,7 +1129,7 @@
     <Filters bind:filters bind:sort {games} hideGame={!!lockedGame} hideLists={!!lockedIds} selection={selection.length ? selectionActions : undefined}>
       {#snippet end()}
         {#if !selection.length}{tn('library.item_count', listed.length)}{/if}
-        <ViewMenu bind:view />
+        <ViewMenu bind:view bind:grouped canGroup={!lockedGame && !lockedIds} />
       {/snippet}
     </Filters>
 
@@ -1136,6 +1206,7 @@
         }}
         onzoom={(direction) => void zoom(direction)}
         {groups}
+        {flat}
         badge={(item) => badgeFor(item, shares)}
         {folded}
         selected={sel.ids}

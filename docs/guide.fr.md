@@ -555,6 +555,17 @@ Un **récap** raconte de la même façon une semaine, un mois ou une année : te
 jeux (les nouveaux sont marqués) et moments, vos favoris d'abord. « Partager le récap » en fait l'image, la vidéo ou le
 GIF. Rien n'en est gardé : il est recalculé à chaque fois à partir du temps de jeu et de la bibliothèque.
 
+### Bibliothèque : liste, copie, annulation
+
+La recherche regarde les noms et les jeux. L'ordre choisi dans la barre est gardé au démarrage suivant. Le menu
+« Affichage » a un interrupteur « Grouper par jeu » : éteint, tous les jeux sont dans une seule liste, dans cet ordre,
+et chaque élément dit son jeu.
+
+`Ctrl+C` copie les fichiers choisis, à coller dans un dossier ou une conversation. Après « Mettre à la corbeille »,
+« Annuler » (ou `Ctrl+Z`) remet les fichiers à leur place, avec leur montage, leurs partages et leur étoile. Cela vaut
+pour la dernière suppression, jusqu'à la fermeture de l'app. Plus tard, les restaurer depuis la Corbeille de Windows
+fait la même chose.
+
 ### Favoris et nettoyage
 
 Une étoile sur une carte, ou la touche `F` sur la sélection, en fait un favori ; le filtre « Favoris » ne montre qu'eux.
@@ -630,7 +641,13 @@ de durée, les coupes sont ramenées dans le clip, avec un avertissement.
 | `Suppr` | retirer ou rétablir le passage choisi |
 | `Ctrl+Z` | annuler |
 | `Ctrl+Y` ou `Ctrl+Maj+Z` | rétablir |
+| `←` / `→` | image précédente / suivante (`Maj` : une seconde) |
+| `Début` / `Fin` | aller au début / à la fin du clip |
+| `Ctrl` avec `+`, `-`, `0` | zoomer la timeline, dézoomer, revoir tout le clip |
 | Flèches (`Maj` : grand pas) | déplacer la poignée ou le cadre qui a le focus |
+
+Sur la timeline, `Ctrl` et la molette zoome là où est le pointeur, et la molette seule avance dans une timeline
+zoomée ; les formes d'onde suivent.
 
 ### Exporter
 
@@ -688,6 +705,10 @@ fichier `.toml` par préréglage dans
 écraser un autre (` (2)`, ` (3)`… si le nom de fichier est pris). Un fichier invalide, ou dont le nom de préréglage
 est déjà pris (majuscules ignorées, intégrés compris), est refusé avec la raison à l'import, et ignoré (noté dans le
 journal) s'il est déposé à la main.
+
+« Nouveau préréglage… » écrit un tel fichier depuis le panneau, à partir du préréglage affiché : un nom, le codec, une
+limite (taille du fichier ou débit) et, au format Original, les pistes gardées. Un préréglage à vous se supprime aussi
+depuis le panneau (son fichier va dans la Corbeille).
 
 Exemple, `presets\TikTok.toml` :
 

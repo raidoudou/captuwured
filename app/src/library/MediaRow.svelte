@@ -7,6 +7,7 @@
   import Icon from '../lib/Icon.svelte'
   import { formatBytes, formatDuration, formatResolution, formatTakenAt, stem } from '../lib/format'
   import { t } from '../lib/i18n.svelte'
+  import { gameLabel } from '../games/tiles'
   import type { MediaItem } from '../lib/types'
   import { itemKeydown } from './itemKeys'
   import { nearScreen } from './nearScreen'
@@ -19,6 +20,7 @@
   // on hover, the keys are those of `itemKeydown`.
   let {
     item,
+    showGame = false,
     details,
     badge,
     selected,
@@ -31,6 +33,8 @@
     onkey,
   }: {
     item: MediaItem
+    /// Beside its name, the game it is from (one list of every game).
+    showGame?: boolean
     /// One column per field (else the list).
     details: boolean
     badge: Badge | null
@@ -96,7 +100,7 @@
   </span>
   <span class="th" data-part="thumb"><Thumb {item} {near} icon={details ? 14 : 18} /></span>
   {#if details}
-    <span class="cell n" data-part="media-name">{stem(item.name)}</span>
+    <span class="cell n" data-part="media-name">{stem(item.name)}{#if showGame}<span class="g" data-part="media-game">{gameLabel(item.game)}</span>{/if}</span>
     <span class="cell m" data-part="media-date">{date}</span>
     <span class="cell m num" data-part="media-duration">{duration}</span>
     <span class="cell m num opt" data-part="media-resolution">{resolution}</span>
@@ -105,7 +109,7 @@
   {:else}
     <span class="cell tx" data-part="media-text">
       <span class="n" data-part="media-name">{stem(item.name)}</span>
-      <span class="m" data-part="media-meta">{date} · {duration} · {formatBytes(item.bytes)}</span>
+      <span class="m" data-part="media-meta">{#if showGame}{gameLabel(item.game)} · {/if}{date} · {duration} · {formatBytes(item.bytes)}</span>
     </span>
     <span class="cell share" data-part="media-share-cell">{#if badge}<span class="badge {badge.tone}" data-part="share-badge">{badge.label}</span>{/if}</span>
   {/if}
@@ -279,6 +283,12 @@
 
     .details .n {
       font-weight: 400;
+    }
+
+    .g {
+      margin-left: 10px;
+      color: var(--mut);
+      font-size: 12px;
     }
 
     .details .m {

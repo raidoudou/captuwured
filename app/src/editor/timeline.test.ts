@@ -100,5 +100,7 @@ describe('display', () => {
     expect(rulerTicks(120_000, 7)).toEqual([0, 20_000, 40_000, 60_000, 80_000, 100_000, 120_000])
     expect(rulerTicks(30_000, 7)).toEqual([0, 5_000, 10_000, 15_000, 20_000, 25_000, 30_000])
     expect(rulerTicks(0, 7)).toEqual([0])
+    // Zoomed: those of the part shown, to the tenth.
+    expect(rulerTicks(120_000, 7, 61_500, 64_500)).toEqual([61_500, 62_000, 62_500, 63_000, 63_500, 64_000, 64_500])
   })
 })

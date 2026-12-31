@@ -23,6 +23,17 @@ export type FilterState = {
 /// The order of the grid, done on the loaded list.
 export type SortKey = 'newest' | 'oldest' | 'largest' | 'smallest' | 'name' | 'name-desc' | 'longest' | 'shortest'
 
+export const SORT_KEYS: readonly SortKey[] = [
+  'newest',
+  'oldest',
+  'largest',
+  'smallest',
+  'name',
+  'name-desc',
+  'longest',
+  'shortest',
+]
+
 export const NO_FILTERS: FilterState = { game: null, kind: null, date: 'all', search: '', favourites: false }
 
 /// Whether any filter narrows the list (an empty list is then "no result",
@@ -75,8 +86,8 @@ const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase())
 /// `filters.test.ts`: game equal with the case of ASCII ignored (NOCASE),
 /// same kind, `from` / `to`
 /// included on the day of `taken_at` (its first 10 characters), search
-/// contained in the name with case ignored (no wildcard), favourites alone
-/// when asked.
+/// contained in the name or in the game with case ignored (no wildcard),
+/// favourites alone when asked.
 export function matchesQuery(item: MediaItem, query: LibraryQuery): boolean {
   const day = item.taken_at.slice(0, 10)
   const search = query.search?.toLowerCase()
@@ -85,7 +96,7 @@ export function matchesQuery(item: MediaItem, query: LibraryQuery): boolean {
     (!query.kind || item.kind === query.kind) &&
     (!query.from || day >= query.from) &&
     (!query.to || day <= query.to) &&
-    (!search || item.name.toLowerCase().includes(search)) &&
+    (!search || item.name.toLowerCase().includes(search) || item.game.toLowerCase().includes(search)) &&
     (!query.favourites || item.favourite)
   )
 }
@@ -167,6 +178,12 @@ export function sortItems(items: MediaItem[], key: SortKey): MediaItem[] {
 }
 
 export type GameGroup = { game: string; items: MediaItem[]; count: number; bytes: number }
+
+/// `items` in one group without a name, in their order (every game mixed).
+export function inOneGroup(items: MediaItem[]): GameGroup[] {
+  if (!items.length) return []
+  return [{ game: '', items, count: items.length, bytes: items.reduce((sum, item) => sum + item.bytes, 0) }]
+}
 
 /// `items` by game, the groups in the order of the first media of each.
 export function groupByGame(items: MediaItem[]): GameGroup[] {

@@ -58,8 +58,9 @@ pub use plan::{
     SourceInfo, SourceTrack, discord_stem, export_stem, plan_export,
 };
 pub use presets::{
-    DISCORD_SIZE_MB, MAX_PRESET_BYTES, Preset, PresetAudio, PresetCodec, PresetError, builtin_preset,
-    builtin_presets, import_preset, load_presets, parse_preset,
+    DISCORD_SIZE_MB, MAX_PRESET_BYTES, Preset, PresetAudio, PresetCodec, PresetError, PresetFile,
+    builtin_preset, builtin_presets, delete_preset, import_preset, load_presets, parse_preset,
+    save_preset,
 };
 pub use recap::{
     Extract, RecapDone, RecapJob, RecapKind, default_start_ms, encode_recap, extract_frames, jpeg_size,

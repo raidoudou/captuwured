@@ -70,6 +70,7 @@ import type {
   PeriodKind,
   PeriodRecap,
   Preset,
+  PresetFile,
   ProfileOverrides,
   ProfilesView,
   ProxyProgress,
@@ -312,6 +313,13 @@ export const cleaningStop = () => call<void>('cleaning_stop')
 /// To the recycle bin, but the favourites and what is being shared.
 export const cleaningRemove = (ids: number[]) => call<DeleteResult>('cleaning_remove', { ids })
 export const libraryDelete = (ids: number[]) => call<DeleteResult>('library_delete', { ids })
+/// « Undo » of a deletion (its `undo`): the files out of the recycle bin,
+/// with their edit, their shares and their star; they come as `added` of
+/// `library-changed` too. Rejects when some stayed in the bin, the others
+/// back all the same.
+export const libraryUndelete = (undo: number) => call<MediaItem[]>('library_undelete', { undo })
+/// Ctrl+C: the files themselves on the clipboard. Resolves to how many.
+export const libraryCopyFiles = (ids: number[]) => call<number>('library_copy_files', { ids })
 /// « Attribuer à un jeu » (moved to its folder; see `AssignResult`).
 export const libraryAssignGame = (ids: number[], game: string) =>
   call<AssignResult>('library_assign_game', { ids, game })
@@ -453,6 +461,12 @@ export const editorPlan = (id: number, state: EditState, preset: string) =>
 /// preset, read again (cancelled: as they are). Rejects with the reason for
 /// an invalid file or a name already taken.
 export const editorImportPreset = () => call<Preset[]>('editor_import_preset')
+/// « Save as a preset »: resolves with every preset, read again. Rejects
+/// with the reason (name empty or taken, a value out of range…).
+export const editorSavePreset = (file: PresetFile) => call<Preset[]>('editor_save_preset', { file })
+/// Deletes a preset of the user (to the recycle bin): every preset, read
+/// again.
+export const editorDeletePreset = (name: string) => call<Preset[]>('editor_delete_preset', { name })
 /// The URL of the preview proxy (a copy the window can play when it cannot
 /// play the clip itself), made at the first call of a load: it answers when
 /// the proxy is ready, which may take longer than the clip lasts

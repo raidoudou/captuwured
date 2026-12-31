@@ -322,6 +322,8 @@ export interface RunningProgram {
 export interface DeleteResult {
   deleted: number[]
   kept: KeptMedia[]
+  /// What `library_undelete` takes them back with; `null`: it cannot.
+  undo: number | null
 }
 
 /// `Move`: a file of the library moved to the new folder.
@@ -771,6 +773,22 @@ export interface Preset {
   max_duration_s: number | null
   max_size_mb: number | null
   audio: PresetAudio
+  /// One of the user's: it may be deleted.
+  own: boolean
+}
+
+/// `PresetFile`: a preset to save (`editor_save_preset`), as a preset file
+/// is written; what is left out is that of the format's built-in preset.
+export interface PresetFile {
+  name: string
+  format: FormatKind
+  width?: number | null
+  height?: number | null
+  codec?: PresetCodec | null
+  video_bitrate_mbps?: number | null
+  max_duration_s?: number | null
+  max_size_mb?: number | null
+  audio?: 'mix' | 'all' | null
 }
 
 /// `OutTrack`: one audio track of an exported copy.
