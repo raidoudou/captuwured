@@ -58,6 +58,17 @@ describe('editorKey', () => {
     expect(editorKey(press(' ', { target: { tagName: 'BUTTON' } }))).toBe('play')
   })
 
+  it('leaves Space to a checkbox reached with the keyboard, not to one clicked', () => {
+    const checkbox = (visible: boolean) => ({
+      tagName: 'INPUT',
+      type: 'checkbox',
+      matches: (selector: string) => visible && selector === ':focus-visible',
+    })
+    expect(editorKey(press(' ', { target: checkbox(true) }))).toBeNull()
+    expect(editorKey(press(' ', { target: checkbox(false) }))).toBe('play')
+    expect(editorKey(press('s', { target: checkbox(true) }))).toBe('split')
+  })
+
   it('keeps every shortcut on controls that are not text fields', () => {
     const range = { tagName: 'INPUT', type: 'range' }
     const button = { tagName: 'BUTTON' }

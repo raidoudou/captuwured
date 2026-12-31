@@ -2,7 +2,7 @@
 // posent le début et la fin, S coupe à la tête de lecture, Suppr retire ou
 // rétablit le passage choisi, Ctrl+Z annule, Ctrl+Y et Ctrl+Maj+Z rétablissent.
 // Nothing while typing in a field; anywhere else (a button included), Space
-// plays.
+// plays, except on a checkbox reached with the keyboard: only Space ticks it.
 
 export type EditorCommand = 'play' | 'start' | 'end' | 'split' | 'toggle_piece' | 'undo' | 'redo'
 
@@ -22,6 +22,7 @@ interface TargetLike {
   type?: string
   isContentEditable?: boolean
   getAttribute?: (name: string) => string | null
+  matches?: (selector: string) => boolean
 }
 
 /// Inputs that do not take text: the shortcuts stay on.
@@ -32,6 +33,16 @@ function typing(t: TargetLike): boolean {
   if (t.isContentEditable) return true
   if (tag === 'TEXTAREA' || tag === 'SELECT') return true
   return tag === 'INPUT' && !NOT_TEXT.has((t.type ?? 'text').toLowerCase())
+}
+
+/// A checkbox reached with the keyboard. One that was clicked has the focus
+/// too, but not `:focus-visible`: Space plays there, like on a button.
+function ticking(t: TargetLike): boolean {
+  return (
+    t.tagName?.toUpperCase() === 'INPUT' &&
+    t.type?.toLowerCase() === 'checkbox' &&
+    t.matches?.(':focus-visible') === true
+  )
 }
 
 export function editorKey(event: KeyEventLike): EditorCommand | null {
@@ -50,7 +61,7 @@ export function editorKey(event: KeyEventLike): EditorCommand | null {
     // focus on the button it pressed, and Space must not press it again (the
     // page cancels the key, so the button is not activated).
     case ' ':
-      return 'play'
+      return ticking(target) ? null : 'play'
     case 'i':
     case 'I':
       return 'start'

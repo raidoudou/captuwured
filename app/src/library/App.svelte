@@ -17,6 +17,7 @@
     libraryRename,
     libraryRescan,
     libraryReveal,
+    libraryShow,
     libraryRevealPath,
     librarySetFavourite,
     onConfigChanged,
@@ -1201,7 +1202,10 @@
       )}
     onshow={(s) => {
       panelOpen = false
-      void showMedia(s.media_id)
+      // Through the core: it shows the whole library first (the page of a
+      // game or of a session lists its own media only), and says when the
+      // media is gone.
+      void attempt(() => libraryShow(s.media_id))
     }}
     onclose={() => {
       panelOpen = false

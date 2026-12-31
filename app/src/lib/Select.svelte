@@ -106,6 +106,9 @@
   }
 
   function listKey(event: KeyboardEvent) {
+    // A key pressed in the list is for the list: the page has shortcuts of one
+    // letter (the editor cuts with S).
+    if (!event.ctrlKey && !event.altKey && !event.metaKey) event.stopPropagation()
     const last = options.length - 1
     const moves: Record<string, number> = {
       ArrowDown: Math.min(last, active + 1),
@@ -131,7 +134,7 @@
     } else if (event.key === 'Tab') {
       event.preventDefault()
       hide()
-    } else if (event.key.length === 1 && /\S/.test(event.key)) {
+    } else if (event.key.length === 1 && /\S/.test(event.key) && !event.ctrlKey && !event.metaKey) {
       // The next entry that starts with this letter.
       const key = event.key.toLocaleLowerCase()
       for (let step = 1; step <= options.length; step++) {
