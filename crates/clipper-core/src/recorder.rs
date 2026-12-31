@@ -18,8 +18,9 @@
 //!
 //! The video is encoded at the captured size, or scaled down on the GPU to
 //! the height the settings ask for ([`crate::scale`]). When that size
-//! changes, the encoder is recreated and the replay buffer emptied, unless
-//! the recorder is frozen ([`Recorder::freeze`]).
+//! changes, the encoder is recreated and the replay buffer starts again,
+//! unless the recorder is frozen ([`Recorder::freeze`]). What it held stays
+//! saveable for a while ([`Previous`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -63,7 +64,7 @@ pub struct RecorderStatus {
     /// Whether frames are still being encoded. `false` once the recorder
     /// stopped on an error (see `last_error`).
     pub running: bool,
-    /// Video time span currently in the replay buffer, in microseconds.
+    /// Video time span a clip asked now would have, in microseconds.
     pub buffered_us: i64,
     /// Payload size of the replay buffer.
     pub buffered_bytes: usize,
@@ -107,18 +108,68 @@ pub struct CaptureSize {
 struct Buffered {
     packets: ReplayBuffer,
     streams: Vec<StreamParams>,
+    previous: Option<Previous>,
 }
 
+/// What the buffer held before its video encoder was recreated (a new size,
+/// an encoder that failed, the PC back from sleep): a clip asked right after
+/// is of what was played before.
+struct Previous {
+    packets: ReplayBuffer,
+    streams: Vec<StreamParams>,
+    since: Instant,
+}
+
+/// How long [`Previous`] is kept, at most.
+const PREVIOUS_KEPT: Duration = Duration::from_secs(60);
+/// Below this much video, a buffer does not take the place of a longer
+/// [`Previous`]: a window being resized recreates the encoder time and again.
+const MIN_PREVIOUS_US: i64 = 10_000_000;
+
 impl Buffered {
-    /// Makes `video` stream 0, dropping the buffered packets (a clip cannot
-    /// mix two video streams); the audio streams stay.
-    fn set_video_stream(&mut self, video: StreamParams) {
-        self.packets.clear();
+    /// Makes `video` stream 0 and starts the buffer again (a clip cannot
+    /// mix two video streams); the audio streams stay. What was buffered
+    /// becomes the [`Previous`].
+    fn set_video_stream(&mut self, video: StreamParams, now: Instant) {
+        let packets = self.packets.take();
+        let span = packets.span_us();
+        let older = self.previous.as_ref().map_or(0, |p| p.packets.span_us());
+        if span > 0 && (span >= MIN_PREVIOUS_US || span >= older) {
+            self.previous = Some(Previous {
+                packets,
+                streams: self.streams.clone(),
+                since: now,
+            });
+        }
         if self.streams.is_empty() {
             self.streams.push(video);
         } else {
             self.streams[0] = video;
         }
+    }
+
+    /// The packets a clip is made of, and their streams: those of the
+    /// buffer, or the previous ones while they hold more video.
+    fn best(&self) -> (&ReplayBuffer, &[StreamParams]) {
+        match &self.previous {
+            Some(p) if p.packets.span_us() > self.packets.span_us() => (&p.packets, &p.streams),
+            _ => (&self.packets, &self.streams),
+        }
+    }
+
+    /// Drops the previous packets once they are of no more use at `now`.
+    fn drop_outdated(&mut self, now: Instant) {
+        if self.previous.as_ref().is_some_and(|p| {
+            now.saturating_duration_since(p.since) >= PREVIOUS_KEPT
+                || p.packets.span_us() <= self.packets.span_us()
+        }) {
+            self.previous = None;
+        }
+    }
+
+    /// Payload size of all that is held.
+    fn len_bytes(&self) -> usize {
+        self.packets.len_bytes() + self.previous.as_ref().map_or(0, |p| p.packets.len_bytes())
     }
 
     /// Replaces the audio streams (everything after the video).
@@ -319,9 +370,16 @@ pub struct TakenClip {
 
 impl TakenClip {
     /// Writes the file, on the calling thread. Fails with
-    /// [`CoreError::NothingToSave`] if nothing was buffered.
-    pub fn write(self) -> Result<ClipInfo, CoreError> {
+    /// [`CoreError::NothingToSave`] if nothing was buffered. After a
+    /// failure, it can be tried again.
+    pub fn write(&self) -> Result<ClipInfo, CoreError> {
         write_clip(&self.path, &self.streams, &self.packets)
+    }
+
+    /// Like [`write`](Self::write), in the folder `dir` instead of its own.
+    pub fn write_in(&self, dir: &Path) -> Result<ClipInfo, CoreError> {
+        let name = self.path.file_name().unwrap_or(self.path.as_os_str());
+        write_clip(&dir.join(name), &self.streams, &self.packets)
     }
 }
 
@@ -409,6 +467,7 @@ impl Recorder {
             buffered: Mutex::new(Buffered {
                 packets: ReplayBuffer::new(buffer_us),
                 streams: Vec::new(),
+                previous: None,
             }),
             progress: Mutex::new(Progress {
                 running: false,
@@ -497,10 +556,8 @@ impl Recorder {
     pub fn take_clip(&self, dir: &Path, name_prefix: &str) -> TakenClip {
         let (streams, mut packets) = {
             let buffered = self.shared.buffered();
-            (
-                buffered.streams.clone(),
-                buffered.packets.snapshot(self.buffer_us),
-            )
+            let (packets, streams) = buffered.best();
+            (streams.to_vec(), packets.snapshot(self.buffer_us))
         };
         end_with_the_audio(&mut packets);
         TakenClip {
@@ -628,7 +685,7 @@ impl Recorder {
     pub fn status(&self) -> RecorderStatus {
         let (buffered_us, buffered_bytes) = {
             let buffered = self.shared.buffered();
-            (buffered.packets.span_us(), buffered.packets.len_bytes())
+            (buffered.best().0.span_us(), buffered.len_bytes())
         };
         let (audio_tracks, audio_warnings, missing_microphone) = {
             let audio = self.shared.audio();
@@ -773,6 +830,9 @@ fn next_tick(tick: u64, elapsed: Duration, fps: u32) -> (u64, u64) {
     }
 }
 
+/// Ticks skipped for longer than this: the PC was asleep.
+const SLEEP_GAP: Duration = Duration::from_secs(5);
+
 /// Waits with sub-millisecond precision, without spinning.
 struct TickTimer(HANDLE);
 
@@ -912,6 +972,11 @@ impl Pipeline {
             let (next, skipped) = next_tick(tick, start.elapsed(), fps);
             if skipped > 0 {
                 self.shared.progress().dropped_frames += skipped;
+            }
+            if tick_offset(skipped, fps) >= SLEEP_GAP {
+                // A clip across the gap would show a still image for hours.
+                tracing::info!("no frame for {:?}: new buffer", tick_offset(skipped, fps));
+                self.rebuild_encoder(self.encoder.size())?;
             }
             tick = next;
         }
@@ -1088,8 +1153,8 @@ impl Pipeline {
         Ok(cropped)
     }
 
-    /// Replaces the encoder by a new one for frames of `size` and empties
-    /// the replay buffer: a clip cannot mix two streams.
+    /// Replaces the encoder by a new one for frames of `size` and starts
+    /// the replay buffer again: a clip cannot mix two streams.
     fn rebuild_encoder(&mut self, size: (u32, u32)) -> Result<(), CoreError> {
         let (encoder, bitrate_bps) = new_encoder(&self.device, &self.settings, size)?;
         self.encoder = encoder;
@@ -1105,7 +1170,7 @@ impl Pipeline {
     fn publish_encoder(&self) {
         self.shared
             .buffered()
-            .set_video_stream(self.encoder.stream_params());
+            .set_video_stream(self.encoder.stream_params(), Instant::now());
         let (width, height) = self.encoder.size();
         let mut progress = self.shared.progress();
         progress.width = width;
@@ -1121,6 +1186,7 @@ impl Pipeline {
         for packet in packets {
             buffered.packets.push(packet);
         }
+        buffered.drop_outdated(Instant::now());
     }
 }
 
@@ -1211,8 +1277,10 @@ mod tests {
         let mut buffered = Buffered {
             packets: ReplayBuffer::new(1_000_000),
             streams: Vec::new(),
+            previous: None,
         };
-        buffered.set_video_stream(stream(StreamKind::Video));
+        let now = Instant::now();
+        buffered.set_video_stream(stream(StreamKind::Video), now);
         buffered.set_audio_streams(vec![
             stream(StreamKind::Audio(1)),
             stream(StreamKind::Audio(2)),
@@ -1226,7 +1294,7 @@ mod tests {
             ]
         );
         // A video encoder rebuild replaces only the video stream.
-        buffered.set_video_stream(stream(StreamKind::Video));
+        buffered.set_video_stream(stream(StreamKind::Video), now);
         assert_eq!(
             kinds(&buffered),
             [
@@ -1276,6 +1344,46 @@ mod tests {
             .map(|p| p.pts + p.duration)
             .max()
             .unwrap()
+    }
+
+    #[test]
+    fn a_new_size_leaves_what_was_played_before_saveable() {
+        const S: i64 = 1_000_000;
+        let mut buffered = Buffered {
+            packets: ReplayBuffer::new(120 * S),
+            streams: Vec::new(),
+            previous: None,
+        };
+        let t0 = Instant::now();
+        let fill = |buffered: &mut Buffered, from: i64, seconds: i64| {
+            for s in from..=from + seconds {
+                buffered
+                    .packets
+                    .push(packet(StreamKind::Video, s * S, S / 60));
+            }
+        };
+        let first_pts = |buffered: &Buffered| buffered.best().0.snapshot(120 * S)[0].pts;
+        buffered.set_video_stream(stream(StreamKind::Video), t0);
+        assert!(buffered.previous.is_none());
+        fill(&mut buffered, 0, 60);
+        // The window is resized, in several steps: the 60 s stay.
+        buffered.set_video_stream(stream(StreamKind::Video), t0);
+        fill(&mut buffered, 100, 2);
+        buffered.set_video_stream(stream(StreamKind::Video), t0);
+        fill(&mut buffered, 200, 5);
+        assert_eq!(first_pts(&buffered), 0);
+        // Until the new buffer holds as much…
+        fill(&mut buffered, 206, 54);
+        buffered.drop_outdated(t0);
+        assert_eq!(first_pts(&buffered), 200 * S);
+        assert!(buffered.previous.is_none());
+        // … or a minute has passed.
+        buffered.set_video_stream(stream(StreamKind::Video), t0);
+        fill(&mut buffered, 300, 5);
+        buffered.drop_outdated(t0 + PREVIOUS_KEPT / 2);
+        assert_eq!(first_pts(&buffered), 200 * S);
+        buffered.drop_outdated(t0 + PREVIOUS_KEPT);
+        assert_eq!(first_pts(&buffered), 300 * S);
     }
 
     #[test]

@@ -46,7 +46,14 @@ pub enum GameEvent {
 #[derive(Debug, Default)]
 pub struct GameTracker {
     current: Option<DetectedGame>,
+    /// Another game in front of the current one, and since when.
+    challenger: Option<(u32, Instant)>,
 }
+
+/// How long another game must stay in front of the current one, still
+/// running, to take its place: an overlay or a companion app taken for a game
+/// and looked at for a moment must not cut the recording.
+const TAKEOVER_DELAY: Duration = Duration::from_secs(10);
 
 impl GameTracker {
     pub fn new() -> Self {
@@ -68,10 +75,11 @@ impl GameTracker {
     /// A game stays the current one while its process lives: in the
     /// background, minimized, or with its window gone (a crash closes the
     /// window before the process ends; a display mode change recreates
-    /// it). It only stops when its process ends or another game comes to
-    /// the foreground.
+    /// it). It only stops when its process ends or another game stays in
+    /// the foreground for [`TAKEOVER_DELAY`].
     pub fn tick(
         &mut self,
+        now: Instant,
         foreground: Option<(WindowFacts, bool)>,
         alive: &dyn Fn(u32) -> bool,
         window_of: &dyn Fn(u32) -> Option<isize>,
@@ -82,8 +90,18 @@ impl GameTracker {
             .filter(|(_, is_game)| *is_game)
             .map(|(facts, _)| facts);
 
+        self.challenger = match (&self.current, &front_game) {
+            (Some(game), Some(front)) if front.pid != game.pid => self
+                .challenger
+                .filter(|(pid, _)| *pid == front.pid)
+                .or(Some((front.pid, now))),
+            _ => None,
+        };
+        let replaced = self
+            .challenger
+            .is_some_and(|(_, since)| now.duration_since(since) >= TAKEOVER_DELAY);
+
         if let Some(game) = &mut self.current {
-            let replaced = front_game.as_ref().is_some_and(|f| f.pid != game.pid);
             if replaced || !alive(game.pid) {
                 events.extend(self.current.take().map(GameEvent::Stopped));
             } else if let Some(hwnd) = window_of(game.pid)
@@ -104,6 +122,7 @@ impl GameTracker {
             };
             events.push(GameEvent::Started(game.clone()));
             self.current = Some(game);
+            self.challenger = None;
         }
         events
     }
@@ -330,7 +349,7 @@ impl Detector {
             _ => probe::main_window_of(pid),
         };
         self.tracker
-            .tick(foreground, &alive, &window_of, &self.lists)
+            .tick(now, foreground, &alive, &window_of, &self.lists)
     }
 }
 
@@ -387,6 +406,8 @@ mod tests {
     struct Scene {
         tracker: GameTracker,
         lists: GameLists,
+        /// The time of the next poll.
+        now: Instant,
     }
 
     impl Scene {
@@ -394,6 +415,7 @@ mod tests {
             Scene {
                 tracker: GameTracker::new(),
                 lists: GameLists::new(&[], &[]),
+                now: Instant::now(),
             }
         }
 
@@ -403,7 +425,10 @@ mod tests {
             dead: &[u32],
             windows: &[(u32, isize)],
         ) -> Vec<GameEvent> {
+            let now = self.now;
+            self.now += Duration::from_secs(1);
             self.tracker.tick(
+                now,
                 foreground,
                 &|pid| !dead.contains(&pid),
                 &|pid| windows.iter().find(|(p, _)| *p == pid).map(|(_, w)| *w),
@@ -524,6 +549,13 @@ mod tests {
     fn another_game_in_the_foreground_replaces_the_first() {
         let mut scene = Scene::with_game();
         let second = Some((window(200, 0xC, "helldivers2.exe"), true));
+        // Not before it has stayed there.
+        for _ in 0..10 {
+            assert_eq!(
+                scene.tick(second.clone(), &[], &[(100, 0xA), (200, 0xC)]),
+                []
+            );
+        }
         assert_eq!(
             scene.tick(second, &[], &[(100, 0xA), (200, 0xC)]),
             [
@@ -532,6 +564,22 @@ mod tests {
             ]
         );
         assert_eq!(scene.tracker.current().map(|g| g.pid), Some(200));
+    }
+
+    #[test]
+    fn an_overlay_looked_at_for_a_moment_does_not_replace_the_game() {
+        let mut scene = Scene::with_game();
+        let windows = [(100, 0xA), (200, 0xC)];
+        let overlay = Some((window(200, 0xC, "Overlay.exe"), true));
+        let front = Some((window(100, 0xA, "StarCitizen.exe"), true));
+        // Time and again: each time counts from its own start.
+        for _ in 0..5 {
+            for _ in 0..9 {
+                assert_eq!(scene.tick(overlay.clone(), &[], &windows), []);
+            }
+            assert_eq!(scene.tick(front.clone(), &[], &windows), []);
+        }
+        assert_eq!(scene.tracker.current().map(|g| g.pid), Some(100));
     }
 
     #[test]

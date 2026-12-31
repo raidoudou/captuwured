@@ -185,8 +185,28 @@ fn window_resize_reinitializes_encoder() {
     let info = rec.save_clip(&tmp("recorder-resize"), "Resize").unwrap();
     let p = ffprobe_json(&info.path);
     assert_eq!((p.streams[0].width, p.streams[0].height), (1024, 768));
-    // Only what was encoded since the resize: the buffer was cleared.
+    // Only what was encoded since the resize, which is longer.
     assert!(p.duration_s < 1.5, "{p:?}");
+
+    rec.stop().unwrap();
+    // SAFETY: as above.
+    unsafe { DestroyWindow(hwnd).unwrap() };
+}
+
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
+fn a_clip_right_after_a_resize_is_of_what_was_before() {
+    let (hwnd, rec) = record_test_window(800, 600);
+    pump_until(Duration::from_secs(3), || false);
+    // SAFETY: `hwnd` is a live window owned by this thread.
+    unsafe { SetWindowPos(hwnd, None, 0, 0, 1024, 768, SWP_NOMOVE | SWP_NOZORDER).unwrap() };
+    pump_until(Duration::from_millis(700), || false);
+    assert_eq!((rec.status().width, rec.status().height), (1024, 768));
+
+    let info = rec.save_clip(&tmp("recorder-before-resize"), "Before").unwrap();
+    let p = ffprobe_json(&info.path);
+    assert_eq!((p.streams[0].width, p.streams[0].height), (800, 600));
+    assert!(p.duration_s > 2.5, "{p:?}");
 
     rec.stop().unwrap();
     // SAFETY: as above.

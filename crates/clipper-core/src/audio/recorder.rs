@@ -416,10 +416,31 @@ impl<S: AudioSink> Worker<S> {
     /// One round at `now_us`: takes the newly opened sources, asks for the
     /// missing ones, reads, then encodes up to `now_us − PULL_MARGIN_US`.
     fn step(&mut self, now_us: i64) {
+        if now_us - self.pulled_us > MAX_GAP_US {
+            self.skip_to(now_us - PULL_MARGIN_US);
+        }
         self.receive_opened();
         self.request_missing(now_us);
         self.read_sources(now_us);
         self.encode_until(now_us - PULL_MARGIN_US);
+    }
+
+    /// Goes on from `at_us`, without the time since the last round: the PC
+    /// was asleep. Hours of silence would be laid out in memory, then
+    /// encoded.
+    fn skip_to(&mut self, at_us: i64) {
+        tracing::info!("no audio for {} s", (at_us - self.pulled_us) / 1_000_000);
+        self.pulled_us = at_us;
+        for slot in &mut self.slots {
+            slot.timeline = AudioTimeline::new(at_us);
+        }
+        let mut problems = Vec::new();
+        for track in &mut self.tracks {
+            rebuild_and_push(track, &[], at_us, &mut problems);
+        }
+        for message in problems {
+            self.warn(message);
+        }
     }
 
     fn receive_opened(&mut self) {
@@ -585,6 +606,9 @@ fn rebuild_and_push(
         }
     }
 }
+
+/// A round this late (5 s) is not caught up: the PC was asleep.
+const MAX_GAP_US: i64 = 5_000_000;
 
 /// How a source is named in warnings.
 fn source_label(source: AudioSource) -> String {
@@ -1131,6 +1155,25 @@ mod tests {
         for index in [1, 2] {
             assert_continuous(&h.packets(index));
         }
+    }
+
+    #[test]
+    fn a_night_asleep_is_not_caught_up() {
+        const HOUR: i64 = 3_600_000_000;
+        let mut h = Harness::new();
+        h.run(0, 1_000_000);
+        let before = [h.packets(1).len(), h.packets(2).len()];
+        // Eight hours of silence would take 11 GB per source.
+        h.run(8 * HOUR, 8 * HOUR + 1_000_000);
+        for (index, before) in [1, 2].into_iter().zip(before) {
+            let packets = h.packets(index);
+            let (awake, back) = packets.split_at(before);
+            assert_continuous(awake);
+            assert_continuous(back);
+            assert!(back[0].pts >= 8 * HOUR - 1_000_000, "{}", back[0].pts);
+            assert!(back.len() < 100, "{} packets", back.len());
+        }
+        assert!(h.sink.state().warnings.is_empty());
     }
 
     #[test]

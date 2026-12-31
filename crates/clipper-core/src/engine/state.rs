@@ -18,6 +18,14 @@ pub(crate) const START_RETRY: Duration = Duration::from_secs(2);
 /// Delay before trying again to record the screen that the buffer left on
 /// records on its own (screen unplugged, Windows still starting).
 pub(crate) const DESKTOP_RETRY: Duration = Duration::from_secs(10);
+/// Delays between the attempts at starting again a recorder that was
+/// running and failed, when it cannot start at once.
+const RECOVERY: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+];
 /// Restarts after failures allowed within [`FAILURE_WINDOW`].
 const MAX_RESTARTS: usize = 3;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
@@ -127,8 +135,11 @@ pub(crate) fn keeps_older_buffer(older_us: i64, newer_us: i64) -> bool {
 
 /// Between the running recorder and the last buffer kept, the one that
 /// holds more video (`buffered_us`); the running recorder on a tie.
-pub(crate) fn pick_clip_source(active_us: i64, last_us: i64) -> ClipSource {
-    if last_us > active_us {
+/// `left_behind`: the last buffer is of another game, which still runs: the
+/// user moved on, and the running recorder is chosen as soon as it holds
+/// enough for a clip.
+pub(crate) fn pick_clip_source(active_us: i64, last_us: i64, left_behind: bool) -> ClipSource {
+    if last_us > active_us && !(left_behind && active_us >= MIN_REPLACING_BUFFER_US) {
         ClipSource::Last
     } else {
         ClipSource::Active
@@ -216,6 +227,12 @@ pub(crate) struct SessionState {
     recording: Recording,
     /// Until when the last buffer is kept, if there is one.
     last_until: Option<Instant>,
+    /// The last buffer was kept because another game took the foreground:
+    /// its own still runs.
+    left_behind: bool,
+    /// Failed attempts at starting again since a running recorder failed;
+    /// `None` when the last one started.
+    recovering: Option<usize>,
     /// Recent recorder failures that led to a restart.
     failures: Vec<Instant>,
     /// Too many failures: no restart until the next toggle or game.
@@ -244,6 +261,8 @@ impl SessionState {
             wanted: false,
             recording: Recording::Idle,
             last_until: None,
+            left_behind: false,
+            recovering: None,
             failures: Vec::new(),
             gave_up: false,
             retry_at: None,
@@ -261,6 +280,12 @@ impl SessionState {
     /// Whether the buffer was left on: to be remembered for the next start.
     pub(crate) fn left_on(&self) -> bool {
         self.left_on
+    }
+
+    /// Whether the last buffer kept is of a game left for another one
+    /// (see [`pick_clip_source`]).
+    pub(crate) fn left_behind(&self) -> bool {
+        self.left_behind
     }
 
     /// The game running takes the name `name` (its profile was renamed).
@@ -305,11 +330,11 @@ impl SessionState {
                     self.window_changed(game, recorder_live, now, &mut actions);
                 }
             },
-            Input::Toggle => self.toggle(false, &mut actions),
+            Input::Toggle => self.toggle(false, now, &mut actions),
             Input::SetBuffer(on) => {
                 self.asked = on && !matches!(self.recording, Recording::Running(_));
                 if on != self.is_on() {
-                    self.toggle(true, &mut actions);
+                    self.toggle(true, now, &mut actions);
                 } else if on && self.retry_at.is_some() {
                     // Waiting for the game: tried now, for an answer.
                     self.retry_at = Some(now);
@@ -318,7 +343,7 @@ impl SessionState {
             }
             Input::Pause => {
                 if self.is_on() {
-                    self.turn_off(&mut actions);
+                    self.turn_off(now, &mut actions);
                 }
             }
             Input::Resume => {
@@ -330,6 +355,7 @@ impl SessionState {
                     self.recording = Recording::Running(target.clone());
                     self.start_warned = false;
                     self.asked = false;
+                    self.recovering = None;
                 }
             }
             Input::RecorderStartFailed { message, retry } => {
@@ -390,8 +416,10 @@ impl SessionState {
         } else if matches!(&self.recording, Recording::Running(RecordTarget::Game(_))) {
             if recorder_live {
                 // Its window is still there: another game took the
-                // foreground, this one lives on.
-                self.stop(StopReason::Replaced, actions);
+                // foreground, this one lives on. What was just played may
+                // still be wanted.
+                self.keep_last(StopReason::Replaced, now, actions);
+                self.left_behind = true;
             } else {
                 self.keep_last(StopReason::GameExited, now, actions);
             }
@@ -431,15 +459,15 @@ impl SessionState {
         self.start(RecordTarget::Game(game), actions);
     }
 
-    /// Another recording takes the place of the current one, if any: a
-    /// recorder that still records something is stopped (its buffer would
-    /// keep growing and win every clip); one whose target is gone, its
-    /// buffer frozen, is kept.
+    /// Another recording takes the place of the current one, if any: its
+    /// buffer is kept, halted. Only a screen still recorded is dropped: the
+    /// clips asked at the start of a game are of the game.
     fn replace(&mut self, recorder_live: bool, now: Instant, actions: &mut Vec<Action>) {
         if self.recording == Recording::Idle {
             return;
         }
-        if recorder_live {
+        let of_a_game = matches!(&self.recording, Recording::Running(RecordTarget::Game(_)));
+        if recorder_live && !of_a_game {
             self.stop(StopReason::Replaced, actions);
         } else {
             self.keep_last(StopReason::Replaced, now, actions);
@@ -453,10 +481,10 @@ impl SessionState {
 
     /// `main_monitor`: what is recorded without a game, see
     /// [`RecordTarget::Desktop`].
-    fn toggle(&mut self, main_monitor: bool, actions: &mut Vec<Action>) {
+    fn toggle(&mut self, main_monitor: bool, now: Instant, actions: &mut Vec<Action>) {
         if self.is_on() {
             self.left_on = false;
-            self.turn_off(actions);
+            self.turn_off(now, actions);
             return;
         }
         self.left_on = true;
@@ -470,9 +498,13 @@ impl SessionState {
         }
     }
 
-    /// The buffer, which is on, stops at the user's request.
-    fn turn_off(&mut self, actions: &mut Vec<Action>) {
-        if self.recording != Recording::Idle {
+    /// The buffer, which is on, stops at the user's request. What it holds
+    /// stays saveable for a while: the key of the buffer is next to the one
+    /// of the clip.
+    fn turn_off(&mut self, now: Instant, actions: &mut Vec<Action>) {
+        if matches!(self.recording, Recording::Running(_)) {
+            self.keep_last(StopReason::Toggled, now, actions);
+        } else if self.recording != Recording::Idle {
             self.stop(StopReason::Toggled, actions);
         } else {
             actions.push(Action::Emit(EngineEvent::BufferStopped {
@@ -510,11 +542,27 @@ impl SessionState {
                     actions.push(Action::Emit(EngineEvent::Warning(GAME_NOT_READY.into())));
                 }
             }
+            // It was recording a moment ago: the graphics driver restarts,
+            // for example. Tried again, later and later.
+            RecordTarget::Game(_)
+                if self.game.is_some()
+                    && self.wanted
+                    && self.recovering.is_some_and(|n| n < RECOVERY.len()) =>
+            {
+                let attempt = self.recovering.unwrap_or(0);
+                self.retry_at = Some(now + RECOVERY[attempt]);
+                self.recovering = Some(attempt + 1);
+            }
             // Not tried again until the game shows a new window
             // (`WindowChanged`) or the next toggle.
             RecordTarget::Game(_) => actions.push(Action::Emit(EngineEvent::Error(format!(
                 "cannot start the buffer: {message}; it stays off until the game shows a new window or the next toggle"
             )))),
+            // It was recording a moment ago, and was left on: like the one
+            // below.
+            RecordTarget::Desktop { .. } if self.left_on && self.recovering.is_some() => {
+                self.retry_at = Some(now + DESKTOP_RETRY);
+            }
             RecordTarget::Desktop { .. } => actions.push(Action::Emit(EngineEvent::Error(format!(
                 "cannot start the buffer: {message}"
             )))),
@@ -570,6 +618,7 @@ impl SessionState {
         // Kept and restarted at once: until the new recorder holds more,
         // clips come from the failed one.
         self.keep_last(reason, now, actions);
+        self.recovering = Some(0);
         self.start(target, actions);
     }
 
@@ -623,6 +672,7 @@ impl SessionState {
     /// [`keep_last`](Self::keep_last) without reporting the stop.
     fn keep_quietly(&mut self, now: Instant, actions: &mut Vec<Action>) {
         self.recording = Recording::Idle;
+        self.left_behind = false;
         self.last_until = Some(now + LAST_BUFFER_KEPT);
         actions.push(Action::KeepLastBuffer);
     }
@@ -643,6 +693,7 @@ impl SessionState {
         self.gave_up = false;
         self.retry_at = None;
         self.start_warned = false;
+        self.recovering = None;
     }
 }
 
@@ -778,14 +829,76 @@ mod tests {
         );
         s.on(Input::RecorderStarted, t0);
         let actions = s.on(Input::Toggle, t0 + Duration::from_secs(1));
-        assert!(actions.contains(&Action::StopRecorder(StopReason::Toggled)));
+        assert!(kept(&actions));
         assert!(emitted(
             &actions,
             &EngineEvent::BufferStopped {
                 reason: StopReason::Toggled
             }
         ));
-        assert_eq!(s.clip_source(t0 + Duration::from_secs(1)), ClipSource::None);
+    }
+
+    #[test]
+    fn a_buffer_turned_off_stays_saveable_for_60_s() {
+        // The key of the buffer pressed instead of the one of the clip.
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        assert!(kept(&s.on(Input::Toggle, t0)));
+        assert_eq!(
+            s.clip_source(t0 + Duration::from_secs(59)),
+            ClipSource::Last
+        );
+        assert!(
+            s.on(Input::Tick, t0 + Duration::from_secs(60))
+                .contains(&Action::DropLastBuffer)
+        );
+        assert_eq!(
+            s.clip_source(t0 + Duration::from_secs(60)),
+            ClipSource::None
+        );
+    }
+
+    #[test]
+    fn a_recorder_that_failed_is_started_again_later_and_later() {
+        // The graphics driver restarts: nothing can start for some seconds.
+        let t0 = Instant::now();
+        let mut s = recording_game(t0);
+        let failed = || Input::RecorderStartFailed {
+            message: "device removed".into(),
+            retry: false,
+        };
+        assert_eq!(
+            starts(&s.on(Input::RecorderFailed("device removed".into()), t0)).len(),
+            1
+        );
+        let mut now = t0;
+        for wait in RECOVERY {
+            let actions = s.on(failed(), now);
+            assert_eq!(errors(&actions), 0);
+            assert!(starts(&s.on(Input::Tick, now + wait / 2)).is_empty());
+            now += wait;
+            assert_eq!(starts(&s.on(Input::Tick, now)).len(), 1);
+        }
+        // Given up, and told, after the last one.
+        assert_eq!(errors(&s.on(failed(), now)), 1);
+        assert!(starts(&s.on(Input::Tick, now + Duration::from_secs(60))).is_empty());
+        // A screen left on: until it works.
+        let mut s = SessionState::new();
+        s.on(Input::Toggle, t0);
+        s.on(Input::RecorderStarted, t0);
+        s.on(Input::RecorderFailed("device removed".into()), t0);
+        assert_eq!(errors(&s.on(failed(), t0)), 0);
+        assert_eq!(
+            starts(&s.on(Input::Tick, t0 + DESKTOP_RETRY)),
+            vec![RecordTarget::LastDesktop]
+        );
+        // One that starts puts an end to it.
+        let mut s = recording_game(t0);
+        s.on(Input::RecorderFailed("device removed".into()), t0);
+        s.on(failed(), t0);
+        s.on(Input::Tick, t0 + RECOVERY[0]);
+        s.on(Input::RecorderStarted, t0 + RECOVERY[0]);
+        assert_eq!(s.recovering, None);
     }
 
     #[test]
@@ -793,7 +906,7 @@ mod tests {
         let t0 = Instant::now();
         let mut s = recording_game(t0);
         let actions = s.on(Input::Toggle, t0);
-        assert!(actions.contains(&Action::StopRecorder(StopReason::Toggled)));
+        assert!(kept(&actions));
         // New window, ticks: still off.
         assert!(starts(&s.on(ev(GameEvent::WindowChanged(game(1, 200))), t0)).is_empty());
         for i in 1..10 {
@@ -963,7 +1076,7 @@ mod tests {
         s.on(Input::Toggle, t0);
         s.on(Input::RecorderStarted, t0);
         let actions = s.on(Input::Pause, t0);
-        assert!(actions.contains(&Action::StopRecorder(StopReason::Toggled)));
+        assert!(kept(&actions));
         assert!(starts(&s.on(Input::Tick, t0 + Duration::from_secs(60))).is_empty());
         assert!(s.left_on());
         // On again by hand, or with the next game.
@@ -972,29 +1085,37 @@ mod tests {
     }
 
     #[test]
-    fn a_game_still_running_when_another_takes_over_is_stopped() {
+    fn a_game_still_running_when_another_takes_over_keeps_its_buffer() {
         // Game 1 lives on in the background, its window still there; game
         // 2 comes to the foreground.
         let t0 = Instant::now();
         let mut s = recording_game(t0);
         let actions = s.on(ev_live(GameEvent::Stopped(game(1, 100))), t0);
-        assert!(actions.contains(&Action::StopRecorder(StopReason::Replaced)));
-        assert!(!kept(&actions));
+        assert!(kept(&actions));
+        assert!(emitted(
+            &actions,
+            &EngineEvent::BufferStopped {
+                reason: StopReason::Replaced
+            }
+        ));
         assert_eq!(
             starts(&s.on(started(2, true), t0)),
             vec![RecordTarget::Game(game(2, 100))]
         );
         s.on(Input::RecorderStarted, t0);
-        assert_eq!(s.clip_source(t0), ClipSource::Active);
+        assert_eq!(s.clip_source(t0), ClipSource::Either);
+        assert!(s.left_behind());
+        // A game that ended is not left behind: its end is wanted.
+        s.on(ev(GameEvent::Stopped(game(2, 100))), t0);
+        assert!(!s.left_behind());
     }
 
     #[test]
-    fn a_new_window_while_the_old_one_exists_stops_the_old_recorder() {
+    fn a_new_window_while_the_old_one_exists_keeps_the_old_buffer() {
         let t0 = Instant::now();
         let mut s = recording_game(t0);
         let actions = s.on(ev_live(GameEvent::WindowChanged(game(1, 200))), t0);
-        assert!(actions.contains(&Action::StopRecorder(StopReason::Replaced)));
-        assert!(!kept(&actions));
+        assert!(kept(&actions));
         assert_eq!(starts(&actions), vec![RecordTarget::Game(game(1, 200))]);
     }
     #[test]
@@ -1092,11 +1213,21 @@ mod tests {
 
     #[test]
     fn the_clip_comes_from_the_longer_buffer() {
-        assert_eq!(pick_clip_source(10_000_000, 50_000_000), ClipSource::Last);
-        assert_eq!(pick_clip_source(50_000_000, 10_000_000), ClipSource::Active);
+        let pick = |active, last| pick_clip_source(active, last, false);
+        assert_eq!(pick(10_000_000, 50_000_000), ClipSource::Last);
+        assert_eq!(pick(50_000_000, 10_000_000), ClipSource::Active);
         // A tie: the running recorder.
-        assert_eq!(pick_clip_source(7, 7), ClipSource::Active);
-        assert_eq!(pick_clip_source(0, 0), ClipSource::Active);
+        assert_eq!(pick(7, 7), ClipSource::Active);
+        assert_eq!(pick(0, 0), ClipSource::Active);
+        // Another game was left for this one: this one, once it holds 10 s.
+        assert_eq!(
+            pick_clip_source(9_999_999, 50_000_000, true),
+            ClipSource::Last
+        );
+        assert_eq!(
+            pick_clip_source(10_000_000, 50_000_000, true),
+            ClipSource::Active
+        );
     }
 
     #[test]

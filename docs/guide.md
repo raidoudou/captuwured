@@ -432,7 +432,13 @@ game, candidate), the 3D usage, the decision and the current game.
 - Game detected: a profile (`profiles\<exe>.toml`, which inherits everything) is created if it has none, named after
   the product name of its .exe ("STAR WARS Battlefront" rather than "starwarsbattlefront"), otherwise after its window
   title; then the buffer starts with the game's profile (`auto_buffer = true`). Game closed: the buffer stops, but can
-  still be saved for 60 s (`Alt+F10`).
+  still be saved for 60 s (`Alt+F10`). The same goes for a buffer turned off with `Alt+F9`, and for what was played
+  before the game window changed its size.
+- Another program taken for a game replaces the one that runs only after 10 s in the foreground: a look at an overlay
+  does not cut the recording. The buffer of the game left behind can still be saved for 60 s.
+- A clip that cannot be written to the library (disk full or unplugged) goes to `Videos\Captuwured`; if that fails too,
+  it is kept in memory and tried again for 10 minutes. The app warns when the disk of the library has room for fewer
+  than three clips.
 - `Alt+F9` starts or stops the buffer; without a game, it records the monitor under the mouse into the `Desktop`
   folder. Left on, it stays on until you turn it off: every game is recorded into its own folder (even with
   `auto_buffer = false`), the monitor again between games, and the buffer comes back when the app or the PC restarts

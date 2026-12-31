@@ -75,6 +75,12 @@ impl ReplayBuffer {
         }
     }
 
+    /// Empties the buffer; what it held is returned, as a buffer.
+    pub fn take(&mut self) -> ReplayBuffer {
+        let empty = ReplayBuffer::new(self.max_duration_us);
+        std::mem::replace(self, empty)
+    }
+
     /// Appends a packet, then evicts what falls out of the max duration.
     ///
     /// Video packets arriving before the first keyframe are dropped: they

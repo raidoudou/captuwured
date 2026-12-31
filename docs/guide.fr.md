@@ -425,7 +425,13 @@ pas un jeu, candidat), l'utilisation 3D, la décision et le jeu courant.
 - Jeu détecté : un profil (`profiles\<exe>.toml`, qui hérite de tout) est créé s'il n'en a pas, nommé d'après le nom
   de produit de son .exe (« STAR WARS Battlefront » plutôt que « starwarsbattlefront »), sinon d'après le titre de sa
   fenêtre ; puis le buffer démarre avec le profil du jeu (`auto_buffer = true`). Jeu quitté : le buffer s'arrête, mais
-  reste sauvegardable 60 s (`Alt+F10`).
+  reste sauvegardable 60 s (`Alt+F10`). C'est aussi le cas d'un buffer arrêté avec `Alt+F9`, et de ce qui a été joué
+  avant que la fenêtre du jeu change de taille.
+- Un autre programme pris pour un jeu ne remplace celui qui tourne qu'après 10 s au premier plan : jeter un œil à un
+  overlay ne coupe pas l'enregistrement. Le buffer du jeu quitté des yeux reste sauvegardable 60 s.
+- Un clip impossible à écrire dans la bibliothèque (disque plein ou débranché) va dans `Vidéos\Captuwured` ; si cela
+  échoue aussi, il est gardé en mémoire et réessayé pendant 10 minutes. L'app prévient quand le disque de la
+  bibliothèque a de la place pour moins de trois clips.
 - `Alt+F9` démarre ou arrête le buffer ; sans jeu, il enregistre l'écran sous la souris dans le dossier `Desktop`.
   Laissé actif, il le reste jusqu'à ce que tu l'arrêtes : chaque jeu est enregistré dans son propre dossier (même avec
   `auto_buffer = false`), l'écran à nouveau entre deux jeux, et le buffer revient quand l'app ou le PC redémarre

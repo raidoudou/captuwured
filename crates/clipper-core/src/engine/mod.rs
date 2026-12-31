@@ -31,10 +31,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, IsIconic, IsWindow, MB_ICONHAND, MB_OK, MESSAGEBOX_STYLE,
 };
+use windows::core::HSTRING;
 
 use crate::CoreError;
 use crate::audio::devices::MissingDevice;
@@ -93,6 +95,16 @@ pub const GAME_NOT_READY: &str =
 /// changed while the buffer runs: it goes on as it was started.
 pub const SETTINGS_PENDING: &str =
     "recording settings changed: they apply when the buffer restarts";
+
+/// Starts the [`EngineEvent::Warning`] of a clip that could not be written
+/// in the library and was written elsewhere; its folder follows.
+pub const CLIP_ELSEWHERE: &str = "the library cannot be written to; clip saved in ";
+/// Starts the [`EngineEvent::Warning`] of a clip that could be written
+/// nowhere yet, and is kept in memory to be tried again; the reason follows.
+pub const CLIP_WAITS: &str = "the clip cannot be written yet, trying again: ";
+/// Starts the [`EngineEvent::Warning`] of a library disk almost full, when
+/// the buffer starts; the free space in MB follows.
+pub const LOW_SPACE: &str = "almost no space left for clips, in MB: ";
 
 /// What the engine can be asked to do, by a hotkey or by the app (menu of
 /// the notification area).
@@ -213,6 +225,14 @@ const CLIP_NOTICE: Duration = Duration::from_millis(500);
 /// A clip asked this soon after another one, which is still being written,
 /// is the same one: the user pressed again for want of an answer.
 const CLIP_REPEAT: Duration = Duration::from_secs(10);
+
+/// A clip that could not be written is tried again this often…
+const CLIP_RETRY: Duration = Duration::from_secs(15);
+/// … for this long: the time to make room, or to plug a disk back in.
+const CLIP_RETRY_FOR: Duration = Duration::from_secs(600);
+
+/// The library disk is almost full when it holds fewer clips than this.
+const LOW_SPACE_CLIPS: u64 = 3;
 
 /// Detection poll, profile and recorder checks.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -694,6 +714,13 @@ struct Core {
     /// Held while a clip is written: one at a time. Several at once would
     /// share the disk, and a hard disk would finish none for minutes.
     clip_writing: Arc<Mutex<()>>,
+    /// A clip that could not be written is kept to be tried again: one at
+    /// a time, for the memory.
+    clip_waiting: Arc<AtomicBool>,
+    /// The disk of the library was told almost full, and still is.
+    low_space_told: Arc<AtomicBool>,
+    /// The engine stops: nothing is tried again.
+    stopping: Arc<AtomicBool>,
     /// A screenshot is being taken.
     shot_busy: Arc<AtomicBool>,
     /// The `clipper-save` and `clipper-shot` threads not yet seen ended:
@@ -734,6 +761,9 @@ impl Core {
             last: None,
             last_clip: None,
             clip_writing: Arc::new(Mutex::new(())),
+            clip_waiting: Arc::new(AtomicBool::new(false)),
+            low_space_told: Arc::new(AtomicBool::new(false)),
+            stopping: Arc::new(AtomicBool::new(false)),
             shot_busy: Arc::new(AtomicBool::new(false)),
             workers: Vec::new(),
             hotkeys,
@@ -769,6 +799,7 @@ impl Core {
         // Work in progress first: a clip being written, a window being
         // given its size back after hotsampling (with the recorder still
         // running, which it may have frozen).
+        self.stopping.store(true, Ordering::SeqCst);
         for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
@@ -863,10 +894,9 @@ impl Core {
     }
 
     /// Whether the current recorder still records something that exists:
-    /// it runs, and the game window it is about is still a window. A
-    /// recorder replaced then is stopped (it would go on filling its
-    /// buffer); otherwise its buffer is frozen and kept. Read when the
-    /// replacement happens.
+    /// it runs, and the game window it is about is still a window. Read when
+    /// it is replaced: a screen still recorded is then dropped, and a game
+    /// still there was left for another one.
     fn recorder_live(&self) -> bool {
         let Some(running) = &self.current else {
             return false;
@@ -1085,10 +1115,9 @@ impl Core {
                 None
             }
             Action::KeepLastBuffer => {
-                // Only a recorder that lost its target is kept (see
-                // `recorder_live`). Halted all the same: a game recorded
-                // through its monitor would otherwise go on capturing and
-                // encoding, its buffer growing to win every clip.
+                // Halted: its target may still be there, and it would go on
+                // capturing and encoding, its buffer growing to win every
+                // clip.
                 let newer = self.current.take();
                 if let Some(newer) = &newer {
                     newer.recorder.halt();
@@ -1248,6 +1277,7 @@ impl Core {
         if monitor.and_then(hdr_active) == Some(true) {
             self.warn(HDR_WARNING);
         }
+        self.check_space(status.bitrate_bps * u64::from(profile.buffer_seconds) / 8);
         self.current = Some(Running {
             recorder: Arc::new(recorder),
             name,
@@ -1255,6 +1285,33 @@ impl Core {
             // Told at the next poll, once the audio has looked for it.
             missing_microphone: None,
         });
+    }
+
+    /// Warns, once, when the disk of the library has no room for a few
+    /// clips of `clip_bytes`. Off this thread, and not waited for: a disk
+    /// asleep or a server away takes its time to answer.
+    fn check_space(&self, clip_bytes: u64) {
+        let library = self.library.clone();
+        let events = self.events.clone();
+        let told = Arc::clone(&self.low_space_told);
+        let spawned = std::thread::Builder::new()
+            .name("clipper-space".into())
+            .spawn(move || {
+                let Some(free) = free_space(&library) else {
+                    return;
+                };
+                let low = free < clip_bytes.saturating_mul(LOW_SPACE_CLIPS);
+                if low && !told.load(Ordering::SeqCst) {
+                    events.send(EngineEvent::Warning(format!(
+                        "{LOW_SPACE}{}",
+                        free / 1_000_000
+                    )));
+                }
+                told.store(low, Ordering::SeqCst);
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("free space not checked: {e}");
+        }
     }
 
     fn save_clip(&mut self) {
@@ -1272,6 +1329,7 @@ impl Core {
             source = pick_clip_source(
                 current.recorder.status().buffered_us,
                 last.recorder.status().buffered_us,
+                self.session.left_behind() && current.name != last.name,
             );
         }
         let running = match source {
@@ -1292,16 +1350,30 @@ impl Core {
         let pending = Arc::new(AtomicBool::new(true));
         self.last_clip = Some((now, Arc::clone(&pending)));
         let pending = BusyFlag(pending);
+        let waiting = Arc::clone(&self.clip_waiting);
+        let stopping = Arc::clone(&self.stopping);
+        // Where it goes if the library cannot be written to.
+        let elsewhere = default_library_dir()
+            .ok()
+            .map(|root| media_dir(&root, &running.name))
+            .filter(|other| *other != dir);
         let spawned = self.spawn_worker("clipper-save", move || {
             let pending = pending;
             let start = Instant::now();
-            let saved = announced_if_slow(&events, CLIP_NOTICE, || {
+            let write = |dir: &Path| {
                 let _writing = writing.lock().unwrap_or_else(PoisonError::into_inner);
-                std::fs::create_dir_all(&dir)?;
-                clip.write()
-            });
+                std::fs::create_dir_all(dir)?;
+                clip.write_in(dir)
+            };
+            let mut saved = announced_if_slow(&events, CLIP_NOTICE, || write(&dir));
             // Before the event: asked again once told, it is a new clip.
             drop(pending);
+            if let Err(e) = &saved
+                && !matches!(e, CoreError::NothingToSave)
+            {
+                tracing::warn!("clip not written in {}: {e}", dir.display());
+                saved = write_despite(saved, &write, &dir, elsewhere, &events, &waiting, &stopping);
+            }
             let event = match saved {
                 Ok(info) => EngineEvent::ClipSaved {
                     info,
@@ -1310,7 +1382,21 @@ impl Core {
                 Err(e) => EngineEvent::Error(format!("clip not saved: {e}")),
             };
             beep(sound, matches!(event, EngineEvent::ClipSaved { .. }));
+            let written = match &event {
+                EngineEvent::ClipSaved { info, .. } => Some(info.path.clone()),
+                _ => None,
+            };
             events.send(event);
+            // Told first: Windows writes a large clip to a hard disk long
+            // after it was given it. A power cut meanwhile would damage it.
+            if let Some(path) = written
+                && let Err(e) = std::fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .and_then(|file| file.sync_all())
+            {
+                tracing::debug!("{} not flushed: {e}", path.display());
+            }
         });
         if let Err(e) = spawned {
             self.emit(EngineEvent::Error(format!("clip not saved: {e}")));
@@ -1411,6 +1497,64 @@ fn microphone_event(told: Option<&str>, missing: Option<&MissingDevice>) -> Opti
         // Another default one meanwhile: nothing the user has to know.
         (Some(_), Some(_)) | (None, None) => None,
     }
+}
+
+/// The clip that `dir` refused (`saved`, an error), written by `write`: in
+/// `elsewhere` at once, else in `dir` again, every [`CLIP_RETRY`] for
+/// [`CLIP_RETRY_FOR`], unless another clip waits already (`waiting`) or the
+/// engine stops (`stopping`). The last error if nothing works.
+fn write_despite(
+    saved: Result<ClipInfo, CoreError>,
+    write: &dyn Fn(&Path) -> Result<ClipInfo, CoreError>,
+    dir: &Path,
+    elsewhere: Option<PathBuf>,
+    events: &Events,
+    waiting: &AtomicBool,
+    stopping: &AtomicBool,
+) -> Result<ClipInfo, CoreError> {
+    if let Some(other) = elsewhere {
+        match write(&other) {
+            Ok(info) => {
+                events.send(EngineEvent::Warning(format!(
+                    "{CLIP_ELSEWHERE}{}",
+                    other.display()
+                )));
+                return Ok(info);
+            }
+            Err(e) => tracing::warn!("clip not written in {}: {e}", other.display()),
+        }
+    }
+    if waiting.swap(true, Ordering::SeqCst) {
+        return saved;
+    }
+    let mut saved = saved;
+    if let Err(e) = &saved {
+        events.send(EngineEvent::Warning(format!("{CLIP_WAITS}{e}")));
+    }
+    let end = Instant::now() + CLIP_RETRY_FOR;
+    while saved.is_err() && Instant::now() < end {
+        let next = Instant::now() + CLIP_RETRY;
+        while Instant::now() < next && !stopping.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        saved = write(dir);
+        if stopping.load(Ordering::SeqCst) {
+            break;
+        }
+    }
+    waiting.store(false, Ordering::SeqCst);
+    saved
+}
+
+/// The bytes free on the disk of `dir`, which may not exist yet. `None` if
+/// Windows does not say.
+fn free_space(dir: &Path) -> Option<u64> {
+    let there = dir.ancestors().find(|dir| dir.is_dir())?;
+    let mut free = 0u64;
+    // SAFETY: the path is a NUL-terminated string that outlives the call, and
+    // `free` receives a u64.
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(there), Some(&mut free), None, None) }.ok()?;
+    Some(free)
 }
 
 /// Whether a clip asked `since` the last one, still `pending` or not, is that
@@ -1695,6 +1839,80 @@ mod tests {
         });
         assert_eq!(told, Ok(EngineEvent::Warning(CLIP_SAVING.into())));
         assert_eq!(received.try_iter().count(), 0, "told once");
+    }
+
+    fn written(path: &Path) -> ClipInfo {
+        ClipInfo {
+            path: path.join("clip.mp4"),
+            duration_us: 1,
+            bytes: 1,
+            start_us: 0,
+        }
+    }
+
+    fn full() -> CoreError {
+        std::io::Error::from(std::io::ErrorKind::StorageFull).into()
+    }
+
+    #[test]
+    fn a_clip_the_library_refuses_is_written_elsewhere_and_told() {
+        let (events, received) = Events::new();
+        let write = |dir: &Path| {
+            if dir == Path::new("D:\\Videos") {
+                Ok(written(dir))
+            } else {
+                Err(full())
+            }
+        };
+        let flag = || AtomicBool::new(false);
+        let saved = write_despite(
+            Err(full()),
+            &write,
+            Path::new("X:\\Library"),
+            Some("D:\\Videos".into()),
+            &events,
+            &flag(),
+            &flag(),
+        );
+        assert_eq!(saved.unwrap().path, Path::new("D:\\Videos\\clip.mp4"));
+        assert_eq!(
+            received.try_recv().unwrap(),
+            EngineEvent::Warning(format!("{CLIP_ELSEWHERE}D:\\Videos"))
+        );
+    }
+
+    #[test]
+    fn a_clip_that_waits_is_tried_a_last_time_when_the_engine_stops() {
+        let (events, received) = Events::new();
+        let tries = AtomicUsize::new(0);
+        let write = |dir: &Path| {
+            tries.fetch_add(1, Ordering::SeqCst);
+            Ok(written(dir))
+        };
+        let dir = Path::new("X:\\Library");
+        let (waiting, stopping) = (AtomicBool::new(false), AtomicBool::new(true));
+        let saved = write_despite(Err(full()), &write, dir, None, &events, &waiting, &stopping);
+        assert!(saved.is_ok());
+        assert_eq!(tries.load(Ordering::SeqCst), 1);
+        assert!(!waiting.load(Ordering::SeqCst));
+        assert!(matches!(
+            received.try_recv().unwrap(),
+            EngineEvent::Warning(message) if message.starts_with(CLIP_WAITS)
+        ));
+        // Another one waits already: this one is not kept in memory too.
+        waiting.store(true, Ordering::SeqCst);
+        let saved = write_despite(Err(full()), &write, dir, None, &events, &waiting, &stopping);
+        assert!(saved.is_err());
+        assert_eq!(tries.load(Ordering::SeqCst), 1);
+        assert!(waiting.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_free_space_of_a_folder_not_made_yet_is_that_of_its_disk() {
+        let dir = std::env::temp_dir();
+        assert!(free_space(&dir).unwrap() > 0);
+        assert!(free_space(&dir.join("not").join("made")).unwrap() > 0);
+        assert_eq!(free_space(Path::new("")), None);
     }
 
     #[test]

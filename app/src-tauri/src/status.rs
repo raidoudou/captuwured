@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use clipper_core::display::HDR_WARNING;
 use clipper_core::engine::{
-    CLIP_SAVING, EngineEvent, GAME_NOT_READY, HOTKEYS_BACK, NO_BUFFER, NOT_ENLARGED,
-    SETTINGS_PENDING, SHOT_BUSY,
+    CLIP_ELSEWHERE, CLIP_SAVING, CLIP_WAITS, EngineEvent, GAME_NOT_READY, HOTKEYS_BACK, LOW_SPACE,
+    NO_BUFFER, NOT_ENLARGED, SETTINGS_PENDING, SHOT_BUSY,
 };
 use clipper_core::hotkey::HOTKEY_ALONE;
 use clipper_core::settings::Codec;
@@ -223,6 +223,25 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
                 tr("toast.hotkey_alone", &[("combo", &combo)]),
             ))
         }
+        EngineEvent::Warning(message) if message.starts_with(CLIP_ELSEWHERE) => {
+            let folder = &message[CLIP_ELSEWHERE.len()..];
+            Some(Toast::new(
+                &tr("toast.clip_elsewhere", &[]),
+                tr("toast.clip_elsewhere_text", &[("folder", &folder)]),
+            ))
+        }
+        EngineEvent::Warning(message) if message.starts_with(CLIP_WAITS) => Some(Toast::new(
+            &tr("toast.clip_waits", &[]),
+            tr("toast.clip_waits_text", &[]),
+        )),
+        EngineEvent::Warning(message) if message.starts_with(LOW_SPACE) => {
+            let megabytes: u64 = message[LOW_SPACE.len()..].parse().unwrap_or(0);
+            let free = format!("{}.{}", megabytes / 1000, megabytes % 1000 / 100);
+            Some(Toast::new(
+                &tr("toast.low_space", &[]),
+                tr("toast.low_space_text", &[("free", &free)]),
+            ))
+        }
         EngineEvent::Warning(message) => {
             let body = match message.as_str() {
                 NO_BUFFER => tr("toast.no_buffer", &[]),
@@ -266,12 +285,14 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
 }
 
 /// Why what was asked is not done, as its toast says it: an error, nothing
-/// to save, a screenshot already being taken. `None` for any other event.
+/// to save, a screenshot already being taken, a clip that cannot be written
+/// yet. `None` for any other event.
 pub fn refusal(event: &EngineEvent) -> Option<String> {
     let refused = match event {
         EngineEvent::Error(_) => true,
         EngineEvent::Warning(message) => {
             matches!(message.as_str(), NO_BUFFER | SHOT_BUSY | GAME_NOT_READY)
+                || message.starts_with(CLIP_WAITS)
         }
         _ => false,
     };
@@ -397,6 +418,15 @@ mod tests {
         assert_eq!(warning(NO_BUFFER), Some("No buffer running".into()));
         assert!(warning(SHOT_BUSY).is_some());
         assert!(warning(GAME_NOT_READY).is_some());
+        assert!(warning(&format!("{CLIP_WAITS}disk full")).is_some());
+        // Saved all the same, or nothing was asked: told, not failed.
+        for message in [
+            format!("{CLIP_ELSEWHERE}D:\\Videos"),
+            format!("{LOW_SPACE}1234"),
+        ] {
+            assert_eq!(warning(&message), None, "{message}");
+            assert!(toast_for(&EngineEvent::Warning(message)).is_some());
+        }
         assert_eq!(
             refusal(&EngineEvent::Error("clip not saved: disk full".into())),
             Some("clip not saved: disk full".into())
