@@ -1,27 +1,30 @@
-# Captuwured 0.1.5
+# Captuwured 0.1.6
 
 English · [Français](#français)
 
 ## What's new
 
-- **Fix: clips piling up on a slow disk.** On a hard disk, a long clip takes several seconds to write and nothing told you
-  so. Pressing the shortcut again wrote more clips at the same time, for minutes. Now "Saving the clip…" shows after half
-  a second, clips are written one at a time, and pressing again within 10 seconds while the clip is being written does
-  not save it twice.
-- **Fewer cards.** The same message shown again replaces its card instead of stacking.
-- **Play sessions.** A cleanup no longer hides new captures from the announcement of a session, nor announces it twice. A
-  renamed copy no longer counts as one more capture, a game that starts keeps its play time, and "Back" returns to where
-  the list was.
-- **A copy of the library index before it changes.** When a new version has to convert the index, the old one is kept
-  beside it.
-- **A diagnostic to copy.** Settings › General › Diagnostic copies the version, your graphics cards and the encoders tried,
-  ready to paste in a problem report. Nothing is sent.
-- **An Anti-UwU mode.** Settings › General › Anti-UwU mode makes the app call itself CaptuuuRed. Off by default.
+- **A buffer that stays on.** Turn it on with `Alt+F9` and it stays on until you turn it off, even after the app or the PC
+  restarts (tick "Start with Windows" for the PC). Each game is recorded into its own folder, and the screen between games.
+- **Fewer lost moments.** The buffer can still be saved for 60 seconds after it is turned off, after the game window changes
+  its size, or after another program takes its place. A recording that fails starts again by itself, and so does the
+  buffer when the PC wakes up. A clip that cannot be written goes to `Videos\Captuwured`, or is tried again for 10
+  minutes. The app warns you when the disk is almost full.
+- **Better game detection.** Overlays and the tools sold on Steam are no longer taken for games. Games installed by Steam or
+  Epic Games are recognized even in a window. If the app still gets it wrong, click "Not a game" in the notification.
+- **The game in the notifications.** Its name and icon show when the buffer starts and when a clip or a screenshot is saved.
+- **Your audio devices.** Settings › Recording lets you choose the microphone recorded and the output your clips play on.
+- **Library.** Undo a deletion with "Undo" or `Ctrl+Z`, copy files with `Ctrl+C`, and show every game in one list. The search
+  looks in the names of the games too, and the order you chose is remembered.
+- **Editor.** The arrows move by one frame (one second with `Shift`), the timeline zooms with `Ctrl` and the wheel, and you
+  can save your own export presets from the export panel.
+- **Fixes.** Typing in an open drop-down no longer edits the clip, Space ticks a checkbox instead of playing the clip, and
+  "Show in library" works from the page of a game or of a session.
 
 ## Install or update
 
 From 0.1.2 or later, the app offers this version by itself: click "Install and restart". From 0.1.0 or 0.1.1, or for a first
-install, run `Captuwured_0.1.5_x64-setup.exe`. Your settings, profiles and library are kept. It installs for your user
+install, run `Captuwured_0.1.6_x64-setup.exe`. Your settings, profiles and library are kept. It installs for your user
 only, without administrator rights, into `%LOCALAPPDATA%\Captuwured\`.
 
 You need Windows 10 22H2 x64 or Windows 11 x64, WebView2, and a graphics card from AMD, NVIDIA (experimental) or Intel
@@ -44,8 +47,8 @@ Captuwured is under GPL-3.0-or-later. This version comes with the same reduced L
 
 | File | SHA-256 |
 |---|---|
-| `Captuwured_0.1.5_x64-setup.exe` | `bf6ad263e7d89a2b27b76e324878a4c6fe375b597016c9e9929671614f5acc96` |
-| `xyz.raidtech.captuwured.streamDeckPlugin` | `d3cf1259d2d1ffd874db789419c4658ff052b23d6aff96e12126a1f29a30b028` |
+| `Captuwured_0.1.6_x64-setup.exe` | `TO-FILL` |
+| `xyz.raidtech.captuwured.streamDeckPlugin` | `TO-FILL` |
 | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2.zip` | `39fa05c7ce7c2ba92e16fcc3c8314659b98b620d48a0fc2b40dfab43cbe2c1c3` |
 | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2-sources.tar` | `779a3c29f30d7848781cf962d63f62f48fe02905264c90fdaf92a5b826aaea22` |
 
@@ -55,24 +58,31 @@ Captuwured is under GPL-3.0-or-later. This version comes with the same reduced L
 
 ### Nouveautés
 
-- **Correction : les clips qui s'accumulent sur un disque lent.** Sur un disque dur, un long clip met plusieurs secondes à
-  s'écrire, et rien ne le disait. Rappuyer sur le raccourci écrivait d'autres clips en même temps, pendant des minutes.
-  Maintenant « Enregistrement du clip… » s'affiche au bout d'une demi-seconde, les clips s'écrivent un par un, et rappuyer
-  dans les 10 secondes pendant que le clip s'écrit ne l'enregistre pas deux fois.
-- **Moins de cartes.** Un même message répété remplace sa carte au lieu de s'empiler.
-- **Sessions de jeu.** Un nettoyage ne cache plus les nouvelles captures dans l'annonce d'une session, et ne la fait plus
-  annoncer deux fois. Une copie renommée ne compte plus comme une capture de plus, un jeu qui démarre garde son temps de
-  jeu, et « Retour » revient à l'endroit où était la liste.
-- **Une copie de l'index de la bibliothèque avant qu'il change.** Quand une nouvelle version doit convertir l'index,
-  l'ancien est gardé à côté.
-- **Un diagnostic à copier.** Réglages › Général › Diagnostic copie la version, tes cartes graphiques et les encodeurs
-  essayés, prêts à coller dans un signalement de problème. Rien n'est envoyé.
-- **Un mode anti-UwU.** Réglages › Général › Mode anti-UwU : l'app s'appelle CaptuuuRed. Désactivé par défaut.
+- **Un buffer qui reste allumé.** Allume-le avec `Alt+F9` et il reste allumé jusqu'à ce que tu l'éteignes, même après un
+  redémarrage de l'app ou du PC (coche « Démarrer avec Windows » pour le PC). Chaque jeu est enregistré dans son dossier,
+  et l'écran entre deux jeux.
+- **Moins de moments perdus.** Le buffer peut encore être enregistré pendant 60 secondes après son arrêt, après un
+  changement de taille de la fenêtre du jeu, ou quand un autre programme prend sa place. Un enregistrement qui échoue
+  repart tout seul, et le buffer aussi quand le PC sort de veille. Un clip impossible à écrire va dans
+  `Vidéos\Captuwured`, ou est retenté pendant 10 minutes. L'app prévient quand le disque est presque plein.
+- **Une meilleure détection des jeux.** Les overlays et les outils vendus sur Steam ne sont plus pris pour des jeux. Les
+  jeux installés par Steam ou Epic Games sont reconnus même en fenêtre. Si l'app se trompe encore, clique sur
+  « Ce n'est pas un jeu » dans la notification.
+- **Le jeu dans les notifications.** Son nom et son icône s'affichent quand le buffer démarre et quand un clip ou une
+  capture est enregistré.
+- **Tes périphériques audio.** Réglages › Enregistrement permet de choisir le micro enregistré et la sortie où tes clips
+  sont lus.
+- **Bibliothèque.** Annule une suppression avec « Annuler » ou `Ctrl+Z`, copie des fichiers avec `Ctrl+C`, et affiche tous
+  les jeux dans une seule liste. La recherche regarde aussi dans les noms des jeux, et l'ordre choisi est gardé.
+- **Éditeur.** Les flèches avancent d'une image (d'une seconde avec `Maj`), la timeline se zoome avec `Ctrl` et la molette,
+  et tu peux enregistrer tes propres préréglages depuis le panneau d'export.
+- **Corrections.** Taper dans une liste déroulante ouverte ne modifie plus le clip, Espace coche une case au lieu de lancer
+  la lecture, et « Afficher dans la bibliothèque » marche depuis la page d'un jeu ou d'une session.
 
 ### Installer ou mettre à jour
 
 Depuis la 0.1.2 ou une version plus récente, l'app te propose cette version toute seule : clique sur « Installer et redémarrer ». Depuis la 0.1.0 ou
-la 0.1.1, ou pour une première installation, lance `Captuwured_0.1.5_x64-setup.exe`. Réglages, profils et bibliothèque
+la 0.1.1, ou pour une première installation, lance `Captuwured_0.1.6_x64-setup.exe`. Réglages, profils et bibliothèque
 sont gardés. Il installe pour ton utilisateur seulement, sans droits administrateur, dans
 `%LOCALAPPDATA%\Captuwured\`.
 
