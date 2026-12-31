@@ -126,7 +126,14 @@ pub struct AppState {
 #[derive(Debug, Default)]
 pub struct Deleted {
     last: u64,
-    batches: VecDeque<(u64, Vec<InBin>)>,
+    batches: VecDeque<(u64, Batch)>,
+}
+
+/// The files of one deletion, and the library folder at that time.
+#[derive(Debug, Clone)]
+pub struct Batch {
+    pub root: PathBuf,
+    pub files: Vec<InBin>,
 }
 
 /// A file in the recycle bin: where it was, and where the bin keeps it.
@@ -137,12 +144,12 @@ impl Deleted {
 
     /// Notes files that went together: the number to take them back with;
     /// `None` when there are none.
-    pub fn note(&mut self, files: Vec<InBin>) -> Option<u64> {
+    pub fn note(&mut self, root: PathBuf, files: Vec<InBin>) -> Option<u64> {
         if files.is_empty() {
             return None;
         }
         self.last += 1;
-        self.batches.push_back((self.last, files));
+        self.batches.push_back((self.last, Batch { root, files }));
         while self.batches.len() > Self::KEPT {
             self.batches.pop_front();
         }
@@ -150,15 +157,15 @@ impl Deleted {
     }
 
     /// The files of the deletion `number`, no longer noted.
-    pub fn take(&mut self, number: u64) -> Option<Vec<InBin>> {
+    pub fn take(&mut self, number: u64) -> Option<Batch> {
         let at = self.batches.iter().position(|(n, _)| *n == number)?;
-        self.batches.remove(at).map(|(_, files)| files)
+        self.batches.remove(at).map(|(_, batch)| batch)
     }
 
     /// Those of `number` that could not come back: to try again.
-    pub fn put_back(&mut self, number: u64, files: Vec<InBin>) {
-        if !files.is_empty() {
-            self.batches.push_back((number, files));
+    pub fn put_back(&mut self, number: u64, batch: Batch) {
+        if !batch.files.is_empty() {
+            self.batches.push_back((number, batch));
         }
     }
 }

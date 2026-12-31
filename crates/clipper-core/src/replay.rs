@@ -14,6 +14,11 @@ pub enum StreamKind {
     Audio(u8),
 }
 
+/// How far ahead of the newest picture a clip keeps the sound (an encoder
+/// gives its pictures a few frames late). Farther, it is not of this moment:
+/// the PC woke up, and the sound goes on before the pictures do.
+const MAX_AUDIO_LEAD_US: i64 = 2_000_000;
+
 /// One encoded packet. Timestamps are in microseconds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedPacket {
@@ -158,7 +163,8 @@ impl ReplayBuffer {
     ///
     /// Starts at the latest video keyframe with `pts <= newest_video_pts - last_us`,
     /// or at the first keyframe if the buffer is shorter. Audio packets are kept
-    /// if their pts is at or after that keyframe, whatever their arrival order.
+    /// if their pts is at or after that keyframe, whatever their arrival order,
+    /// and no more than [`MAX_AUDIO_LEAD_US`] after the newest picture.
     pub fn snapshot(&self, last_us: i64) -> Vec<EncodedPacket> {
         let Some(&first) = self.keyframes.front() else {
             return Vec::new();
@@ -177,8 +183,12 @@ impl ReplayBuffer {
         // Tracks are pushed independently (each in dts order), so the audio
         // queue is only sorted per track: sort it by dts first. The sort is
         // stable, which keeps each track's own order.
-        let mut audio: Vec<&EncodedPacket> =
-            self.audio.iter().filter(|p| p.pts >= start.pts).collect();
+        let end = self.newest_video_pts.saturating_add(MAX_AUDIO_LEAD_US);
+        let mut audio: Vec<&EncodedPacket> = self
+            .audio
+            .iter()
+            .filter(|p| p.pts >= start.pts && p.pts <= end)
+            .collect();
         audio.sort_by_key(|p| p.dts);
         let mut audio = audio.into_iter().peekable();
         let mut out = Vec::with_capacity(self.video.len() - from + audio.len());
@@ -299,6 +309,17 @@ mod tests {
         assert!(!expected.is_empty());
         assert_eq!(snap_audio, expected);
         assert!(s.windows(2).all(|w| w[0].dts <= w[1].dts));
+    }
+
+    #[test]
+    fn the_sound_of_after_a_sleep_is_not_in_the_clip() {
+        let mut rb = ReplayBuffer::new(120_000_000);
+        let pushed = feed_video_and_audio(&mut rb, 60 * 5, AUDIO_LEADS);
+        // The sound wakes up first, three hours later.
+        for i in 0..10 {
+            rb.push(audio(3 * 3_600_000_000 + i * AUDIO_FRAME_US));
+        }
+        assert_audio_window(&rb.snapshot(120_000_000), pushed);
     }
 
     #[test]

@@ -23,7 +23,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use super::{Events, blocking, send, titled};
 use crate::i18n::tr;
-use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
+use crate::state::{AppState, Batch, LIBRARY_CHANGED, LibraryChange, lock};
 
 /// Sends files to the recycle bin ([`move_to_recycle_bin`], or a fake in
 /// the tests).
@@ -296,7 +296,8 @@ pub(crate) fn library_delete_impl(
     for id in &result.deleted {
         state.thumbs.forget(*id);
     }
-    result.undo = lock(&state.deleted).note(report.places);
+    let root = state.with_library(|library| library.root().to_path_buf())?;
+    result.undo = lock(&state.deleted).note(root, report.places);
     Ok(result)
 }
 
@@ -314,26 +315,40 @@ pub(crate) fn library_undelete_impl(
     if state.is_moving() {
         return Err(titled(&title, tr("error.library.undelete_moving", &[])));
     }
-    let Some(files) = lock(&state.deleted).take(undo) else {
+    let Some(batch) = lock(&state.deleted).take(undo) else {
         return Err(titled(&title, tr("error.library.undelete_over", &[])));
     };
     let root = match state.with_library(|library| library.root().to_path_buf()) {
         Ok(root) => root,
         Err(e) => {
-            lock(&state.deleted).put_back(undo, files);
+            lock(&state.deleted).put_back(undo, batch);
             return Err(e);
         }
     };
     let mut back = Vec::new();
     let mut left = Vec::new();
     let mut reasons = Vec::new();
-    for (path, place) in files {
-        // The library may have moved to another folder since.
-        let target = match (path.parent().and_then(Path::file_name), path.file_name()) {
-            (Some(game), Some(name)) if !path.starts_with(&root) => root.join(game).join(name),
+    for (path, place) in batch.files {
+        // The library moved to another folder since: with the others, there.
+        // A media that was in an older folder already goes back to it.
+        let mut target = match path.strip_prefix(&batch.root) {
+            Ok(inside) if batch.root != root => root.join(inside),
             _ => path.clone(),
         };
-        match bring_back(&place, &target) {
+        let mut done = bring_back(&place, &target);
+        if target != path
+            && done.as_ref().is_err_and(|e| {
+                !matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::AlreadyExists
+                )
+            })
+        {
+            // The new folder is on another drive: where it was, then.
+            target.clone_from(&path);
+            done = bring_back(&place, &target);
+        }
+        match done {
             Ok(()) => back.push(target),
             Err(e) => {
                 let name = target.file_name().unwrap_or_default().to_string_lossy();
@@ -349,10 +364,16 @@ pub(crate) fn library_undelete_impl(
             }
         }
     }
-    lock(&state.deleted).put_back(undo, left);
+    lock(&state.deleted).put_back(
+        undo,
+        Batch {
+            root: batch.root,
+            files: left,
+        },
+    );
     let mut items = Vec::new();
     for path in &back {
-        match state.with_library(|library| library.add_file(path))? {
+        match state.with_library(|library| library.restore_file(path))? {
             Ok(Some(item)) => items.push(item),
             Ok(None) => {}
             // The file is back: the next rescan indexes it.
@@ -1208,6 +1229,49 @@ mod tests {
         assert_eq!(back.len(), 1);
         assert_eq!(indexed(&state), before);
         assert!(library_undelete_impl(&state, &events, undo).is_err());
+    }
+
+    #[test]
+    fn a_media_comes_back_to_its_folder_or_follows_the_library() {
+        let temp = tempfile::tempdir().unwrap();
+        let [old, new, newer] = ["old", "new", "newer"].map(|name| temp.path().join(name));
+        let bin = temp.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        write_png(&old.join("Jeu").join("a.png"));
+        let state = state_with_library(temp.path(), &old);
+        let [a] = <[MediaItem; 1]>::try_from(indexed(&state)).unwrap();
+        let recycle = |paths: &[PathBuf]| -> Result<RecycleReport, LibraryError> {
+            let mut report = RecycleReport::default();
+            for path in paths {
+                let place = bin.join(path.file_name().unwrap());
+                fs::rename(path, &place).unwrap();
+                report.recycled.push(path.clone());
+                report.places.push((path.clone(), place));
+            }
+            Ok(report)
+        };
+        let set_root = |root: &Path| {
+            state
+                .with_library(|library| library.set_root(root.to_path_buf()))
+                .unwrap();
+        };
+
+        // Left in an older folder when the library changed: back there,
+        // and listed.
+        set_root(&new);
+        let undo = library_delete_impl(&state, &[a.id], &recycle).unwrap().undo;
+        let back = library_undelete_impl(&state, &Recorder::default(), undo.unwrap()).unwrap();
+        assert_eq!(back, std::slice::from_ref(&a));
+        assert!(a.path.is_file());
+        assert_eq!(indexed(&state), std::slice::from_ref(&a));
+
+        // In the library when deleted, and the library moved since.
+        set_root(&old);
+        let undo = library_delete_impl(&state, &[a.id], &recycle).unwrap().undo;
+        set_root(&newer);
+        let back = library_undelete_impl(&state, &Recorder::default(), undo.unwrap()).unwrap();
+        assert_eq!(back[0].path, newer.join("Jeu").join("a.png"));
+        assert!(back[0].path.is_file());
     }
 
     #[test]

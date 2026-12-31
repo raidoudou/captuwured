@@ -356,8 +356,22 @@ impl Library {
     /// Indexes one file just saved. `None` if it is not a `.mp4` or `.png`
     /// of `<root>\<folder>\`; a path already indexed has its row updated.
     pub fn add_file(&mut self, path: &Path) -> Result<Option<MediaItem>, LibraryError> {
-        let (Some(game), Some(kind)) = (game_of(&self.root, path), MediaKind::from_path(path))
-        else {
+        let root = self.root.clone();
+        self.index_file(&root, path)
+    }
+
+    /// Like [`add_file`](Self::add_file), for a media back from the recycle
+    /// bin: its `<folder>\<file>` may be in an older library folder, whose
+    /// media are still listed.
+    pub fn restore_file(&mut self, path: &Path) -> Result<Option<MediaItem>, LibraryError> {
+        match path.parent().and_then(Path::parent) {
+            Some(root) => self.index_file(root, path),
+            None => Ok(None),
+        }
+    }
+
+    fn index_file(&mut self, root: &Path, path: &Path) -> Result<Option<MediaItem>, LibraryError> {
+        let (Some(game), Some(kind)) = (game_of(root, path), MediaKind::from_path(path)) else {
             return Ok(None);
         };
         if path.to_str().is_none() {
