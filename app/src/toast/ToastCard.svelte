@@ -6,8 +6,9 @@
   import { editorOpen, libraryOpen, libraryReveal, libraryShow, sessionShow, thumbUrl } from '../lib/api'
   import type { ShownToast } from '../lib/types'
   import { saveExclusion } from '../games/exclusion'
+  import GameIcon from '../games/GameIcon.svelte'
 
-  // One card of the notification window: title, text, the media it
+  // One card of the notification window: title, game, text, the media it
   // announces with its actions, and the time it has left (a bar). Its time
   // stops while the mouse is over it; it never runs out under the mouse.
   let {
@@ -96,6 +97,13 @@
     answering = false
   }
 
+  /// The text of the card. A file is named after its game, already told
+  /// above it: the date is enough (the tooltip has the whole name).
+  let body = $derived.by(() => {
+    const prefix = card.media && card.game ? `${card.game.name} ` : ''
+    return card.body.startsWith(prefix) ? card.body.slice(prefix.length) : card.body
+  })
+
   let item = $derived(card.item)
   let icon = $derived<'warn' | 'cam' | 'clip' | 'sessions' | 'info'>(
     card.error ? 'warn' : item?.kind === 'screenshot' ? 'cam' : card.media ? 'clip' : card.session ? 'sessions' : 'info',
@@ -113,10 +121,18 @@
   aria-live={card.error ? 'assertive' : 'polite'}
 >
   <header data-part="toast-header">
-    <span class="ic" data-part="toast-icon"><Icon name={icon} size={16} /></span>
+    <span class="ic" class:of-game={card.game} data-part="toast-icon">
+      {#if card.game}
+        <!-- `(monitor 2)`: the screen recorded, not a word of the name. -->
+        <GameIcon icon={card.game.icon} name={card.game.name.replace(/ \(monitor \d+\)$/, '')} size={40} />
+      {:else}
+        <Icon name={icon} size={16} />
+      {/if}
+    </span>
     <div class="text" data-part="toast-text">
       <strong data-part="toast-title">{card.title}</strong>
-      <span class="body" data-part="toast-body" title={answer || card.body}>{answer || card.body}</span>
+      {#if card.game}<span class="game" data-part="toast-game" title={card.game.name}>{card.game.name}</span>{/if}
+      <span class="body" data-part="toast-body" title={answer || card.body}>{answer || body}</span>
     </div>
     <button class="close" data-part="toast-close" aria-label={t('app.toast.close')} onclick={() => ondismiss(card.id)}>
       <Icon name="x" size={12} />
@@ -210,6 +226,19 @@
 
     .error .ic {
       color: var(--danger);
+    }
+
+    .ic.of-game {
+      flex: none;
+      align-self: center;
+      margin-top: 0;
+    }
+
+    .game {
+      font-size: 13.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .text {

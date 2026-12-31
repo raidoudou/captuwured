@@ -1447,7 +1447,7 @@
   "toast.batch_none.one": "The share failed (see Shares)",
   "toast.batch_none.other": "None of the {count} shares went through (see Shares)",
   "toast.buffer_started": "Buffer started",
-  "toast.buffer_started_text": "{game} · the last {seconds} s are kept",
+  "toast.buffer_started_text": "The last {seconds} s are kept",
   "toast.clip_elsewhere": "The library cannot be written to",
   "toast.clip_elsewhere_text": "Clip saved in {folder}",
   "toast.clip_saved": "Clip saved",

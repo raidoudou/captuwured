@@ -30,6 +30,9 @@ export interface ShownToast {
   session: string | null
   /// The executable just taken for a game: a button says it is not one.
   not_game: string | null
+  /// The game recorded, or the one of the media; `null` for the desktop.
+  /// Its icon may come later, or never (a protected process).
+  game: { name: string; icon: ExeIcon | null } | null
   /// How long the card stays, in ms (`lifetime` of `toasts.rs`).
   lifetime_ms: number
 }

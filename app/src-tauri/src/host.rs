@@ -39,6 +39,7 @@
 //! and [`EventSink`], so that the life cycle is tested without hotkeys nor
 //! a Tauri runtime.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -48,6 +49,7 @@ use std::time::{Duration, Instant};
 use clipper_core::config::profile::{GameProfile, find_profile, resolve};
 use clipper_core::config::{Config, ConfigPaths, HotkeyConfig, SessionsConfig};
 use clipper_core::engine::{Engine, EngineAction, EngineEvent};
+use clipper_core::library::sanitize_name;
 use clipper_library::{MediaItem, MediaKind};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -56,7 +58,7 @@ use crate::i18n::tr;
 use crate::remote::protocol::Event;
 use crate::shares::{Destination, ShareEnv};
 use crate::state::{AppState, LIBRARY_CHANGED, LibraryChange, lock};
-use crate::status::{EngineStatus, Toast, media_path, not_enlarged, refusal, toast_for};
+use crate::status::{EngineStatus, Toast, ToastGame, media_path, not_enlarged, refusal, toast_for};
 use crate::tray;
 
 /// Name of the event that carries the [`EngineStatus`].
@@ -268,9 +270,13 @@ impl EventSink for AppSink {
             if crate::exe_icons::icon_of(&dir, &exe).is_some() {
                 return;
             }
-            if crate::exe_icons::cache_icon_of_pid(&dir, &exe, pid).is_some()
-                && let Err(e) = app.emit(LIBRARY_CHANGED, LibraryChange::reset(None))
-            {
+            if crate::exe_icons::cache_icon_of_pid(&dir, &exe, pid).is_none() {
+                return;
+            }
+            // The buffer of a game never seen before is announced before
+            // its icon is there.
+            crate::toasts::icon_ready(&app);
+            if let Err(e) = app.emit(LIBRARY_CHANGED, LibraryChange::reset(None)) {
                 tracing::warn!("{LIBRARY_CHANGED} not sent: {e}");
             }
         });
@@ -365,6 +371,10 @@ struct Inner {
     /// what a restart uses and what the menu shows, without the `config`
     /// lock of the app. Held for an instant, never across a call that waits.
     settings: Mutex<Option<(Config, ConfigPaths)>>,
+    /// The games seen since the app started, by the name of their folder in
+    /// lower case: a clip may be saved once its game is gone. Held for an
+    /// instant.
+    games: Mutex<HashMap<String, ToastGame>>,
     /// The hotkey picker of the settings wants the hotkeys released.
     hotkeys_suspended: AtomicBool,
     /// [`EngineHost::shutdown`] was called: the app is exiting.
@@ -402,6 +412,7 @@ impl EngineHost {
                 publishing: Mutex::default(),
                 status: Mutex::default(),
                 settings: Mutex::default(),
+                games: Mutex::default(),
                 hotkeys_suspended: AtomicBool::new(false),
                 closed: AtomicBool::new(false),
             }),
@@ -461,9 +472,21 @@ impl EngineHost {
         if not_enlarged(event) {
             sink.not_enlarged();
         }
+        if let EngineEvent::GameStarted { name, exe, .. } = event {
+            let game = ToastGame {
+                name: name.clone(),
+                exe: Some(exe.clone()),
+            };
+            lock(&self.inner.games).insert(sanitize_name(name).to_lowercase(), game);
+        }
         if let Some(mut toast) = toast_for(event) {
             if matches!(event, EngineEvent::BufferStarted { .. }) {
                 toast = toast.of_game(game_exe.as_deref());
+            } else if let Some(game) = &mut toast.game
+                && let Some(seen) = lock(&self.inner.games).get(&game.name.to_lowercase())
+            {
+                // A media: named after its folder so far.
+                *game = seen.clone();
             }
             sink.toast(toast);
         }
@@ -977,6 +1000,13 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("toast {}", toast.title));
+            if let Some(game) = toast.game {
+                let exe = game.exe.unwrap_or_default();
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(format!("toast game {} [{exe}]", game.name));
+            }
         }
 
         fn status(&self, status: &EngineStatus) {
@@ -1195,6 +1225,49 @@ mod tests {
                 r"media C:\lib\Bureau\a.mp4",
             ]
         );
+    }
+
+    #[test]
+    fn the_toasts_tell_the_game_even_once_it_is_gone() {
+        let host = Fake::default().host();
+        let told = |event| -> Vec<String> {
+            let mut lines = dispatched(&host, event);
+            lines.retain(|line| line.starts_with("toast game"));
+            lines
+        };
+        let saved = |folder: &str| EngineEvent::ClipSaved {
+            info: ClipInfo {
+                path: PathBuf::from(format!(r"C:\lib\{folder}\a.mp4")),
+                duration_us: 30_000_000,
+                bytes: 1_000,
+                start_us: 0,
+            },
+            elapsed: Duration::from_millis(200),
+        };
+        let start = |name: &str, exe: &str| EngineEvent::GameStarted {
+            name: name.into(),
+            exe: exe.into(),
+            pid: 7,
+        };
+        // Windows refuses « : » in a folder: the toast has the real name.
+        told(start("Nier: Automata", "nier.exe"));
+        let mut buffer = buffer_started();
+        if let EngineEvent::BufferStarted { target, .. } = &mut buffer {
+            *target = "Nier: Automata".into();
+        }
+        assert_eq!(told(buffer), ["toast game Nier: Automata [nier.exe]"]);
+        told(EngineEvent::GameStopped {
+            name: "Nier: Automata".into(),
+        });
+        told(start("Doom", "doom.exe"));
+        // The clip of the game before, saved while another runs.
+        assert_eq!(
+            told(saved("Nier Automata")),
+            ["toast game Nier: Automata [nier.exe]"]
+        );
+        assert_eq!(told(saved("Doom")), ["toast game Doom [doom.exe]"]);
+        assert_eq!(told(saved("Unknown")), ["toast game Unknown []"]);
+        assert_eq!(told(saved("Bureau")), [""; 0]);
     }
 
     #[test]

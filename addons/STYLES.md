@@ -728,6 +728,7 @@ page has its own header part (`library-header`, `settings-header`,
 | `toast-actions` | toast/ToastCard (`div`) | — |
 | `toast-body` | toast/ToastCard (`span`) | — |
 | `toast-close` | toast/ToastCard (`button`) | — |
+| `toast-game` | toast/ToastCard (`span`) | — |
 | `toast-header` | toast/ToastCard (`header`) | — |
 | `toast-icon` | toast/ToastCard (`span`) | — |
 | `toast-media` | toast/ToastCard (`div`) | — |

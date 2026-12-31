@@ -47,6 +47,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_notification::NotificationExt;
 
+use crate::exe_icons::ExeIcon;
 use crate::state::{AppState, lock};
 use crate::status::Toast;
 
@@ -101,6 +102,16 @@ pub(crate) fn lifetime(error: bool, media: bool) -> Duration {
     }
 }
 
+/// The game a card is about.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShownGame {
+    pub name: String,
+    /// The icon of its .exe, once extracted.
+    pub icon: Option<ExeIcon>,
+    #[serde(skip)]
+    exe: Option<String>,
+}
+
 /// A card, as the page shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ShownToast {
@@ -116,6 +127,8 @@ pub struct ShownToast {
     pub session: Option<String>,
     /// The executable just taken for a game, to say it is not one.
     pub not_game: Option<String>,
+    /// The game recorded, or the one of the media announced.
+    pub game: Option<ShownGame>,
     /// How long the card stays, in ms ([`lifetime`]).
     pub lifetime_ms: u64,
     #[serde(skip)]
@@ -123,6 +136,14 @@ pub struct ShownToast {
     /// When the core removes it if the page has not.
     #[serde(skip)]
     expires: Instant,
+}
+
+impl ShownToast {
+    /// Shown as a Windows notification instead of a card.
+    fn tell_windows(&self, app: &AppHandle) {
+        let game = self.game.as_ref().map(|game| game.name.as_str());
+        system_notify(app, &self.title, game, &self.body);
+    }
 }
 
 /// The cards shown. Pure logic.
@@ -149,6 +170,8 @@ impl ToastList {
                     || card.session.is_some()
                     || card.title != toast.title
                     || card.body != toast.body
+                    || card.game.as_ref().map(|game| &game.name)
+                        != toast.game.as_ref().map(|game| &game.name)
             });
         }
         self.shown.push(ShownToast {
@@ -160,6 +183,11 @@ impl ToastList {
             media,
             session: toast.session,
             not_game: toast.not_game,
+            game: toast.game.map(|game| ShownGame {
+                name: game.name,
+                icon: None,
+                exe: game.exe,
+            }),
             lifetime_ms: lifetime.as_millis() as u64,
             path: toast.media,
             expires: now + lifetime + EXPIRY_MARGIN,
@@ -178,6 +206,19 @@ impl ToastList {
             if card.item.is_none() && card.path.as_deref() == Some(path) {
                 card.item = Some(item.clone());
                 changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Gives its icon, `icon(exe)`, to every card of a game that has none
+    /// yet: `true` if any got one.
+    pub(crate) fn attach_icons(&mut self, icon: impl Fn(&str) -> Option<ExeIcon>) -> bool {
+        let mut changed = false;
+        for game in self.shown.iter_mut().filter_map(|card| card.game.as_mut()) {
+            if game.icon.is_none() {
+                game.icon = game.exe.as_deref().and_then(&icon);
+                changed |= game.icon.is_some();
             }
         }
         changed
@@ -381,12 +422,17 @@ enum Then {
 /// the UI thread included.
 pub fn notify(app: &AppHandle, toast: Toast) {
     let Some(toasts) = app.try_state::<Toasts>() else {
-        return system_notify(app, &toast.title, &toast.body);
+        let game = toast.game.as_ref().map(|game| game.name.as_str());
+        return system_notify(app, &toast.title, game, &toast.body);
     };
+    let icons_dir = icons_dir(app);
     let now = Instant::now();
     let (cards, then, label, start_worker) = {
         let mut inner = lock(&toasts.inner);
         inner.list.push(toast, now);
+        // Under the lock: an icon written meanwhile is seen here, or given
+        // by `icon_ready` right after.
+        attach_icons(&mut inner.list, icons_dir.as_deref());
         inner.idle_since = None;
         let then = match inner.window.clone() {
             None => {
@@ -452,6 +498,35 @@ pub fn media_indexed(app: &AppHandle, path: &Path, item: &MediaItem) {
     }
 }
 
+/// The folder of the icons of the games ([`crate::exe_icons`]).
+fn icons_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.try_state::<AppState>()
+        .map(|state| crate::exe_icons::icons_dir(&state))
+}
+
+/// The cards of `list` get the icons kept in `dir`: `true` if any changed.
+fn attach_icons(list: &mut ToastList, dir: Option<&Path>) -> bool {
+    dir.is_some_and(|dir| list.attach_icons(|exe| crate::exe_icons::icon_of(dir, exe)))
+}
+
+/// The icon of a game was just extracted: its card, if shown, gets it.
+pub fn icon_ready(app: &AppHandle) {
+    let Some(toasts) = app.try_state::<Toasts>() else {
+        return;
+    };
+    let dir = icons_dir(app);
+    let (cards, label) = {
+        let mut inner = lock(&toasts.inner);
+        if !attach_icons(&mut inner.list, dir.as_deref()) {
+            return;
+        }
+        (inner.list.cards(), inner.window.clone())
+    };
+    if let Some(label) = label {
+        emit_cards(app, &label, &cards);
+    }
+}
+
 /// A game started or stopped. Stopped, a window without a card is
 /// destroyed once it has had none for [`IDLE_CLOSE`].
 pub fn game_changed(app: &AppHandle) {
@@ -483,9 +558,13 @@ fn emit_cards(app: &AppHandle, label: &str, cards: &[ShownToast]) {
     }
 }
 
-/// A Windows notification, when the app cannot draw its own. Silent: the
-/// sound is the engine's.
-fn system_notify(app: &AppHandle, title: &str, body: &str) {
+/// A Windows notification, when the app cannot draw its own: the game on a
+/// line of its own. Silent: the sound is the engine's.
+fn system_notify(app: &AppHandle, title: &str, game: Option<&str>, body: &str) {
+    let body = match game {
+        Some(game) => format!("{game}\n{body}"),
+        None => body.to_string(),
+    };
     let shown = app.notification().builder().title(title).body(body).show();
     if let Err(e) = shown {
         tracing::warn!("toast not shown: {e}");
@@ -542,7 +621,7 @@ fn create(app: &AppHandle, label: &str) {
                 inner.list.take_all()
             };
             for card in cards {
-                system_notify(app, &card.title, &card.body);
+                card.tell_windows(app);
             }
         }
     }
@@ -610,7 +689,7 @@ fn worker(app: &AppHandle) {
                     }
                 }
                 for card in cards {
-                    system_notify(app, &card.title, &card.body);
+                    card.tell_windows(app);
                 }
                 return;
             }
@@ -1024,8 +1103,46 @@ mod tests {
             serde_json::json!([{
                 "id": 1, "title": "Captuwured: error", "body": "boom",
                 "error": true, "item": null, "media": false, "session": null, "not_game": null,
-                "lifetime_ms": 10_000
+                "game": null, "lifetime_ms": 10_000
             }])
+        );
+    }
+
+    #[test]
+    fn a_card_gets_the_icon_of_its_game_once_extracted() {
+        let buffer = |name: &str, exe: Option<&str>| Toast {
+            game: Some(crate::status::ToastGame {
+                name: name.into(),
+                exe: exe.map(str::to_string),
+            }),
+            ..toast("The last 120 s are kept")
+        };
+        let mut list = ToastList::default();
+        let now = Instant::now();
+        list.push(buffer("Doom", Some("doom.exe")), now);
+        // The same words for another game: another card.
+        list.push(buffer("Unknown", None), now);
+        assert_eq!(list.cards().len(), 2);
+        assert!(!list.attach_icons(|_| None), "not extracted yet");
+        let icon = |exe: &str| {
+            Some(ExeIcon {
+                key: exe.into(),
+                mtime_ms: 3,
+            })
+        };
+        assert!(list.attach_icons(icon));
+        assert!(!list.attach_icons(icon), "already there");
+        let games: Vec<_> = list
+            .cards()
+            .iter()
+            .map(|card| serde_json::to_value(&card.game).unwrap())
+            .collect();
+        assert_eq!(
+            games,
+            [
+                serde_json::json!({"name": "Doom", "icon": {"key": "doom.exe", "mtime_ms": 3}}),
+                serde_json::json!({"name": "Unknown", "icon": null}),
+            ]
         );
     }
 

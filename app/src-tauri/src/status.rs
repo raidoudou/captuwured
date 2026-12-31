@@ -125,6 +125,14 @@ impl EngineStatus {
     }
 }
 
+/// The game a notification is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToastGame {
+    pub name: String,
+    /// Its executable, if known: its card shows the icon.
+    pub exe: Option<String>,
+}
+
 /// A notification of the app ([`crate::toasts`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toast {
@@ -140,6 +148,9 @@ pub struct Toast {
     /// The executable just taken for a game: its card has a button to say
     /// it is not one.
     pub not_game: Option<String>,
+    /// The game recorded, or the one the media saved comes from: its card
+    /// shows its name and its icon. `None` for the desktop.
+    pub game: Option<ToastGame>,
 }
 
 impl Toast {
@@ -151,6 +162,7 @@ impl Toast {
             media: None,
             session: None,
             not_game: None,
+            game: None,
         }
     }
 
@@ -171,16 +183,36 @@ impl Toast {
         }
     }
 
+    /// The media saved at `path`, and its game: the one of its folder.
     fn with_media(self, path: &Path) -> Toast {
+        let game = path
+            .parent()
+            .and_then(Path::file_name)
+            .map(|folder| folder.to_string_lossy().into_owned())
+            .filter(|folder| !clipper_core::library::is_desktop(folder));
         Toast {
             media: Some(path.to_path_buf()),
+            game: game.map(|name| ToastGame { name, exe: None }),
+            ..self
+        }
+    }
+
+    fn with_game(self, name: &str) -> Toast {
+        Toast {
+            game: Some(ToastGame {
+                name: name.into(),
+                exe: None,
+            }),
             ..self
         }
     }
 
     /// The toast of a buffer that starts on the game `exe`: it can be
     /// answered that it is not a game, unless the app knows it is.
-    pub fn of_game(self, exe: Option<&str>) -> Toast {
+    pub fn of_game(mut self, exe: Option<&str>) -> Toast {
+        if let Some(game) = &mut self.game {
+            game.exe = exe.map(str::to_string);
+        }
         let known = |exe: &str| {
             builtin_games()
                 .iter()
@@ -278,13 +310,13 @@ pub fn toast_for(event: &EngineEvent) -> Option<Toast> {
         // desktop's does not ask for it (`<desktop> (monitor N)`).
         EngineEvent::BufferStarted {
             target, seconds, ..
-        } if !is_desktop_target(target) => Some(Toast::new(
-            &tr("toast.buffer_started", &[]),
-            tr(
-                "toast.buffer_started_text",
-                &[("game", target), ("seconds", seconds)],
-            ),
-        )),
+        } if !is_desktop_target(target) => Some(
+            Toast::new(
+                &tr("toast.buffer_started", &[]),
+                tr("toast.buffer_started_text", &[("seconds", seconds)]),
+            )
+            .with_game(target),
+        ),
         EngineEvent::MicrophoneMissing { name, instead } => Some(Toast::new(
             &tr("toast.microphone_missing", &[("name", name)]),
             match instead {
@@ -471,27 +503,42 @@ mod tests {
 
     #[test]
     fn a_buffer_started_on_a_game_is_announced_not_on_the_desktop() {
-        assert_eq!(
-            toast_for(&buffer_started("Star Citizen")),
-            toast("Buffer started", "Star Citizen · the last 120 s are kept")
-        );
-        assert_eq!(
-            toast_for(&buffer_started("Star Citizen (monitor 2)")),
-            toast(
-                "Buffer started",
-                "Star Citizen (monitor 2) · the last 120 s are kept"
-            )
-        );
+        let game_toast = |title: &str, body: &str, game: &str| {
+            toast(title, body).map(|toast| toast.with_game(game))
+        };
+        for game in ["Star Citizen", "Star Citizen (monitor 2)"] {
+            assert_eq!(
+                toast_for(&buffer_started(game)),
+                game_toast("Buffer started", "The last 120 s are kept", game)
+            );
+        }
         assert_eq!(toast_for(&buffer_started("Bureau (monitor 1)")), None);
         assert_eq!(toast_for(&buffer_started("Desktop (monitor 1)")), None);
         crate::i18n::set_language("fr");
         assert_eq!(
             toast_for(&buffer_started("Star Citizen")),
-            toast(
+            game_toast(
                 "Buffer démarré",
-                "Star Citizen · les 120 dernières secondes sont gardées"
+                "Les 120 dernières secondes sont gardées",
+                "Star Citizen"
             )
         );
+    }
+
+    #[test]
+    fn a_media_saved_tells_its_game_not_the_desktop() {
+        let game = |path: &str| toast_for(&clip_saved(path, 1_000_000)).unwrap().game;
+        let named = |name: &str| {
+            Some(ToastGame {
+                name: name.into(),
+                exe: None,
+            })
+        };
+        assert_eq!(game(r"C:\Videos\Elden Ring\a.mp4"), named("Elden Ring"));
+        assert_eq!(game(r"C:\Videos\Bureau\a.mp4"), None);
+        assert_eq!(game(r"C:\Videos\Desktop\a.mp4"), None);
+        let shot = toast_for(&screenshot_saved(r"C:\Videos\Doom\a.png", false)).unwrap();
+        assert_eq!(shot.game, named("Doom"));
     }
 
     #[test]
@@ -567,6 +614,7 @@ mod tests {
                 media: None,
                 session: None,
                 not_game: None,
+                game: None,
             })
         );
     }
