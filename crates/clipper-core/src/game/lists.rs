@@ -45,6 +45,32 @@ const BUILTIN_EXCLUSIONS: &[&str] = &[
     "devenv.exe",
     "WindowsTerminal.exe",
     "mstsc.exe",
+    "ShareX.exe",
+    "SnippingTool.exe",
+    "GameBar.exe",
+    "NVIDIA App.exe",
+    "NVIDIA Overlay.exe",
+    "Overwolf.exe",
+    "OverwolfBrowser.exe",
+    "LosslessScaling.exe",
+    "steam.exe",
+    "EpicGamesLauncher.exe",
+    "Playnite.DesktopApp.exe",
+    "Playnite.FullscreenApp.exe",
+    "JellyfinMediaPlayer.exe",
+    "Plex.exe",
+    "Plex HTPC.exe",
+    "kodi.exe",
+    "Stremio.exe",
+    "krita.exe",
+    "blender.exe",
+    "Photoshop.exe",
+    "AfterFX.exe",
+    "Adobe Premiere Pro.exe",
+    "Resolve.exe",
+    "POWERPNT.EXE",
+    "Zoom.exe",
+    "slack.exe",
     "RSI Launcher.exe",
 ];
 
@@ -131,16 +157,22 @@ impl GameLists {
 }
 
 /// The name to give the profile created for `exe` when it is detected: the
-/// product name of its executable (`product`), else the title of its
-/// window, cleaned ([`clean_game_name`]). `None` for a built-in game (its
+/// one of its store (`store`), else the product name of its executable
+/// (`product`), else the title of its window, cleaned ([`clean_game_name`]). `None` for a built-in game (its
 /// name is known) or when neither says more than an engine's name: the
 /// game is then named after its file.
-pub fn detected_name(exe: &str, product: Option<&str>, title: &str) -> Option<String> {
+pub fn detected_name(
+    exe: &str,
+    store: Option<&str>,
+    product: Option<&str>,
+    title: &str,
+) -> Option<String> {
     if builtin_name(&key(exe)).is_some() {
         return None;
     }
-    product
+    store
         .and_then(clean_game_name)
+        .or_else(|| product.and_then(clean_game_name))
         .or_else(|| clean_game_name(title))
 }
 
@@ -148,11 +180,19 @@ pub fn detected_name(exe: &str, product: Option<&str>, title: &str) -> Option<St
 /// `None` when nothing is left, when it is too long for a name, or when it
 /// is the name of an engine or of Windows, not of a game.
 pub fn clean_game_name(raw: &str) -> Option<String> {
-    const GENERIC: [&str; 6] = [
+    const GENERIC: [&str; 14] = [
         "unrealengine",
         "unity",
         "unityplayer",
         "bootstrappackagedgame",
+        "unrealgame",
+        "godotengine",
+        "gamemaker",
+        "gamemakerstudio",
+        "electron",
+        "nwjs",
+        "javaplatformse8",
+        "openjdkplatformbinary",
         "microsoftwindowsoperatingsystem",
         "game",
     ];
@@ -312,6 +352,7 @@ mod tests {
         assert_eq!(
             detected_name(
                 "starwarsbattlefront.exe",
+                None,
                 Some("STAR WARS™ Battlefront™"),
                 "SWBF"
             )
@@ -319,13 +360,35 @@ mod tests {
             Some("STAR WARS Battlefront")
         );
         assert_eq!(
-            detected_name("game.exe", Some("Unreal Engine"), "Deep Rock Galactic").as_deref(),
+            detected_name(
+                "game.exe",
+                None,
+                Some("Unreal Engine"),
+                "Deep Rock Galactic"
+            )
+            .as_deref(),
             Some("Deep Rock Galactic")
         );
-        assert_eq!(detected_name("game.exe", None, "").as_deref(), None);
+        // Dome Keeper says it is « Godot Engine »; Steam knows better.
+        assert_eq!(
+            detected_name(
+                "domekeeper.exe",
+                Some("Dome Keeper"),
+                Some("Godot Engine"),
+                "x"
+            )
+            .as_deref(),
+            Some("Dome Keeper")
+        );
+        assert_eq!(detected_name("game.exe", None, None, "").as_deref(), None);
         // A built-in game keeps its known name.
         assert_eq!(
-            detected_name("PioneerGame.exe", Some("PioneerGame"), "ARC"),
+            detected_name(
+                "PioneerGame.exe",
+                Some("ARC Raiders"),
+                Some("PioneerGame"),
+                "ARC"
+            ),
             None
         );
     }

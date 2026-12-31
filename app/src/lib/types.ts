@@ -28,6 +28,8 @@ export interface ShownToast {
   media: boolean
   /// The session it tells (`Your session`): its button opens it.
   session: string | null
+  /// The executable just taken for a game: a button says it is not one.
+  not_game: string | null
   /// How long the card stays, in ms (`lifetime` of `toasts.rs`).
   lifetime_ms: number
 }

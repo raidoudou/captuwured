@@ -1502,6 +1502,7 @@ mod tests {
                 cloaked: false,
                 minimized: false,
                 own_process: false,
+                overlay: false,
             },
             verdict,
             gpu_3d_percent: gpu,

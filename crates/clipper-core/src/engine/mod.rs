@@ -53,6 +53,7 @@ use crate::display::{
 use crate::game::probe::client_rect_on_screen;
 use crate::game::{
     DetectedGame, Detector, GameEvent, GameLists, detected_name, process_path, product_name,
+    store_name,
     window_title,
 };
 use crate::hotkey::{Hotkey, HotkeyListener};
@@ -947,14 +948,17 @@ impl Core {
         }
     }
 
-    /// Gives `game` its profile file if it has none, named after the product
-    /// name of its executable, else its window's title. A failure is logged
+    /// Gives `game` its profile file if it has none, named after its store,
+    /// else the product name of its executable, else its window's title. A failure is logged
     /// once per game and per run of the app; the game starts all the same.
     fn ensure_profile(&mut self, game: &DetectedGame) {
         let exe = game.exe.as_str();
         let name = || {
-            let product = process_path(game.pid).and_then(|path| product_name(&path));
-            detected_name(exe, product.as_deref(), &window_title(game.hwnd))
+            let path = process_path(game.pid);
+            let store = path.as_deref().and_then(store_name);
+            let product = path.as_deref().and_then(product_name);
+            let title = window_title(game.hwnd);
+            detected_name(exe, store.as_deref(), product.as_deref(), &title)
         };
         match ensure_game_profile(&self.paths, &self.profiles, exe, name) {
             Ok(true) => tracing::info!("created the profile of {exe}"),

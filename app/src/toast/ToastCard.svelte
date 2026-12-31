@@ -5,6 +5,7 @@
   import { t } from '../lib/i18n.svelte'
   import { editorOpen, libraryOpen, libraryReveal, libraryShow, sessionShow, thumbUrl } from '../lib/api'
   import type { ShownToast } from '../lib/types'
+  import { saveExclusion } from '../games/exclusion'
 
   // One card of the notification window: title, text, the media it
   // announces with its actions, and the time it has left (a bar). Its time
@@ -80,6 +81,21 @@
     ondismiss(card.id)
   }
 
+  /// What became of « Not a game »: said in the card, which stays its time.
+  let answer = $state('')
+  let answering = $state(false)
+
+  async function notGame(exe: string) {
+    answering = true
+    try {
+      await saveExclusion(exe, true)
+      answer = t('app.toast.excluded', { exe })
+    } catch (error) {
+      answer = t('games.error.exclude', { error: String(error) })
+    }
+    answering = false
+  }
+
   let item = $derived(card.item)
   let icon = $derived<'warn' | 'cam' | 'clip' | 'sessions' | 'info'>(
     card.error ? 'warn' : item?.kind === 'screenshot' ? 'cam' : card.media ? 'clip' : card.session ? 'sessions' : 'info',
@@ -100,7 +116,7 @@
     <span class="ic" data-part="toast-icon"><Icon name={icon} size={16} /></span>
     <div class="text" data-part="toast-text">
       <strong data-part="toast-title">{card.title}</strong>
-      <span class="body" data-part="toast-body" title={card.body}>{card.body}</span>
+      <span class="body" data-part="toast-body" title={answer || card.body}>{answer || card.body}</span>
     </div>
     <button class="close" data-part="toast-close" aria-label={t('app.toast.close')} onclick={() => ondismiss(card.id)}>
       <Icon name="x" size={12} />
@@ -145,6 +161,13 @@
   {#if card.session}
     {@const session = card.session}
     <button class="session" data-part="toast-session" onclick={() => act(() => sessionShow(session))}>{t('app.toast.session')}</button>
+  {/if}
+
+  {#if card.not_game && !answer}
+    {@const exe = card.not_game}
+    <button class="session" data-part="toast-not-game" title={t('games.page.exclude_hint', { exe })} disabled={answering} onclick={() => notGame(exe)}
+      >{t('app.toast.not_game')}</button
+    >
   {/if}
 
   <div class="time" data-part="toast-timer"><div class="bar" data-part="toast-timer-bar" bind:this={bar}></div></div>

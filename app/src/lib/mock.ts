@@ -1444,6 +1444,7 @@ const commands: Record<string, (args: Args) => unknown> = {
         item: null,
         media: false,
         session: null,
+        not_game: null,
         lifetime_ms: 10000,
       },
       {
@@ -1454,6 +1455,7 @@ const commands: Record<string, (args: Args) => unknown> = {
         item: shot,
         media: true,
         session: null,
+        not_game: null,
         lifetime_ms: 7000,
       },
       {
@@ -1464,6 +1466,7 @@ const commands: Record<string, (args: Args) => unknown> = {
         item: clip,
         media: true,
         session: null,
+        not_game: null,
         lifetime_ms: 7000,
       },
       {
@@ -1474,6 +1477,18 @@ const commands: Record<string, (args: Args) => unknown> = {
         item: null,
         media: false,
         session: sessionDetails()[0]?.id ?? null,
+        not_game: null,
+        lifetime_ms: 7000,
+      },
+      {
+        id: 5,
+        title: 'Buffer started',
+        body: 'krita · the last 120 s are kept',
+        error: false,
+        item: null,
+        media: false,
+        session: null,
+        not_game: 'krita.exe',
         lifetime_ms: 7000,
       },
     ]

@@ -4,6 +4,7 @@
 use windows::Win32::Foundation::RECT;
 
 use super::lists::GameLists;
+use super::stores::Origin;
 
 /// What is known of a window. Nothing here needs a handle on the process
 /// that owns it.
@@ -21,6 +22,9 @@ pub struct WindowFacts {
     pub minimized: bool,
     /// The window is one of ours.
     pub own_process: bool,
+    /// Drawn over other windows, or left out of the taskbar: an overlay, a
+    /// screen-capture tool. No game shows itself so.
+    pub overlay: bool,
 }
 
 /// What the lists and the shape of a window say of it.
@@ -28,24 +32,34 @@ pub struct WindowFacts {
 pub enum Verdict {
     Game,
     NotGame,
-    /// Covers its monitor, unknown executable: a game if it uses the GPU's
-    /// 3D engine.
+    /// Unknown executable that covers its monitor or comes from a game store:
+    /// a game if it uses the GPU's 3D engine.
     NeedsGpuCheck,
 }
 
 /// Classifies a window. Our own windows, cloaked and minimized ones, and
 /// excluded executables are never games; a known executable (built-in or
-/// with a profile) is a game even windowed; any other window is a
-/// candidate only if its client area covers its monitor.
-pub fn classify(facts: &WindowFacts, lists: &GameLists) -> Verdict {
+/// with a profile) is a game even windowed; an overlay is not a game; any
+/// other window is a candidate if its client area covers its monitor, or if
+/// a store installed it as a game, and never if a store installed it as a
+/// tool. `origin` is only asked when it matters.
+pub fn classify(
+    facts: &WindowFacts,
+    lists: &GameLists,
+    origin: impl FnOnce() -> Origin,
+) -> Verdict {
     if facts.own_process || facts.cloaked || facts.minimized || lists.is_excluded(&facts.exe) {
         Verdict::NotGame
     } else if lists.is_known(&facts.exe) {
         Verdict::Game
-    } else if facts.covers_monitor {
-        Verdict::NeedsGpuCheck
-    } else {
+    } else if facts.overlay {
         Verdict::NotGame
+    } else {
+        match origin() {
+            Origin::Game => Verdict::NeedsGpuCheck,
+            Origin::Unknown if facts.covers_monitor => Verdict::NeedsGpuCheck,
+            Origin::Unknown | Origin::Tool => Verdict::NotGame,
+        }
     }
 }
 
@@ -63,6 +77,11 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    /// [`super::classify`] for a program of no store.
+    fn classify(facts: &WindowFacts, lists: &GameLists) -> Verdict {
+        super::classify(facts, lists, || Origin::Unknown)
+    }
     use crate::config::profile::{GameProfile, ProfileOverrides};
 
     fn facts(exe: &str, covers_monitor: bool) -> WindowFacts {
@@ -74,6 +93,7 @@ mod tests {
             cloaked: false,
             minimized: false,
             own_process: false,
+            overlay: false,
         }
     }
 
@@ -110,6 +130,33 @@ mod tests {
             classify(&facts("unknown.exe", false), &lists),
             Verdict::NotGame
         );
+    }
+
+    #[test]
+    fn a_store_tells_a_windowed_game_from_a_tool() {
+        let lists = GameLists::new(&[], &["excluded.exe".to_string()]);
+        let from = |exe: &str, covers: bool, origin: Origin| {
+            super::classify(&facts(exe, covers), &lists, || origin)
+        };
+        assert_eq!(
+            from("game.exe", false, Origin::Game),
+            Verdict::NeedsGpuCheck
+        );
+        assert_eq!(from("tool.exe", true, Origin::Tool), Verdict::NotGame);
+        assert_eq!(from("excluded.exe", true, Origin::Game), Verdict::NotGame);
+    }
+
+    #[test]
+    fn an_overlay_is_not_a_game_unless_it_has_a_profile() {
+        let overlay = WindowFacts {
+            overlay: true,
+            ..facts("overlay.exe", true)
+        };
+        let lists = GameLists::new(&[], &[]);
+        assert_eq!(classify(&overlay, &lists), Verdict::NotGame);
+        // Asked for by the user.
+        let lists = GameLists::new(&[profile("overlay.exe")], &[]);
+        assert_eq!(classify(&overlay, &lists), Verdict::Game);
     }
 
     #[test]

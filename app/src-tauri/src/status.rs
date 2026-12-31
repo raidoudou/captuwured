@@ -10,6 +10,7 @@ use clipper_core::engine::{
     CLIP_ELSEWHERE, CLIP_SAVING, CLIP_WAITS, EngineEvent, GAME_NOT_READY, HOTKEYS_BACK, LOW_SPACE,
     NO_BUFFER, NOT_ENLARGED, SETTINGS_PENDING, SHOT_BUSY,
 };
+use clipper_core::game::builtin_games;
 use clipper_core::hotkey::HOTKEY_ALONE;
 use clipper_core::settings::Codec;
 use serde::Serialize;
@@ -136,6 +137,9 @@ pub struct Toast {
     pub media: Option<PathBuf>,
     /// The session it announces: its card has a button to it.
     pub session: Option<String>,
+    /// The executable just taken for a game: its card has a button to say
+    /// it is not one.
+    pub not_game: Option<String>,
 }
 
 impl Toast {
@@ -146,6 +150,7 @@ impl Toast {
             error: false,
             media: None,
             session: None,
+            not_game: None,
         }
     }
 
@@ -169,6 +174,20 @@ impl Toast {
     fn with_media(self, path: &Path) -> Toast {
         Toast {
             media: Some(path.to_path_buf()),
+            ..self
+        }
+    }
+
+    /// The toast of a buffer that starts on the game `exe`: it can be
+    /// answered that it is not a game, unless the app knows it is.
+    pub fn of_game(self, exe: Option<&str>) -> Toast {
+        let known = |exe: &str| {
+            builtin_games()
+                .iter()
+                .any(|(game, _)| game.eq_ignore_ascii_case(exe))
+        };
+        Toast {
+            not_game: exe.filter(|exe| !known(exe)).map(str::to_string),
             ..self
         }
     }
@@ -443,6 +462,14 @@ mod tests {
     }
 
     #[test]
+    fn only_a_game_the_app_does_not_know_can_be_denied() {
+        let toast = |exe| Toast::info("x").of_game(exe).not_game;
+        assert_eq!(toast(Some("krita.exe")), Some("krita.exe".to_string()));
+        assert_eq!(toast(Some("starcitizen.exe")), None);
+        assert_eq!(toast(None), None);
+    }
+
+    #[test]
     fn a_buffer_started_on_a_game_is_announced_not_on_the_desktop() {
         assert_eq!(
             toast_for(&buffer_started("Star Citizen")),
@@ -539,6 +566,7 @@ mod tests {
                 error: true,
                 media: None,
                 session: None,
+                not_game: None,
             })
         );
     }

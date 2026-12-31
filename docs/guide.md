@@ -422,16 +422,18 @@ game, candidate), the 3D usage, the decision and the current game.
 ### Detection and buffer
 
 - A known executable (built-in game, see `games list`, or a game with a profile) is a game, even windowed.
-- Another window is a game if it covers its whole monitor (fullscreen or borderless) and uses the GPU's 3D engine.
+- Another window is a game if it uses the GPU's 3D engine and either covers its whole monitor (fullscreen or
+  borderless), or belongs to a game installed by Steam or Epic Games, even windowed. Overlays (see-through windows over
+  everything, windows left out of the taskbar) and the tools sold on Steam are not games.
   Browsers, Discord, video players, Explorer… never are (built-in list, plus `[detection] exclude` in `config.toml`).
   An excluded executable is never a game, even if it has a profile. Settings, Detection: "Running games…" lists the
   programs that have an open window (the detected game first), a click excludes its executable; "Choose a .exe…"
-  excludes a chosen file.
-- Detection opens no handle on the game process; nothing is injected into it. Once the game is detected, the app only
-  reads the path of its .exe (limited query right) to extract its icon; if Windows refuses, no icon.
-- Game detected: a profile (`profiles\<exe>.toml`, which inherits everything) is created if it has none, named after
-  the product name of its .exe ("STAR WARS Battlefront" rather than "starwarsbattlefront"), otherwise after its window
-  title; then the buffer starts with the game's profile (`auto_buffer = true`). Game closed: the buffer stops, but can
+  excludes a chosen file. Quicker: "Not a game" in the notification of the buffer that starts, which stops it too.
+- Nothing is injected into the game. The app only asks Windows for the path of its .exe (limited query right), to know
+  its store, its name and its icon; if Windows refuses, it does without.
+- Game detected: a profile (`profiles\<exe>.toml`, which inherits everything) is created if it has none, named as
+  in Steam or Epic Games, otherwise after the product name of its .exe ("STAR WARS Battlefront" rather than
+  "starwarsbattlefront"), otherwise after its window title; then the buffer starts with the game's profile (`auto_buffer = true`). Game closed: the buffer stops, but can
   still be saved for 60 s (`Alt+F10`). The same goes for a buffer turned off with `Alt+F9`, and for what was played
   before the game window changed its size.
 - Another program taken for a game replaces the one that runs only after 10 s in the foreground: a look at an overlay

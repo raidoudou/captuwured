@@ -1,10 +1,11 @@
 //! Game detection: which game is running, from the foreground window, one
-//! poll per second. Never a handle on the game's process, never anything
-//! injected into it.
+//! poll per second. Never anything injected into the game; its process is
+//! only asked the path of its executable ([`process_path`]).
 
 pub mod classify;
 pub mod lists;
 pub mod probe;
+pub mod stores;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -15,6 +16,7 @@ pub use probe::{
     GpuUsage, ProgramWindow, foreground_facts, main_window_of, process_path, product_name,
     visible_programs, window_title,
 };
+pub use stores::{Origin, store_name};
 
 use crate::audio::process::snapshot;
 
@@ -75,8 +77,8 @@ impl GameTracker {
     /// A game stays the current one while its process lives: in the
     /// background, minimized, or with its window gone (a crash closes the
     /// window before the process ends; a display mode change recreates
-    /// it). It only stops when its process ends or another game stays in
-    /// the foreground for [`TAKEOVER_DELAY`].
+    /// it). It only stops when its process ends, when the user excludes it,
+    /// or when another game stays in the foreground for [`TAKEOVER_DELAY`].
     pub fn tick(
         &mut self,
         now: Instant,
@@ -102,7 +104,7 @@ impl GameTracker {
             .is_some_and(|(_, since)| now.duration_since(since) >= TAKEOVER_DELAY);
 
         if let Some(game) = &mut self.current {
-            if replaced || !alive(game.pid) {
+            if replaced || !alive(game.pid) || lists.is_excluded(&game.exe) {
                 events.extend(self.current.take().map(GameEvent::Stopped));
             } else if let Some(hwnd) = window_of(game.pid)
                 && hwnd != game.hwnd
@@ -260,6 +262,8 @@ pub struct Detector {
     lists: GameLists,
     tracker: GameTracker,
     judge: GpuJudge,
+    /// Where the processes seen in front come from, asked once each.
+    origins: HashMap<u32, Origin>,
     /// Opened for the first candidate that needs it.
     gpu: Option<GpuUsage>,
     gpu_failure_logged: bool,
@@ -272,6 +276,7 @@ impl Detector {
             lists,
             tracker: GameTracker::new(),
             judge: GpuJudge::default(),
+            origins: HashMap::new(),
             gpu: None,
             gpu_failure_logged: false,
             last_probe: None,
@@ -279,7 +284,7 @@ impl Detector {
     }
 
     /// Replaces the lists (profiles or exclusions changed). The current
-    /// game is kept.
+    /// game is kept, unless it is now excluded: it stops at the next poll.
     pub fn set_lists(&mut self, lists: GameLists) {
         self.lists = lists;
     }
@@ -306,9 +311,15 @@ impl Detector {
         }
         self.judge
             .retain(|pid| processes.iter().any(|p| p.pid == pid));
+        self.origins
+            .retain(|pid, _| processes.iter().any(|p| p.pid == *pid));
 
         self.last_probe = probe::foreground_facts_in(&processes).map(|facts| {
-            let verdict = classify(&facts, &self.lists);
+            let verdict = classify(&facts, &self.lists, || {
+                *self.origins.entry(facts.pid).or_insert_with(|| {
+                    process_path(facts.pid).map_or(Origin::Unknown, |path| stores::origin(&path))
+                })
+            });
             let (is_game, gpu_3d_percent) = match verdict {
                 Verdict::Game => (Some(true), None),
                 Verdict::NotGame => (Some(false), None),
@@ -389,6 +400,7 @@ mod tests {
             cloaked: false,
             minimized: false,
             own_process: false,
+            overlay: false,
         }
     }
 
@@ -506,6 +518,24 @@ mod tests {
         );
         assert_eq!(scene.tracker.current(), None);
         assert_eq!(scene.tick(None, &[100], &[]), []);
+    }
+
+    #[test]
+    fn the_game_stops_when_the_user_excludes_it() {
+        let mut scene = Scene::with_game();
+        scene.lists = GameLists::new(&[], &["starcitizen.exe".to_string()]);
+        // In front, but no longer a game.
+        let front = Some((window(100, 0xA, "StarCitizen.exe"), false));
+        assert_eq!(
+            scene.tick(front.clone(), &[], &[(100, 0xA)]),
+            [GameEvent::Stopped(game(
+                100,
+                0xA,
+                "StarCitizen.exe",
+                "Star Citizen"
+            ))]
+        );
+        assert_eq!(scene.tick(front, &[], &[(100, 0xA)]), []);
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! What Windows says of the foreground window and of GPU activity. Detection
 //! never opens a handle on another process: window facts come from USER and
 //! DWM, executable names from the process snapshot, GPU activity from the
-//! system's "GPU Engine" performance counters. Only [`process_path`], asked
-//! for an icon, opens one, with the least right there is.
+//! system's "GPU Engine" performance counters. Only [`process_path`] opens
+//! one, with the least right there is: for an icon, a name, and to know the
+//! store of a program in front that no list names.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -26,8 +27,10 @@ use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextW, IsIconic, IsWindow, IsWindowVisible, WS_EX_TOOLWINDOW,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible,
+    WINDOW_EX_STYLE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
@@ -77,7 +80,29 @@ fn window_facts_in(hwnd: isize, processes: &[ProcessEntry]) -> Option<WindowFact
         // SAFETY: accepts any window handle.
         minimized: unsafe { IsIconic(handle(hwnd)) }.as_bool(),
         own_process: pid == std::process::id(),
+        overlay: is_overlay(hwnd),
     })
+}
+
+/// Whether `hwnd` shows itself as an overlay ([`WindowFacts::overlay`]).
+fn is_overlay(hwnd: isize) -> bool {
+    // SAFETY: accepts any window handle.
+    let style = WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(handle(hwnd), GWL_EXSTYLE) } as u32);
+    // SAFETY: both accept any window handle; without an owner, an error.
+    let hidden_owner = unsafe { GetWindow(handle(hwnd), GW_OWNER) }
+        .is_ok_and(|owner| !owner.0.is_null() && !unsafe { IsWindowVisible(owner) }.as_bool());
+    overlay_style(style, hidden_owner)
+}
+
+/// Lets the clicks through, or see-through and over everything, or not in
+/// the taskbar (`hidden_owner`: how a program leaves a window out of it).
+fn overlay_style(style: WINDOW_EX_STYLE, hidden_owner: bool) -> bool {
+    style.contains(WS_EX_TRANSPARENT)
+        || style.contains(WS_EX_TOPMOST | WS_EX_LAYERED)
+        || (!style.contains(WS_EX_APPWINDOW)
+            && (hidden_owner
+                || style.contains(WS_EX_TOOLWINDOW)
+                || style.contains(WS_EX_NOACTIVATE)))
 }
 
 /// The client area of `hwnd` in screen coordinates (physical pixels in a
@@ -520,6 +545,20 @@ mod tests {
         assert_eq!(path, std::env::current_exe().unwrap());
         assert_eq!(process_path(0), None);
         assert_eq!(process_path(u32::MAX), None);
+    }
+
+    #[test]
+    fn an_overlay_is_told_by_its_style() {
+        let none = WINDOW_EX_STYLE(0);
+        // A borderless game, kept over the taskbar or not.
+        assert!(!overlay_style(none, false));
+        assert!(!overlay_style(WS_EX_TOPMOST, false));
+        assert!(!overlay_style(WS_EX_APPWINDOW, true));
+        assert!(!overlay_style(WS_EX_LAYERED, false));
+        assert!(overlay_style(WS_EX_TOPMOST | WS_EX_LAYERED, false));
+        assert!(overlay_style(WS_EX_TRANSPARENT, false));
+        assert!(overlay_style(WS_EX_TOOLWINDOW, false));
+        assert!(overlay_style(none, true));
     }
 
     #[test]

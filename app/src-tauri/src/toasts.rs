@@ -74,7 +74,7 @@ const CURSOR_POLL: Duration = Duration::from_millis(100);
 /// How long a card stays on screen (the page counts it, `lifetime_ms`): a
 /// plain message.
 pub(crate) const LIFETIME_INFO: Duration = Duration::from_millis(5_000);
-/// A clip, a screenshot or a session, with its actions.
+/// A clip, a screenshot, a session or a game, with its actions.
 pub(crate) const LIFETIME_MEDIA: Duration = Duration::from_millis(7_000);
 /// An error.
 pub(crate) const LIFETIME_ERROR: Duration = Duration::from_millis(10_000);
@@ -114,6 +114,8 @@ pub struct ShownToast {
     pub media: bool,
     /// The session announced.
     pub session: Option<String>,
+    /// The executable just taken for a game, to say it is not one.
+    pub not_game: Option<String>,
     /// How long the card stays, in ms ([`lifetime`]).
     pub lifetime_ms: u64,
     #[serde(skip)]
@@ -138,7 +140,8 @@ impl ToastList {
         self.next_id += 1;
         let id = self.next_id;
         let media = toast.media.is_some();
-        let lifetime = lifetime(toast.error, media || toast.session.is_some());
+        let answered = media || toast.session.is_some() || toast.not_game.is_some();
+        let lifetime = lifetime(toast.error, answered);
         if !toast.error && !media && toast.session.is_none() {
             self.shown.retain(|card| {
                 card.error
@@ -156,6 +159,7 @@ impl ToastList {
             item: None,
             media,
             session: toast.session,
+            not_game: toast.not_game,
             lifetime_ms: lifetime.as_millis() as u64,
             path: toast.media,
             expires: now + lifetime + EXPIRY_MARGIN,
@@ -1019,7 +1023,8 @@ mod tests {
             json,
             serde_json::json!([{
                 "id": 1, "title": "Captuwured: error", "body": "boom",
-                "error": true, "item": null, "media": false, "session": null, "lifetime_ms": 10_000
+                "error": true, "item": null, "media": false, "session": null, "not_game": null,
+                "lifetime_ms": 10_000
             }])
         );
     }

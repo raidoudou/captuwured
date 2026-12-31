@@ -414,16 +414,18 @@ pas un jeu, candidat), l'utilisation 3D, la décision et le jeu courant.
 ### Détection et buffer
 
 - Un exécutable connu (jeu intégré, voir `games list`, ou jeu avec un profil) est un jeu, même fenêtré.
-- Une autre fenêtre est un jeu si elle couvre tout son écran (plein écran ou sans bordure) et utilise le moteur 3D du
-  GPU. Navigateurs, Discord, lecteurs vidéo, explorateur… ne le sont jamais (liste intégrée, plus
+- Une autre fenêtre est un jeu si elle utilise le moteur 3D du GPU et, au choix, couvre tout son écran (plein écran ou
+  sans bordure) ou appartient à un jeu installé par Steam ou Epic Games, même fenêtré. Les overlays (fenêtres
+  transparentes par-dessus tout, fenêtres absentes de la barre des tâches) et les outils vendus sur Steam ne sont pas
+  des jeux. Navigateurs, Discord, lecteurs vidéo, explorateur… ne le sont jamais (liste intégrée, plus
   `[detection] exclude` de `config.toml`). Un exécutable exclu n'est jamais un jeu, même s'il a un profil. Réglages,
   Détection : « Jeux en cours… » liste les programmes qui ont une fenêtre ouverte (le jeu détecté en tête), un clic
-  exclut le sien ; « Choisir un .exe… » exclut un fichier choisi.
-- La détection n'ouvre aucun handle sur le processus du jeu, rien n'y est injecté. Une fois le jeu détecté, l'app lit
-  seulement le chemin de son .exe (droit de requête limité) pour en extraire l'icône ; si Windows le refuse, pas
-  d'icône.
-- Jeu détecté : un profil (`profiles\<exe>.toml`, qui hérite de tout) est créé s'il n'en a pas, nommé d'après le nom
-  de produit de son .exe (« STAR WARS Battlefront » plutôt que « starwarsbattlefront »), sinon d'après le titre de sa
+  exclut le sien ; « Choisir un .exe… » exclut un fichier choisi. Plus rapide : « Ce n'est pas un jeu » dans la
+  notification du buffer qui démarre, qui l'arrête aussi.
+- Rien n'est injecté dans le jeu. L'app demande seulement à Windows le chemin de son .exe (droit de requête limité),
+  pour connaître sa boutique, son nom et son icône ; si Windows le refuse, elle s'en passe.
+- Jeu détecté : un profil (`profiles\<exe>.toml`, qui hérite de tout) est créé s'il n'en a pas, nommé comme dans
+  Steam ou Epic Games, sinon d'après le nom de produit de son .exe (« STAR WARS Battlefront » plutôt que « starwarsbattlefront »), sinon d'après le titre de sa
   fenêtre ; puis le buffer démarre avec le profil du jeu (`auto_buffer = true`). Jeu quitté : le buffer s'arrête, mais
   reste sauvegardable 60 s (`Alt+F10`). C'est aussi le cas d'un buffer arrêté avec `Alt+F9`, et de ce qui a été joué
   avant que la fenêtre du jeu change de taille.

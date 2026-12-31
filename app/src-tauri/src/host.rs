@@ -444,7 +444,7 @@ impl EngineHost {
             EngineEvent::Warning(message) => tracing::warn!("engine: {message}"),
             other => tracing::info!("engine: {other:?}"),
         }
-        {
+        let game_exe = {
             let _publishing = lock(&self.inner.publishing);
             let now = {
                 let mut status = lock(&self.inner.status);
@@ -453,14 +453,18 @@ impl EngineHost {
             };
             sink.tray(&now);
             sink.status(&now);
-        }
+            now.game_exe
+        };
         if let Some(message) = refusal(event) {
             sink.failed(&message);
         }
         if not_enlarged(event) {
             sink.not_enlarged();
         }
-        if let Some(toast) = toast_for(event) {
+        if let Some(mut toast) = toast_for(event) {
+            if matches!(event, EngineEvent::BufferStarted { .. }) {
+                toast = toast.of_game(game_exe.as_deref());
+            }
             sink.toast(toast);
         }
         // After the state: the shares read the game from it.

@@ -241,6 +241,8 @@
   "app.toast.close": "Close the notification",
   "app.toast.session": "See the session",
   "app.toast.reveal": "Show in File Explorer",
+  "app.toast.not_game": "Not a game",
+  "app.toast.excluded": "{exe} is no longer taken for a game. To let it back in: Settings › Detection.",
   "common.cancel": "Cancel",
   "common.clip_count.one": "{count} clip",
   "common.clip_count.other": "{count} clips",

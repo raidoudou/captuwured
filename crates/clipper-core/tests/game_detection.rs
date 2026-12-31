@@ -11,7 +11,7 @@ use clipper_core::game::probe::{
     client_rect_on_screen, monitor_rect_of_window, pid_of_instance, window_facts,
 };
 use clipper_core::game::{
-    Detector, GameLists, GpuUsage, Verdict, classify, foreground_facts, main_window_of,
+    Detector, GameLists, GpuUsage, Origin, Verdict, classify, foreground_facts, main_window_of,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU, keybd_event,
@@ -92,9 +92,9 @@ fn a_borderless_window_covering_its_monitor_is_a_candidate() {
         own_process: false,
         ..facts.clone()
     };
-    assert_eq!(classify(&foreign, &lists), Verdict::NeedsGpuCheck);
+    assert_eq!(classify(&foreign, &lists, || Origin::Unknown), Verdict::NeedsGpuCheck);
     // Ours is never a game.
-    assert_eq!(classify(&facts, &lists), Verdict::NotGame);
+    assert_eq!(classify(&facts, &lists, || Origin::Unknown), Verdict::NotGame);
 
     // One pixel short of the monitor: an ordinary window.
     let (width, height) = window.size();
@@ -105,7 +105,7 @@ fn a_borderless_window_covering_its_monitor_is_a_candidate() {
         own_process: false,
         ..facts
     };
-    assert_eq!(classify(&foreign, &lists), Verdict::NotGame);
+    assert_eq!(classify(&foreign, &lists, || Origin::Unknown), Verdict::NotGame);
 }
 
 #[test]
