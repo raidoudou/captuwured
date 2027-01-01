@@ -88,6 +88,26 @@ impl Backend {
             Backend::MediaFoundation => &[(c"hw_encoding", c"1"), (c"rate_control", c"pc_vbr")],
         }
     }
+
+    /// [`options`](Self::options) for a recording, which has to keep up while
+    /// a game keeps the card busy.
+    ///
+    /// On its best quality, the H.264 of AMD then takes up to 30 ms for a
+    /// picture of 3440x1440 (on an RX 7900 XT): at 60 fps, pictures are lost
+    /// and others are there twice. Its AV1 loses some too. Its HEVC keeps up.
+    pub fn live_options(
+        self,
+        codec: Codec,
+    ) -> impl Iterator<Item = (&'static std::ffi::CStr, &'static std::ffi::CStr)> {
+        let faster = self == Backend::Amf && codec != Codec::Hevc;
+        self.options().iter().map(move |&(key, value)| {
+            if faster && key == c"quality" {
+                (key, c"balanced")
+            } else {
+                (key, value)
+            }
+        })
+    }
 }
 
 /// How the pictures of the capture reach an encoder.
@@ -213,6 +233,24 @@ mod tests {
     use super::*;
 
     const INTEL: u32 = 0x8086;
+
+    #[test]
+    fn a_recording_gives_up_the_best_quality_where_it_cannot_keep_up() {
+        let quality = |backend: Backend, codec| {
+            backend
+                .live_options(codec)
+                .find(|(key, _)| *key == c"quality")
+                .map(|(_, value)| value)
+        };
+        assert_eq!(quality(Backend::Amf, Codec::H264), Some(c"balanced"));
+        assert_eq!(quality(Backend::Amf, Codec::Av1), Some(c"balanced"));
+        assert_eq!(quality(Backend::Amf, Codec::Hevc), Some(c"quality"));
+        // The others are as they were.
+        for backend in [Backend::Nvenc, Backend::MediaFoundation] {
+            let live: Vec<_> = backend.live_options(Codec::H264).collect();
+            assert_eq!(live, backend.options());
+        }
+    }
 
     #[test]
     fn each_card_has_its_own_encoder_then_the_one_of_windows() {

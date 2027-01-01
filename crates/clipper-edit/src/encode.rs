@@ -6,7 +6,8 @@
 //! textures of the capture device), nothing here is tied to a D3D11 device of
 //! ours: the encoder creates its own and uploads each frame. The options are
 //! those of the recording ([`Backend::options`], peak at 1.5 times the bitrate,
-//! no B-frames), with one key frame per second.
+//! no B-frames), at the best quality whatever its speed, with one key frame per
+//! second.
 
 use std::ffi::{CString, c_int};
 use std::ptr;

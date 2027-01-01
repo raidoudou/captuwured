@@ -586,7 +586,7 @@ impl HwEncoder {
                     return Err(err("av_buffer_ref failed"));
                 }
             }
-            for (key, value) in backend.options() {
+            for (key, value) in backend.live_options(settings.codec) {
                 let ret = ffi::av_opt_set((*ctx).priv_data, key.as_ptr(), value.as_ptr(), 0);
                 if ret < 0 {
                     return Err(ff_err(&format!("{name} option {key:?}={value:?}"), ret));
