@@ -408,6 +408,16 @@ fn disable_border(session: &GraphicsCaptureSession) -> bool {
     }
 }
 
+/// The shortest time between two updates, for a reader at `fps`.
+///
+/// Half its period and not the whole: a picture that comes a little before
+/// the interval is over is dropped, and the next one is a refresh of the
+/// screen later. With the whole period, a game filmed at 60 fps gave about 50
+/// different pictures per second, the others being there twice.
+fn update_interval(fps: u32) -> TimeSpan {
+    TimeSpan::from_micros(1_000_000 / (2 * i64::from(fps)))
+}
+
 /// The captured object, as a raw handle value (`HMONITOR` / `HWND`).
 #[derive(Clone, Copy)]
 enum TargetHandle {
@@ -428,8 +438,9 @@ pub struct CaptureSession {
 }
 
 impl CaptureSession {
-    /// Starts capturing `target` into textures of `device`, with at most
-    /// `fps` updates per second.
+    /// Starts capturing `target` into textures of `device`, for a reader that
+    /// takes [`latest`](Self::latest) `fps` times per second: Windows updates
+    /// it at most twice as often, whatever the rate of the screen.
     ///
     /// The cursor is drawn for a monitor and left out for a window (the game
     /// draws its own). The yellow capture border is disabled.
@@ -522,8 +533,7 @@ impl CaptureSession {
             .map_err(|e| capture_err("IsCursorCaptureEnabled", e))?;
         let border_disabled = disable_border(&session);
         if session_has("MinUpdateInterval") {
-            let interval = TimeSpan::from_micros(1_000_000 / i64::from(fps));
-            if let Err(e) = session.SetMinUpdateInterval(interval) {
+            if let Err(e) = session.SetMinUpdateInterval(update_interval(fps)) {
                 tracing::warn!("cannot limit the capture rate to {fps} fps: {e}");
             }
         } else {
@@ -672,6 +682,13 @@ mod tests {
         slot.record("device removed".into());
         slot.record("later failure".into());
         assert_eq!(slot.get().as_deref(), Some("device removed"));
+    }
+
+    #[test]
+    fn updates_come_twice_as_often_as_they_are_read() {
+        // In units of 100 ns.
+        assert_eq!(update_interval(60).duration, 83_330);
+        assert_eq!(update_interval(90).duration, 55_550);
     }
 
     #[test]

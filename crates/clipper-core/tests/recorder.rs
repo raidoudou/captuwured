@@ -27,6 +27,7 @@ use windows::Win32::Media::Audio::{
     MMDeviceEnumerator, WAVEFORMATEX, eConsole, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
 };
@@ -304,6 +305,36 @@ fn record_pumped_window(window: &TestWindow, settings: VideoSettings) -> Recorde
         rec.status()
     );
     rec
+}
+
+/// Handles this process has open: an encoder that is not given back keeps
+/// hundreds of them, along with its memory on the graphics card.
+fn open_handles() -> u32 {
+    let mut count = 0;
+    // SAFETY: a pseudo handle that needs no closing and a valid out pointer.
+    unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count).unwrap() };
+    count
+}
+
+#[test]
+#[ignore = "needs AMD GPU + desktop"]
+fn a_stopped_recorder_gives_everything_back() {
+    let window = TestWindow::open(640, 360);
+    let cycle = || {
+        let rec = record_pumped_window(&window, VideoSettings::default_for(640, 360));
+        rec.stop().unwrap();
+    };
+    cycle(); // what Windows and the driver load only once
+    let before = open_handles();
+    for _ in 0..3 {
+        cycle();
+    }
+    let after = open_handles();
+    println!("handles: {before} before, {after} after 3 recordings");
+    assert!(
+        after < before + 100,
+        "{before} handles before, {after} after 3 recordings"
+    );
 }
 
 #[test]

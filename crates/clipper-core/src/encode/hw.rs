@@ -6,7 +6,7 @@
 //! [`Feed::Memory`] is the exception: the picture is read back.
 
 use std::collections::VecDeque;
-use std::ffi::{CString, c_int};
+use std::ffi::{CStr, CString, c_int};
 use std::sync::Once;
 use std::{ptr, slice};
 
@@ -64,8 +64,32 @@ impl Drop for BufferRef {
 /// Owned `AVCodecContext`.
 struct CodecContext(*mut ffi::AVCodecContext);
 
+impl CodecContext {
+    /// Takes an encoder of AMD to the end of its stream. Closed before that
+    /// with textures it was given, it never gives its session back: hundreds
+    /// of handles and of megabytes on the card, until the app ends.
+    fn finish_amf(&mut self) {
+        // SAFETY: the context is null or ours; an open one has a codec, whose
+        // name is a static string. A null frame signals the end of the
+        // stream, and the packets left are dropped.
+        unsafe {
+            if self.0.is_null() || ffi::avcodec_is_open(self.0) == 0 {
+                return;
+            }
+            let name = CStr::from_ptr((*(*self.0).codec).name);
+            if !name.to_bytes().ends_with(b"_amf") {
+                return;
+            }
+            ffi::avcodec_send_frame(self.0, ptr::null());
+            let mut packet = Packet::empty();
+            while ffi::avcodec_receive_packet(self.0, packet.as_mut_ptr()) >= 0 {}
+        }
+    }
+}
+
 impl Drop for CodecContext {
     fn drop(&mut self) {
+        self.finish_amf();
         // SAFETY: we own this context; `avcodec_free_context` accepts null.
         unsafe { ffi::avcodec_free_context(&mut self.0) };
     }
