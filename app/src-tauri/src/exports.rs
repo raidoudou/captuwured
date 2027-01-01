@@ -42,10 +42,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use clipper_edit::{EditError, ExportPlan, Quality, SourceInfo};
+use clipper_library::{
+    LibraryError, MediaItem, RecycleReport, bring_back, move_to_recycle_bin, rename_no_replace,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use windows::Win32::System::Threading::{THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_NORMAL};
 
+use crate::commands::library::media_gone;
 use crate::commands::{Events, send};
 use crate::host::{EngineHost, notify};
 use crate::i18n::tr;
@@ -114,8 +118,12 @@ pub struct ExportEvent {
     /// The copy in the index, once done (`None`: not indexed, the next
     /// rescan catches it up).
     pub copy_id: Option<i64>,
-    /// What went wrong, when it failed.
+    /// What went wrong, when it failed; once done, why the original that
+    /// was to be replaced was not (the copy is there beside it).
     pub error: Option<String>,
+    /// Once done: the copy took the place of the original (`copy_id` is then
+    /// the original's media, its edit settings cleared).
+    pub replaced: bool,
 }
 
 /// Writes a copy: [`clipper_edit::export`], or a fake in the tests. Any
@@ -176,6 +184,10 @@ pub(crate) trait ExportEnv: Send + Sync + 'static {
     fn events(&self) -> &dyn Events;
     fn toast(&self, toast: Toast);
     fn buffer(&self) -> &dyn BufferWatch;
+    /// Sends files to the recycle bin (a fake in the tests).
+    fn recycle(&self, paths: &[PathBuf]) -> Result<RecycleReport, LibraryError> {
+        move_to_recycle_bin(paths)
+    }
 }
 
 impl ExportEnv for AppHandle {
@@ -344,6 +356,7 @@ impl Pending {
                     path: None,
                     copy_id: None,
                     error: None,
+                    replaced: false,
                 },
             );
         }
@@ -371,7 +384,7 @@ impl Default for ExportJobs {
 /// What one export writes, and from what.
 pub(crate) struct ExportJob {
     pub media_id: i64,
-    /// The original: only read.
+    /// The original: only read while the copy is written.
     pub source: PathBuf,
     pub info: SourceInfo,
     /// Its `file_stem` is the name the copy is asked to have.
@@ -385,6 +398,9 @@ pub(crate) struct ExportJob {
     /// Whether the copy is dated as its original and added to the library
     /// (`library-changed`) once written.
     pub index: bool,
+    /// Whether the copy, once written, takes the place of the original
+    /// ([`replace_original`]).
+    pub replace: bool,
     /// Told the end of the job, exactly once if it was accepted by
     /// [`enqueue`]: on the export thread, or on the thread that cancels a
     /// job that waits. No lock of the queue is held: it may ask for another
@@ -588,6 +604,7 @@ impl Drop for Finish<'_> {
                 path: None,
                 copy_id: None,
                 error: Some(message.clone()),
+                replaced: false,
             },
         );
         self.env.toast(Toast::error(message));
@@ -649,6 +666,7 @@ fn push(env: Arc<dyn ExportEnv>, task: Task) -> Result<JobId, String> {
                 path: None,
                 copy_id: None,
                 error: None,
+                replaced: false,
             },
         );
     }
@@ -794,6 +812,7 @@ fn run(
                 path: None,
                 copy_id: None,
                 error: None,
+                replaced: false,
             },
         );
     };
@@ -844,21 +863,31 @@ fn run(
         path: None,
         copy_id: None,
         error: None,
+        replaced: false,
     };
     let (end, toast) = match outcome {
-        Outcome::Done(path) => {
+        Outcome::Done(mut path) => {
             last.phase = ExportPhase::Done;
             last.progress = 1.0;
-            if job.index {
+            if job.replace {
+                match replace_original(env, job.media_id, &path, job.created) {
+                    Ok(item) => {
+                        last.replaced = true;
+                        last.copy_id = Some(item.id);
+                        path = item.path;
+                    }
+                    Err(detail) => last.error = Some(not_replaced(&path, &detail)),
+                }
+            }
+            if job.index && !last.replaced {
                 last.copy_id = index(env, &path, job.created);
             }
-            let toast = Toast::info(tr(
-                "toast.export_done",
-                &[(
-                    "file",
-                    &path.file_name().unwrap_or_default().to_string_lossy(),
-                )],
-            ));
+            let told = |key| tr(key, &[("file", &file_name(&path))]);
+            let toast = match &last.error {
+                Some(message) => Toast::error(message.clone()),
+                None if last.replaced => Toast::info(told("toast.export_replaced")),
+                None => Toast::info(told("toast.export_done")),
+            };
             last.path = Some(path.clone());
             (JobEnd::Done(path), Some(toast))
         }
@@ -881,16 +910,7 @@ fn run(
 /// told with `library-changed`. Its id, when it could be indexed. Also for
 /// a Discord copy, which the share queue indexes once it knows it fits.
 pub(crate) fn index(env: &dyn ExportEnv, path: &Path, created: Option<SystemTime>) -> Option<i64> {
-    if let Some(created) = created {
-        use std::os::windows::fs::FileTimesExt;
-        let dated = std::fs::File::options()
-            .write(true)
-            .open(path)
-            .and_then(|file| file.set_times(std::fs::FileTimes::new().set_created(created)));
-        if let Err(e) = dated {
-            tracing::warn!("{} not dated as its original: {e}", path.display());
-        }
-    }
+    date_as_original(path, created);
     match env
         .app_state()
         .with_library(|library| library.add_file(path))
@@ -910,6 +930,129 @@ pub(crate) fn index(env: &dyn ExportEnv, path: &Path, created: Option<SystemTime
         // No index (told at startup).
         Err(_) => None,
     }
+}
+
+fn date_as_original(path: &Path, created: Option<SystemTime>) {
+    use std::os::windows::fs::FileTimesExt;
+    let Some(created) = created else {
+        return;
+    };
+    let dated = std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_times(std::fs::FileTimes::new().set_created(created)));
+    if let Err(e) = dated {
+        tracing::warn!("{} not dated as its original: {e}", path.display());
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// What the user is told when the copy at `path` is written but did not take
+/// the place of its original, for `detail`.
+pub(crate) fn not_replaced(path: &Path, detail: &str) -> String {
+    let message = tr(
+        "export.not_replaced",
+        &[("file", &file_name(path)), ("detail", &detail)],
+    );
+    tracing::warn!("{message}");
+    message
+}
+
+/// « Replace the original »: the original of the media `id` goes to the
+/// recycle bin (never deleted for good) and the copy written at `copy`, of
+/// the same extension, takes its name. The media stays the same in the
+/// library (favourite, shares), its edit settings cleared: they are in the
+/// file now. Told with `library-changed`, and answered as indexed.
+///
+/// `Err`, in words: the original is still there (or back from the recycle
+/// bin) and the copy is where it was, not indexed. Refused while the media is
+/// being shared (that copy is made from the original) or the library moves.
+///
+/// The editing session of the media closes: it is made on the original, and
+/// its proxy may hold the file open. The page loads it again. The caller
+/// does not hold [`crate::editor::proxy_work`].
+pub(crate) fn replace_original(
+    env: &dyn ExportEnv,
+    id: i64,
+    copy: &Path,
+    created: Option<SystemTime>,
+) -> Result<MediaItem, String> {
+    let state = env.app_state();
+    if state.is_moving() {
+        return Err(tr("error.library.undelete_moving", &[]));
+    }
+    // Where it is now: it may have been renamed during the export.
+    let (original, sharing) = state.with_library(|library| {
+        let original = library.get(id).map_err(|e| match e {
+            LibraryError::NotFound(_) => media_gone(),
+            other => other.to_string(),
+        })?;
+        let shares = library.shares_of(id).map_err(|e| e.to_string())?;
+        Ok::<_, String>((
+            original.path,
+            shares.iter().any(|share| share.stage.is_open()),
+        ))
+    })??;
+    if sharing {
+        return Err(tr("export.replace.sharing", &[]));
+    }
+    date_as_original(copy, created);
+    crate::editor::close_session_of(state, id);
+
+    let report = env
+        .recycle(std::slice::from_ref(&original))
+        .map_err(|e| e.to_string())?;
+    if let Some((_, reason)) = report.kept.into_iter().next() {
+        return Err(reason);
+    }
+    let item = state.with_library(|library| {
+        rename_no_replace(copy, &original).map_err(|e| e.to_string())?;
+        // Its folder may be in an older library folder: as a media restored.
+        let item = match library.restore_file(&original) {
+            Ok(Some(item)) => item,
+            other => {
+                // The file is in place: the next rescan reads it.
+                tracing::warn!("{} replaced, not indexed: {other:?}", original.display());
+                library.get(id).map_err(|e| e.to_string())?
+            }
+        };
+        if let Err(e) = library.set_edit(item.id, None) {
+            tracing::warn!("edit settings of media {} not cleared: {e}", item.id);
+        }
+        Ok::<_, String>(item)
+    });
+    let item = match item.and_then(|done| done) {
+        Ok(item) => item,
+        Err(e) => {
+            if !original.exists() {
+                let back = match report.places.first() {
+                    Some((_, place)) => bring_back(place, &original).map_err(|e| e.to_string()),
+                    None => Err("its place in the recycle bin is unknown".into()),
+                };
+                if let Err(why) = back {
+                    tracing::error!("{} left in the recycle bin: {why}", original.display());
+                }
+            }
+            return Err(e);
+        }
+    };
+    state.thumbs.forget(item.id);
+    tracing::info!("{} replaced by its export", item.path.display());
+    send(
+        env.events(),
+        LIBRARY_CHANGED,
+        &LibraryChange {
+            updated: vec![item.clone()],
+            ..LibraryChange::default()
+        },
+    );
+    Ok(item)
 }
 
 /// « Mettre le buffer en pause » of the editor: the buffer is stopped if it
@@ -932,7 +1075,6 @@ mod tests {
     use std::time::Instant;
 
     use clipper_edit::{EditState, Format};
-    use clipper_library::MediaItem;
     use serde_json::Value;
 
     use super::*;
@@ -940,7 +1082,7 @@ mod tests {
     use crate::commands::editor::{
         editor_export_impl, editor_load_impl, editor_open_impl, editor_plan_impl, invalid_name,
     };
-    use crate::commands::testing::{Recorder, indexed, state_with_library};
+    use crate::commands::testing::{Recorder, bin_of, fake_recycle, indexed, state_with_library};
 
     /// The app as an export sees it, with a buffer and toasts of the test.
     struct TestEnv {
@@ -950,6 +1092,8 @@ mod tests {
         /// The priority of the thread that showed the last toast.
         toast_priority: Mutex<Option<i32>>,
         buffer: FakeBuffer,
+        /// The recycle bin refuses the files.
+        bin_refuses: AtomicBool,
     }
 
     /// The priority of the calling thread.
@@ -975,6 +1119,16 @@ mod tests {
 
         fn buffer(&self) -> &dyn BufferWatch {
             &self.buffer
+        }
+
+        fn recycle(&self, paths: &[PathBuf]) -> Result<RecycleReport, LibraryError> {
+            if self.bin_refuses.load(Ordering::SeqCst) {
+                return Ok(RecycleReport {
+                    kept: paths.iter().map(|p| (p.clone(), "in use".into())).collect(),
+                    ..RecycleReport::default()
+                });
+            }
+            fake_recycle(&self.state, paths)
         }
     }
 
@@ -1044,6 +1198,7 @@ mod tests {
             toasts: Mutex::default(),
             toast_priority: Mutex::default(),
             buffer: FakeBuffer(AtomicBool::new(false)),
+            bin_refuses: AtomicBool::new(false),
         });
         (env, clip, view.state)
     }
@@ -1061,7 +1216,143 @@ mod tests {
             "Original"
         };
         let env: Arc<dyn ExportEnv> = Arc::clone(env) as Arc<dyn ExportEnv>;
-        editor_export_impl(env, Arc::new(exporter), id, edit, preset, name).map_err(|e| e.message)
+        editor_export_impl(env, Arc::new(exporter), id, edit, preset, name, false)
+            .map_err(|e| e.message)
+    }
+
+    /// The export of `clip` that replaces it, asked and ended.
+    fn replace_with(
+        env: &Arc<TestEnv>,
+        exporter: impl Exporter + 'static,
+        edit: &EditState,
+        id: i64,
+    ) {
+        let app: Arc<dyn ExportEnv> = Arc::clone(env) as Arc<dyn ExportEnv>;
+        let stem =
+            editor_export_impl(app, Arc::new(exporter), id, edit, "Original", "", true).unwrap();
+        assert_eq!(stem, "a", "the name it is to have");
+        env.state.exports.join();
+    }
+
+    /// [`quick`], with another content than the original.
+    fn longer(
+        source: &Path,
+        info: &SourceInfo,
+        plan: &ExportPlan,
+        out_dir: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<PathBuf, EditError> {
+        use std::io::Write;
+        let path = quick(source, info, plan, out_dir, cancel, progress)?;
+        // An empty `free` box: still an MP4.
+        std::fs::File::options()
+            .append(true)
+            .open(&path)?
+            .write_all(b"\0\0\0\x08free")?;
+        Ok(path)
+    }
+
+    #[test]
+    fn an_export_replaces_its_original_when_asked() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        env.state
+            .with_library(|library| {
+                library.set_favourite(&[clip.id], true).unwrap();
+                library.set_edit(clip.id, Some("{}")).unwrap();
+            })
+            .unwrap();
+        replace_with(&env, longer, &edit, clip.id);
+
+        assert_eq!(files_of(clip.path.parent().unwrap()), ["a.mp4"]);
+        let master = std::fs::read(master()).unwrap();
+        assert_eq!(
+            std::fs::metadata(&clip.path).unwrap().len(),
+            master.len() as u64 + 8
+        );
+        // The original is in the bin, whole.
+        assert_eq!(
+            std::fs::read(bin_of(&env.state).join("a.mp4")).unwrap(),
+            master
+        );
+        // The same media, its settings cleared.
+        let items = indexed(&env.state);
+        assert_eq!(items.len(), 1);
+        assert_eq!((items[0].id, items[0].favourite), (clip.id, true));
+        assert_eq!(items[0].taken_at, clip.taken_at);
+        assert_eq!(items[0].bytes, master.len() as u64 + 8);
+        let saved = env.state.with_library(|library| library.edit(clip.id));
+        assert_eq!(saved.unwrap().unwrap(), None);
+        // The session was made on the original.
+        assert!(lock(&env.state.editor).session.is_none());
+
+        let changes = env.events.payloads(LIBRARY_CHANGED);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0]["updated"][0]["id"], clip.id);
+        let last = env.exports().pop().unwrap();
+        assert_eq!(last["phase"], "done");
+        assert_eq!(last["replaced"], true);
+        assert_eq!(last["copy_id"], clip.id);
+        assert_eq!(last["path"], serde_json::json!(clip.path));
+        assert_eq!(last["error"], Value::Null);
+        assert_eq!(env.toasts(), [Toast::info("Original replaced: a.mp4")]);
+    }
+
+    #[test]
+    fn an_original_that_cannot_be_replaced_stays_beside_its_copy() {
+        for case in ["bin", "share"] {
+            let temp = tempfile::tempdir().unwrap();
+            let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+            let why = if case == "bin" {
+                env.bin_refuses.store(true, Ordering::SeqCst);
+                "in use"
+            } else {
+                env.state
+                    .with_library(|library| library.add_share(clip.id, "fireshare", "{}", true))
+                    .unwrap()
+                    .unwrap();
+                "it is being shared"
+            };
+            replace_with(&env, longer, &edit, clip.id);
+
+            assert_eq!(
+                std::fs::read(&clip.path).unwrap(),
+                std::fs::read(master()).unwrap()
+            );
+            assert_eq!(
+                files_of(clip.path.parent().unwrap()),
+                ["a (edited).mp4", "a.mp4"]
+            );
+            assert_eq!(indexed(&env.state).len(), 2);
+            let last = env.exports().pop().unwrap();
+            assert_eq!(last["phase"], "done");
+            assert_eq!(last["replaced"], false);
+            assert_ne!(last["copy_id"], clip.id);
+            let message =
+                format!("a (edited).mp4 is exported, but the original wasn't replaced: {why}");
+            assert_eq!(last["error"], message);
+            assert_eq!(env.toasts(), [Toast::error(message)]);
+        }
+    }
+
+    #[test]
+    fn a_failed_or_cancelled_export_replaces_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let (env, clip, edit) = setup(temp.path(), AMF_SHARED);
+        for error in [|| EditError::Cancelled, || EditError::Invalid("no".into())] {
+            let fails = move |_: &Path,
+                              _: &SourceInfo,
+                              _: &ExportPlan,
+                              _: &Path,
+                              _: &AtomicBool,
+                              _: &mut dyn FnMut(f32)|
+                  -> Result<PathBuf, EditError> { Err(error()) };
+            replace_with(&env, fails, &edit, clip.id);
+            assert_eq!(files_of(clip.path.parent().unwrap()), ["a.mp4"]);
+            assert!(!bin_of(&env.state).exists());
+            assert!(lock(&env.state.editor).session.is_some());
+        }
     }
 
     /// An export that says it is half done and copies the clip.
@@ -1324,11 +1615,11 @@ mod tests {
             events,
             [
                 serde_json::json!({ "media_id": clip.id, "phase": "running", "progress": 0.0,
-                    "path": null, "copy_id": null, "error": null }),
+                    "path": null, "copy_id": null, "error": null, "replaced": false }),
                 serde_json::json!({ "media_id": clip.id, "phase": "running", "progress": 0.5,
-                    "path": null, "copy_id": null, "error": null }),
+                    "path": null, "copy_id": null, "error": null, "replaced": false }),
                 serde_json::json!({ "media_id": clip.id, "phase": "done", "progress": 1.0,
-                    "path": copy, "copy_id": added.id, "error": null }),
+                    "path": copy, "copy_id": added.id, "error": null, "replaced": false }),
             ]
         );
         assert_eq!(
@@ -1602,6 +1893,7 @@ mod tests {
             created: None,
             priority,
             index: false,
+            replace: false,
             on_end: Some(Box::new(move |end| ends.send((name, end)).unwrap())),
         }
     }
@@ -2067,7 +2359,7 @@ mod tests {
             env.exports(),
             [
                 serde_json::json!({ "media_id": clip.id, "phase": "failed", "progress": 0.0,
-                "path": null, "copy_id": null, "error": message })
+                "path": null, "copy_id": null, "error": message, "replaced": false })
             ]
         );
         assert_eq!(env.toasts(), [Toast::error(message)]);
@@ -2084,8 +2376,16 @@ mod tests {
         // A preset of another format: the plan says why.
         edit.format = Format::VerticalBlur;
         let env_dyn: Arc<dyn ExportEnv> = Arc::clone(&env) as Arc<dyn ExportEnv>;
-        let wrong = editor_export_impl(env_dyn, Arc::new(quick), clip.id, &edit, "Original", "x")
-            .unwrap_err();
+        let wrong = editor_export_impl(
+            env_dyn,
+            Arc::new(quick),
+            clip.id,
+            &edit,
+            "Original",
+            "x",
+            false,
+        )
+        .unwrap_err();
         assert!(wrong.message.contains("Original"), "{wrong}");
         assert!(env.phases().is_empty());
     }
@@ -2117,12 +2417,13 @@ mod tests {
             path: Some(PathBuf::from(r"C:\Clips\Jeu\a (édité).mp4")),
             copy_id: Some(43),
             error: None,
+            replaced: false,
         };
         assert_eq!(
             serde_json::to_value(event).unwrap(),
             serde_json::json!({
                 "media_id": 42, "phase": "done", "progress": 1.0,
-                "path": r"C:\Clips\Jeu\a (édité).mp4", "copy_id": 43, "error": null
+                "path": r"C:\Clips\Jeu\a (édité).mp4", "copy_id": 43, "error": null, "replaced": false
             })
         );
         let phases: Vec<Value> = [

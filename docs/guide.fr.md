@@ -587,7 +587,8 @@ quand vous la videz. Un favori n'est jamais proposé.
 
 L'éditeur coupe un clip, le rogne, en règle le son piste par piste, lui donne un look, des fondus, un niveau de
 volume, des vitesses et des incrustations, et en exporte une copie. Il édite aussi les screenshots (voir « Éditeur de
-screenshots »). **L'original n'est jamais modifié** : ni réécrit, ni renommé, ni déplacé.
+screenshots »). **L'original n'est jamais modifié** : ni réécrit, ni renommé, ni déplacé, sauf si
+vous activez « Remplacer l'original » à l'export.
 
 ### Ouvrir
 
@@ -688,6 +689,12 @@ quand l'app est en anglais) ou
 choisi : `.mkv`, `.webm`, `.gif`, `.m4a`). Elle est écrite via un `.part` puis renommée. Une copie MP4 apparaît aussitôt
 dans la bibliothèque, au même jeu et à la date de l'original ; les autres n'y entrent pas (seuls les `.mp4` et `.png`
 sont des médias). Un export annulé ou raté ne laisse aucun fichier.
+
+**Remplacer l'original** (désactivé à chaque ouverture du panneau, MP4 seulement) met le clip exporté à la place de
+l'original, une fois entièrement écrit : l'original va dans la Corbeille, l'export prend son nom, et le clip garde sa
+place dans la bibliothèque, son favori et ses partages. Ses réglages de montage sont effacés, puisqu'ils sont
+maintenant dans le fichier. Si l'original ne peut pas aller dans la Corbeille (ouvert dans un autre programme, disque
+sans Corbeille…) ou est en cours de partage, rien n'est remplacé : la copie reste à côté, et l'éditeur dit pourquoi.
 
 L'export tourne en arrière-plan, en priorité minimale, et ne gêne pas le replay buffer : sur une RX 7900 XT, un export
 AMF et l'enregistrement tournent ensemble sans perte d'image (`docs/benchmarks/2026-12-plan-5.md`). Fermer l'éditeur ne
@@ -817,6 +824,7 @@ L'aperçu est calculé par FFmpeg (les incrustations dessinées par-dessus par l
 l'original> (édité).png|jpg|webp` à côté de l'original (`(edited)` quand l'app est en anglais ; ` (2)`… si le nom est
 pris), via un `.part` puis renommé. Une copie PNG entre dans la bibliothèque et l'éditeur propose « Afficher dans la
 bibliothèque » ; une copie JPEG ou WebP non, et l'éditeur propose « Ouvrir le dossier ».
+« Remplacer l'original » marche comme pour un clip, en PNG seulement.
 
 ## Partage
 

@@ -219,6 +219,11 @@ export class PreviewQueue {
     if (waiting) this.#send(waiting)
   }
 
+  /// The file changed: the next preview is asked even of the same edit.
+  forget(): void {
+    this.#key = null
+  }
+
   /// The page is gone: nothing more is asked nor given.
   dispose(): void {
     this.#gone = true

@@ -588,7 +588,7 @@ once you empty it. A favorite is never proposed.
 
 The editor trims a clip, crops it, sets its sound track by track, gives it a look, fades, a loudness level, speeds and
 overlays, and exports a copy. It also edits screenshots (see "Screenshot editor"). **The original is never modified**:
-not rewritten, not renamed, not moved.
+not rewritten, not renamed, not moved, unless you turn on "Replace the original" when exporting.
 
 ### Open
 
@@ -684,6 +684,12 @@ app is in French) or `<original name> (vertical).mp4`, with ` (2)`, ` (3)`… if
 one of the chosen file: `.mkv`, `.webm`, `.gif`, `.m4a`). It is written through a `.part` file then renamed. An MP4
 copy appears in the library at once, in the same game and at the date of the original; the others do not enter it
 (only `.mp4` and `.png` files are media). A canceled or failed export leaves no file.
+
+**Replace the original** (off each time the panel opens, MP4 only) puts the exported clip in the place of the original,
+once it is completely written: the original goes to the Recycle Bin, the export takes its name, and the clip keeps its
+place in the library, its favourite and its shares. Its edit settings are cleared, as they are now in the file. If the
+original cannot go to the Recycle Bin (open in another program, a drive without one…) or is being shared, nothing is
+replaced: the copy stays beside it, and the editor says why.
 
 The export runs in the background, at the lowest priority, and does not disturb the replay buffer: on an RX 7900 XT,
 an AMF export and the recording run together without dropped frames (`docs/benchmarks/2026-12-plan-5.md`). Closing the
@@ -807,7 +813,7 @@ the export with its name.
 The preview is computed by FFmpeg (overlays drawn over it by the page). "Export" writes `<original name>
 (edited).png|jpg|webp` next to the original (`(édité)` when the app is in French; ` (2)`… if the name is taken),
 through a `.part` file then renamed. A PNG copy enters the library and the editor offers "Show in library"; a JPEG or
-WebP copy does not, and the editor offers "Open folder".
+WebP copy does not, and the editor offers "Open folder". "Replace the original" works as for a clip, for a PNG only.
 
 ## Sharing
 

@@ -197,7 +197,7 @@ describe('ExportEvents', () => {
 })
 
 describe('sharing the copy', () => {
-  const done: ExportEvent = { media_id: 7, phase: 'done', progress: 1, path: 'C:\\clips\\a.mp4', copy_id: 42, error: null }
+  const done: ExportEvent = { media_id: 7, phase: 'done', progress: 1, path: 'C:\\clips\\a.mp4', copy_id: 42, error: null, replaced: false }
   const share: ShareItem = {
     ...(shareEvent as unknown as ShareItem),
     id: 5,

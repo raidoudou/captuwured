@@ -1308,7 +1308,9 @@ const commands: Record<string, (args: Args) => unknown> = {
     } catch (message) {
       throw refused(message)
     }
-    const name = String(args.name).replace(/[<>:"/\\|?*]/g, '').trim()
+    const replace = args.replace === true && state.container === 'mp4'
+    const original = item.name.replace(/\.[^.]*$/, '')
+    const name = replace ? original : String(args.name).replace(/[<>:"/\\|?*]/g, '').trim()
     if (!name || /^[. ]*$/.test(name)) throw refused("This name isn't valid")
     if (exporting) throw refused('An export is already running')
     // The layer drawn before the crop, the format or the preset changed.
@@ -1323,8 +1325,8 @@ const commands: Record<string, (args: Args) => unknown> = {
     const taken = (stem: string) =>
       [...media.map((m) => m.path), ...unindexed].some((p) => p.toLowerCase() === `${folder}${stem.toLowerCase()}.${ext}`)
     let free = name
-    for (let n = 2; taken(free); n++) free = `${name} (${n})`
-    fakeExport(item, free, ext, state.format.kind !== 'original' || state.quality === 'precise' || ext !== 'mp4')
+    for (let n = 2; !replace && taken(free); n++) free = `${name} (${n})`
+    fakeExport(item, free, ext, state.format.kind !== 'original' || state.quality === 'precise' || ext !== 'mp4', replace ? plan : null)
     return free
   },
   editor_export_cancel: () => {
@@ -1402,6 +1404,12 @@ const commands: Record<string, (args: Args) => unknown> = {
       throw refused("The overlay layer doesn't fit the size of the copy any more", 'overlay_size')
     }
     await new Promise((resolve) => setTimeout(resolve, 400))
+    if (args.replace === true && state.output === 'png') {
+      Object.assign(item, { width: size.width, height: size.height, mtime_ms: Date.now() })
+      imageEdits.delete(item.id)
+      emit('library-changed', { added: [], updated: [item], removed: [], reset: false, root_missing: null })
+      return clone(item)
+    }
     const folder = item.path.slice(0, item.path.lastIndexOf('\\') + 1)
     const stem = item.name.replace(/\.[^.]*$/, '')
     const ext = state.output === 'jpeg' ? 'jpg' : state.output
@@ -2148,7 +2156,8 @@ const unindexed: string[] = []
 /// written (`unindexed`). `?export=wait`: a precise export waits for the
 /// buffer (as when two AMF sessions cannot run together) until « Mettre le
 /// buffer en pause »; `?export=fail`: it fails half-way.
-function fakeExport(item: MediaItem, name: string, ext: Container, precise: boolean): void {
+/// `over`: the plan of a copy that takes the place of `item`.
+function fakeExport(item: MediaItem, name: string, ext: Container, precise: boolean, over: ExportPlan | null): void {
   const job = { cancelled: false }
   exporting = job
   const tell = (event: Partial<ExportEvent>) =>
@@ -2159,6 +2168,7 @@ function fakeExport(item: MediaItem, name: string, ext: Container, precise: bool
       path: null,
       copy_id: null,
       error: null,
+      replaced: false,
       ...event,
     } satisfies ExportEvent)
   void (async () => {
@@ -2189,6 +2199,14 @@ function fakeExport(item: MediaItem, name: string, ext: Container, precise: bool
       unindexed.push(path)
       exporting = null
       tell({ phase: 'done', progress: 1, path, copy_id: null })
+      return
+    }
+    if (over) {
+      Object.assign(item, { duration_ms: over.duration_ms, width: over.width, height: over.height, mtime_ms: Date.now() })
+      edits.delete(item.id)
+      emit('library-changed', { added: [], updated: [item], removed: [], reset: false, root_missing: null })
+      exporting = null
+      tell({ phase: 'done', progress: 1, path: item.path, copy_id: item.id, replaced: true })
       return
     }
     const copy: MediaItem = { ...item, id: media.reduce((max, m) => Math.max(max, m.id), 0) + 1, name: `${name}.mp4`, path }

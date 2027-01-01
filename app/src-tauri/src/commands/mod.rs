@@ -141,6 +141,27 @@ pub(crate) mod testing {
     use super::Events;
     use crate::state::AppState;
 
+    /// The recycle bin of the tests: a folder beside the settings.
+    pub(crate) fn bin_of(state: &AppState) -> std::path::PathBuf {
+        state.paths.dir.with_file_name("bin")
+    }
+
+    pub(crate) fn fake_recycle(
+        state: &AppState,
+        paths: &[std::path::PathBuf],
+    ) -> Result<clipper_library::RecycleReport, clipper_library::LibraryError> {
+        let bin = bin_of(state);
+        std::fs::create_dir_all(&bin)?;
+        let mut report = clipper_library::RecycleReport::default();
+        for path in paths {
+            let place = bin.join(path.file_name().unwrap());
+            std::fs::rename(path, &place)?;
+            report.places.push((path.clone(), place));
+            report.recycled.push(path.clone());
+        }
+        Ok(report)
+    }
+
     /// Writes a small grey PNG at `path` (folders created).
     pub(crate) fn write_png(path: &Path) {
         let image = BgraImage {

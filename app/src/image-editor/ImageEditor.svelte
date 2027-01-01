@@ -41,6 +41,7 @@
     lookImport,
     looksList,
     lookSave,
+    NOT_REPLACED,
     overlayImageAdd,
     overlayImageRead,
   } from '../lib/api'
@@ -153,7 +154,12 @@
   /// The export going on, and the copy written (a media of the library for
   /// a PNG, else its path).
   let exporting = $state(false)
-  let written = $state.raw<{ item: MediaItem | null; path: string } | null>(null)
+  /// « Replace the original »: off each time a screenshot opens. Only a PNG
+  /// takes the place of a screenshot.
+  let replace = $state(false)
+  let replaceable = $derived(edit?.output === 'png')
+  let replacing = $derived(replace && replaceable)
+  let written = $state.raw<{ item: MediaItem | null; path: string; replaced: boolean } | null>(null)
 
   let size = $derived(edit ? outputSize(edit) : null)
   let large = $derived(!!edit && tooLarge(edit))
@@ -346,7 +352,8 @@
   function exportCopy(): void {
     if (!edit || exporting) return
     const state = edit
-    const run = () => imageEditorExport(id, state)
+    const over = replacing
+    const run = () => imageEditorExport(id, state, over)
     // With overlays, their layer is drawn at the size of the copy and
     // sent first; drawn again if the app finds it stale (`overlay_size`).
     const work =
@@ -370,14 +377,56 @@
     try {
       const copy = await work
       if (gone) return
-      written = typeof copy === 'string' ? { item: null, path: copy } : { item: copy, path: copy.path }
+      const item = typeof copy === 'string' ? null : copy
+      // The media itself: the copy took its place, to be loaded again.
+      const replaced = item?.id === id
+      if (replaced) await reopen()
+      if (gone) return
+      written = { item, path: typeof copy === 'string' ? copy : copy.path, replaced }
     } catch (e) {
       if (gone) return
+      const code = errorCode(e)
+      // Its session may be closed.
+      if (code === NOT_REPLACED) await reopen()
       actionError =
-        errorCode(e) === IMAGE_TOO_LARGE ? errorText(e) : refusal(t('image_editor.error.export'), e)
+        code === IMAGE_TOO_LARGE || code === NOT_REPLACED ? errorText(e) : refusal(t('image_editor.error.export'), e)
     } finally {
       exporting = false
     }
+  }
+
+  /// Loads the screenshot: when the page opens, and once it was replaced by
+  /// its export (the settings saved are then those of the new file).
+  async function open(): Promise<void> {
+    try {
+      const loaded = await imageEditorLoad(id)
+      if (gone) return
+      view = loaded
+      looks = loaded.looks
+      edit = loaded.state
+      history.reset(loaded.state)
+      syncHistory()
+      onname(loaded.name)
+    } catch (e) {
+      // Another media was asked meanwhile: its load is the one that counts.
+      if (gone || errorCode(e) === EDITOR_OVERTAKEN) return
+      view = null
+      loadError = errorText(e)
+    }
+  }
+
+  async function reopen(): Promise<void> {
+    await flush()
+    if (gone) return
+    lastStep = null
+    draft = null
+    blurring = false
+    replace = false
+    overlayChosen = null
+    previewUrl = null
+    queue.forget()
+    await open()
+    saveError = null
   }
 
   const fileName = (path: string) => path.slice(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
@@ -403,22 +452,7 @@
   onMount(() => {
     const going = imageExportOf<ImageExport>(id)
     if (going) void followExport(going)
-    void (async () => {
-      try {
-        const loaded = await imageEditorLoad(id)
-        if (gone) return
-        view = loaded
-        looks = loaded.looks
-        edit = loaded.state
-        history.reset(loaded.state)
-        syncHistory()
-        onname(loaded.name)
-      } catch (e) {
-        // Another media was asked meanwhile: its load is the one that counts.
-        if (gone || errorCode(e) === EDITOR_OVERTAKEN) return
-        loadError = errorText(e)
-      }
-    })()
+    void open()
     const leave = () => void flush()
     window.addEventListener('pagehide', leave)
     return () => {
@@ -586,7 +620,7 @@
       <span class="grow"></span>
       {#if written}
         {@const copy = written}
-        <span class="done" data-part="image-export-done" role="status"><b>{t('image_editor.export.done')}</b>{t('common.colon')}{fileName(copy.path)}</span>
+        <span class="done" data-part="image-export-done" role="status"><b>{copy.replaced ? t('editor.status.replaced') : t('image_editor.export.done')}</b>{t('common.colon')}{fileName(copy.path)}</span>
         {#if copy.item}
           {@const item = copy.item}
           <button class="btn sm ghost" onclick={() => libraryShow(item.id).catch((e) => (actionError = errorText(e)))}>
@@ -598,8 +632,19 @@
           </button>
         {/if}
       {/if}
+      <label class="lbl-sm replace" data-part="image-export-label" title={t('image_editor.export.replace_note')}>
+        {t('editor.export.replace')}
+        <input
+          type="checkbox"
+          role="switch"
+          class="tg"
+          data-part="toggle"
+          disabled={!replaceable || exporting}
+          bind:checked={() => replacing, (on) => (replace = on)}
+        />
+      </label>
       <button class="btn sm pri" data-part="image-export-button" disabled={exporting || large} onclick={() => void exportCopy()}>
-        <Icon name="check" size={14} />{exporting ? t('image_editor.exporting') : t('image_editor.export')}
+        <Icon name="check" size={14} />{exporting ? t('image_editor.exporting') : replacing ? t('editor.export.replace_go') : t('image_editor.export')}
       </button>
     </div>
   </div>
@@ -710,6 +755,12 @@
     .lbl-sm {
       font-size: 12.5px;
       color: var(--mut);
+    }
+
+    .replace {
+      display: flex;
+      align-items: center;
+      gap: 8px;
     }
 
     .dim {

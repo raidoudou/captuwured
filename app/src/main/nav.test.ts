@@ -145,6 +145,7 @@ describe('the export under Editor', () => {
     path: null,
     copy_id: null,
     error: null,
+    replaced: false,
   })
 
   it('says where an export is, with its progress while it runs', () => {

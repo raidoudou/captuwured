@@ -2197,6 +2197,7 @@ impl ShareQueue {
             },
             // A Discord copy is indexed once it is known to fit.
             index: false,
+            replace: false,
             on_end: Some(on_end),
         };
         let export_env: Arc<dyn ExportEnv> = Arc::clone(env) as Arc<dyn ExportEnv>;

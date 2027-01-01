@@ -443,9 +443,12 @@ export const imageEditorPreview = (id: number, state: ImageEditState) =>
 /// indexed and answered as a media, a JPEG or a WebP by its path. With
 /// overlays, the layer sent by `editorOverlayPut` (of the size of the copy)
 /// is drawn over it, else rejects with `OVERLAY_SIZE`; a copy over 16 384 px
-/// a side rejects with `IMAGE_TOO_LARGE`.
-export const imageEditorExport = (id: number, state: ImageEditState) =>
-  call<ImageExport>('image_editor_export', { id, state })
+/// a side rejects with `IMAGE_TOO_LARGE`. `replace`: a PNG then takes the
+/// place of the screenshot (the original in the recycle bin), which is to be
+/// loaded again; written but not in its place: `NOT_REPLACED`.
+export const imageEditorExport = (id: number, state: ImageEditState, replace = false) =>
+  call<ImageExport>('image_editor_export', { id, state, replace })
+export const NOT_REPLACED = 'not_replaced'
 /// Code of an `image_editor_export` whose copy would be too large.
 export const IMAGE_TOO_LARGE = 'image_too_large'
 /// Saves the edit settings of the clip; rejects with the reason when they
@@ -482,8 +485,10 @@ export const editorProxy = (id: number) => call<string>('editor_proxy', { id })
 /// drawn over the pictures: a layer missing or not of the plan's
 /// `width`×`height` rejects with the code `OVERLAY_SIZE` (draw it again at
 /// that size, send it, ask again).
-export const editorExport = (id: number, state: EditState, preset: string, name: string) =>
-  call<string>('editor_export', { id, state, preset, name })
+/// `replace`: an MP4 then takes the place of the clip, whose name it has (the
+/// original in the recycle bin); the clip is to be loaded again.
+export const editorExport = (id: number, state: EditState, preset: string, name: string, replace = false) =>
+  call<string>('editor_export', { id, state, preset, name, replace })
 /// Code of an `editor_export` whose overlay layer is missing or of another
 /// size than the copy.
 export const OVERLAY_SIZE = 'overlay_size'

@@ -127,10 +127,16 @@
     <span class="pct">{formatNumber(percent / 100, { style: 'percent' })}</span>
     <button class="btn sm" onclick={oncancel}>{t('common.cancel')}</button>
   {:else if event.phase === 'done'}
-    <span class="ok"><Icon name="check" /></span>
-    <span class="text"
-      ><b>{t('editor.status.done')}</b>{#if file}{t('common.colon')}{file}{/if}</span
-    >
+    {#if event.error}
+      <!-- The copy is there; the original was not replaced, as asked. -->
+      <Icon name="warn" />
+      <span class="text wrap">{event.error}</span>
+    {:else}
+      <span class="ok"><Icon name="check" /></span>
+      <span class="text"
+        ><b>{event.replaced ? t('editor.status.replaced') : t('editor.status.done')}</b>{#if file}{t('common.colon')}{file}{/if}</span
+      >
+    {/if}
     {#if offer !== null}
       {@const id = offer}
       <button class="btn sm ghost" onclick={() => show(id)}>{t('shares.show_in_library')}</button>
@@ -231,6 +237,7 @@
       white-space: nowrap;
     }
 
+    .text.wrap,
     .status.danger .text {
       white-space: normal;
     }

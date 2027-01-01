@@ -798,6 +798,7 @@ fn fixtures() -> Vec<(&'static str, serde_json::Value)> {
                 )),
                 copy_id: Some(44),
                 error: None,
+                replaced: false,
             }),
         ),
         ("addons_installed", json(installed_view())),

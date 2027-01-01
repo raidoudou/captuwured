@@ -333,6 +333,17 @@ pub(crate) fn close_session(state: &AppState) {
     }
 }
 
+/// Closes the session if it is that of the media `id`: its file is about to
+/// be replaced. Blocks: not for the UI thread.
+pub(crate) fn close_session_of(state: &AppState, id: i64) {
+    let session = lock(&state.editor)
+        .session
+        .take_if(|session| session.media_id == id);
+    if let Some(session) = session {
+        session.close();
+    }
+}
+
 /// The editor window is gone: nothing is pending any more, and its session
 /// closes. Blocks: not for the UI thread.
 pub(crate) fn window_closed(state: &AppState) {

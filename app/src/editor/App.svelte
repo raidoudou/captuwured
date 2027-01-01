@@ -728,7 +728,7 @@
     exportButton?.focus()
   }
 
-  async function startExport(name: string): Promise<void> {
+  async function startExport(name: string, replace: boolean): Promise<void> {
     if (!view || !edit) return
     const id = view.item.id
     const mark = exportEvents.mark()
@@ -738,7 +738,7 @@
     const ext = extension(edit.container)
     const state = edit
     const preset = presetOf(state)
-    const run = () => editorExport(id, state, preset, name)
+    const run = () => editorExport(id, state, preset, name, replace)
     // With overlays, their layer is drawn at the size of the copy and sent
     // first; drawn again if the app finds it stale (`overlay_size`).
     const copy =
@@ -754,7 +754,7 @@
     exportOpen = false
     // Shown at once, until the first event of the app; never over an event
     // that came before the answer (a quick `done` or `failed`).
-    if (exportEvents.quietSince(mark)) exportEvent = { media_id: id, phase: 'running', progress: 0, path: null, copy_id: null, error: null }
+    if (exportEvents.quietSince(mark)) exportEvent = { media_id: id, phase: 'running', progress: 0, path: null, copy_id: null, error: null, replaced: false }
     exportButton?.focus()
   }
 
@@ -971,6 +971,15 @@
       // Another export: the share of the copy before is no longer shown.
       if (!exportEvent || shareOffer(event) !== shareOffer(exportEvent)) dropShare()
       exportEvent = event
+      // The clip shown was replaced by its export, or was to be: its session
+      // is closed, and its settings are in the file now.
+      if (event.phase === 'done' && (event.replaced || event.error) && wanted === event.media_id) {
+        if (event.replaced && pending) {
+          clearTimeout(pending.timer)
+          pending = null
+        }
+        void load(event.media_id)
+      }
     }).then(keep)
     // The share of the copy exported, as it goes.
     void onShareChanged((item) => {

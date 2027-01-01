@@ -960,8 +960,12 @@ export interface ExportEvent {
   path: string | null
   /// The copy in the library, once done (`null`: not indexed yet).
   copy_id: number | null
-  /// Why it failed (French, an English detail after the colon).
+  /// Why it failed (an English detail after the colon); once done, why the
+  /// original that was to be replaced was not.
   error: string | null
+  /// Once done: the copy took the place of the original (`copy_id` is then
+  /// `media_id`).
+  replaced: boolean
 }
 
 /// Payload of `session-select`: the session the window is to show.

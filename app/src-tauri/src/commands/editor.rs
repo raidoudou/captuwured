@@ -59,6 +59,10 @@ pub(crate) const EDITOR_IMAGE: &str = "editor_image";
 /// than allowed ([`clipper_edit::MAX_IMAGE_SIDE`]).
 pub(crate) const IMAGE_TOO_LARGE: &str = "image_too_large";
 
+/// The `code` of the error of an `image_editor_export` whose copy is written
+/// but did not take the place of the screenshot, as asked.
+pub(crate) const NOT_REPLACED: &str = "not_replaced";
+
 fn not_in_library() -> String {
     tr("error.media_gone", &[])
 }
@@ -672,6 +676,10 @@ fn free_stem(dir: &Path, stem: &str, ext: &str) -> String {
 /// ([`editor_overlay_put_impl`]) is drawn over the pictures: a copy of it,
 /// deleted once the export ended. A layer missing or of another size than
 /// the copy is refused with the code [`OVERLAY_SIZE`].
+///
+/// With `replace`, an MP4 copy then takes the place of the clip
+/// ([`exports::replace_original`]): `name` is not read, and the name returned
+/// is that of the clip. Another container never replaces it.
 pub(crate) fn editor_export_impl(
     env: Arc<dyn ExportEnv>,
     exporter: Arc<dyn Exporter>,
@@ -679,10 +687,18 @@ pub(crate) fn editor_export_impl(
     edit: &EditState,
     preset: &str,
     name: &str,
+    replace: bool,
 ) -> Result<String, CommandError> {
     let state = env.app_state();
     let mut plan = editor_plan_impl(state, id, edit, preset)?;
-    let asked = clean_name(name).ok_or_else(invalid_name)?;
+    let index = plan.container == Container::Mp4;
+    let replace = replace && index;
+    let asked = if replace {
+        // Until it takes the place of the clip.
+        plan.file_stem.clone()
+    } else {
+        clean_name(name).ok_or_else(invalid_name)?
+    };
     let (_, info) = session_of(state, id)?;
     // Where it is now: it may have been renamed since it was loaded.
     let item = clip(state, id)?;
@@ -694,8 +710,10 @@ pub(crate) fn editor_export_impl(
     // Numbered now rather than by the writer: the window and the log tell
     // the name of the file written.
     plan.file_stem = free_stem(&out_dir, &asked, plan.container.extension());
-    let stem = plan.file_stem.clone();
-    let index = plan.container == Container::Mp4;
+    let stem = match item.path.file_stem() {
+        Some(stem) if replace => stem.to_string_lossy().into_owned(),
+        _ => plan.file_stem.clone(),
+    };
     let created = std::fs::metadata(&item.path)
         .and_then(|meta| meta.created())
         .ok();
@@ -725,6 +743,7 @@ pub(crate) fn editor_export_impl(
             created,
             priority: Priority::Editor,
             index,
+            replace,
             on_end,
         },
     );
@@ -1590,10 +1609,15 @@ pub(crate) fn image_editor_preview_impl(
 /// refused with the code [`OVERLAY_SIZE`]; a copy too large with
 /// [`IMAGE_TOO_LARGE`]. A screenshot changed since it was loaded is
 /// refused. Blocks: not for the UI thread.
+///
+/// With `replace`, a PNG copy then takes the place of the screenshot
+/// ([`exports::replace_original`]), answered as a media; when it could not,
+/// it stays beside it, indexed, and the error has the code [`NOT_REPLACED`].
 pub(crate) fn image_editor_export_impl(
     env: &dyn ExportEnv,
     id: i64,
     mut edit: ImageEditState,
+    replace: bool,
 ) -> Result<ImageExport, CommandError> {
     let state = env.app_state();
     let (_, stamp) = image_session(state, id)?;
@@ -1604,7 +1628,7 @@ pub(crate) fn image_editor_export_impl(
         return Err(tr("error.image_editor.source_changed", &[]).into());
     }
     // The session does not delete its folder (the layer) meanwhile.
-    let _working = editor::proxy_work();
+    let working = editor::proxy_work();
     let layer = lock(&state.editor)
         .session
         .as_ref()
@@ -1644,6 +1668,20 @@ pub(crate) fn image_editor_export_impl(
         item.path.display(),
         written.display()
     );
+    // Replacing closes the session, which waits for it.
+    drop(working);
+    if replace && edit.output == ImageOutput::Png {
+        return match exports::replace_original(env, id, &written, created) {
+            Ok(item) => Ok(ImageExport::Indexed(item)),
+            Err(detail) => {
+                exports::index(env, &written, created);
+                Err(CommandError::coded(
+                    NOT_REPLACED,
+                    exports::not_replaced(&written, &detail),
+                ))
+            }
+        };
+    }
     if edit.output == ImageOutput::Png
         && let Some(copy) = exports::index(env, &written, created)
         && let Ok(Ok(copy)) = state.with_library(|library| library.get(copy))
@@ -1990,10 +2028,11 @@ pub async fn editor_export(
     state: EditState,
     preset: String,
     name: String,
+    replace: bool,
 ) -> Result<String, CommandError> {
     blocking(app, move |app| {
         let env: Arc<dyn ExportEnv> = Arc::new(app.clone());
-        editor_export_impl(env, Arc::new(export), id, &state, &preset, &name)
+        editor_export_impl(env, Arc::new(export), id, &state, &preset, &name, replace)
     })
     .await
 }
@@ -2064,8 +2103,12 @@ pub async fn image_editor_export(
     app: AppHandle,
     id: i64,
     state: ImageEditState,
+    replace: bool,
 ) -> Result<ImageExport, CommandError> {
-    blocking(app, move |app| image_editor_export_impl(app, id, state)).await
+    blocking(app, move |app| {
+        image_editor_export_impl(app, id, state, replace)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -2542,7 +2585,7 @@ pub(crate) mod tests {
 
         // A PNG: indexed, told to the library, answered as a media.
         let ImageExport::Indexed(copy) =
-            image_editor_export_impl(&env, shot.id, edit.clone()).unwrap()
+            image_editor_export_impl(&env, shot.id, edit.clone(), false).unwrap()
         else {
             panic!("a PNG copy is indexed");
         };
@@ -2562,7 +2605,7 @@ pub(crate) mod tests {
 
         // A JPEG: written beside it, its path answered, not indexed.
         edit.output = ImageOutput::Jpeg;
-        let written = image_editor_export_impl(&env, shot.id, edit.clone()).unwrap();
+        let written = image_editor_export_impl(&env, shot.id, edit.clone(), false).unwrap();
         let path = shot.path.with_file_name("shot (edited).jpg");
         assert_eq!(
             written,
@@ -2589,12 +2632,12 @@ pub(crate) mod tests {
         let stale = |result: Result<ImageExport, CommandError>| {
             assert_eq!(result.unwrap_err().code, Some(OVERLAY_SIZE));
         };
-        stale(image_editor_export_impl(&env, shot.id, edit.clone()));
+        stale(image_editor_export_impl(&env, shot.id, edit.clone(), false));
         editor_overlay_put_impl(&env.state, &layer(64, 36)).unwrap();
-        stale(image_editor_export_impl(&env, shot.id, edit.clone()));
+        stale(image_editor_export_impl(&env, shot.id, edit.clone(), false));
         editor_overlay_put_impl(&env.state, &layer(32, 18)).unwrap();
         let ImageExport::Indexed(layered) =
-            image_editor_export_impl(&env, shot.id, edit.clone()).unwrap()
+            image_editor_export_impl(&env, shot.id, edit.clone(), false).unwrap()
         else {
             panic!("a PNG copy is indexed");
         };
@@ -2603,11 +2646,60 @@ pub(crate) mod tests {
 
         // The screenshot changed since it was loaded: refused.
         std::fs::write(&shot.path, layer(64, 36)).unwrap();
-        let changed = image_editor_export_impl(&env, shot.id, edit.clone()).unwrap_err();
+        let changed = image_editor_export_impl(&env, shot.id, edit.clone(), false).unwrap_err();
         assert_eq!(
             changed.message,
             "The screenshot changed since it was opened: open it again"
         );
+    }
+
+    #[test]
+    fn an_image_export_replaces_the_screenshot_when_asked() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, _, shot) = library(temp.path(), &[]);
+        let view = load_image(&state, shot.id).unwrap();
+        let env = QuietEnv {
+            state,
+            events: Recorder::default(),
+        };
+        let original = std::fs::read(&shot.path).unwrap();
+        let bin = crate::commands::testing::bin_of(&env.state);
+        let mut edit = view.state.clone();
+        edit.scale = ImageScale::Half;
+
+        // A JPEG never takes the place of a PNG.
+        edit.output = ImageOutput::Jpeg;
+        let copy = image_editor_export_impl(&env, shot.id, edit.clone(), true).unwrap();
+        assert!(matches!(copy, ImageExport::Written(_)));
+        assert!(!bin.exists());
+
+        edit.output = ImageOutput::Png;
+        image_editor_save_impl(&env.state, shot.id, edit.clone()).unwrap();
+        let ImageExport::Indexed(item) =
+            image_editor_export_impl(&env, shot.id, edit.clone(), true).unwrap()
+        else {
+            panic!("a PNG copy is indexed");
+        };
+        assert_eq!((item.id, &item.path), (shot.id, &shot.path));
+        assert_eq!((item.width, item.height), (Some(32), Some(18)));
+        assert_eq!(
+            std::fs::read(bin.join(shot.path.file_name().unwrap())).unwrap(),
+            original
+        );
+        assert!(!shot.path.with_file_name("shot (edited).png").exists());
+        // Opened again: the new picture, nothing to apply twice.
+        let again = load_image(&env.state, shot.id).unwrap();
+        assert_eq!((again.width, again.height), (32, 18));
+        assert_eq!(again.state.scale, ImageScale::Original);
+
+        // Being shared: the copy stays beside it.
+        env.state
+            .with_library(|library| library.add_share(shot.id, "fireshare", "{}", true))
+            .unwrap()
+            .unwrap();
+        let error = image_editor_export_impl(&env, shot.id, again.state, true).unwrap_err();
+        assert_eq!(error.code, Some(NOT_REPLACED));
+        assert!(shot.path.with_file_name("shot (edited).png").is_file());
     }
 
     #[test]
@@ -3427,6 +3519,13 @@ pub(crate) mod tests {
         fn buffer(&self) -> &dyn BufferWatch {
             &NO_BUFFER
         }
+
+        fn recycle(
+            &self,
+            paths: &[PathBuf],
+        ) -> Result<clipper_library::RecycleReport, LibraryError> {
+            crate::commands::testing::fake_recycle(&self.state, paths)
+        }
     }
 
     /// A state with an empty library, for the commands that need no clip.
@@ -3790,8 +3889,15 @@ pub(crate) mod tests {
         let exporter: Arc<dyn Exporter> = Arc::new(copy);
         let export = |edit: &EditState, name: &str| {
             let env_dyn: Arc<dyn ExportEnv> = Arc::clone(&env) as Arc<dyn ExportEnv>;
-            let started =
-                editor_export_impl(env_dyn, Arc::clone(&exporter), id, edit, "Original", name);
+            let started = editor_export_impl(
+                env_dyn,
+                Arc::clone(&exporter),
+                id,
+                edit,
+                "Original",
+                name,
+                false,
+            );
             env.state.exports.join();
             started
         };
@@ -3918,7 +4024,8 @@ pub(crate) mod tests {
             edit.container = container;
             let name = format!("{container:?}");
             let env_dyn: Arc<dyn ExportEnv> = Arc::clone(&env) as Arc<dyn ExportEnv>;
-            editor_export_impl(env_dyn, Arc::new(copy), id, &edit, "Original", &name).unwrap();
+            editor_export_impl(env_dyn, Arc::new(copy), id, &edit, "Original", &name, false)
+                .unwrap();
             env.state.exports.join();
             let done = env.events.payloads(exports::EDITOR_EXPORT).pop().unwrap();
             assert_eq!(done["phase"], "done", "{container:?}");

@@ -50,8 +50,9 @@
     /// reject with the reason.
     onsave: (file: PresetFile) => Promise<void>
     ondelete: (name: string) => Promise<void>
-    /// Starts the export; rejects with the reason.
-    onexport: (name: string) => Promise<void>
+    /// Starts the export; `replace`: it takes the place of the original.
+    /// Rejects with the reason.
+    onexport: (name: string, replace: boolean) => Promise<void>
     onclose: () => void
   } = $props()
 
@@ -64,6 +65,8 @@
   let name = $state('')
   /// The name was typed: the plan no longer gives it.
   let typed = $state(false)
+  /// « Replace the original »: off each time the panel opens.
+  let replace = $state(false)
   let starting = $state(false)
   let failure = $state<string | null>(null)
   let importing = $state(false)
@@ -78,7 +81,11 @@
   let quality = $derived<Quality>(plan ? plan.quality : edit.quality)
   let gap = $derived(plan ? fastGap(plan, edit) : [])
   let refused = $derived(plan && !plan.fast_allowed ? fastRefusal(edit, preset, view.codec) : null)
-  let blank = $derived(name.trim() === '')
+  /// Only an MP4 takes the place of a clip, with its name.
+  let replaceable = $derived(edit.container === 'mp4')
+  let replacing = $derived(replace && replaceable)
+  let original = $derived(view.item.name.replace(/\.[^.]*$/, ''))
+  let blank = $derived(!replacing && name.trim() === '')
 
   $effect(() => {
     const stem = plan?.file_stem
@@ -90,7 +97,7 @@
     starting = true
     failure = null
     try {
-      await onexport(name.trim())
+      await onexport(replacing ? original : name.trim(), replacing)
     } catch (e) {
       failure = refusal(t('editor.export.error.start'), e)
     } finally {
@@ -245,6 +252,23 @@
       </p>
     </dd>
 
+    <dt><label for="export-replace">{t('editor.export.replace')}</label></dt>
+    <dd>
+      <input
+        id="export-replace"
+        type="checkbox"
+        role="switch"
+        class="tg"
+        data-part="toggle"
+        disabled={!replaceable}
+        bind:checked={() => replacing, (on) => (replace = on)}
+        aria-describedby="export-replace-d"
+      />
+      <p class="note" id="export-replace-d">
+        {#if !replaceable}{t('editor.export.replace_mp4')}{:else if replacing}{t('editor.export.replace_note')}{:else}{t('editor.export.replace_off')}{/if}
+      </p>
+    </dd>
+
     <dt><label for="export-name">{t('editor.export.name')}</label></dt>
     <dd>
       <div class="name">
@@ -253,7 +277,8 @@
           class="fld"
           type="text"
           spellcheck="false"
-          bind:value={name}
+          disabled={replacing}
+          bind:value={() => (replacing ? original : name), (text) => (name = text)}
           oninput={() => (typed = true)}
           onkeydown={(e) => e.key === 'Enter' && void start()}
           aria-invalid={blank && !!plan}
@@ -301,7 +326,7 @@
   {/if}
 
   <button class="btn pri go" data-part="export-start" disabled={!plan || busy || blank || starting} onclick={start}>
-    {starting ? t('editor.export.starting') : t('editor.export.title')}
+    {starting ? t('editor.export.starting') : replacing ? t('editor.export.replace_go') : t('editor.export.title')}
   </button>
 </dialog>
 

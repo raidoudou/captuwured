@@ -958,6 +958,10 @@ describe('outside Tauri, the fake backend answers', () => {
     expect(webp).toMatch(/\(edited\)\.webp$/)
     const huge = await api.imageEditorExport(shot.id, { ...edit, crop: null, scale: 'double', source: { ...edit.source, width: 9000 } }).catch((e: unknown) => e)
     expect(api.errorCode(huge)).toBe(api.IMAGE_TOO_LARGE)
+    // In the place of the screenshot: the same media, nothing left to apply.
+    const over = await api.imageEditorExport(shot.id, edit, true)
+    expect(typeof over === 'object' && [over.id, over.name, over.width]).toEqual([shot.id, shot.name, 640])
+    expect((await api.imageEditorLoad(shot.id)).state.scale).toBe('original')
   })
 
   it('with looks, overlay images and the overlay layer', async () => {
