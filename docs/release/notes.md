@@ -39,8 +39,8 @@ Captuwured is under GPL-3.0-or-later. This version comes with the same reduced L
 
 | File | SHA-256 |
 |---|---|
-| `Captuwured_0.1.7_x64-setup.exe` | `TO-FILL` |
-| `xyz.raidtech.captuwured.streamDeckPlugin` | `TO-FILL` |
+| `Captuwured_0.1.7_x64-setup.exe` | `bf8ef1c293bc97893c173646d35ef243c6a9676a1544d06b9e2c1d0f21d4aca7` |
+| `xyz.raidtech.captuwured.streamDeckPlugin` | `7e08c30ebc5758c498a153df84e7e437034433c6c3ca9812a35aafd439a99837` |
 | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2.zip` | `39fa05c7ce7c2ba92e16fcc3c8314659b98b620d48a0fc2b40dfab43cbe2c1c3` |
 | `raidtech-ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-slim-r2-sources.tar` | `779a3c29f30d7848781cf962d63f62f48fe02905264c90fdaf92a5b826aaea22` |
 
